@@ -1,0 +1,13 @@
+# Rust build output
+/target/
+dist/
+native-evidence/
+
+# Development scripts (Python helpers under scripts/)
+__pycache__/
+
+# Editors
+.idea/
+.vs/
+.vscode/
+*.code-workspace
