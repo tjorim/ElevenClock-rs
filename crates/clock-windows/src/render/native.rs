@@ -12,14 +12,14 @@ use crate::bindings::{
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_USAGE_NONE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-    DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect, HWND, ID2D1Factory, ID2D1HwndRenderTarget,
-    ID2D1SolidColorBrush, IDWriteFactory, IDWriteTextFormat, NONCLIENTMETRICSW, RECT,
-    SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
+    DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect,
+    HWND, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, IDWriteFactory,
+    IDWriteTextFormat, NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
 };
 use crate::theme::{Palette, Rgb};
-use clock_core::ClockText;
+use clock_core::{ClockText, FontColor, TextStyle};
 use std::marker::PhantomData;
 use windows_core::{HRESULT, PCWSTR};
 use windows_numerics::Vector2;
@@ -146,10 +146,11 @@ impl Renderer {
         region: PixelSize,
         dpi: u32,
         font_pt: u8,
+        style: TextStyle,
     ) -> Result<Fit, RenderError> {
         auto_fit(font_pt, |size| {
             let font_px = font_size_px(size, dpi).ok_or(RenderError::InvalidScale)?;
-            let format = self.text_format(font_px)?;
+            let format = self.text_format(font_px, style)?;
             let mut measurer = DirectWriteMeasurer {
                 renderer: self,
                 format: &format,
@@ -165,14 +166,26 @@ impl Renderer {
         })
     }
 
-    fn text_format(&self, font_px: f32) -> Result<IDWriteTextFormat, RenderError> {
+    fn text_format(
+        &self,
+        font_px: f32,
+        style: TextStyle,
+    ) -> Result<IDWriteTextFormat, RenderError> {
         // SAFETY: `family_wide` is NUL-terminated and outlives the call.
         let format = unsafe {
             self.dwrite.CreateTextFormat(
                 PCWSTR(self.family_wide.as_ptr()),
                 None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
+                if style.bold {
+                    DWRITE_FONT_WEIGHT_BOLD
+                } else {
+                    DWRITE_FONT_WEIGHT_NORMAL
+                },
+                if style.italic {
+                    DWRITE_FONT_STYLE_OBLIQUE
+                } else {
+                    DWRITE_FONT_STYLE_NORMAL
+                },
                 DWRITE_FONT_STRETCH_NORMAL,
                 font_px,
                 PCWSTR(windows_core::w!("").as_ptr()),
@@ -240,6 +253,9 @@ pub struct PaintRequest<'a> {
     pub worst_case: &'a WorstCase,
     pub dpi: u32,
     pub font_pt: u8,
+    pub style: TextStyle,
+    /// `None` follows the palette's text color.
+    pub font_color: Option<FontColor>,
     pub palette: Palette,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -258,6 +274,8 @@ struct PaintKey {
     lines: Vec<String>,
     palette: Palette,
     font_bits: u32,
+    style: TextStyle,
+    font_color: Option<FontColor>,
     region: PixelSize,
     font_generation: u64,
     device_generation: u64,
@@ -265,6 +283,7 @@ struct PaintKey {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct VerdictKey {
     font_bits: u32,
+    style: TextStyle,
     region: PixelSize,
     padding: i32,
     worst_case: u64,
@@ -276,8 +295,8 @@ struct VerdictKey {
 pub struct ClockSurface {
     hwnd: HWND,
     target: Option<ID2D1HwndRenderTarget>,
-    brush: Option<(Palette, ID2D1SolidColorBrush)>,
-    format: Option<(u32, u64, IDWriteTextFormat)>,
+    brush: Option<(Rgb, ID2D1SolidColorBrush)>,
+    format: Option<(u32, u64, TextStyle, IDWriteTextFormat)>,
     /// Worst-case measurement only changes with font, region or format.
     verdict: Option<(VerdictKey, Fit)>,
     painted: Option<PaintKey>,
@@ -365,16 +384,18 @@ impl ClockSurface {
         &mut self,
         renderer: &Renderer,
         font_px: f32,
+        style: TextStyle,
     ) -> Result<IDWriteTextFormat, RenderError> {
         let bits = font_px.to_bits();
-        if let Some((cached_bits, generation, format)) = &self.format
+        if let Some((cached_bits, generation, cached_style, format)) = &self.format
             && *cached_bits == bits
+            && *cached_style == style
             && *generation == renderer.font_generation
         {
             return Ok(format.clone());
         }
-        let format = renderer.text_format(font_px)?;
-        self.format = Some((bits, renderer.font_generation, format.clone()));
+        let format = renderer.text_format(font_px, style)?;
+        self.format = Some((bits, renderer.font_generation, style, format.clone()));
         Ok(format)
     }
 
@@ -402,6 +423,7 @@ impl ClockSurface {
         // not repeatedly search sizes or change the appearance.
         let key = VerdictKey {
             font_bits: font_px.to_bits(),
+            style: request.style,
             region,
             padding,
             worst_case: request.worst_case.fingerprint(),
@@ -416,6 +438,7 @@ impl ClockSurface {
                     region,
                     request.dpi,
                     request.font_pt,
+                    request.style,
                 )?;
                 self.verdict = Some((key, verdict));
                 verdict
@@ -428,7 +451,7 @@ impl ClockSurface {
                 return Ok(PaintOutcome::Overflow(overflow));
             }
         };
-        let mut format = self.text_format(renderer, layout.font_px)?;
+        let mut format = self.text_format(renderer, layout.font_px, request.style)?;
         let current = WorstCase::from_lines(Vec::<Vec<String>>::new());
         let mut measurer = DirectWriteMeasurer {
             renderer,
@@ -452,6 +475,7 @@ impl ClockSurface {
                 region,
                 request.dpi,
                 request.font_pt,
+                request.style,
             )? {
                 Fit::Fits(fitted) => layout = fitted,
                 Fit::Overflow(overflow) => {
@@ -459,7 +483,7 @@ impl ClockSurface {
                     return Ok(PaintOutcome::Overflow(overflow));
                 }
             }
-            format = self.text_format(renderer, layout.font_px)?;
+            format = self.text_format(renderer, layout.font_px, request.style)?;
         }
         let font_px = layout.font_px;
 
@@ -467,6 +491,8 @@ impl ClockSurface {
             lines: request.text.lines.clone(),
             palette: request.palette,
             font_bits: font_px.to_bits(),
+            style: request.style,
+            font_color: request.font_color,
             region,
             font_generation: renderer.font_generation,
             device_generation: self.device_generation,
@@ -533,14 +559,23 @@ impl ClockSurface {
         self.ensure_target(renderer, region)?;
         let palette = request.palette;
         let target = self.target.clone().expect("ensured above");
+        // High contrast always wins: the system palette decides text color there.
+        let text_color = match request.font_color {
+            Some(FontColor { r, g, b })
+                if palette.kind != crate::theme::PaletteKind::HighContrast =>
+            {
+                Rgb::new(r, g, b)
+            }
+            _ => palette.foreground,
+        };
         let brush = match &self.brush {
-            Some((cached, brush)) if *cached == palette => brush.clone(),
+            Some((cached, brush)) if *cached == text_color => brush.clone(),
             _ => {
-                let value = color(palette.foreground);
+                let value = color(text_color);
                 // SAFETY: `value` outlives the call.
                 let brush = unsafe { target.CreateSolidColorBrush(&value, None) }
                     .map_err(native("CreateSolidColorBrush"))?;
-                self.brush = Some((palette, brush.clone()));
+                self.brush = Some((text_color, brush.clone()));
                 brush
             }
         };

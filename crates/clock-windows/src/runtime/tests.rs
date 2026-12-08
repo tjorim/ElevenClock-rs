@@ -6,7 +6,9 @@ use crate::{
     interaction::{ACTIVATION_COOLDOWN, CalendarOutcome, MenuCommand, ScreenPoint},
     render::PixelSize,
 };
-use clock_core::{DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId, Theme};
+use clock_core::{
+    DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId, TextStyle, Theme,
+};
 use std::collections::{BTreeMap, HashSet};
 use time::format_description::well_known::Rfc3339;
 
@@ -90,6 +92,8 @@ struct Fake {
     /// Measuring fails (a transient native error) instead of answering.
     fit_error: bool,
     fit_calls: Vec<(PixelSize, u32, u8)>,
+    /// Styles the fit check measured, in order.
+    fit_styles: Vec<TextStyle>,
     /// The tray icon is registered; a restore sets it to `tray_restore_succeeds`.
     tray_registered: bool,
     tray_restore_succeeds: bool,
@@ -116,6 +120,7 @@ impl Fake {
             fit_needs_width: None,
             fit_error: false,
             fit_calls: Vec::new(),
+            fit_styles: Vec::new(),
             tray_registered: true,
             tray_restore_succeeds: true,
         }
@@ -200,9 +205,11 @@ impl Platform for Fake {
         region: PixelSize,
         dpi: u32,
         font_pt: u8,
+        style: TextStyle,
     ) -> Option<Result<Fit, RenderError>> {
         let needs = self.fit_needs_width?;
         self.fit_calls.push((region, dpi, font_pt));
+        self.fit_styles.push(style);
         if self.fit_error {
             return Some(Err(RenderError::InvalidMeasurement));
         }
@@ -1702,13 +1709,19 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
     runtime.platform.fit_needs_width = Some(150);
     let now = wall("2026-10-13T09:15:00+02:00");
 
-    let primary = runtime.check(&fit_format(), 9, Monitors::Primary, now);
+    let primary = runtime.check(
+        &fit_format(),
+        9,
+        TextStyle::default(),
+        Monitors::Primary,
+        now,
+    );
     assert_eq!(primary.len(), 1);
     assert!(primary[0].primary);
     assert_eq!(primary[0].overflow.required.width, 150);
     assert_eq!(primary[0].overflow.available.width, 100);
 
-    let all = runtime.check(&fit_format(), 14, Monitors::All, now);
+    let all = runtime.check(&fit_format(), 14, TextStyle::default(), Monitors::All, now);
     assert_eq!(
         all.iter().map(|p| p.primary).collect::<Vec<_>>(),
         [true, false]
@@ -1746,20 +1759,53 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
     // A platform that cannot measure never blocks Apply.
     assert!(
         runtime
-            .check(&fit_format(), 9, Monitors::All, now)
+            .check(&fit_format(), 9, TextStyle::default(), Monitors::All, now)
             .is_empty()
     );
     runtime.platform.fit_needs_width = Some(100);
     assert!(
         runtime
-            .check(&fit_format(), 9, Monitors::All, now)
+            .check(&fit_format(), 9, TextStyle::default(), Monitors::All, now)
             .is_empty()
     );
     // Before discovery there are no slots at all.
     let mut fresh = Runtime::new(Fake::new(), prefs(Monitors::All));
     fresh.platform.fit_needs_width = Some(1_000);
-    assert!(fresh.check(&fit_format(), 9, Monitors::All, now).is_empty());
+    assert!(
+        fresh
+            .check(&fit_format(), 9, TextStyle::default(), Monitors::All, now)
+            .is_empty()
+    );
     assert!(fresh.platform.fit_calls.is_empty());
+}
+
+#[test]
+fn settings_fit_check_remeasures_when_the_style_changes() {
+    let mut runtime = runtime(Monitors::All);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    let now = wall("2026-10-13T09:15:00+02:00");
+    runtime.platform.fit_needs_width = Some(150);
+    let bold = TextStyle {
+        bold: true,
+        italic: false,
+    };
+    // The draft's style reaches the measurement, and the cached verdict only
+    // serves identical inputs.
+    runtime.check(&fit_format(), 9, bold, Monitors::All, now);
+    assert_eq!(runtime.platform.fit_styles, [bold]);
+    runtime.check(&fit_format(), 9, bold, Monitors::All, now);
+    assert_eq!(runtime.platform.fit_styles.len(), 1);
+    runtime.check(
+        &fit_format(),
+        9,
+        TextStyle {
+            bold: false,
+            italic: true,
+        },
+        Monitors::All,
+        now,
+    );
+    assert_eq!(runtime.platform.fit_styles.len(), 2);
 }
 
 // ---- Performance guards: repeated work ------------------------------------
@@ -1783,7 +1829,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
     let format = fit_format();
     let builds = WorstCase::builds();
 
-    let first = runtime.check(&format, 9, Monitors::All, now);
+    let first = runtime.check(&format, 9, TextStyle::default(), Monitors::All, now);
     assert_eq!(first.len(), 2);
     assert_eq!(
         measured(&runtime),
@@ -1794,17 +1840,20 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
     // Every Settings refresh and the Apply after it repeat the same question.
     for seconds in [0, 1, 30, 45] {
         let later = now + time::Duration::seconds(seconds);
-        assert_eq!(runtime.check(&format, 9, Monitors::All, later), first);
+        assert_eq!(
+            runtime.check(&format, 9, TextStyle::default(), Monitors::All, later),
+            first
+        );
     }
     assert_eq!(measured(&runtime), 2);
     assert_eq!(WorstCase::builds(), builds + 1);
 
     // Changing which displays are selected measures that set, not the old one.
-    runtime.check(&format, 9, Monitors::Primary, now);
+    runtime.check(&format, 9, TextStyle::default(), Monitors::Primary, now);
     assert_eq!(measured(&runtime), 3);
     // Only the second display's slot changes: both are measured again.
     runtime.snapshots.get_mut(&2).unwrap().clock_rect = Some(rect(-120, 1032, 120, 48));
-    runtime.check(&format, 9, Monitors::All, now);
+    runtime.check(&format, 9, TextStyle::default(), Monitors::All, now);
     assert_eq!(measured(&runtime), 5);
     assert_eq!(
         WorstCase::builds(),
@@ -1814,7 +1863,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
 
     // A different format replaces the sweep and the verdict.
     let other = CompiledFormat::parse("%H:%M").unwrap();
-    runtime.check(&other, 9, Monitors::All, now);
+    runtime.check(&other, 9, TextStyle::default(), Monitors::All, now);
     assert_eq!(measured(&runtime), 7);
     assert_eq!(WorstCase::builds(), builds + 2);
 }
@@ -1828,13 +1877,22 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
     let now = wall("2026-10-13T09:15:00+02:00");
     let format = fit_format();
     for round in 1..=3 {
-        assert!(runtime.check(&format, 9, Monitors::All, now).is_empty());
+        assert!(
+            runtime
+                .check(&format, 9, TextStyle::default(), Monitors::All, now)
+                .is_empty()
+        );
         assert_eq!(measured(&runtime), 2 * round, "measured again each time");
     }
     runtime.platform.fit_error = false;
-    assert_eq!(runtime.check(&format, 9, Monitors::All, now).len(), 2);
+    assert_eq!(
+        runtime
+            .check(&format, 9, TextStyle::default(), Monitors::All, now)
+            .len(),
+        2
+    );
     assert_eq!(measured(&runtime), 8);
-    runtime.check(&format, 9, Monitors::All, now);
+    runtime.check(&format, 9, TextStyle::default(), Monitors::All, now);
     assert_eq!(measured(&runtime), 8, "the success is held");
 }
 
@@ -1849,6 +1907,8 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             font_size_pt,
             theme,
             monitors: Monitors::All,
+            font_color: None,
+            text_style: TextStyle::default(),
         }
         .validate()
         .unwrap();
@@ -2227,8 +2287,9 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
     runtime.platform.fit_needs_width = Some(110);
     let format = CompiledFormat::parse("%H:%M").unwrap();
     let now = runtime.platform.now;
-    let check =
-        |runtime: &mut Runtime<Fake>, font, time| runtime.check(&format, font, Monitors::All, time);
+    let check = |runtime: &mut Runtime<Fake>, font, time| {
+        runtime.check(&format, font, TextStyle::default(), Monitors::All, time)
+    };
     assert_eq!(check(&mut runtime, 9, now).len(), 1);
     assert_eq!(check(&mut runtime, 9, now).len(), 1);
     assert_eq!(runtime.platform.fit_calls.len(), 1);
@@ -2252,6 +2313,7 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
     runtime.check(
         &CompiledFormat::parse("%S").unwrap(),
         10,
+        TextStyle::default(),
         Monitors::All,
         now,
     );

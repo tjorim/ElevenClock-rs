@@ -8,7 +8,7 @@ One window, five pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 | Page | Contents |
 | --- | --- |
 | Date and time | Preset list (from `clock_core::format::PRESETS`, plus *Custom format*), multi-line format editor, live preview, token help |
-| Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, clock theme System / Light / Dark |
+| Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, clock theme System / Light / Dark, Bold / Italic checkboxes, custom text colour via the standard Windows colour dialog (ignored under a high-contrast theme) |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)). It is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state |
 | Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |

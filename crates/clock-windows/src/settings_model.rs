@@ -19,8 +19,8 @@ use crate::{
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    CompiledFormat, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError, Theme,
-    ValidatedPreferences, format::PRESETS,
+    CompiledFormat, FontColor, FormatError, FormatErrorKind, Monitors, Preferences,
+    PreferencesError, TextStyle, Theme, ValidatedPreferences, format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -51,6 +51,9 @@ pub struct Draft {
     pub monitors: Monitors,
     pub theme: Theme,
     pub update_check_enabled: bool,
+    pub text_style: TextStyle,
+    /// `None` follows the theme's text color.
+    pub font_color: Option<FontColor>,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -60,6 +63,8 @@ impl Draft {
             monitors: preferences.monitors,
             theme: preferences.theme,
             update_check_enabled: preferences.update_check_enabled,
+            text_style: preferences.text_style,
+            font_color: preferences.font_color,
         }
     }
     fn font(&self) -> Result<u8, String> {
@@ -78,6 +83,8 @@ impl Draft {
             font_size_pt: self.font().ok()?,
             theme: self.theme,
             update_check_enabled: self.update_check_enabled,
+            font_color: self.font_color,
+            text_style: self.text_style,
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -86,6 +93,8 @@ impl Draft {
             && self.format == other.format
             && self.monitors == other.monitors
             && self.theme == other.theme
+            && self.text_style == other.text_style
+            && self.font_color == other.font_color
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
@@ -106,6 +115,7 @@ pub trait LayoutCheck {
         &mut self,
         format: &CompiledFormat,
         font_pt: u8,
+        style: TextStyle,
         monitors: Monitors,
         now: OffsetDateTime,
     ) -> Vec<FitProblem>;
@@ -208,6 +218,15 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_theme(&mut self, theme: Theme) {
         self.draft.theme = theme;
     }
+    pub fn set_bold(&mut self, bold: bool) {
+        self.draft.text_style.bold = bold;
+    }
+    pub fn set_italic(&mut self, italic: bool) {
+        self.draft.text_style.italic = italic;
+    }
+    pub fn set_font_color(&mut self, color: Option<FontColor>) {
+        self.draft.font_color = color;
+    }
     pub fn template(
         &self,
     ) -> Result<clock_core::template::ClockTemplate, clock_core::template::TemplateError> {
@@ -276,7 +295,13 @@ impl<S: PreferencesStore> SettingsController<S> {
             }
         };
         if let (Ok(format), Ok(font_pt)) = (&compiled, &font) {
-            let found = layout.check(format, *font_pt, self.draft.monitors, now);
+            let found = layout.check(
+                format,
+                *font_pt,
+                self.draft.text_style,
+                self.draft.monitors,
+                now,
+            );
             if !found.is_empty() {
                 problems.fit = Some(fit_message(&found));
             }
@@ -509,6 +534,7 @@ mod tests {
             &mut self,
             format: &CompiledFormat,
             font_pt: u8,
+            _style: TextStyle,
             monitors: Monitors,
             _: OffsetDateTime,
         ) -> Vec<FitProblem> {

@@ -28,8 +28,9 @@ manual-edit interface.
 
 Maintained Serde + serde_json provide a compact internal UTF-8 encoding with a
 version envelope. Reads are capped at 64 KiB; typed payload validation rejects
-unknown fields, missing fields, invalid enums, bounds and formats. Version 2
-is the current writer; version 1 remains readable. No legacy import is supported. Version 1 migration copies and flushes the original before atomically
+unknown fields, missing fields, invalid enums, bounds and formats. Version 3
+is the current writer (it adds `bold`, `italic` and `font_color`); versions 1
+and 2 remain readable. No legacy import is supported. Version 1 migration copies and flushes the original before atomically
 committing version 2. It retains format, monitors, font, theme and onboarding;
 `update_check_enabled` is false and the update history starts empty. A failed
 preservation or commit leaves the original intact, retains the old clock values
@@ -93,8 +94,8 @@ notification version is saved before the tray call. Failed saves prevent those
 actions. A future attempt time defers checks after clock rollback. Managed mode
 ignores the flag and keeps it intact, including when other Settings are applied.
 
-An older version-1 executable treats version 2 as unsupported and cannot save it;
-returning to this executable retains the version-2 data. A migration must preserve
+An older executable treats version 3 as unsupported and cannot save it;
+returning to this executable retains the version-3 data. A migration must preserve
 its original input before committing and publish active values only after a successful save. Retain
 fixtures for every supported source version and expected target, with tests for
 upgrade, interrupted/failed commit, reopening and rollback expectations. If older

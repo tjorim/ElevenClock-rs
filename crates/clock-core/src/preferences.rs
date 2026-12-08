@@ -13,6 +13,25 @@ pub enum Theme {
     Light,
     Dark,
 }
+/// A user-chosen text color. Components are sRGB bytes; there is no alpha.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct FontColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+impl FontColor {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+}
+/// Glyph emphasis. Part of measurement: bold text is wider, so the fit check
+/// must see it.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct TextStyle {
+    pub bold: bool,
+    pub italic: bool,
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preferences {
     pub format: String,
@@ -20,6 +39,9 @@ pub struct Preferences {
     pub font_size_pt: u8,
     pub theme: Theme,
     pub update_check_enabled: bool,
+    /// `None` follows the theme's text color.
+    pub font_color: Option<FontColor>,
+    pub text_style: TextStyle,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -29,6 +51,8 @@ impl Default for Preferences {
             font_size_pt: 9,
             theme: Theme::System,
             update_check_enabled: false,
+            font_color: None,
+            text_style: TextStyle::default(),
         }
     }
 }
@@ -92,6 +116,12 @@ impl ValidatedPreferences {
     }
     pub fn theme(&self) -> Theme {
         self.draft.theme
+    }
+    pub fn font_color(&self) -> Option<FontColor> {
+        self.draft.font_color
+    }
+    pub fn text_style(&self) -> TextStyle {
+        self.draft.text_style
     }
 }
 impl TryFrom<&str> for Monitors {

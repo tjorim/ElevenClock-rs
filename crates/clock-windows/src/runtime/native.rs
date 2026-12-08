@@ -33,7 +33,8 @@ use crate::{
     ui_guard,
 };
 use clock_core::{
-    ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, ValidatedPreferences,
+    ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
+    ValidatedPreferences,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -245,6 +246,8 @@ impl NativePlatform {
                 worst_case: &state.worst_case,
                 dpi: info.dpi,
                 font_pt: state.preferences.font_size_pt(),
+                style: state.preferences.text_style(),
+                font_color: state.preferences.font_color(),
                 palette: theme::resolve(state.preferences.theme(), state.appearance),
             };
             let failure = match overlay.paint(&self.renderer, &request) {
@@ -387,6 +390,8 @@ impl Platform for NativePlatform {
             worst_case: context.worst_case,
             dpi,
             font_pt: context.preferences.font_size_pt(),
+            style: context.preferences.text_style(),
+            font_color: context.preferences.font_color(),
             palette: theme::resolve(context.preferences.theme(), context.appearance),
         };
         let result = match overlay.paint(&self.renderer, &request) {
@@ -426,10 +431,11 @@ impl Platform for NativePlatform {
         region: PixelSize,
         dpi: u32,
         font_pt: u8,
+        style: TextStyle,
     ) -> Option<Result<Fit, RenderError>> {
         Some(
             self.renderer
-                .plan_fit(current, worst_case, region, dpi, font_pt),
+                .plan_fit(current, worst_case, region, dpi, font_pt, style),
         )
     }
     fn open_calendar(&mut self, _key: TaskbarKey) -> CalendarOutcome {

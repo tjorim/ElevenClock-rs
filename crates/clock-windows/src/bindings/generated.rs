@@ -30,6 +30,11 @@ pub unsafe fn AssignProcessToJobObject(hjob: HANDLE, hprocess: HANDLE) -> window
     unsafe { AssignProcessToJobObject(hjob, hprocess) }
 }
 #[inline]
+pub unsafe fn ChooseColorW(param0: *mut CHOOSECOLORW) -> windows_core::BOOL {
+    windows_core::link!("comdlg32.dll" "system" fn ChooseColorW(param0 : *mut CHOOSECOLORW) -> windows_core::BOOL);
+    unsafe { ChooseColorW(param0 as _) }
+}
+#[inline]
 pub unsafe fn CloseClipboard() -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn CloseClipboard() -> windows_core::BOOL);
     unsafe { CloseClipboard() }
@@ -1755,11 +1760,48 @@ pub const CB_ADDSTRING: i32 = 323;
 pub const CB_GETCURSEL: i32 = 327;
 pub const CB_RESETCONTENT: i32 = 331;
 pub const CB_SETCURSEL: i32 = 334;
+pub const CC_FULLOPEN: i32 = 2;
+pub const CC_RGBINIT: i32 = 1;
 pub const CF_UNICODETEXT: i32 = 13;
+#[repr(C, packed(1))]
+#[cfg(target_arch = "x86")]
+#[derive(Clone, Copy, Default)]
+pub struct CHOOSECOLORW {
+    pub lStructSize: u32,
+    pub hwndOwner: HWND,
+    pub hInstance: HWND,
+    pub rgbResult: COLORREF,
+    pub lpCustColors: *mut COLORREF,
+    pub Flags: u32,
+    pub lCustData: LPARAM,
+    pub lpfnHook: LPCCHOOKPROC,
+    pub lpTemplateName: windows_core::PCWSTR,
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CHOOSECOLORW {
+    pub lStructSize: u32,
+    pub hwndOwner: HWND,
+    pub hInstance: HWND,
+    pub rgbResult: COLORREF,
+    pub lpCustColors: *mut COLORREF,
+    pub Flags: u32,
+    pub lCustData: LPARAM,
+    pub lpfnHook: LPCCHOOKPROC,
+    pub lpTemplateName: windows_core::PCWSTR,
+}
 pub type CLSCTX = u32;
 pub const CLSCTX_INPROC_SERVER: CLSCTX = 1;
 pub type COINIT = i32;
 pub const COINIT_MULTITHREADED: COINIT = 0;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct COLORREF(pub u32);
 pub const COLOR_WINDOW: i32 = 5;
 pub const COLOR_WINDOWTEXT: i32 = 8;
 #[repr(transparent)]
@@ -1928,7 +1970,9 @@ pub type DWRITE_FONT_STRETCH = i32;
 pub const DWRITE_FONT_STRETCH_NORMAL: DWRITE_FONT_STRETCH = 5;
 pub type DWRITE_FONT_STYLE = i32;
 pub const DWRITE_FONT_STYLE_NORMAL: DWRITE_FONT_STYLE = 0;
+pub const DWRITE_FONT_STYLE_OBLIQUE: DWRITE_FONT_STYLE = 1;
 pub type DWRITE_FONT_WEIGHT = i32;
+pub const DWRITE_FONT_WEIGHT_BOLD: DWRITE_FONT_WEIGHT = 700;
 pub const DWRITE_FONT_WEIGHT_NORMAL: DWRITE_FONT_WEIGHT = 400;
 pub type DWRITE_PARAGRAPH_ALIGNMENT = i32;
 pub const DWRITE_PARAGRAPH_ALIGNMENT_CENTER: DWRITE_PARAGRAPH_ALIGNMENT = 2;
@@ -3752,6 +3796,9 @@ impl Default for LOGFONTW {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LPARAM(pub isize);
+pub type LPCCHOOKPROC = Option<
+    unsafe extern "system" fn(param0: HWND, param1: u32, param2: WPARAM, param3: LPARAM) -> usize,
+>;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LRESULT(pub isize);

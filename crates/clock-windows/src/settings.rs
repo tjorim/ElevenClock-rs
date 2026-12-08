@@ -26,7 +26,7 @@ use crate::{
     },
     update_check::{self, CheckResult, Failure, UpdateRuntime, native::Worker},
 };
-use clock_core::{Monitors, Theme, format::PRESETS, template::TemplateError};
+use clock_core::{FontColor, Monitors, Theme, format::PRESETS, template::TemplateError};
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
 
@@ -88,6 +88,10 @@ pub const ID_FONT: i32 = 1303;
 const ID_FONT_SPIN: i32 = 1304;
 const ID_FONT_ERROR: i32 = 1305;
 pub const ID_THEME: i32 = 1306;
+const ID_BOLD: i32 = 1307;
+const ID_ITALIC: i32 = 1308;
+const ID_CUSTOM_COLOR: i32 = 1309;
+const ID_COLOR_PICK: i32 = 1310;
 
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
@@ -932,6 +936,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 theme,
                 0,
             );
+            checked(
+                control(dialog, PAGE_APPEARANCE, ID_BOLD),
+                draft.text_style.bold,
+            );
+            checked(
+                control(dialog, PAGE_APPEARANCE, ID_ITALIC),
+                draft.text_style.italic,
+            );
+            checked(
+                control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR),
+                draft.font_color.is_some(),
+            );
         });
         // A newer app wrote the saved data: nothing here may be edited or saved.
         let editable = !self.controller.saving_blocked();
@@ -944,6 +960,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_FONT),
             (PAGE_APPEARANCE, ID_FONT_SPIN),
             (PAGE_APPEARANCE, ID_THEME),
+            (PAGE_APPEARANCE, ID_BOLD),
+            (PAGE_APPEARANCE, ID_ITALIC),
+            (PAGE_APPEARANCE, ID_CUSTOM_COLOR),
+            (PAGE_APPEARANCE, ID_COLOR_PICK),
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
@@ -1365,6 +1385,27 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// Take the text of both edit controls as the draft. Multi-line edits send no
     /// notification when their text is set from outside (for example by assistive
     /// technology), so the controls, not the notifications, are the source of truth.
+    /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
+    /// on OK, `None` on cancel or error.
+    fn pick_color(&self, dialog: HWND) -> Option<FontColor> {
+        let mut cc = CHOOSECOLORW {
+            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+            hwndOwner: dialog,
+            Flags: (CC_FULLOPEN | CC_RGBINIT) as u32,
+            ..Default::default()
+        };
+        // SAFETY: ChooseColorW fills in rgbResult; no borrowed state crosses the
+        // call and it runs on the dialog thread outside any window callback.
+        let ok = unsafe { ChooseColorW(&mut cc) };
+        ok.as_bool().then(|| {
+            FontColor::new(
+                (cc.rgbResult.0 & 0xff) as u8,
+                ((cc.rgbResult.0 >> 8) & 0xff) as u8,
+                ((cc.rgbResult.0 >> 16) & 0xff) as u8,
+            )
+        })
+    }
+
     fn pull_inputs(&mut self, dialog: HWND) {
         let format = get_text(control(dialog, PAGE_DATE, ID_FORMAT));
         self.controller.set_format(&format);
@@ -1402,6 +1443,54 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 (id, _) if id == IDCANCEL => self.finish(dialog),
                 (id, _) if id == IDOK => self.apply(dialog, runtime, true),
                 (ID_APPLY, _) => self.apply(dialog, runtime, false),
+                (ID_BOLD, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_APPEARANCE, ID_BOLD),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_bold(on);
+                    edited(self, runtime);
+                }
+                (ID_ITALIC, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_APPEARANCE, ID_ITALIC),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_italic(on);
+                    edited(self, runtime);
+                }
+                (ID_CUSTOM_COLOR, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    if on {
+                        match self.pick_color(dialog) {
+                            Some(color) => self.controller.set_font_color(Some(color)),
+                            // Closing the dialog without choosing leaves nothing
+                            // checked and no colour set.
+                            None => {
+                                checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR), false)
+                            }
+                        }
+                    } else {
+                        self.controller.set_font_color(None);
+                    }
+                    edited(self, runtime);
+                }
+                (ID_COLOR_PICK, 0) => {
+                    if let Some(color) = self.pick_color(dialog) {
+                        checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR), true);
+                        self.controller.set_font_color(Some(color));
+                        edited(self, runtime);
+                    }
+                }
                 (ID_AUTO_UPDATE, 0) if !self.support.environment.managed => {
                     self.controller.set_update_check_enabled(
                         send(item(dialog, ID_AUTO_UPDATE), BM_GETCHECK as u32, 0, 0) == 1,

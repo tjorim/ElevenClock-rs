@@ -35,7 +35,7 @@ use crate::{
 use clock_core::{
     ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event, Monitors, OverlayState,
     PhysicalRect, ShellGeneration, State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility,
-    ValidatedPreferences, reduce,
+    TextStyle, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -161,6 +161,7 @@ pub trait Platform {
         _region: PixelSize,
         _dpi: u32,
         _font_pt: u8,
+        _style: TextStyle,
     ) -> Option<Result<Fit, RenderError>> {
         None
     }
@@ -307,6 +308,7 @@ struct FitVerdict {
     current: ClockText,
     targets: Vec<(bool, PixelSize, u32)>,
     font_pt: u8,
+    style: TextStyle,
     revision: u64,
     problems: Vec<FitProblem>,
 }
@@ -1244,6 +1246,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         &mut self,
         format: &CompiledFormat,
         font_pt: u8,
+        style: TextStyle,
         monitors: Monitors,
         now: OffsetDateTime,
     ) -> Vec<FitProblem> {
@@ -1270,6 +1273,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
             && verdict.current == current
             && verdict.targets == targets
             && verdict.font_pt == font_pt
+            && verdict.style == style
             && verdict.revision == self.theme_revision
         {
             return verdict.problems.clone();
@@ -1279,7 +1283,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         for &(primary, region, dpi) in &targets {
             match self
                 .platform
-                .plan_fit(&current, &cache.worst_case, region, dpi, font_pt)
+                .plan_fit(&current, &cache.worst_case, region, dpi, font_pt, style)
             {
                 Some(Ok(Fit::Overflow(overflow))) => {
                     problems.push(FitProblem { primary, overflow })
@@ -1293,6 +1297,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
             current,
             targets,
             font_pt,
+            style,
             revision: self.theme_revision,
             problems: problems.clone(),
         });

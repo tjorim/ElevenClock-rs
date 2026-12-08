@@ -1,5 +1,7 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
-use clock_core::{Monitors, Preferences, PreferencesError, Theme, ValidatedPreferences};
+use clock_core::{
+    FontColor, Monitors, Preferences, PreferencesError, TextStyle, Theme, ValidatedPreferences,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
@@ -9,7 +11,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -245,6 +247,14 @@ struct Document {
     update_check_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     updates: Option<UpdateHistory>,
+    // Version 3 additions. Defaulted so version 1/2 files still load; a version
+    // 3 file must carry them explicitly (checked in `decode`).
+    #[serde(default)]
+    bold: bool,
+    #[serde(default)]
+    italic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    font_color: Option<[u8; 3]>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -261,12 +271,13 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         .get("version")
         .and_then(|v| v.as_u64())
         .ok_or(StoreError::DamagedData)?;
-    if version != 1 && version != VERSION {
+    if version != 1 && version != 2 && version != VERSION {
         return Err(StoreError::UnsupportedVersion(version));
     }
     let doc: Document = serde_json::from_slice(bytes).map_err(|_| StoreError::DamagedData)?;
     if (version == 1 && (raw.get("update_check_enabled").is_some() || raw.get("updates").is_some()))
         || (version == 2 && (doc.update_check_enabled.is_none() || doc.updates.is_none()))
+        || (version == 3 && (raw.get("bold").is_none() || raw.get("italic").is_none()))
         || doc
             .updates
             .as_ref()
@@ -282,6 +293,11 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .map_err(|_| PreferencesError::FontSizeOutOfRange(doc.font_size_pt))?,
             theme: Theme::try_from(doc.theme.as_str())?,
             update_check_enabled: doc.update_check_enabled.unwrap_or(false),
+            font_color: doc.font_color.map(|[r, g, b]| FontColor::new(r, g, b)),
+            text_style: TextStyle {
+                bold: doc.bold,
+                italic: doc.italic,
+            },
         }
         .validate()
     })()
@@ -313,6 +329,9 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         first_run_completed: value.first_run_completed,
         update_check_enabled: Some(p.update_check_enabled()),
         updates: Some(value.updates.clone()),
+        bold: p.text_style().bold,
+        italic: p.text_style().italic,
+        font_color: p.font_color().map(|color| [color.r, color.g, color.b]),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -640,9 +659,11 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 2.into();
+            expected["version"] = 3.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
+            expected["bold"] = false.into();
+            expected["italic"] = false.into();
             assert_eq!(encoded, expected);
         }
     }
@@ -651,11 +672,11 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v2-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v3-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v2-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v3-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -767,9 +788,14 @@ mod tests {
             stored.updates.last_notified_version.as_deref(),
             Some("1.2.3")
         );
+        // Saving a v2 file upgrades it to the current version.
+        let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        expected["version"] = 3.into();
+        expected["bold"] = false.into();
+        expected["italic"] = false.into();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
-            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+            expected
         );
         let expected = stored.updates.clone();
         let mut session = PreferenceSession::open(MemoryPreferencesStore {
@@ -778,6 +804,52 @@ mod tests {
         session.apply(changed()).unwrap();
         let reopened = PreferenceSession::open(session.store);
         assert_eq!(reopened.update_history(), &expected);
+    }
+
+    #[test]
+    fn style_fields_round_trip_and_old_versions_default_them() {
+        // v1 files decode with the default style and no custom color.
+        let stored = decode(include_bytes!(
+            "../tests/fixtures/preferences/v1-defaults.json"
+        ))
+        .unwrap();
+        assert!(!stored.preferences.text_style().bold);
+        assert!(!stored.preferences.text_style().italic);
+        assert_eq!(stored.preferences.font_color(), None);
+
+        // A version-3 document carrying style survives decode -> encode.
+        let doc = serde_json::json!({
+            "version": 3,
+            "format": "%H:%M\n%g%V.%u",
+            "monitors": "primary",
+            "font_size_pt": 9,
+            "theme": "system",
+            "first_run_completed": false,
+            "update_check_enabled": false,
+            "updates": {"last_update_check": null, "last_notified_version": null, "backoff_until": 0},
+            "bold": true,
+            "italic": true,
+            "font_color": [18, 52, 86],
+        });
+        let stored = decode(serde_json::to_vec(&doc).unwrap().as_slice()).unwrap();
+        assert!(stored.preferences.text_style().bold);
+        assert!(stored.preferences.text_style().italic);
+        assert_eq!(
+            stored.preferences.font_color(),
+            Some(FontColor::new(18, 52, 86))
+        );
+        let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        assert_eq!(again["bold"], serde_json::json!(true));
+        assert_eq!(again["italic"], serde_json::json!(true));
+        assert_eq!(again["font_color"], serde_json::json!([18, 52, 86]));
+
+        // A version-3 document missing the style fields is damaged data.
+        let mut missing = doc.as_object().unwrap().clone();
+        missing.remove("bold");
+        assert!(matches!(
+            decode(serde_json::to_vec(&missing).unwrap().as_slice()),
+            Err(StoreError::DamagedData)
+        ));
     }
 
     #[test]
@@ -862,7 +934,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 3, u64::MAX] {
+        for version in [0, 4, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -900,29 +972,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":3,\"new_shape\":true}";
+        let bytes = b"{\"version\":4,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(3))
+            Err(StoreError::UnsupportedVersion(4))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(3))
+            Err(StoreError::UnsupportedVersion(4))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(3))
+            Err(StoreError::UnsupportedVersion(4))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(3))
+            Err(StoreError::UnsupportedVersion(4))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(3))
+            Err(StoreError::UnsupportedVersion(4))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }

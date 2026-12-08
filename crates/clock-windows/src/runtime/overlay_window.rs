@@ -613,6 +613,8 @@ mod tests {
             worst_case: &worst_case,
             dpi: 96,
             font_pt: 9,
+            style: clock_core::TextStyle::default(),
+            font_color: None,
             palette: Palette::DARK,
         };
         assert_eq!(
