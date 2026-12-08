@@ -1388,9 +1388,14 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
     /// on OK, `None` on cancel or error.
     fn pick_color(&self, dialog: HWND) -> Option<FontColor> {
+        // ChooseColorW requires lpCustColors to point at 16 valid values; a
+        // NULL there crashes the dialog on Windows. The array need not outlive
+        // the call.
+        let mut cust = [COLORREF(0); 16];
         let mut cc = CHOOSECOLORW {
             lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
             hwndOwner: dialog,
+            lpCustColors: cust.as_mut_ptr(),
             Flags: (CC_FULLOPEN | CC_RGBINIT) as u32,
             ..Default::default()
         };

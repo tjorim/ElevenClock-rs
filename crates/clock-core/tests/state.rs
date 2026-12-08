@@ -172,6 +172,39 @@ fn reconcile_geometry_theme_and_preferences_without_duplicate_windows() {
 }
 
 #[test]
+fn style_and_color_only_changes_repaint_the_overlays() {
+    let state = ready();
+    // A style-only change must dirty the overlays even though the text is the same.
+    let bold = Preferences {
+        format: "%H:%M".into(),
+        monitors: Monitors::All,
+        text_style: TextStyle {
+            bold: true,
+            italic: false,
+        },
+        ..Preferences::default()
+    }
+    .validate()
+    .unwrap();
+    let (state, effects) = reduce(state, Event::PreferencesApplied(bold.clone()));
+    assert_eq!(paints(&effects), 2); // one per visible taskbar
+    // Identical preferences again: no new work.
+    let (state, effects) = reduce(state, Event::PreferencesApplied(bold));
+    assert!(effects.is_empty());
+    // A colour-only change repaints too.
+    let colored = Preferences {
+        format: "%H:%M".into(),
+        monitors: Monitors::All,
+        font_color: Some(FontColor::new(1, 2, 3)),
+        ..Preferences::default()
+    }
+    .validate()
+    .unwrap();
+    let (_, effects) = reduce(state, Event::PreferencesApplied(colored));
+    assert_eq!(paints(&effects), 2);
+}
+
+#[test]
 fn unsafe_or_unknown_discovery_never_creates_overlays() {
     for variant in 0..5 {
         let mut bar = snapshot(1, 0);
