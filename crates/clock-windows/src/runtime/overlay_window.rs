@@ -440,12 +440,20 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
         match message as i32 {
             WM_NCHITTEST => {
                 let x = i32::from(lp.0 as u16 as i16);
-                match COVER.with(|cover| cover.borrow().get(&window_id(hwnd)).copied()) {
-                    Some((left, right)) if x >= left && x < right => {
-                        LRESULT(HTTRANSPARENT as isize)
-                    }
-                    Some(_) => LRESULT(HTCLIENT as isize),
-                    None => DefWindowProcW(hwnd, message, wp, lp),
+                // The covered strip is ours: fallthrough proved unreliable on
+                // the field shell, so we own the click and open the
+                // notification center from it (WM_LBUTTONUP below).
+                let in_strip = COVER.with(|cover| {
+                    cover
+                        .borrow()
+                        .get(&window_id(hwnd))
+                        .copied()
+                        .is_some_and(|(left, right)| x >= left && x < right)
+                });
+                if in_strip || COVER.with(|cover| cover.borrow().contains_key(&window_id(hwnd))) {
+                    LRESULT(HTCLIENT as isize)
+                } else {
+                    DefWindowProcW(hwnd, message, wp, lp)
                 }
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -477,7 +485,19 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                     clicked
                 });
                 let _ = ReleaseCapture();
-                if clicked {
+                let x = i32::from(lp.0 as u16 as i16);
+                let in_strip = COVER.with(|cover| {
+                    cover
+                        .borrow()
+                        .get(&window_id(hwnd))
+                        .copied()
+                        .is_some_and(|(left, right)| x >= left && x < right)
+                });
+                if clicked && in_strip {
+                    post_interaction(Interaction::Notifications {
+                        window: window_id(hwnd),
+                    });
+                } else if clicked {
                     post_interaction(Interaction::Activate {
                         window: window_id(hwnd),
                     });

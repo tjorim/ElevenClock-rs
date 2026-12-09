@@ -185,10 +185,13 @@ Design points either way:
 ### 5b. Cover the notification area (optional, off by default) — DONE, awaiting field check
 
 Shipped: Interaction-tab checkbox (store v6). The overlay's placement grows
-right across the tray buttons up to Show Desktop's left edge (never covering it);
-`WM_NCHITTEST` answers HTTRANSPARENT in that strip so the buttons underneath keep
-working natively. Discovery re-probes when the tray changes (toast bell appearing),
-so the strip adapts on its own.
+right across the tray buttons up to Show Desktop's left edge (never covering it).
+Field check (2026-12-09, bc2/bc3): `HTTRANSPARENT` fallthrough passed hover but
+eated clicks on the user's shell build, so the strip now answers `HTCLIENT` and
+the app synthesizes the notification center (Win+N) from strip clicks; the tray
+buttons under the strip are therefore not clickable by design. Discovery re-probes
+when the tray changes (toast bell appearing), so the strip adapts on its own.
+The clock/strip divider is a subtle +-16 luminance step off the background.
 
 The user wants an opt-in setting to let the overlay grow rightward over the Win11
 notification/bell area to reclaim the empty strip. The discovery layer already

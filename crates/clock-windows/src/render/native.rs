@@ -32,6 +32,27 @@ const FALLBACK_FONT: &str = "Segoe UI";
 /// Layout box used only to measure a line; large enough that nothing wraps.
 const MEASURE_BOX: f32 = 16_384.0;
 
+/// Luminance step of the clock/cover divider: lighter than a dark
+/// background, darker than a light one. Field-tuned; 16/255 reads as a seam.
+const DIVIDER_DELTA: u8 = 16;
+
+fn subtle_divider(background: Rgb) -> Rgb {
+    let lum = (u32::from(background.r) + u32::from(background.g) + u32::from(background.b)) / 3;
+    if lum >= 128 {
+        Rgb::new(
+            background.r.saturating_sub(DIVIDER_DELTA),
+            background.g.saturating_sub(DIVIDER_DELTA),
+            background.b.saturating_sub(DIVIDER_DELTA),
+        )
+    } else {
+        Rgb::new(
+            background.r.saturating_add(DIVIDER_DELTA),
+            background.g.saturating_add(DIVIDER_DELTA),
+            background.b.saturating_add(DIVIDER_DELTA),
+        )
+    }
+}
+
 fn native(operation: &'static str) -> impl FnOnce(windows_core::Error) -> RenderError {
     move |error| RenderError::Native {
         operation,
@@ -707,8 +728,10 @@ impl ClockSurface {
                 target.FillRectangle(core::ptr::from_ref(&rect), &edge_brush);
             }
             if let Some(divider) = request.divider_x {
-                // Where the clock ends and the covered notification area begins.
-                let value = color(request.edge.unwrap_or(palette.foreground));
+                // Where the clock ends and the covered notification area begins:
+                // a subtle step off the background, lighter on dark layouts and
+                // darker on light ones, so it reads as a seam and not a border.
+                let value = color(subtle_divider(palette.background));
                 let divider_brush = target
                     .CreateSolidColorBrush(&value, None)
                     .map_err(native("CreateSolidColorBrush"))?;

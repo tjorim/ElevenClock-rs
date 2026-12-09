@@ -1061,6 +1061,11 @@ fn pump<S: PreferencesStore>(
                     runtime.handle(Input::Action(UserAction::Activate(key)));
                 }
             }
+            Interaction::Notifications { window } => {
+                if let Some(key) = runtime.platform().key_for_window(window) {
+                    runtime.handle(Input::Action(UserAction::Notifications(key)));
+                }
+            }
             Interaction::Menu { anchor } => {
                 runtime.handle(Input::Action(UserAction::ShowMenu(anchor)));
             }

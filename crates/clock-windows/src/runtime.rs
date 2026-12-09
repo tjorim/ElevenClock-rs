@@ -286,6 +286,9 @@ pub enum Input {
 pub enum UserAction {
     /// A left click, or a screen-reader Invoke, on this taskbar's overlay.
     Activate(TaskbarKey),
+    /// A click inside the covered notification-area strip: open the
+    /// notification center regardless of the configured click action.
+    Notifications(TaskbarKey),
     /// Show the fixed menu; `None` anchors at the cursor.
     ShowMenu(Option<ScreenPoint>),
 }
@@ -1263,12 +1266,13 @@ impl<P: Platform> Runtime<P> {
 
     fn action(&mut self, action: UserAction) {
         match action {
-            UserAction::Activate(key) => self.activate(key),
+            UserAction::Activate(key) => self.activate(key, false),
+            UserAction::Notifications(key) => self.activate(key, true),
             UserAction::ShowMenu(anchor) => self.show_menu(anchor),
         }
     }
 
-    fn activate(&mut self, key: TaskbarKey) {
+    fn activate(&mut self, key: TaskbarKey, notifications: bool) {
         // Only an overlay that is actually in front of the native clock may act. A
         // click queued before a pause, fullscreen change, fault or Explorer restart
         // is stale; the reducer already forgets keys of older generations.
@@ -1285,14 +1289,17 @@ impl<P: Platform> Runtime<P> {
         // program or document. A failed launch never removes overlays — the
         // native clock was never involved — it is logged generically (no path)
         // and surfaced by the platform (a tray balloon on Windows).
-        if let ClickAction::Launch(path) = self.state().preferences().click_action() {
-            let path = path.clone();
-            if self.platform.launch_program(&path) {
-                self.activation.record(now);
-            } else {
-                logging::log("click action launch failed");
+        match self.state().preferences().click_action() {
+            ClickAction::Launch(path) if !notifications => {
+                let path = path.clone();
+                if self.platform.launch_program(&path) {
+                    self.activation.record(now);
+                } else {
+                    logging::log("click action launch failed");
+                }
+                return;
             }
-            return;
+            _ => {}
         }
         match self.platform.open_calendar(key) {
             CalendarOutcome::Sent => self.activation.record(now),
