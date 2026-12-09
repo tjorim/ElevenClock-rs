@@ -1559,6 +1559,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                         0,
                     ) == 1;
+                    logging::log(&format!("settings-on-launch command on={on}"));
                     self.controller.set_show_settings_on_launch(on);
                     edited(self, runtime);
                 }
