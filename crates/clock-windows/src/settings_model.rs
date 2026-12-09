@@ -122,6 +122,7 @@ impl Draft {
             && self.text_style == other.text_style
             && self.font_color == other.font_color
             && self.font_family.trim() == other.font_family.trim()
+            && self.cover_notifications == other.cover_notifications
             && self.click_launch == other.click_launch
             && self.click_path.trim() == other.click_path.trim()
             && match (self.font(), other.font()) {
@@ -699,6 +700,16 @@ mod tests {
         assert!(!c.is_dirty());
         assert!(c.first_run());
         assert!(c.notice().is_none());
+    }
+
+    #[test]
+    fn the_cover_toggle_marks_the_view_dirty() {
+        let (mut c, _) = fresh();
+        assert!(!c.is_dirty());
+        c.set_cover_notifications(true);
+        assert!(c.is_dirty());
+        c.set_cover_notifications(false);
+        assert!(!c.is_dirty());
     }
 
     #[test]
