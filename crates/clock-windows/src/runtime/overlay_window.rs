@@ -493,8 +493,10 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                     // Field diagnostics: which side of the overlay took the click.
                     let mut rect = RECT::default();
                     let _ = GetWindowRect(hwnd, &mut rect);
+                    let mut cursor = POINT::default();
+                    let _ = GetCursorPos(&mut cursor);
                     logging::log(&format!(
-                        "overlay click: {} x={x} strip={range:?} window=({},{})-({},{})",
+                        "overlay click: {} x={x} strip={range:?} window=({},{})-({},{}) cursor=({},{})",
                         if in_strip {
                             "cover strip"
                         } else {
@@ -503,7 +505,9 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                         rect.left,
                         rect.top,
                         rect.right,
-                        rect.bottom
+                        rect.bottom,
+                        cursor.x,
+                        cursor.y
                     ));
                 }
                 if clicked && in_strip {
