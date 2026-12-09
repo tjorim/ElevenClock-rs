@@ -9,6 +9,7 @@ use crate::bindings::*;
 use crate::{
     accessibility::{ClockAccessible, is_root_object, return_object},
     interaction::{Interaction, PressTracker, ScreenPoint, post_interaction},
+    logging,
     overlay::{BandAction, band_action},
     render::{ClockSurface, PaintOutcome, PaintRequest, RenderError, Renderer},
 };
@@ -493,6 +494,14 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                         .copied()
                         .is_some_and(|(left, right)| x >= left && x < right)
                 });
+                if clicked {
+                    // Field diagnostics: which side of the overlay took the click.
+                    logging::log(if in_strip {
+                        "overlay click: cover strip"
+                    } else {
+                        "overlay click: clock face"
+                    });
+                }
                 if clicked && in_strip {
                     post_interaction(Interaction::Notifications {
                         window: window_id(hwnd),
