@@ -100,13 +100,13 @@ pub fn select(
         .map(|(_, e)| e)
         .collect();
     let has_class = |class: &str| neighbours.iter().any(|e| e.class == class);
-    // Split clocks require a separate bell. Show Desktop anchors primary
-    // taskbars only: secondary taskbars omit it in both recorded layouts
-    // (including the split clock captured on x64 build 26300.9711). Which bar
+    // Split clocks require a separate bell on primary taskbars. Secondary taskbars
+    // omit both anchors in the field: no Show Desktop, and the split clock has no
+    // bell beside it (traced on a three-monitor laptop, build 26200). Which bar
     // is secondary comes from the caller's monitor identity, not from a class
     // sniff: the secondary tray window's class is not stable across builds.
     let needs_show_desktop = !secondary;
-    if (layout == Layout::SplitClock && !has_class("SystemTray.OmniButtonRight"))
+    if (layout == Layout::SplitClock && !secondary && !has_class("SystemTray.OmniButtonRight"))
         || (needs_show_desktop && !has_class("SystemTray.ShowDesktopButton"))
     {
         return None;
@@ -375,6 +375,39 @@ mod tests {
             r(2020, 730, 16, 16),
         ));
         assert_eq!(select(&with_glyph, 1234, true, false), None);
+    }
+
+    #[test]
+    fn a_split_secondary_clock_without_a_bell_is_accepted() {
+        // Traced in the field on a three-monitor laptop: the secondary bar
+        // exposes the split clock with no bell beside it. Requiring a bell
+        // there refuses every secondary bar ("could not verify where the
+        // Windows clock is").
+        let mut elements = vec![
+            element(None, "", "Shell_SecondaryTrayWnd", r(1280, 672, 1280, 48)),
+            element(
+                Some(0),
+                "SystemTrayIcon",
+                "SystemTray.OmniButtonLeft",
+                r(2454, 672, 70, 48),
+            ),
+            element(
+                Some(1),
+                "TimeInnerTextBlock",
+                "TextBlock",
+                r(2458, 679, 63, 16),
+            ),
+            element(
+                Some(1),
+                "DateInnerTextBlock",
+                "TextBlock",
+                r(2458, 695, 63, 16),
+            ),
+        ];
+        assert!(select(&elements, 1234, true, true).is_some());
+        // The same inventory as a primary bar still requires the bell.
+        elements[0].class = "Shell_TrayWnd".into();
+        assert!(select(&elements, 1234, true, false).is_none());
     }
 
     #[test]
