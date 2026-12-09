@@ -931,8 +931,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         quietly(|| {
             checked(item(dialog, ID_AUTO_UPDATE), draft.update_check_enabled);
             checked(
-                item(dialog, ID_SETTINGS_ON_LAUNCH),
+                control(dialog, PAGE_STARTUP, ID_SETTINGS_ON_LAUNCH),
                 draft.show_settings_on_launch,
+            );
+            checked(
+                control(dialog, PAGE_INTERACTION, ID_COVER),
+                draft.cover_notifications,
             );
             let format = control(dialog, PAGE_DATE, ID_FORMAT);
             set_text(format, &draft.format);
