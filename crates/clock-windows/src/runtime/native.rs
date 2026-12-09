@@ -1075,7 +1075,6 @@ fn pump<S: PreferencesStore>(
                 }
             }
             Interaction::Notifications { window } => {
-                logging::log("strip click: requesting notification center");
                 if let Some(key) = runtime.platform().key_for_window(window) {
                     runtime.handle(Input::Action(UserAction::Notifications(key)));
                 }

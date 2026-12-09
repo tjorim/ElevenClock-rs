@@ -186,10 +186,13 @@ Design points either way:
 
 Shipped: Interaction-tab checkbox (store v6). The overlay's placement grows
 right across the tray buttons up to Show Desktop's left edge (never covering it).
-Field check (2026-12-09, bc2/bc3): `HTTRANSPARENT` fallthrough passed hover but
-eated clicks on the user's shell build, so the strip now answers `HTCLIENT` and
-the app synthesizes the notification center (Win+N) from strip clicks; the tray
-buttons under the strip are therefore not clickable by design. Discovery re-probes
+Field check (2026-12-09): `HTTRANSPARENT` fallthrough passed hover but ate
+clicks on the user's shell build, so the strip answers `HTCLIENT` and the app
+synthesizes the notification center (Win+N) from strip clicks; the tray buttons
+under the strip are therefore not clickable by design. FIELD-VERIFIED 2026-12-09
+(bc9): strip click logs `cover strip` and opens the notification center. Click
+classification uses GetCursorPos, not the message's packed words, which proved
+untrustworthy in the field. Discovery re-probes
 when the tray changes (toast bell appearing), so the strip adapts on its own.
 The clock/strip divider is a subtle +-16 luminance step off the background.
 

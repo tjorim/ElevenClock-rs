@@ -498,21 +498,6 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 let x = cursor.x;
                 let range = COVER.with(|cover| cover.borrow().get(&window_id(hwnd)).copied());
                 let in_strip = range.is_some_and(|(left, right)| x >= left && x < right);
-                if clicked {
-                    // Field diagnostics: which side of the overlay took the click.
-                    logging::log(&format!(
-                        "overlay click: {} x={x} strip={range:?} window=({},{})-({},{})",
-                        if in_strip {
-                            "cover strip"
-                        } else {
-                            "clock face"
-                        },
-                        rect.left,
-                        rect.top,
-                        rect.right,
-                        rect.bottom
-                    ));
-                }
                 if clicked && in_strip {
                     post_interaction(Interaction::Notifications {
                         window: window_id(hwnd),
