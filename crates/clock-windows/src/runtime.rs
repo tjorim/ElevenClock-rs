@@ -379,6 +379,9 @@ struct FitVerdict {
 
 pub struct Runtime<P: Platform> {
     platform: P,
+    /// Created overlays, mirrored from the effects so a preference change that
+    /// alters placement (the cover opt-in) can re-place them without discovery.
+    placed: BTreeMap<u64, TaskbarKey>,
     state: Option<State>,
     tracker: AppearanceTracker,
     theme_revision: u64,
@@ -414,6 +417,28 @@ pub struct Runtime<P: Platform> {
 }
 
 impl<P: Platform> Runtime<P> {
+    /// Phase 5b: a preference change that alters placement (the cover opt-in)
+    /// never reaches discovery, so re-place the created overlays here.
+    fn reapply_placement(&mut self) {
+        let ids: Vec<u64> = self.placed.keys().copied().collect();
+        let cover = self.state().preferences().cover_notifications();
+        for id in ids {
+            let Some(snapshot) = self.snapshots.get(&id) else {
+                continue;
+            };
+            let Some(clock) = snapshot.clock_rect else {
+                continue;
+            };
+            let (bounds, strip) =
+                grow_placement(clock, cover, snapshot.show_desktop, snapshot.taskbar_rect);
+            if let Err(reason) = self.platform.set_bounds(snapshot.key, bounds, strip) {
+                self.platform.hide(snapshot.key);
+                self.faults
+                    .insert(snapshot.key, Reason::PlacementFailed(reason));
+            }
+        }
+    }
+
     /// Phase 5b/5c: placement bounds for an overlay of this taskbar, grown from
     /// the validated clock rect. Without snapshot metadata the rect passes
     /// through ungrown (discovery has not reported yet).
@@ -438,6 +463,7 @@ impl<P: Platform> Runtime<P> {
         Self {
             worst_case: WorstCase::for_format(preferences.format()),
             platform,
+            placed: BTreeMap::new(),
             fit_cache: None,
             state: Some(State::new(preferences)),
             tracker,
@@ -526,6 +552,8 @@ impl<P: Platform> Runtime<P> {
             Input::Discovery(report) => self.discovery(report),
             Input::Action(action) => self.action(action),
             Input::Preferences(preferences) => {
+                let cover = self.state().preferences().cover_notifications();
+                let incoming_cover = preferences.cover_notifications();
                 if self.state().preferences().format_source() != preferences.format_source() {
                     self.worst_case = WorstCase::for_format(preferences.format());
                 }
@@ -533,6 +561,9 @@ impl<P: Platform> Runtime<P> {
                     self.platform.set_font_family(preferences.font_family());
                 }
                 self.dispatch(Event::PreferencesApplied(preferences));
+                if cover != incoming_cover {
+                    self.reapply_placement();
+                }
             }
             Input::Quit => self.quit(),
         }
@@ -1167,6 +1198,7 @@ impl<P: Platform> Runtime<P> {
                 }
                 Effect::CreateOverlay { key, bounds } => {
                     let (bounds, strip) = self.placement(key, bounds);
+                    self.placed.insert(key.id.0, key);
                     if let Err(reason) = self.platform.create_overlay(key, bounds, strip) {
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                     }
@@ -1179,6 +1211,7 @@ impl<P: Platform> Runtime<P> {
                     }
                 }
                 Effect::DestroyOverlay(key) => {
+                    self.placed.remove(&key.id.0);
                     self.platform.destroy_overlay(key);
                     self.faults.remove(&key);
                 }

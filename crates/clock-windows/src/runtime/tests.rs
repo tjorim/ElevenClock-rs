@@ -84,6 +84,7 @@ struct Fake {
     overlays: HashSet<TaskbarKey>,
     paint_result: BTreeMap<u64, PaintResult>,
     created_bounds: Vec<PhysicalRect>,
+    bounds_changes: Vec<PhysicalRect>,
     create_error: bool,
     bounds_error: bool,
     overlay_failures: Vec<(TaskbarKey, Reason)>,
@@ -116,6 +117,7 @@ impl Fake {
             overlays: HashSet::new(),
             paint_result: BTreeMap::new(),
             created_bounds: Vec::new(),
+            bounds_changes: Vec::new(),
             create_error: false,
             bounds_error: false,
             overlay_failures: Vec::new(),
@@ -189,10 +191,11 @@ impl Platform for Fake {
     fn set_bounds(
         &mut self,
         key: TaskbarKey,
-        _: PhysicalRect,
+        bounds: PhysicalRect,
         _: Option<(i32, i32)>,
     ) -> Result<(), String> {
         self.calls.push(Call::SetBounds(key));
+        self.bounds_changes.push(bounds);
         if self.bounds_error {
             return Err("SetWindowPos failed".into());
         }
@@ -2269,6 +2272,29 @@ fn failed_move_hides_immediately_and_recreates_at_latest_bounds() {
         Some(&grow_placement(bounds, false, None, rect(0, 1032, 1920, 48)).0)
     );
     assert_eq!(runtime.diagnostics().taskbars[0].reason, None);
+}
+
+#[test]
+fn toggling_the_cover_replaces_overlay_bounds_without_a_restart() {
+    let mut runtime = runtime(Monitors::Primary);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    // Cover off: the sliver only.
+    assert_eq!(
+        runtime.platform.created_bounds.last(),
+        Some(&rect(1797, 1032, 106, 48))
+    );
+    let mut prefs = Preferences {
+        cover_notifications: true,
+        ..Preferences::default()
+    };
+    prefs.monitors = Monitors::Primary;
+    runtime.handle(Input::Preferences(prefs.validate().unwrap()));
+    // Cover on: grown right to the taskbar edge (the fixture has no
+    // Show Desktop button), live, with no restart.
+    assert_eq!(
+        runtime.platform.bounds_changes.last(),
+        Some(&rect(1797, 1032, 123, 48))
+    );
 }
 
 #[test]
