@@ -39,19 +39,22 @@ const PAGE_APPEARANCE: i32 = 112;
 const PAGE_STARTUP: i32 = 113;
 const PAGE_SUPPORT: i32 = 114;
 const PAGE_TEMPLATES: i32 = 115;
-const PAGES: [i32; 5] = [
+const PAGE_INTERACTION: i32 = 116;
+const PAGES: [i32; 6] = [
     PAGE_DATE,
     PAGE_APPEARANCE,
     PAGE_STARTUP,
     PAGE_SUPPORT,
     PAGE_TEMPLATES,
+    PAGE_INTERACTION,
 ];
-const PAGE_TITLES: [&str; 5] = [
+const PAGE_TITLES: [&str; 6] = [
     "Date and time",
     "Appearance",
     "Startup",
     "Support",
     "Templates",
+    "Interaction",
 ];
 pub const ID_TEMPLATE_NAME: i32 = 1601;
 pub const ID_TEMPLATE_LIST: i32 = 1602;
@@ -962,15 +965,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 draft.font_color.is_some(),
             );
             checked(
-                control(dialog, PAGE_APPEARANCE, ID_CLICK_CALENDAR),
+                control(dialog, PAGE_INTERACTION, ID_CLICK_CALENDAR),
                 !draft.click_launch,
             );
             checked(
-                control(dialog, PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+                control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
                 draft.click_launch,
             );
             set_text(
-                control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH),
+                control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
                 &draft.click_path,
             );
         });
@@ -990,8 +993,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_ITALIC),
             (PAGE_APPEARANCE, ID_CUSTOM_COLOR),
             (PAGE_APPEARANCE, ID_COLOR_PICK),
-            (PAGE_APPEARANCE, ID_CLICK_CALENDAR),
-            (PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+            (PAGE_INTERACTION, ID_CLICK_CALENDAR),
+            (PAGE_INTERACTION, ID_CLICK_LAUNCH),
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
@@ -999,12 +1002,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let launch_on = self.controller.draft().click_launch && editable;
         enable(
             dialog,
-            control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH),
+            control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
             launch_on,
         );
         enable(
             dialog,
-            control(dialog, PAGE_APPEARANCE, ID_CLICK_BROWSE),
+            control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
             launch_on,
         );
     }
@@ -1041,7 +1044,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 font_message,
             );
             set_text(
-                control(dialog, PAGE_APPEARANCE, ID_CLICK_ERROR),
+                control(dialog, PAGE_INTERACTION, ID_CLICK_ERROR),
                 problems.click_path.as_deref().unwrap_or(""),
             );
             set_text(control(dialog, PAGE_DATE, ID_PREVIEW), &evaluation.preview);
@@ -1492,13 +1495,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let family = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
         self.controller.set_font_family(&family);
         let launch = send(
-            control(dialog, PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+            control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
             BM_GETCHECK as u32,
             0,
             0,
         ) == 1;
         self.controller.set_click_launch(launch);
-        let path = get_text(control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH));
+        let path = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
         self.controller.set_click_path(&path);
     }
 
@@ -1666,7 +1669,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_CLICK_CALENDAR, 0) | (ID_CLICK_LAUNCH, 0) => {
                     let launch = send(
-                        control(dialog, PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+                        control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
                         BM_GETCHECK as u32,
                         0,
                         0,
@@ -1676,24 +1679,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     let editable = !self.controller.saving_blocked();
                     enable(
                         dialog,
-                        control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH),
+                        control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
                         launch && editable,
                     );
                     enable(
                         dialog,
-                        control(dialog, PAGE_APPEARANCE, ID_CLICK_BROWSE),
+                        control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
                         launch && editable,
                     );
                     edited(self, runtime);
                 }
                 (ID_CLICK_PATH, EN_CHANGE) => {
-                    let text = get_text(control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH));
+                    let text = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
                     self.controller.set_click_path(&text);
                     edited(self, runtime);
                 }
                 (ID_CLICK_BROWSE, 0) => {
                     if let Some(path) = self.browse_path(dialog) {
-                        set_text(control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH), &path);
+                        set_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH), &path);
                         self.controller.set_click_path(&path);
                         edited(self, runtime);
                     }
@@ -1798,7 +1801,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let (page_id, id) = match problems.first() {
             Some(Field::FontSize) => (PAGE_APPEARANCE, ID_FONT),
             Some(Field::FontFamily) => (PAGE_APPEARANCE, ID_FONT_FAMILY),
-            Some(Field::ClickPath) => (PAGE_APPEARANCE, ID_CLICK_PATH),
+            Some(Field::ClickPath) => (PAGE_INTERACTION, ID_CLICK_PATH),
             _ => (PAGE_DATE, ID_FORMAT),
         };
         select_page(dialog, page_id);
