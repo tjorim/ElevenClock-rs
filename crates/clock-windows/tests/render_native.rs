@@ -82,6 +82,8 @@ fn request<'a>(case: &'a Case, dpi: u32, font_pt: u8) -> PaintRequest<'a> {
         font_color: None,
         palette: Palette::DARK,
         edge: None,
+        divider_x: None,
+        text_shift: 0,
     }
 }
 /// Typical Windows 11 clock-only region: 74 x 48 at 96 DPI (hosted-desktop evidence).

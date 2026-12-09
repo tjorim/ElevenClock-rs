@@ -652,6 +652,8 @@ mod tests {
             font_color: None,
             palette: Palette::DARK,
             edge: None,
+            divider_x: None,
+            text_shift: 0,
         };
         assert_eq!(
             surface.paint(&renderer, &request).unwrap(),

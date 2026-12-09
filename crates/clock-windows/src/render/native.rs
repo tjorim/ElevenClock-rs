@@ -352,6 +352,12 @@ pub struct PaintRequest<'a> {
     /// The taskbar's own 1px top line, reproduced at the overlay's top edge;
     /// `None` leaves the edge alone.
     pub edge: Option<Rgb>,
+    /// Client x of a 1px vertical divider marking where the clock ends and the
+    /// covered notification area begins; `None` draws no divider.
+    pub divider_x: Option<i32>,
+    /// Horizontal offset for the centered text: negative shifts left so the text
+    /// centers on the clock area, not on clock-plus-cover.
+    pub text_shift: i32,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaintOutcome {
@@ -369,6 +375,8 @@ struct PaintKey {
     lines: Vec<String>,
     palette: Palette,
     edge: Option<Rgb>,
+    divider_x: Option<i32>,
+    text_shift: i32,
     font_bits: u32,
     style: TextStyle,
     font_color: Option<FontColor>,
@@ -587,6 +595,8 @@ impl ClockSurface {
             lines: request.text.lines.clone(),
             palette: request.palette,
             edge: request.edge,
+            divider_x: request.divider_x,
+            text_shift: request.text_shift,
             font_bits: font_px.to_bits(),
             style: request.style,
             font_color: request.font_color,
@@ -696,9 +706,23 @@ impl ClockSurface {
                 };
                 target.FillRectangle(core::ptr::from_ref(&rect), &edge_brush);
             }
+            if let Some(divider) = request.divider_x {
+                // Where the clock ends and the covered notification area begins.
+                let value = color(request.edge.unwrap_or(palette.foreground));
+                let divider_brush = target
+                    .CreateSolidColorBrush(&value, None)
+                    .map_err(native("CreateSolidColorBrush"))?;
+                let rect = D2D_RECT_F {
+                    left: divider as f32,
+                    top: 0.0,
+                    right: (divider + 1) as f32,
+                    bottom: region.height as f32,
+                };
+                target.FillRectangle(core::ptr::from_ref(&rect), &divider_brush);
+            }
             target.DrawTextLayout(
                 Vector2 {
-                    x: padding as f32,
+                    x: (padding as f32 + request.text_shift as f32).max(0.0),
                     y: 0.0,
                 },
                 &layout,

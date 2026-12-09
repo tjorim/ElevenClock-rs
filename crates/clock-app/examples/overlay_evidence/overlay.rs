@@ -423,6 +423,8 @@ pub fn run(
                     font_color: None,
                     palette,
                     edge: None,
+                    divider_x: None,
+                    text_shift: 0,
                 };
                 match window.surface.paint(&renderer, &request) {
                     Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {}

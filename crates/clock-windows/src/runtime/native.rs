@@ -136,6 +136,7 @@ fn foreground() -> (Option<PhysicalRect>, bool) {
 #[derive(Clone, Copy)]
 struct TaskbarInfo {
     dpi: u32,
+    clock_rect: Option<PhysicalRect>,
 }
 struct PaintState {
     preferences: ValidatedPreferences,
@@ -241,6 +242,7 @@ impl NativePlatform {
         };
         let keys: Vec<_> = self.overlays.keys().copied().collect();
         for key in keys {
+            let (divider_x, text_shift) = self.cover_paint(key);
             let (Some(overlay), Some(info)) = (self.overlays.get_mut(&key), self.info.get(&key))
             else {
                 continue;
@@ -281,6 +283,8 @@ impl NativePlatform {
                 } else {
                     None
                 },
+                divider_x,
+                text_shift,
             };
             let failure = match overlay.paint(&self.renderer, &request) {
                 Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
@@ -305,6 +309,32 @@ impl NativePlatform {
 }
 
 impl NativePlatform {
+    /// Phase 5b: where the clock ends and the covered notification area begins,
+    /// in overlay client coordinates, plus the text shift that re-centers the
+    /// text on the clock area while the cover is on.
+    fn cover_paint(&self, key: TaskbarKey) -> (Option<i32>, i32) {
+        let Some(state) = &self.paint_state else {
+            return (None, 0);
+        };
+        if !state.preferences.cover_notifications() {
+            return (None, 0);
+        }
+        let Some(clock) = self.info.get(&key).and_then(|i| i.clock_rect) else {
+            return (None, 0);
+        };
+        let Some(bounds) = self.bounds.get(&key) else {
+            return (None, 0);
+        };
+        let clock_w = clock.right() - clock.left();
+        if clock_w <= 0 || bounds.width() <= clock_w {
+            return (None, 0);
+        }
+        (
+            Some(clock.right() - bounds.left()),
+            -((bounds.width() - clock_w) / 2),
+        )
+    }
+
     /// Phase 5a: capture the composited taskbar colour once per resolved
     /// appearance change. Our own overlay covers the clock area, so hide it and
     /// let DWM recompose (one frame) before the screen capture; theme changes are
@@ -375,7 +405,15 @@ impl Platform for NativePlatform {
     fn note_taskbars(&mut self, snapshots: &[TaskbarSnapshot]) {
         self.info = snapshots
             .iter()
-            .map(|s| (s.key, TaskbarInfo { dpi: s.dpi }))
+            .map(|s| {
+                (
+                    s.key,
+                    TaskbarInfo {
+                        dpi: s.dpi,
+                        clock_rect: s.clock_rect,
+                    },
+                )
+            })
             .collect();
     }
     fn taskbar_inventory_changed(&mut self) -> bool {
@@ -475,6 +513,7 @@ impl Platform for NativePlatform {
         } else {
             None
         };
+        let (divider_x, text_shift) = self.cover_paint(key);
         let Some(dpi) = self.info.get(&key).map(|i| i.dpi) else {
             return PaintResult::Failed("taskbar metadata unavailable".into());
         };
@@ -496,6 +535,8 @@ impl Platform for NativePlatform {
                 .map(|(background, _)| theme::sampled_palette(background))
                 .unwrap_or_else(|| theme::resolve(context.preferences.theme(), context.appearance)),
             edge: sampled.map(|(_, edge)| edge),
+            divider_x,
+            text_shift,
         };
         let result = match overlay.paint(&self.renderer, &request) {
             Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
