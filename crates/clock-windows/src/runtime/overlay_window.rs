@@ -562,20 +562,6 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
-/// Whether a mouse message position (client coordinates, signed words) is inside
-/// the window. Capture delivers releases from outside, with negative values.
-fn point_in_client(hwnd: HWND, lparam: LPARAM) -> bool {
-    let x = i32::from(lparam.0 as u16 as i16);
-    let y = i32::from((lparam.0 >> 16) as u16 as i16);
-    let mut client = RECT::default();
-    // SAFETY: live output buffer; a destroyed window fails and reads as outside.
-    unsafe { GetClientRect(hwnd, &mut client) }.as_bool()
-        && x >= client.left
-        && x < client.right
-        && y >= client.top
-        && y < client.bottom
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
