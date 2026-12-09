@@ -9,7 +9,6 @@ use crate::bindings::*;
 use crate::{
     accessibility::{ClockAccessible, is_root_object, return_object},
     interaction::{Interaction, PressTracker, ScreenPoint, post_interaction},
-    logging,
     overlay::{BandAction, band_action},
     render::{ClockSurface, PaintOutcome, PaintRequest, RenderError, Renderer},
 };
