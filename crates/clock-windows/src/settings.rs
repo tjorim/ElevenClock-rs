@@ -889,7 +889,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
         add_string(preset, "Custom format");
         let theme = control(dialog, PAGE_APPEARANCE, ID_THEME);
-        for label in ["System (follow Windows)", "Light", "Dark"] {
+        for label in ["System (follow Windows)", "Light", "Dark", "Match taskbar"] {
             add_string(theme, label);
         }
         let font = control(dialog, PAGE_APPEARANCE, ID_FONT);
@@ -945,6 +945,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 Theme::System => 0,
                 Theme::Light => 1,
                 Theme::Dark => 2,
+                Theme::TaskbarMatch => 3,
             };
             send(
                 control(dialog, PAGE_APPEARANCE, ID_THEME),
@@ -1723,6 +1724,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     ) {
                         1 => Theme::Light,
                         2 => Theme::Dark,
+                        3 => Theme::TaskbarMatch,
                         _ => Theme::System,
                     };
                     self.controller.set_theme(theme);

@@ -93,6 +93,9 @@ impl ClockTemplate {
             Theme::System => "system",
             Theme::Light => "light",
             Theme::Dark => "dark",
+            // The query feeds the original app's protocol handler, which has no
+            // sampled theme; it follows System there.
+            Theme::TaskbarMatch => "system",
         };
         format!(
             "{version_key}=1&format={}&font={}&theme={theme}",

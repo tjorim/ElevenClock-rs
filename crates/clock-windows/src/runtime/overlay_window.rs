@@ -616,6 +616,7 @@ mod tests {
             style: clock_core::TextStyle::default(),
             font_color: None,
             palette: Palette::DARK,
+            edge: None,
         };
         assert_eq!(
             surface.paint(&renderer, &request).unwrap(),

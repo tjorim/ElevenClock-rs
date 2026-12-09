@@ -30,6 +30,33 @@ pub unsafe fn AssignProcessToJobObject(hjob: HANDLE, hprocess: HANDLE) -> window
     unsafe { AssignProcessToJobObject(hjob, hprocess) }
 }
 #[inline]
+pub unsafe fn BitBlt(
+    hdc: HDC,
+    x: i32,
+    y: i32,
+    cx: i32,
+    cy: i32,
+    hdcsrc: Option<HDC>,
+    x1: i32,
+    y1: i32,
+    rop: u32,
+) -> windows_core::BOOL {
+    windows_core::link!("gdi32.dll" "system" fn BitBlt(hdc : HDC, x : i32, y : i32, cx : i32, cy : i32, hdcsrc : HDC, x1 : i32, y1 : i32, rop : u32) -> windows_core::BOOL);
+    unsafe {
+        BitBlt(
+            hdc,
+            x,
+            y,
+            cx,
+            cy,
+            hdcsrc.unwrap_or(core::mem::zeroed()) as _,
+            x1,
+            y1,
+            rop,
+        )
+    }
+}
+#[inline]
 pub unsafe fn ChooseColorW(param0: *mut CHOOSECOLORW) -> windows_core::BOOL {
     windows_core::link!("comdlg32.dll" "system" fn ChooseColorW(param0 : *mut CHOOSECOLORW) -> windows_core::BOOL);
     unsafe { ChooseColorW(param0 as _) }
@@ -108,6 +135,32 @@ where
 {
     windows_core::link!("advapi32.dll" "system" fn ConvertStringSidToSidW(stringsid : windows_core::PCWSTR, sid : *mut PSID) -> windows_core::BOOL);
     unsafe { ConvertStringSidToSidW(stringsid.param().abi(), sid as _) }
+}
+#[inline]
+pub unsafe fn CreateCompatibleDC(hdc: Option<HDC>) -> HDC {
+    windows_core::link!("gdi32.dll" "system" fn CreateCompatibleDC(hdc : HDC) -> HDC);
+    unsafe { CreateCompatibleDC(hdc.unwrap_or(core::mem::zeroed()) as _) }
+}
+#[inline]
+pub unsafe fn CreateDIBSection(
+    hdc: Option<HDC>,
+    pbmi: *const BITMAPINFO,
+    usage: u32,
+    ppvbits: *mut *mut core::ffi::c_void,
+    hsection: Option<HANDLE>,
+    offset: u32,
+) -> HBITMAP {
+    windows_core::link!("gdi32.dll" "system" fn CreateDIBSection(hdc : HDC, pbmi : *const BITMAPINFO, usage : u32, ppvbits : *mut *mut core::ffi::c_void, hsection : HANDLE, offset : u32) -> HBITMAP);
+    unsafe {
+        CreateDIBSection(
+            hdc.unwrap_or(core::mem::zeroed()) as _,
+            pbmi,
+            usage,
+            ppvbits as _,
+            hsection.unwrap_or(core::mem::zeroed()) as _,
+            offset,
+        )
+    }
 }
 #[inline]
 pub unsafe fn CreateDialogParamW<P1>(
@@ -248,6 +301,16 @@ where
 pub unsafe fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     windows_core::link!("user32.dll" "system" fn DefWindowProcW(hwnd : HWND, msg : u32, wparam : WPARAM, lparam : LPARAM) -> LRESULT);
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+#[inline]
+pub unsafe fn DeleteDC(hdc: HDC) -> windows_core::BOOL {
+    windows_core::link!("gdi32.dll" "system" fn DeleteDC(hdc : HDC) -> windows_core::BOOL);
+    unsafe { DeleteDC(hdc) }
+}
+#[inline]
+pub unsafe fn DeleteObject(ho: HGDIOBJ) -> windows_core::BOOL {
+    windows_core::link!("gdi32.dll" "system" fn DeleteObject(ho : HGDIOBJ) -> windows_core::BOOL);
+    unsafe { DeleteObject(ho) }
 }
 #[inline]
 pub unsafe fn DestroyMenu(hmenu: HMENU) -> windows_core::BOOL {
@@ -1224,6 +1287,11 @@ pub unsafe fn ScreenToClient(hwnd: HWND, lppoint: *mut POINT) -> windows_core::B
     unsafe { ScreenToClient(hwnd, lppoint as _) }
 }
 #[inline]
+pub unsafe fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ {
+    windows_core::link!("gdi32.dll" "system" fn SelectObject(hdc : HDC, h : HGDIOBJ) -> HGDIOBJ);
+    unsafe { SelectObject(hdc, h) }
+}
+#[inline]
 pub unsafe fn SendInput(pinputs: &[INPUT], cbsize: i32) -> u32 {
     windows_core::link!("user32.dll" "system" fn SendInput(cinputs : u32, pinputs : *const INPUT, cbsize : i32) -> u32);
     unsafe { SendInput(pinputs.len().try_into().unwrap(), pinputs.as_ptr(), cbsize) }
@@ -1778,6 +1846,33 @@ pub struct ACL {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct ATOM(pub u16);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BITMAPINFO {
+    pub bmiHeader: BITMAPINFOHEADER,
+    pub bmiColors: [RGBQUAD; 1],
+}
+impl Default for BITMAPINFO {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BITMAPINFOHEADER {
+    pub biSize: u32,
+    pub biWidth: i32,
+    pub biHeight: i32,
+    pub biPlanes: u16,
+    pub biBitCount: u16,
+    pub biCompression: u32,
+    pub biSizeImage: u32,
+    pub biXPelsPerMeter: i32,
+    pub biYPelsPerMeter: i32,
+    pub biClrUsed: u32,
+    pub biClrImportant: u32,
+}
+pub const BI_RGB: i32 = 0;
 pub const BM_GETCHECK: i32 = 240;
 pub const BM_SETCHECK: i32 = 241;
 pub const BST_CHECKED: i32 = 1;
@@ -1917,6 +2012,14 @@ pub const D2DERR_RECREATE_TARGET: windows_core::HRESULT =
     windows_core::HRESULT(0x8899000C_u32 as _);
 pub type D2D_COLOR_F = D3DCOLORVALUE;
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct D2D_RECT_F {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D2D_SIZE_U {
     pub width: u32,
@@ -1978,6 +2081,7 @@ pub struct DECIMAL_1_0 {
     pub Mid32: u32,
 }
 pub const DELETE: i32 = 65536;
+pub const DIB_RGB_COLORS: i32 = 0;
 pub type DLGPROC = Option<
     unsafe extern "system" fn(param0: HWND, param1: u32, param2: WPARAM, param3: LPARAM) -> isize,
 >;
@@ -2112,12 +2216,18 @@ pub struct HARDWAREINPUT {
 }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HBITMAP(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HBRUSH(pub *mut core::ffi::c_void);
 pub const HCF_HIGHCONTRASTON: i32 = 1;
 pub type HCURSOR = HICON;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HDC(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HGDIOBJ(pub *mut core::ffi::c_void);
 pub type HGLOBAL = HANDLE;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -2298,6 +2408,18 @@ impl ID2D1RenderTarget {
             .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
+    pub unsafe fn FillRectangle<P1>(&self, rect: *const D2D_RECT_F, brush: P1)
+    where
+        P1: windows_core::Param<ID2D1Brush>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).FillRectangle)(
+                windows_core::Interface::as_raw(self),
+                rect,
+                brush.param().abi(),
+            );
+        }
+    }
     pub unsafe fn DrawTextLayout<P1, P2>(
         &self,
         origin: windows_numerics::Vector2,
@@ -2386,7 +2508,11 @@ pub struct ID2D1RenderTarget_Vtbl {
     CreateMesh: usize,
     DrawLine: usize,
     DrawRectangle: usize,
-    FillRectangle: usize,
+    pub FillRectangle: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const D2D_RECT_F,
+        *mut core::ffi::c_void,
+    ),
     DrawRoundedRectangle: usize,
     FillRoundedRectangle: usize,
     DrawEllipse: usize,
@@ -4567,6 +4693,14 @@ pub type REGSAM = ACCESS_MASK;
 pub const REG_BINARY: u32 = 3;
 pub const REG_EXPAND_SZ: u32 = 2;
 pub const REG_SZ: u32 = 1;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RGBQUAD {
+    pub rgbBlue: u8,
+    pub rgbGreen: u8,
+    pub rgbRed: u8,
+    pub rgbReserved: u8,
+}
 pub const RRF_NOEXPAND: i32 = 268435456;
 pub const RRF_RT_ANY: i32 = 65535;
 pub const RRF_RT_REG_DWORD: i32 = 16;
@@ -4622,6 +4756,7 @@ pub const SM_CYSMICON: i32 = 50;
 pub const SPI_GETHIGHCONTRAST: i32 = 66;
 pub const SPI_GETNONCLIENTMETRICS: i32 = 41;
 pub const SPI_SETWORKAREA: i32 = 47;
+pub const SRCCOPY: u32 = 13369376;
 pub const STILL_ACTIVE: i32 = 259;
 pub const SWP_NOACTIVATE: i32 = 16;
 pub const SWP_NOMOVE: i32 = 2;

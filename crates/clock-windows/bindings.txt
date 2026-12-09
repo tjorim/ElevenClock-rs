@@ -511,3 +511,15 @@ Windows.Win32.OFN_FILEMUSTEXIST
 Windows.Win32.OFN_PATHMUSTEXIST
 Windows.Win32.OFN_EXPLORER
 Windows.Win32.NIIF_ERROR
+Windows.Win32.BitBlt
+Windows.Win32.CreateCompatibleDC
+Windows.Win32.DeleteDC
+Windows.Win32.SelectObject
+Windows.Win32.CreateDIBSection
+Windows.Win32.DeleteObject
+Windows.Win32.BITMAPINFO
+Windows.Win32.BITMAPINFOHEADER
+Windows.Win32.SRCCOPY
+Windows.Win32.DIB_RGB_COLORS
+Windows.Win32.BI_RGB
+Windows.Win32.ID2D1RenderTarget::FillRectangle

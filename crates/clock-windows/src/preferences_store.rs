@@ -338,6 +338,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
             Theme::System => "system",
             Theme::Light => "light",
             Theme::Dark => "dark",
+            Theme::TaskbarMatch => "taskbar",
         }
         .into(),
         first_run_completed: value.first_run_completed,

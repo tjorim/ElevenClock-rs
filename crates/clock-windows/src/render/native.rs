@@ -7,7 +7,7 @@ use super::{
     padding_px, plan_fit,
 };
 use crate::bindings::{
-    D2D_COLOR_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D_COLOR_F, D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_DRAW_TEXT_OPTIONS_NONE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PIXEL_FORMAT,
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_USAGE_NONE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
@@ -349,6 +349,9 @@ pub struct PaintRequest<'a> {
     /// `None` follows the palette's text color.
     pub font_color: Option<FontColor>,
     pub palette: Palette,
+    /// The taskbar's own 1px top line, reproduced at the overlay's top edge;
+    /// `None` leaves the edge alone.
+    pub edge: Option<Rgb>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaintOutcome {
@@ -365,6 +368,7 @@ pub enum PaintOutcome {
 struct PaintKey {
     lines: Vec<String>,
     palette: Palette,
+    edge: Option<Rgb>,
     font_bits: u32,
     style: TextStyle,
     font_color: Option<FontColor>,
@@ -582,6 +586,7 @@ impl ClockSurface {
         let paint_key = PaintKey {
             lines: request.text.lines.clone(),
             palette: request.palette,
+            edge: request.edge,
             font_bits: font_px.to_bits(),
             style: request.style,
             font_color: request.font_color,
@@ -676,6 +681,21 @@ impl ClockSurface {
         unsafe {
             target.BeginDraw();
             target.Clear(Some(&background));
+            if let Some(edge) = request.edge {
+                // The taskbar's own 1px line, so the overlay joins it instead of
+                // cutting it. High contrast keeps the system palette's edge.
+                let value = color(edge);
+                let edge_brush = target
+                    .CreateSolidColorBrush(&value, None)
+                    .map_err(native("CreateSolidColorBrush"))?;
+                let rect = D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: region.width as f32,
+                    bottom: 1.0,
+                };
+                target.FillRectangle(core::ptr::from_ref(&rect), &edge_brush);
+            }
             target.DrawTextLayout(
                 Vector2 {
                     x: padding as f32,

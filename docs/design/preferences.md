@@ -32,7 +32,9 @@ unknown fields, missing fields, invalid enums, bounds and formats. Version 5
 is the current writer (version 3 added `bold`, `italic` and `font_color`;
 version 4 added the optional `font_family` override; version 5 adds the
 optional left-click `click_action` launch path); versions 1 through 4
-remain readable. No legacy import is supported. Version 1 migration copies and flushes the original before atomically
+remain readable. The theme enum gained a `taskbar` value in phase 5a without a
+version bump: an older executable reading such a file sees damaged data and
+offers recovery, which is the designed downgrade failure. No legacy import is supported. Version 1 migration copies and flushes the original before atomically
 committing version 2. It retains format, monitors, font, theme and onboarding;
 `update_check_enabled` is false and the update history starts empty. A failed
 preservation or commit leaves the original intact, retains the old clock values

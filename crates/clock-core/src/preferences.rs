@@ -12,6 +12,8 @@ pub enum Theme {
     System,
     Light,
     Dark,
+    /// Sample the composited taskbar and paint its colour (phase 5a).
+    TaskbarMatch,
 }
 /// A user-chosen text color. Components are sRGB bytes; there is no alpha.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -193,6 +195,7 @@ impl TryFrom<&str> for Theme {
             "system" => Ok(Self::System),
             "light" => Ok(Self::Light),
             "dark" => Ok(Self::Dark),
+            "taskbar" => Ok(Self::TaskbarMatch),
             _ => Err(PreferencesError::InvalidTheme(value.into())),
         }
     }
@@ -257,6 +260,7 @@ mod tests {
             Theme::try_from("unknown"),
             Err(PreferencesError::InvalidTheme("unknown".into()))
         );
+        assert_eq!(Theme::try_from("taskbar"), Ok(Theme::TaskbarMatch));
         assert_eq!(
             Monitors::try_from("secondary"),
             Err(PreferencesError::InvalidMonitors("secondary".into()))
