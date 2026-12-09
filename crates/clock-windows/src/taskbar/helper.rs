@@ -79,7 +79,7 @@ fn report(generation: u64, mode: Mode) -> windows_core::Result<Report> {
                     let complete = !o.uia.truncated
                         && o.uia.failures.is_empty()
                         && !o.native_inventory_incomplete;
-                    candidate::select(&elements, o.shell_pid, complete)
+                    candidate::select(&elements, o.shell_pid, complete, !s.primary)
                 })
                 .flatten()
                 .map(|c| ClockRecord {

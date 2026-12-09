@@ -52,6 +52,7 @@ pub fn select(
     elements: &[CandidateElement],
     shell_pid: u32,
     inventory_complete: bool,
+    secondary: bool,
 ) -> Option<Candidate> {
     let has_child = |parent: usize, id: &str| {
         elements
@@ -101,10 +102,9 @@ pub fn select(
     let has_class = |class: &str| neighbours.iter().any(|e| e.class == class);
     // Split clocks require a separate bell. Show Desktop anchors primary
     // taskbars only: secondary taskbars omit it in both recorded layouts
-    // (including the split clock captured on x64 build 26300.9711).
-    let secondary = elements
-        .iter()
-        .any(|e| e.parent.is_none() && e.class == "Shell_SecondaryTrayWnd");
+    // (including the split clock captured on x64 build 26300.9711). Which bar
+    // is secondary comes from the caller's monitor identity, not from a class
+    // sniff: the secondary tray window's class is not stable across builds.
     let needs_show_desktop = !secondary;
     if (layout == Layout::SplitClock && !has_class("SystemTray.OmniButtonRight"))
         || (needs_show_desktop && !has_class("SystemTray.ShowDesktopButton"))
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn selects_the_recorded_candidate_with_complete_adjacency() {
-        let found = select(&tray(), 1234, true).unwrap();
+        let found = select(&tray(), 1234, true, false).unwrap();
         assert_eq!(Some(found.rect), r(910, 720, 74, 48));
         assert!(found.exclusions_complete);
         assert!(found.adjacent.contains(&r(984, 720, 28, 48).unwrap()));
@@ -195,17 +195,26 @@ mod tests {
     }
 
     #[test]
+    fn a_secondary_bar_without_show_desktop_is_accepted() {
+        // Which bar is secondary comes from the caller's monitor identity, not
+        // from a class sniff: the same inventory is accepted only when the
+        // caller says the bar is secondary.
+        assert!(select(&secondary_tray(), 1234, true, true).is_some());
+        assert_eq!(select(&secondary_tray(), 1234, true, false), None);
+    }
+
+    #[test]
     fn refuses_ambiguous_missing_or_foreign_candidates() {
         // Another process' lookalike.
-        assert_eq!(select(&tray(), 999, true), None);
+        assert_eq!(select(&tray(), 999, true, false), None);
         // Missing time or date children.
         let mut no_date = tray();
         no_date.remove(4);
-        assert_eq!(select(&no_date, 1234, true), None);
+        assert_eq!(select(&no_date, 1234, true, false), None);
         // Offscreen.
         let mut hidden = tray();
         hidden[2].offscreen = true;
-        assert_eq!(select(&hidden, 1234, true), None);
+        assert_eq!(select(&hidden, 1234, true, false), None);
         // Two matching buttons are ambiguous, never "pick the first".
         let mut twin = tray();
         let len = twin.len();
@@ -217,18 +226,18 @@ mod tests {
         ));
         twin.push(element(Some(len), "TimeInnerTextBlock", "TextBlock", None));
         twin.push(element(Some(len), "DateInnerTextBlock", "TextBlock", None));
-        assert_eq!(select(&twin, 1234, true), None);
+        assert_eq!(select(&twin, 1234, true, false), None);
         // Bell or Show Desktop missing: adjacency cannot be trusted.
         let mut no_bell = tray();
         no_bell.remove(5);
-        assert_eq!(select(&no_bell, 1234, true), None);
+        assert_eq!(select(&no_bell, 1234, true, false), None);
         let mut no_desktop = tray();
         no_desktop.remove(6);
-        assert_eq!(select(&no_desktop, 1234, true), None);
+        assert_eq!(select(&no_desktop, 1234, true, false), None);
         // No measured rectangle.
         let mut unmeasured = tray();
         unmeasured[2].rect = None;
-        assert_eq!(select(&unmeasured, 1234, true), None);
+        assert_eq!(select(&unmeasured, 1234, true, false), None);
     }
 
     /// Stock x64 build 26200.9457 at 120 DPI (#21): taskbar [0,1140,1920,1200];
@@ -271,14 +280,14 @@ mod tests {
 
     #[test]
     fn selects_a_merged_clock_button_next_to_show_desktop() {
-        let found = select(&merged_tray(), 1234, true).unwrap();
+        let found = select(&merged_tray(), 1234, true, false).unwrap();
         assert_eq!(Some(found.rect), r(1813, 1140, 87, 60));
         assert!(found.exclusions_complete);
         assert!(found.adjacent.contains(&r(1905, 1140, 15, 60).unwrap()));
         // A merged button has no separate bell to anchor on.
         let mut no_neighbour_bell = merged_tray();
         no_neighbour_bell[1].class = "SystemTray.NormalButton".into();
-        assert!(select(&no_neighbour_bell, 1234, true).is_some());
+        assert!(select(&no_neighbour_bell, 1234, true, false).is_some());
     }
 
     #[test]
@@ -291,13 +300,13 @@ mod tests {
             "TextBlock",
             r(1880, 1160, 20, 20),
         ));
-        assert_eq!(select(&with_glyph, 1234, true), None);
+        assert_eq!(select(&with_glyph, 1234, true, false), None);
         // The same glyph offscreen does not count as content.
         with_glyph.last_mut().unwrap().offscreen = true;
-        assert!(select(&with_glyph, 1234, true).is_some());
+        assert!(select(&with_glyph, 1234, true, false).is_some());
         let mut no_desktop = merged_tray();
         no_desktop.remove(5);
-        assert_eq!(select(&no_desktop, 1234, true), None);
+        assert_eq!(select(&no_desktop, 1234, true, false), None);
         // Split and merged candidates together are ambiguous.
         let mut both = merged_tray();
         let left = both.len();
@@ -309,7 +318,7 @@ mod tests {
         ));
         both.push(element(Some(left), "TimeInnerTextBlock", "TextBlock", None));
         both.push(element(Some(left), "DateInnerTextBlock", "TextBlock", None));
-        assert_eq!(select(&both, 1234, true), None);
+        assert_eq!(select(&both, 1234, true, false), None);
     }
 
     /// Same build, second 96-DPI display (#21): the secondary taskbar's tray holds
@@ -346,17 +355,17 @@ mod tests {
 
     #[test]
     fn secondary_taskbars_need_no_show_desktop_anchor() {
-        let found = select(&secondary_tray(), 1234, true).unwrap();
+        let found = select(&secondary_tray(), 1234, true, true).unwrap();
         assert_eq!(Some(found.rect), r(1970, 720, 70, 48));
         assert!(found.exclusions_complete);
         // The same tray on a primary taskbar still lacks its required anchor.
         let mut as_primary = secondary_tray();
         as_primary[0].class = "Shell_TrayWnd".into();
-        assert_eq!(select(&as_primary, 1234, true), None);
+        assert_eq!(select(&as_primary, 1234, true, false), None);
         // A split secondary clock still requires its separate bell.
         let mut split = secondary_tray();
         split[2].class = "SystemTray.OmniButtonLeft".into();
-        assert_eq!(select(&split, 1234, true), None);
+        assert_eq!(select(&split, 1234, true, false), None);
         // Other visible content inside the merged button is still refused.
         let mut with_glyph = secondary_tray();
         with_glyph.push(element(
@@ -365,7 +374,7 @@ mod tests {
             "TextBlock",
             r(2020, 730, 16, 16),
         ));
-        assert_eq!(select(&with_glyph, 1234, true), None);
+        assert_eq!(select(&with_glyph, 1234, true, false), None);
     }
 
     #[test]
@@ -399,25 +408,41 @@ mod tests {
                 r(2528, 672, 24, 48),
             ),
         ];
-        let found = select(&elements, 1234, true).unwrap();
+        let found = select(&elements, 1234, true, true).unwrap();
         assert_eq!(Some(found.rect), r(2454, 672, 70, 48));
         assert_eq!(found.adjacent, vec![r(2528, 672, 24, 48).unwrap()]);
         assert!(found.exclusions_complete);
-        assert!(!select(&elements, 1234, false).unwrap().exclusions_complete);
+        assert!(
+            !select(&elements, 1234, false, true)
+                .unwrap()
+                .exclusions_complete
+        );
         elements[4].rect = None;
-        assert!(!select(&elements, 1234, true).unwrap().exclusions_complete);
+        assert!(
+            !select(&elements, 1234, true, true)
+                .unwrap()
+                .exclusions_complete
+        );
         elements[4].offscreen = true;
-        assert!(select(&elements, 1234, true).is_none());
+        assert!(select(&elements, 1234, true, false).is_none());
         elements[4].offscreen = false;
         elements[0].class = "Shell_TrayWnd".into();
-        assert!(select(&elements, 1234, true).is_none());
+        assert!(select(&elements, 1234, true, false).is_none());
     }
 
     #[test]
     fn incomplete_inventory_or_unmeasured_neighbours_mark_exclusions_incomplete() {
-        assert!(!select(&tray(), 1234, false).unwrap().exclusions_complete);
+        assert!(
+            !select(&tray(), 1234, false, false)
+                .unwrap()
+                .exclusions_complete
+        );
         let mut unmeasured = tray();
         unmeasured[5].rect = None;
-        assert!(!select(&unmeasured, 1234, true).unwrap().exclusions_complete);
+        assert!(
+            !select(&unmeasured, 1234, true, false)
+                .unwrap()
+                .exclusions_complete
+        );
     }
 }
