@@ -125,7 +125,10 @@ different color, e.g. `(22,45,45)` on a teal wallpaper; the taskbar's own
 bright 1px top edge is also missing where the overlay sits). Keep everything
 opaque and low-footprint — no layered windows, no per-frame work.
 
-### 5a. Auto-matched background ("measure the user's taskbar") — DONE, awaiting field check
+### 5a. Auto-matched background ("measure the user's taskbar") — DONE, FIELD-VERIFIED 2026-12-09
+
+User VM check: "color match is extremely close, and the edge on top lines up
+perfectly." No degenerate-sample fallback needed yet; keep it in reserve.
 
 Shipped as a fourth theme entry, "Match taskbar" (`Theme::TaskbarMatch`), in the
 existing theme pulldown: no new store field, no version bump. The native layer
