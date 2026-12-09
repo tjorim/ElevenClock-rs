@@ -79,6 +79,14 @@ Windows.Win32.DeviceIoControl
 Windows.Win32.DispatchMessageW
 Windows.Win32.DwmSetWindowAttribute
 Windows.Win32.EM_LIMITTEXT
+// Bare name: comdlg32-style metadata does not export the font enum under a
+// Windows.Win32.* path for the callback proc type either; EnumFontFamiliesExW
+// resolves by bare name.
+EnumFontFamiliesExW
+Windows.Win32.IDWriteFactory::GetSystemFontCollection
+Windows.Win32.IDWriteFontCollection::FindFamilyName
+Windows.Win32.GetDC
+Windows.Win32.ReleaseDC
 Windows.Win32.EM_SETSEL
 Windows.Win32.ERROR_ALREADY_EXISTS
 Windows.Win32.ERROR_FILE_NOT_FOUND

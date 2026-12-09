@@ -16,7 +16,8 @@ use crate::bindings::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect,
     HWND, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, IDWriteFactory,
-    IDWriteTextFormat, NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
+    IDWriteFontCollection, IDWriteTextFormat, NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS,
+    SystemParametersInfoW,
 };
 use crate::theme::{Palette, Rgb};
 use clock_core::{ClockText, FontColor, TextStyle};
@@ -80,6 +81,29 @@ fn system_font_family() -> String {
     }
 }
 
+/// Is `family` installed? Asked of the same engine that renders: the DWrite
+/// system font collection, exact and case-insensitive, no GDI charset filtering.
+/// Empty names are rejected by the callers; this answers "installed or not".
+pub fn font_family_exists(family: &str) -> bool {
+    let wide = null_terminated(family);
+    let Ok(factory) =
+        (unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) })
+    else {
+        return false;
+    };
+    // SAFETY: shared factory on this thread; the collection outlives the query.
+    let mut collection: Option<IDWriteFontCollection> = None;
+    let _ = unsafe { factory.GetSystemFontCollection(&mut collection, false) };
+    let Some(collection) = collection else {
+        return false;
+    };
+    let mut index = 0;
+    let mut exists = windows_core::BOOL(0);
+    // SAFETY: valid interface and out-parameters.
+    unsafe { collection.FindFamilyName(PCWSTR(wide.as_ptr()), &mut index, &mut exists) }.is_ok()
+        && exists.0 != 0
+}
+
 /// Process-wide (per UI thread) factories. Drop every surface before the renderer
 /// is dropped; surfaces keep their own COM references, so order is not unsafe,
 /// only wasteful.
@@ -88,7 +112,9 @@ pub struct Renderer {
     dwrite: IDWriteFactory,
     family: String,
     family_wide: Vec<u16>,
-    /// Bumps when the system font changes so cached layouts are rebuilt.
+    /// `Some` when the user chose a family; overrides the system font.
+    font_override: Option<String>,
+    /// Bumps when the effective font changes so cached layouts are rebuilt.
     font_generation: u64,
     _ui_thread: PhantomData<*const ()>,
 }
@@ -107,6 +133,7 @@ impl Renderer {
             dwrite,
             family_wide: null_terminated(&family),
             family,
+            font_override: None,
             font_generation: 0,
             _ui_thread: PhantomData,
         })
@@ -114,9 +141,26 @@ impl Renderer {
     pub fn font_family(&self) -> &str {
         &self.family
     }
+    /// Set or clear the user's family override (`None` = system font). Returns
+    /// true if the effective family changed.
+    pub fn set_font_family(&mut self, family: Option<&str>) -> bool {
+        let override_ = family.filter(|f| !f.trim().is_empty()).map(str::to_owned);
+        if override_ == self.font_override {
+            return false;
+        }
+        self.font_override = override_;
+        self.recompute_family()
+    }
     /// Re-read the system font after a settings change. Returns true if it changed.
     pub fn refresh_system_font(&mut self) -> bool {
-        let family = system_font_family();
+        self.recompute_family()
+    }
+    /// The effective family is the user's override when set, else the system's.
+    fn recompute_family(&mut self) -> bool {
+        let family = self
+            .font_override
+            .clone()
+            .unwrap_or_else(system_font_family);
         if family == self.family {
             return false;
         }

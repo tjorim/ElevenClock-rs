@@ -81,7 +81,7 @@ BEGIN
 END
 
 // Page 2: Appearance.
-112 DIALOGEX 0, 0, 324, 208
+112 DIALOGEX 0, 0, 324, 226
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI Variable Text"
@@ -103,6 +103,8 @@ BEGIN
     LTEXT "Text &color:", -1, 4, 158, 62, 10
     AUTOCHECKBOX "&Custom color…", 1309, 68, 157, 96, 12, WS_TABSTOP
     PUSHBUTTON "&Choose color…", 1310, 168, 156, 76, 14, WS_TABSTOP
+    LTEXT "Font &family (blank uses the system font):", -1, 4, 174, 316, 10
+    EDITTEXT 1311, 4, 186, 316, 14, ES_AUTOHSCROLL | WS_TABSTOP
 END
 
 // Page 5: presentation templates. Import stages a draft; Apply remains explicit.

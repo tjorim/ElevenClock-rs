@@ -233,7 +233,8 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                 let appearance_changed = state.preferences.theme() != preferences.theme()
                     || state.preferences.font_size_pt() != preferences.font_size_pt()
                     || state.preferences.text_style() != preferences.text_style()
-                    || state.preferences.font_color() != preferences.font_color();
+                    || state.preferences.font_color() != preferences.font_color()
+                    || state.preferences.font_family() != preferences.font_family();
                 state.preferences = preferences;
                 for bar in state.taskbars.values_mut() {
                     bar.dirty |= appearance_changed;

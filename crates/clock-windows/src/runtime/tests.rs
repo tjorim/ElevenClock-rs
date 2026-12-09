@@ -1909,6 +1909,7 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             monitors: Monitors::All,
             font_color: None,
             text_style: TextStyle::default(),
+            font_family: None,
         }
         .validate()
         .unwrap();

@@ -200,8 +200,21 @@ fn style_and_color_only_changes_repaint_the_overlays() {
     }
     .validate()
     .unwrap();
-    let (_, effects) = reduce(state, Event::PreferencesApplied(colored));
+    let (state, effects) = reduce(state, Event::PreferencesApplied(colored));
     assert_eq!(paints(&effects), 2);
+    // A family-only change repaints too; clearing it back repaints again.
+    let family = Preferences {
+        format: "%H:%M".into(),
+        monitors: Monitors::All,
+        font_family: Some("Courier New".into()),
+        ..Preferences::default()
+    }
+    .validate()
+    .unwrap();
+    let (state, effects) = reduce(state, Event::PreferencesApplied(family.clone()));
+    assert_eq!(paints(&effects), 2);
+    let (_, effects) = reduce(state, Event::PreferencesApplied(family));
+    assert!(effects.is_empty());
 }
 
 #[test]

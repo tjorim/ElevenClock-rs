@@ -28,6 +28,7 @@ use time::{Date, Month, OffsetDateTime, UtcOffset};
 pub const FONT_MIN: u8 = 6;
 pub const FONT_MAX: u8 = 24;
 const FONT_MESSAGE: &str = "Font size must be between 6 and 24 pt.";
+const FONT_FAMILY_MESSAGE: &str = "Font family not found on this PC.";
 
 /// What the tokens mean, as shown beside the format editor. Every directive the
 /// core accepts is listed (a test keeps the two in step).
@@ -48,6 +49,9 @@ pub struct Draft {
     /// Always LF-separated; the edit control's CRLF is normalised on the way in.
     pub format: String,
     pub font_size: String,
+    /// Empty means the system message font; otherwise a family name the user
+    /// typed. Existence is checked against the machine in `evaluate`.
+    pub font_family: String,
     pub monitors: Monitors,
     pub theme: Theme,
     pub update_check_enabled: bool,
@@ -60,6 +64,7 @@ impl Draft {
         Self {
             format: preferences.format.replace("\r\n", "\n"),
             font_size: preferences.font_size_pt.to_string(),
+            font_family: preferences.font_family.clone().unwrap_or_default(),
             monitors: preferences.monitors,
             theme: preferences.theme,
             update_check_enabled: preferences.update_check_enabled,
@@ -85,6 +90,8 @@ impl Draft {
             update_check_enabled: self.update_check_enabled,
             font_color: self.font_color,
             text_style: self.text_style,
+            font_family: (!self.font_family.trim().is_empty())
+                .then(|| self.font_family.trim().to_owned()),
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -95,6 +102,7 @@ impl Draft {
             && self.theme == other.theme
             && self.text_style == other.text_style
             && self.font_color == other.font_color
+            && self.font_family.trim() == other.font_family.trim()
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
@@ -119,6 +127,12 @@ pub trait LayoutCheck {
         monitors: Monitors,
         now: OffsetDateTime,
     ) -> Vec<FitProblem>;
+    /// Is `family` installed on this machine? Defaults to yes; the real
+    /// implementation asks the platform (DWrite system font collection).
+    fn has_font(&mut self, family: &str) -> bool {
+        let _ = family;
+        true
+    }
 }
 
 /// A format error in words, and where it is in the edit control's text.
@@ -132,17 +146,23 @@ pub struct FormatProblem {
 pub enum Field {
     Format,
     FontSize,
+    FontFamily,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Problems {
     pub format: Option<FormatProblem>,
     pub font: Option<String>,
+    /// The typed family is not installed on this machine.
+    pub font_family: Option<String>,
     /// Set only when format and font are valid but the text would not fit.
     pub fit: Option<String>,
 }
 impl Problems {
     pub fn is_empty(&self) -> bool {
-        self.format.is_none() && self.font.is_none() && self.fit.is_none()
+        self.format.is_none()
+            && self.font.is_none()
+            && self.font_family.is_none()
+            && self.fit.is_none()
     }
     /// Where Apply should send the keyboard focus.
     pub fn first(&self) -> Option<Field> {
@@ -150,6 +170,8 @@ impl Problems {
             Some(Field::Format)
         } else if self.font.is_some() {
             Some(Field::FontSize)
+        } else if self.font_family.is_some() {
+            Some(Field::FontFamily)
         } else if self.fit.is_some() {
             Some(Field::Format)
         } else {
@@ -208,6 +230,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_font_size(&mut self, text: &str) {
         self.draft.font_size = text.to_owned();
+    }
+    pub fn set_font_family(&mut self, text: &str) {
+        self.draft.font_family = text.to_owned();
     }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
@@ -285,6 +310,10 @@ impl<S: PreferencesStore> SettingsController<S> {
         let font = self.draft.font();
         if let Err(message) = &font {
             problems.font = Some(message.clone());
+        }
+        let family = self.draft.font_family.trim();
+        if !family.is_empty() && !layout.has_font(family) {
+            problems.font_family = Some(FONT_FAMILY_MESSAGE.to_owned());
         }
         let compiled = CompiledFormat::parse(&self.draft.format);
         let preview = match &compiled {
@@ -528,6 +557,8 @@ mod tests {
     struct FakeLayout {
         problems: Vec<FitProblem>,
         calls: Vec<(String, u8, Monitors)>,
+        /// The one family this machine claims is not installed.
+        deny_family: Option<String>,
     }
     impl LayoutCheck for FakeLayout {
         fn check(
@@ -541,6 +572,9 @@ mod tests {
             let text = format.render(now()).unwrap().lines.join("\n");
             self.calls.push((text, font_pt, monitors));
             self.problems.clone()
+        }
+        fn has_font(&mut self, family: &str) -> bool {
+            self.deny_family.as_deref() != Some(family)
         }
     }
     fn too_wide() -> FitProblem {
@@ -750,6 +784,46 @@ mod tests {
         assert_eq!(edit_selection("a\nb", 1..2), 1..3);
         assert_eq!(edit_selection("", 0..0), 0..0);
         assert_eq!(edit_selection("ab", 1..99), 1..2);
+    }
+
+    #[test]
+    fn font_family_is_validated_and_a_missing_family_blocks_apply() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout {
+            deny_family: Some("NoSuch Font".into()),
+            ..Default::default()
+        };
+        // A blank family means the system font and is always valid.
+        c.set_font_family("   ");
+        assert!(
+            c.evaluate(&mut layout, now())
+                .problems
+                .font_family
+                .is_none()
+        );
+        assert!(!c.is_dirty());
+        c.set_font_family("NoSuch Font");
+        let eval = c.evaluate(&mut layout, now());
+        assert_eq!(
+            eval.problems.font_family.as_deref(),
+            Some("Font family not found on this PC.")
+        );
+        assert_eq!(eval.problems.first(), Some(Field::FontFamily));
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Invalid
+        ));
+        // A family the machine has is clean, and clearing it returns to clean.
+        c.set_font_family("Courier New");
+        assert!(
+            c.evaluate(&mut layout, now())
+                .problems
+                .font_family
+                .is_none()
+        );
+        assert!(c.is_dirty());
+        c.set_font_family("");
+        assert!(!c.is_dirty());
     }
 
     #[test]

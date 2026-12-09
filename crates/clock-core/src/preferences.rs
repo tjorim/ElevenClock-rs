@@ -42,6 +42,9 @@ pub struct Preferences {
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
     pub text_style: TextStyle,
+    /// `None` uses the system message font. Whether the family exists on the
+    /// machine is checked by the Windows settings layer, not here.
+    pub font_family: Option<String>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -53,6 +56,7 @@ impl Default for Preferences {
             update_check_enabled: false,
             font_color: None,
             text_style: TextStyle::default(),
+            font_family: None,
         }
     }
 }
@@ -62,6 +66,7 @@ pub enum PreferencesError {
     Format(FormatError),
     InvalidMonitors(String),
     InvalidTheme(String),
+    InvalidFontFamily,
 }
 impl fmt::Display for PreferencesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -70,6 +75,7 @@ impl fmt::Display for PreferencesError {
             Self::Format(e) => write!(f, "Invalid clock format: {e}"),
             Self::InvalidMonitors(_) => f.write_str("Unrecognized display selection."),
             Self::InvalidTheme(_) => f.write_str("Unrecognized theme."),
+            Self::InvalidFontFamily => f.write_str("Invalid font family name."),
         }
     }
 }
@@ -89,6 +95,17 @@ impl Preferences {
         }
         let compiled = CompiledFormat::parse(&self.format).map_err(PreferencesError::Format)?;
         self.format = self.format.replace("\r\n", "\n");
+        // Structural check only: existence on the machine is the settings layer's job.
+        if let Some(family) = self.font_family.take() {
+            let family = family.trim().to_owned();
+            if family.is_empty() {
+                self.font_family = None;
+            } else if family.chars().count() > 128 || family.chars().any(char::is_control) {
+                return Err(PreferencesError::InvalidFontFamily);
+            } else {
+                self.font_family = Some(family);
+            }
+        }
         Ok(ValidatedPreferences {
             draft: self,
             compiled,
@@ -122,6 +139,9 @@ impl ValidatedPreferences {
     }
     pub fn text_style(&self) -> TextStyle {
         self.draft.text_style
+    }
+    pub fn font_family(&self) -> Option<&str> {
+        self.draft.font_family.as_deref()
     }
 }
 impl TryFrom<&str> for Monitors {

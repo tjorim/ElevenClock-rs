@@ -325,6 +325,17 @@ pub unsafe fn EnumChildWindows(
     }
 }
 #[inline]
+pub unsafe fn EnumFontFamiliesExW(
+    hdc: HDC,
+    lplogfont: *const LOGFONTW,
+    lpproc: FONTENUMPROCW,
+    lparam: LPARAM,
+    dwflags: u32,
+) -> i32 {
+    windows_core::link!("gdi32.dll" "system" fn EnumFontFamiliesExW(hdc : HDC, lplogfont : *const LOGFONTW, lpproc : FONTENUMPROCW, lparam : LPARAM, dwflags : u32) -> i32);
+    unsafe { EnumFontFamiliesExW(hdc, lplogfont, lpproc, lparam, dwflags) }
+}
+#[inline]
 pub unsafe fn EnumWindows(lpenumfunc: WNDENUMPROC, lparam: LPARAM) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn EnumWindows(lpenumfunc : WNDENUMPROC, lparam : LPARAM) -> windows_core::BOOL);
     unsafe { EnumWindows(lpenumfunc, lparam) }
@@ -411,6 +422,11 @@ pub unsafe fn GetCurrentThreadId() -> u32 {
 pub unsafe fn GetCursorPos(lppoint: *mut POINT) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn GetCursorPos(lppoint : *mut POINT) -> windows_core::BOOL);
     unsafe { GetCursorPos(lppoint as _) }
+}
+#[inline]
+pub unsafe fn GetDC(hwnd: Option<HWND>) -> HDC {
+    windows_core::link!("user32.dll" "system" fn GetDC(hwnd : HWND) -> HDC);
+    unsafe { GetDC(hwnd.unwrap_or(core::mem::zeroed()) as _) }
 }
 #[inline]
 pub unsafe fn GetDlgItem(hdlg: Option<HWND>, niddlgitem: i32) -> HWND {
@@ -1143,6 +1159,11 @@ where
 pub unsafe fn ReleaseCapture() -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn ReleaseCapture() -> windows_core::BOOL);
     unsafe { ReleaseCapture() }
+}
+#[inline]
+pub unsafe fn ReleaseDC(hwnd: Option<HWND>, hdc: HDC) -> i32 {
+    windows_core::link!("user32.dll" "system" fn ReleaseDC(hwnd : HWND, hdc : HDC) -> i32);
+    unsafe { ReleaseDC(hwnd.unwrap_or(core::mem::zeroed()) as _, hdc) }
 }
 #[inline]
 pub unsafe fn RtlNtStatusToDosError(status: windows_core::NTSTATUS) -> u32 {
@@ -2059,6 +2080,7 @@ pub const FILE_SHARE_READ: i32 = 1;
 pub const FILE_SHARE_WRITE: i32 = 2;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: i32 = 32;
 pub const FILE_TRAVERSE: i32 = 32;
+pub type FONTENUMPROCW = OLDFONTENUMPROCW;
 pub const FSCTL_DELETE_REPARSE_POINT: i32 = 589996;
 pub const FSCTL_GET_REPARSE_POINT: i32 = 589992;
 pub const FSCTL_SET_REPARSE_POINT: i32 = 589988;
@@ -2088,6 +2110,9 @@ pub struct HARDWAREINPUT {
 pub struct HBRUSH(pub *mut core::ffi::c_void);
 pub const HCF_HIGHCONTRASTON: i32 = 1;
 pub type HCURSOR = HICON;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HDC(pub *mut core::ffi::c_void);
 pub type HGLOBAL = HANDLE;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -2512,6 +2537,19 @@ windows_core::imp::define_interface!(
 );
 windows_core::imp::interface_hierarchy!(IDWriteFactory, windows_core::IUnknown);
 impl IDWriteFactory {
+    pub unsafe fn GetSystemFontCollection(
+        &self,
+        fontcollection: *mut Option<IDWriteFontCollection>,
+        checkforupdates: bool,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetSystemFontCollection)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute(fontcollection),
+                checkforupdates.into(),
+            )
+        }
+    }
     pub unsafe fn CreateTextFormat<P0, P1, P6>(
         &self,
         fontfamilyname: P0,
@@ -2571,7 +2609,11 @@ impl IDWriteFactory {
 #[repr(C)]
 pub struct IDWriteFactory_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
-    GetSystemFontCollection: usize,
+    pub GetSystemFontCollection: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+        windows_core::BOOL,
+    ) -> windows_core::HRESULT,
     CreateCustomFontCollection: usize,
     RegisterFontCollectionLoader: usize,
     UnregisterFontCollectionLoader: usize,
@@ -2618,12 +2660,37 @@ windows_core::imp::define_interface!(
     0xa84cee02_3eea_4eee_a827_87c1a02a0fcc
 );
 windows_core::imp::interface_hierarchy!(IDWriteFontCollection, windows_core::IUnknown);
+impl IDWriteFontCollection {
+    pub unsafe fn FindFamilyName<P0>(
+        &self,
+        familyname: P0,
+        index: *mut u32,
+        exists: *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).FindFamilyName)(
+                windows_core::Interface::as_raw(self),
+                familyname.param().abi(),
+                index as _,
+                exists as _,
+            )
+        }
+    }
+}
 #[repr(C)]
 pub struct IDWriteFontCollection_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
     GetFontFamilyCount: usize,
     GetFontFamily: usize,
-    FindFamilyName: usize,
+    pub FindFamilyName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        *mut u32,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
     GetFontFromFontFace: usize,
 }
 impl windows_core::RuntimeName for IDWriteFontCollection {}
@@ -3994,6 +4061,14 @@ pub struct OBJECT_ATTRIBUTES {
 pub const OBJID_CLIENT: i32 = -4;
 pub const OBJID_WINDOW: i32 = 0;
 pub const OBJ_CASE_INSENSITIVE: i32 = 64;
+pub type OLDFONTENUMPROCW = Option<
+    unsafe extern "system" fn(
+        param0: *const LOGFONTW,
+        param1: *const TEXTMETRICW,
+        param2: u32,
+        param3: LPARAM,
+    ) -> i32,
+>;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OVERLAPPED {
@@ -4216,6 +4291,30 @@ pub const TCM_GETCURSEL: i32 = 4875;
 pub const TCM_INSERTITEMW: i32 = 4926;
 pub const TCM_SETCURSEL: i32 = 4876;
 pub const TCN_SELCHANGE: u32 = 4294966745;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TEXTMETRICW {
+    pub tmHeight: i32,
+    pub tmAscent: i32,
+    pub tmDescent: i32,
+    pub tmInternalLeading: i32,
+    pub tmExternalLeading: i32,
+    pub tmAveCharWidth: i32,
+    pub tmMaxCharWidth: i32,
+    pub tmWeight: i32,
+    pub tmOverhang: i32,
+    pub tmDigitizedAspectX: i32,
+    pub tmDigitizedAspectY: i32,
+    pub tmFirstChar: u16,
+    pub tmLastChar: u16,
+    pub tmDefaultChar: u16,
+    pub tmBreakChar: u16,
+    pub tmItalic: u8,
+    pub tmUnderlined: u8,
+    pub tmStruckOut: u8,
+    pub tmPitchAndFamily: u8,
+    pub tmCharSet: u8,
+}
 pub const TH32CS_SNAPTHREAD: i32 = 4;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -92,6 +92,7 @@ const ID_BOLD: i32 = 1307;
 const ID_ITALIC: i32 = 1308;
 const ID_CUSTOM_COLOR: i32 = 1309;
 const ID_COLOR_PICK: i32 = 1310;
+const ID_FONT_FAMILY: i32 = 1311;
 
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
@@ -917,6 +918,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             let format = control(dialog, PAGE_DATE, ID_FORMAT);
             set_text(format, &draft.format);
             set_text(control(dialog, PAGE_APPEARANCE, ID_FONT), &draft.font_size);
+            set_text(
+                control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY),
+                &draft.font_family,
+            );
             checked(
                 control(dialog, PAGE_APPEARANCE, ID_MONITORS_PRIMARY),
                 draft.monitors == Monitors::Primary,
@@ -958,6 +963,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_MONITORS_PRIMARY),
             (PAGE_APPEARANCE, ID_MONITORS_ALL),
             (PAGE_APPEARANCE, ID_FONT),
+            (PAGE_APPEARANCE, ID_FONT_FAMILY),
             (PAGE_APPEARANCE, ID_FONT_SPIN),
             (PAGE_APPEARANCE, ID_THEME),
             (PAGE_APPEARANCE, ID_BOLD),
@@ -993,6 +999,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             let font_message = problems
                 .font
                 .as_deref()
+                .or(problems.font_family.as_deref())
                 .or(problems.fit.as_deref())
                 .unwrap_or("");
             set_text(
@@ -1416,6 +1423,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.set_format(&format);
         let font = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT));
         self.controller.set_font_size(&font);
+        let family = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
+        self.controller.set_font_family(&family);
     }
 
     fn handle<P: Platform>(&mut self, dialog: HWND, event: UiEvent, runtime: &mut Runtime<P>) {
@@ -1580,6 +1589,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_font_size(&text);
                     edited(self, runtime);
                 }
+                (ID_FONT_FAMILY, EN_CHANGE) => {
+                    let text = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
+                    self.controller.set_font_family(&text);
+                    edited(self, runtime);
+                }
                 (ID_MONITORS_PRIMARY, _) => {
                     self.controller.set_monitors(Monitors::Primary);
                     edited(self, runtime);
@@ -1674,6 +1688,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let problems = self.controller.evaluate(runtime, now).problems;
         let (page_id, id) = match problems.first() {
             Some(Field::FontSize) => (PAGE_APPEARANCE, ID_FONT),
+            Some(Field::FontFamily) => (PAGE_APPEARANCE, ID_FONT_FAMILY),
             _ => (PAGE_DATE, ID_FORMAT),
         };
         select_page(dialog, page_id);

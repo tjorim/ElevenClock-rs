@@ -285,6 +285,12 @@ impl Platform for NativePlatform {
     fn refresh_fonts(&mut self) -> bool {
         self.renderer.refresh_system_font()
     }
+    fn set_font_family(&mut self, family: Option<&str>) -> bool {
+        self.renderer.set_font_family(family)
+    }
+    fn font_family_exists(&mut self, family: &str) -> bool {
+        crate::render::font_family_exists(family)
+    }
     fn shell_identity(&mut self) -> Option<ShellIdentity> {
         current_shell().map(|(pid, started)| ShellIdentity { pid, started })
     }

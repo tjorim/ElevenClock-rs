@@ -133,6 +133,14 @@ pub trait Platform {
     fn system_appearance(&mut self) -> SystemAppearance;
     /// Re-read the system UI font; true if it changed.
     fn refresh_fonts(&mut self) -> bool;
+    /// Apply the user's font family override (`None` = system font).
+    fn set_font_family(&mut self, _family: Option<&str>) -> bool {
+        false
+    }
+    /// Is `family` installed on this machine?
+    fn font_family_exists(&mut self, _family: &str) -> bool {
+        true
+    }
     fn shell_identity(&mut self) -> Option<ShellIdentity>;
     /// The shell changed (or vanished): retarget event hooks.
     fn shell_changed(&mut self, shell: Option<ShellIdentity>);
@@ -445,6 +453,9 @@ impl<P: Platform> Runtime<P> {
             Input::Preferences(preferences) => {
                 if self.state().preferences().format_source() != preferences.format_source() {
                     self.worst_case = WorstCase::for_format(preferences.format());
+                }
+                if self.state().preferences().font_family() != preferences.font_family() {
+                    self.platform.set_font_family(preferences.font_family());
                 }
                 self.dispatch(Event::PreferencesApplied(preferences));
             }
@@ -1242,6 +1253,9 @@ impl<P: Platform> Runtime<P> {
 /// Settings asks the runtime, which owns the measured clock slots and the renderer,
 /// whether a draft would fit before it is applied.
 impl<P: Platform> LayoutCheck for Runtime<P> {
+    fn has_font(&mut self, family: &str) -> bool {
+        self.platform.font_family_exists(family)
+    }
     fn check(
         &mut self,
         format: &CompiledFormat,
