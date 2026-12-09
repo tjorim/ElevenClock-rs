@@ -478,7 +478,16 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                let inside = point_in_client(hwnd, lp);
+                // The cursor position is the authoritative screen point: the
+                // message's packed words proved untrustworthy in the field.
+                let mut cursor = POINT::default();
+                let _ = GetCursorPos(&mut cursor);
+                let mut rect = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut rect);
+                let inside = cursor.x >= rect.left
+                    && cursor.x < rect.right
+                    && cursor.y >= rect.top
+                    && cursor.y < rect.bottom;
                 let clicked = PRESS.with(|press| {
                     let mut tracker = press.get();
                     let clicked = tracker.up(window_id(hwnd), inside);
@@ -486,17 +495,13 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                     clicked
                 });
                 let _ = ReleaseCapture();
-                let x = i32::from(lp.0 as u16 as i16);
+                let x = cursor.x;
                 let range = COVER.with(|cover| cover.borrow().get(&window_id(hwnd)).copied());
                 let in_strip = range.is_some_and(|(left, right)| x >= left && x < right);
                 if clicked {
                     // Field diagnostics: which side of the overlay took the click.
-                    let mut rect = RECT::default();
-                    let _ = GetWindowRect(hwnd, &mut rect);
-                    let mut cursor = POINT::default();
-                    let _ = GetCursorPos(&mut cursor);
                     logging::log(&format!(
-                        "overlay click: {} x={x} strip={range:?} window=({},{})-({},{}) cursor=({},{})",
+                        "overlay click: {} x={x} strip={range:?} window=({},{})-({},{})",
                         if in_strip {
                             "cover strip"
                         } else {
@@ -505,9 +510,7 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                         rect.left,
                         rect.top,
                         rect.right,
-                        rect.bottom,
-                        cursor.x,
-                        cursor.y
+                        rect.bottom
                     ));
                 }
                 if clicked && in_strip {
