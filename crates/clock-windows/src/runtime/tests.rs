@@ -1973,6 +1973,7 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             text_style: TextStyle::default(),
             font_family: None,
             cover_notifications: false,
+            show_settings_on_launch: true,
             click_action: ClickAction::default(),
         }
         .validate()

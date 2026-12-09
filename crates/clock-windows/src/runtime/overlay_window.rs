@@ -487,20 +487,18 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 });
                 let _ = ReleaseCapture();
                 let x = i32::from(lp.0 as u16 as i16);
-                let in_strip = COVER.with(|cover| {
-                    cover
-                        .borrow()
-                        .get(&window_id(hwnd))
-                        .copied()
-                        .is_some_and(|(left, right)| x >= left && x < right)
-                });
+                let range = COVER.with(|cover| cover.borrow().get(&window_id(hwnd)).copied());
+                let in_strip = range.is_some_and(|(left, right)| x >= left && x < right);
                 if clicked {
                     // Field diagnostics: which side of the overlay took the click.
-                    logging::log(if in_strip {
-                        "overlay click: cover strip"
-                    } else {
-                        "overlay click: clock face"
-                    });
+                    logging::log(&format!(
+                        "overlay click: {} x={x} strip={range:?}",
+                        if in_strip {
+                            "cover strip"
+                        } else {
+                            "clock face"
+                        }
+                    ));
                 }
                 if clicked && in_strip {
                     post_interaction(Interaction::Notifications {

@@ -58,6 +58,9 @@ thread_local! {
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    /// Mirrors the "show settings at launch" preference so the window procedure
+    /// can honour it without reaching into the settings controller.
+    static SETTINGS_ON_LAUNCH: Cell<bool> = const { Cell::new(true) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     /// Timers `SetTimer` refused, with the delay they were meant to have. They are
     /// tried again after the next message so a transient failure cannot freeze the
@@ -785,7 +788,12 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         WM_SHOW_SETTINGS => {
-            SHOW_SETTINGS.set(true);
+            // A duplicate launch asks the running instance for Settings; the
+            // preference can keep that quiet too. The tray menu's own request
+            // goes through Platform::open_settings and is never gated.
+            if SETTINGS_ON_LAUNCH.get() {
+                SHOW_SETTINGS.set(true);
+            }
             LRESULT(0)
         }
         WM_WAKE | WM_INTERACTION => LRESULT(0),
@@ -968,7 +976,7 @@ pub fn run<S: PreferencesStore>(
     let mut runtime = Runtime::new(platform, initial);
     runtime.start();
     settings.service_updates(&mut runtime);
-    if launch == LaunchMode::Interactive {
+    if launch == LaunchMode::Interactive && settings.show_settings_on_launch() {
         settings.show_or_focus(&mut runtime)?;
     }
     if let Some(template) = crate::templates::take_incoming() {
@@ -1086,6 +1094,7 @@ fn pump<S: PreferencesStore>(
     }
     runtime.platform_mut().repaint_invalidated();
     runtime.sync_overlay_failures();
+    SETTINGS_ON_LAUNCH.set(settings.show_settings_on_launch());
     if SHOW_SETTINGS.take() {
         if let Some(template) = crate::templates::take_incoming() {
             settings.receive_template(runtime, &template)?;

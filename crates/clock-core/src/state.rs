@@ -50,6 +50,11 @@ impl State {
     pub fn preferences(&self) -> &ValidatedPreferences {
         &self.preferences
     }
+    /// The text currently painted on an overlay, if any. The runtime uses it to
+    /// repaint after it re-places an overlay behind the reducer's back.
+    pub fn painted_text(&self, key: TaskbarKey) -> Option<&ClockText> {
+        self.taskbars.get(&key.id.0)?.painted.as_ref()
+    }
     /// True while the session is locked.
     pub fn is_locked(&self) -> bool {
         self.locked

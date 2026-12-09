@@ -438,6 +438,13 @@ impl<P: Platform> Runtime<P> {
                 self.platform.hide(snapshot.key);
                 self.faults
                     .insert(snapshot.key, Reason::PlacementFailed(reason));
+                continue;
+            }
+            // The geometry changed behind the reducer, so no Paint effect will
+            // follow it: repaint now or the text waits for the next tick.
+            if let Some(text) = self.state().painted_text(snapshot.key) {
+                let text = text.clone();
+                self.paint(snapshot.key, &text);
             }
         }
     }

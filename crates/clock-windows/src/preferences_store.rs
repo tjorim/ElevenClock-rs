@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 6;
+const VERSION: u64 = 7;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -249,6 +249,9 @@ struct Document {
     /// Phase 5b: the notification-area cover opt-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cover_notifications: Option<bool>,
+    /// Whether a launch opens Settings. Optional in every version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_settings_on_launch: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     updates: Option<UpdateHistory>,
     // Version 3 additions. Defaulted so version 1/2 files still load; a version
@@ -288,6 +291,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         && version != 3
         && version != 4
         && version != 5
+        && version != 6
         && version != VERSION
     {
         return Err(StoreError::UnsupportedVersion(version));
@@ -312,6 +316,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             theme: Theme::try_from(doc.theme.as_str())?,
             update_check_enabled: doc.update_check_enabled.unwrap_or(false),
             cover_notifications: doc.cover_notifications.unwrap_or(false),
+            show_settings_on_launch: doc.show_settings_on_launch.unwrap_or(true),
             font_color: doc.font_color.map(|[r, g, b]| FontColor::new(r, g, b)),
             text_style: TextStyle {
                 bold: doc.bold,
@@ -354,6 +359,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         first_run_completed: value.first_run_completed,
         update_check_enabled: Some(p.update_check_enabled()),
         cover_notifications: Some(p.cover_notifications()),
+        show_settings_on_launch: Some(p.show_settings_on_launch()),
         updates: Some(value.updates.clone()),
         bold: p.text_style().bold,
         italic: p.text_style().italic,
@@ -692,8 +698,9 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 6.into();
+            expected["version"] = 7.into();
             expected["cover_notifications"] = false.into();
+            expected["show_settings_on_launch"] = true.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
             expected["bold"] = false.into();
@@ -706,11 +713,11 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v6-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v7-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v6-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v7-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -824,8 +831,9 @@ mod tests {
         );
         // Saving a v2 file upgrades it to the current version.
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 6.into();
+        expected["version"] = 7.into();
         expected["cover_notifications"] = false.into();
+        expected["show_settings_on_launch"] = true.into();
         expected["bold"] = false.into();
         expected["italic"] = false.into();
         assert_eq!(
@@ -921,7 +929,7 @@ mod tests {
             ClickAction::Launch("C:\\Tools\\clock.bat".into())
         );
         let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(again["version"], serde_json::json!(6));
+        assert_eq!(again["version"], serde_json::json!(7));
         assert_eq!(
             again["click_action"],
             serde_json::json!("C:\\Tools\\clock.bat")
@@ -1010,7 +1018,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 7, u64::MAX] {
+        for version in [0, 8, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -1048,29 +1056,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":7,\"new_shape\":true}";
+        let bytes = b"{\"version\":8,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(7))
+            Err(StoreError::UnsupportedVersion(8))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(7))
+            Err(StoreError::UnsupportedVersion(8))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(7))
+            Err(StoreError::UnsupportedVersion(8))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(7))
+            Err(StoreError::UnsupportedVersion(8))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(7))
+            Err(StoreError::UnsupportedVersion(8))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }

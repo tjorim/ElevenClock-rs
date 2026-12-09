@@ -31,8 +31,9 @@ version envelope. Reads are capped at 64 KiB; typed payload validation rejects
 unknown fields, missing fields, invalid enums, bounds and formats. Version 5
 is the current writer (version 3 added `bold`, `italic` and `font_color`;
 version 4 added the optional `font_family` override; version 5 adds the
-optional left-click `click_action` launch path and version 6 adds the
-optional `cover_notifications` opt-in); versions 1 through 5
+optional left-click `click_action` launch path, version 6 adds the
+optional `cover_notifications` opt-in and version 7 adds
+`show_settings_on_launch`); versions 1 through 6
 remain readable. The theme enum gained a `taskbar` value in phase 5a without a
 version bump: an older executable reading such a file sees damaged data and
 offers recovery, which is the designed downgrade failure. No legacy import is supported. Version 1 migration copies and flushes the original before atomically
@@ -99,8 +100,8 @@ notification version is saved before the tray call. Failed saves prevent those
 actions. A future attempt time defers checks after clock rollback. Managed mode
 ignores the flag and keeps it intact, including when other Settings are applied.
 
-An older executable treats version 6 as unsupported and cannot save it;
-returning to this executable retains the version-5 data. A migration must preserve
+An older executable treats version 7 as unsupported and cannot save it;
+returning to this executable retains the version-6 data. A migration must preserve
 its original input before committing and publish active values only after a successful save. Retain
 fixtures for every supported source version and expected target, with tests for
 upgrade, interrupted/failed commit, reopening and rollback expectations. If older

@@ -34,7 +34,7 @@ const MEASURE_BOX: f32 = 16_384.0;
 
 /// Luminance step of the clock/cover divider: lighter than a dark
 /// background, darker than a light one. Field-tuned; 16/255 reads as a seam.
-const DIVIDER_DELTA: u8 = 32;
+const DIVIDER_DELTA: u8 = 64;
 
 fn subtle_divider(background: Rgb) -> Rgb {
     let lum = (u32::from(background.r) + u32::from(background.g) + u32::from(background.b)) / 3;

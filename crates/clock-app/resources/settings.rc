@@ -160,6 +160,7 @@ BEGIN
     LTEXT "Startup st&atus:", -1, 4, 24, 80, 10
     EDITTEXT 1401, 4, 35, 316, 52, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "&Repair startup entry", 1404, 4, 91, 84, 14, WS_TABSTOP
+    AUTOCHECKBOX "&Show the settings window when ElevenClock-rs starts", 1318, 4, 112, 316, 12, WS_TABSTOP
     LTEXT "", 1405, 4, 109, 316, 24
     LTEXT "This applies to your Windows account only and needs no administrator rights. It takes effect immediately; Apply, Cancel and Reset to defaults do not change it. It is off until you turn it on.", -1, 4, 140, 316, 30
 END

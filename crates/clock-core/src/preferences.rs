@@ -63,6 +63,9 @@ pub struct Preferences {
     /// strip reads clean. The tray buttons underneath keep working (clicks
     /// pass through); Show Desktop is never covered.
     pub cover_notifications: bool,
+    /// Whether a launch opens the Settings window. Off keeps boot launches quiet;
+    /// the tray menu still reaches Settings.
+    pub show_settings_on_launch: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -73,6 +76,7 @@ impl Default for Preferences {
             theme: Theme::System,
             update_check_enabled: false,
             cover_notifications: false,
+            show_settings_on_launch: true,
             font_color: None,
             text_style: TextStyle::default(),
             font_family: None,
@@ -181,6 +185,9 @@ impl ValidatedPreferences {
     }
     pub fn click_action(&self) -> &ClickAction {
         &self.draft.click_action
+    }
+    pub fn show_settings_on_launch(&self) -> bool {
+        self.draft.show_settings_on_launch
     }
     pub fn cover_notifications(&self) -> bool {
         self.draft.cover_notifications
