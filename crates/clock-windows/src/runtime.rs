@@ -33,9 +33,9 @@ use crate::{
     theme::{AppearanceTracker, SystemAppearance},
 };
 use clock_core::{
-    ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event, Monitors, OverlayState,
-    PhysicalRect, ShellGeneration, State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility,
-    TextStyle, ValidatedPreferences, reduce,
+    ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event, Monitors,
+    OverlayState, PhysicalRect, ShellGeneration, State, TaskbarKey, TaskbarSnapshot,
+    TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -176,6 +176,12 @@ pub trait Platform {
     /// Send the single deliberate calendar action for the clicked overlay. Must
     /// not block and must never be retried by the caller.
     fn open_calendar(&mut self, key: TaskbarKey) -> CalendarOutcome;
+    /// Launch the user's left-click program or document via the shell. True
+    /// when the shell accepted it. Default: unavailable (test platforms and
+    /// hosts without a shell).
+    fn launch_program(&mut self, _path: &str) -> bool {
+        false
+    }
     /// Show the fixed menu (modal) and return the chosen command. `paused` selects
     /// the Pause/Resume label.
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand>;
@@ -1168,6 +1174,19 @@ impl<P: Platform> Runtime<P> {
         }
         let now = self.platform.monotonic();
         if !self.activation.ready(now) {
+            return;
+        }
+        // The click action is the user's choice: the calendar, or launching a
+        // program or document. A failed launch never removes overlays — the
+        // native clock was never involved — it is logged generically (no path)
+        // and surfaced by the platform (a tray balloon on Windows).
+        if let ClickAction::Launch(path) = self.state().preferences().click_action() {
+            let path = path.clone();
+            if self.platform.launch_program(&path) {
+                self.activation.record(now);
+            } else {
+                logging::log("click action launch failed");
+            }
             return;
         }
         match self.platform.open_calendar(key) {

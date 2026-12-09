@@ -4,7 +4,7 @@
 
 | Source | Result | Notes |
 | --- | --- | --- |
-| Left press **and** release inside an overlay | One calendar action: a single `SendInput` batch Win down, N down, N up, Win up | Mouse capture pairs press and release; release outside the slot or lost capture does nothing |
+| Left press **and** release inside an overlay | The configured click action: the Windows calendar (default — a single `SendInput` batch Win down, N down, N up, Win up) or `ShellExecuteW "open"` on the user's launch path (Settings → Appearance) | Mouse capture pairs press and release; release outside the slot or lost capture does nothing. A failed launch keeps the overlays, logs one generic line (no path) and shows a tray balloon |
 | A second activation within 400 ms | Ignored | Win+N toggles the flyout; a double click must not open and close it |
 | Activation while Ctrl, Shift, Alt, Win or N is physically held | Nothing sent, overlay unchanged, cooldown not consumed | A held modifier would form a different shortcut; the user's keys are never released by the app |
 | `SendInput` inserts fewer than four events | Accepted key-downs are released, then **all overlays are hidden** and `Reason::ActionFailed` is recorded; no retry | The native clock stays reachable. Pause then Resume (or an Explorer restart) tries again |
@@ -16,7 +16,7 @@
 | UIA **Invoke** on the overlay element | Same as a left click (queued to the UI thread) | See below |
 | Anything while paused, fullscreen-hidden, faulted, or for a stale generation | Ignored | The runtime re-checks the reducer's `OverlayState` before acting |
 
-Out of scope and absent: arbitrary commands, double/middle-click customization, keyboard
+Out of scope and absent: double/middle-click customization, keyboard
 shortcuts beyond standard menu navigation, a duplicated notification counter, shell
 injection, synthetic mouse relay. The menu has exactly three commands (`MenuCommand`).
 

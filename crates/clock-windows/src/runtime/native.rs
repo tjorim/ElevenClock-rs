@@ -448,6 +448,26 @@ impl Platform for NativePlatform {
         // One keystroke batch on the UI thread, no COM, no retry (hosted-desktop evidence).
         interaction::send_win_n()
     }
+    fn launch_program(&mut self, path: &str) -> bool {
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: the owned NUL-terminated buffer lives through the synchronous
+        // shell call; `"open"` is a static literal.
+        let result = unsafe {
+            crate::bindings::ShellExecuteW(
+                None,
+                windows_core::w!("open"),
+                windows_core::PCWSTR(wide.as_ptr()),
+                None,
+                None,
+                crate::bindings::SW_SHOWNORMAL,
+            )
+        };
+        let ok = result.0 as isize > 32;
+        if !ok && let Some(tray) = &mut self.tray {
+            tray.notify_launch_failed();
+        }
+        ok
+    }
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand> {
         interaction::show_menu(self.host, anchor, paused)
     }

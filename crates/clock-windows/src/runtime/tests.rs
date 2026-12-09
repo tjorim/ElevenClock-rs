@@ -7,7 +7,7 @@ use crate::{
     render::PixelSize,
 };
 use clock_core::{
-    DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId, TextStyle, Theme,
+    ClickAction, DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId, TextStyle, Theme,
 };
 use std::collections::{BTreeMap, HashSet};
 use time::format_description::well_known::Rfc3339;
@@ -63,6 +63,7 @@ enum Call {
     Poll(Duration),
     ShellChanged(Option<ShellIdentity>),
     OpenCalendar(TaskbarKey),
+    Launch(String),
     ShowMenu(Option<ScreenPoint>, bool),
     OpenSettings,
     RestoreTray,
@@ -86,6 +87,8 @@ struct Fake {
     bounds_error: bool,
     overlay_failures: Vec<(TaskbarKey, Reason)>,
     calendar: CalendarOutcome,
+    /// Whether the next launch request is accepted by the shell.
+    launch_ok: bool,
     menu_choice: Option<MenuCommand>,
     /// Slot width the fake renderer needs; `None` means it cannot measure.
     fit_needs_width: Option<i32>,
@@ -116,6 +119,7 @@ impl Fake {
             bounds_error: false,
             overlay_failures: Vec::new(),
             calendar: CalendarOutcome::Sent,
+            launch_ok: false,
             menu_choice: None,
             fit_needs_width: None,
             fit_error: false,
@@ -234,6 +238,10 @@ impl Platform for Fake {
     fn open_calendar(&mut self, key: TaskbarKey) -> CalendarOutcome {
         self.calls.push(Call::OpenCalendar(key));
         self.calendar.clone()
+    }
+    fn launch_program(&mut self, path: &str) -> bool {
+        self.calls.push(Call::Launch(path.into()));
+        self.launch_ok
     }
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand> {
         self.calls.push(Call::ShowMenu(anchor, paused));
@@ -1421,6 +1429,46 @@ fn one_click_sends_one_calendar_action_for_the_clicked_taskbar() {
 }
 
 #[test]
+fn a_launch_click_action_replaces_the_calendar_action() {
+    let mut runtime = shown(Monitors::All);
+    runtime.handle(Input::Preferences(
+        Preferences {
+            click_action: ClickAction::Launch("C:\\Tools\\clock.bat".into()),
+            monitors: Monitors::All,
+            ..Preferences::default()
+        }
+        .validate()
+        .unwrap(),
+    ));
+    take(&mut runtime);
+
+    // The default shell answer is "unavailable": the click is reported, the
+    // calendar is never sent, and the overlays stay (the native clock was not
+    // involved in the failed launch).
+    click(&mut runtime, 1);
+    let calls = take(&mut runtime);
+    assert_eq!(calls, vec![Call::Launch("C:\\Tools\\clock.bat".into())]);
+    assert!(
+        runtime
+            .diagnostics()
+            .taskbars
+            .iter()
+            .all(|t| t.reason.is_none())
+    );
+
+    // A successful launch consumes the activation cooldown like the calendar does.
+    runtime.platform.launch_ok = true;
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    click(&mut runtime, 1);
+    assert_eq!(
+        take(&mut runtime),
+        vec![Call::Launch("C:\\Tools\\clock.bat".into())]
+    );
+    click(&mut runtime, 1);
+    assert!(take(&mut runtime).is_empty(), "the cooldown coalesces");
+}
+
+#[test]
 fn rapid_repeat_clicks_coalesce_but_a_later_deliberate_click_works() {
     let mut runtime = shown(Monitors::All);
     click(&mut runtime, 1);
@@ -1910,6 +1958,7 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             font_color: None,
             text_style: TextStyle::default(),
             font_family: None,
+            click_action: ClickAction::default(),
         }
         .validate()
         .unwrap();

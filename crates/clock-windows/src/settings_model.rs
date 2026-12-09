@@ -29,6 +29,7 @@ pub const FONT_MIN: u8 = 6;
 pub const FONT_MAX: u8 = 24;
 const FONT_MESSAGE: &str = "Font size must be between 6 and 24 pt.";
 const FONT_FAMILY_MESSAGE: &str = "Font family not found on this PC.";
+const CLICK_PATH_MESSAGE: &str = "Enter the full path of a program or document.";
 
 /// What the tokens mean, as shown beside the format editor. Every directive the
 /// core accepts is listed (a test keeps the two in step).
@@ -58,6 +59,10 @@ pub struct Draft {
     pub text_style: TextStyle,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
+    /// The left-click action: the calendar, or launching `click_path`.
+    pub click_launch: bool,
+    /// The launch path text; only meaningful when `click_launch` is set.
+    pub click_path: String,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -70,6 +75,11 @@ impl Draft {
             update_check_enabled: preferences.update_check_enabled,
             text_style: preferences.text_style,
             font_color: preferences.font_color,
+            click_launch: matches!(preferences.click_action, clock_core::ClickAction::Launch(_)),
+            click_path: match &preferences.click_action {
+                clock_core::ClickAction::Launch(path) => path.clone(),
+                clock_core::ClickAction::Calendar => String::new(),
+            },
         }
     }
     fn font(&self) -> Result<u8, String> {
@@ -92,6 +102,11 @@ impl Draft {
             text_style: self.text_style,
             font_family: (!self.font_family.trim().is_empty())
                 .then(|| self.font_family.trim().to_owned()),
+            click_action: if self.click_launch {
+                clock_core::ClickAction::Launch(self.click_path.clone())
+            } else {
+                clock_core::ClickAction::Calendar
+            },
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -103,6 +118,8 @@ impl Draft {
             && self.text_style == other.text_style
             && self.font_color == other.font_color
             && self.font_family.trim() == other.font_family.trim()
+            && self.click_launch == other.click_launch
+            && self.click_path.trim() == other.click_path.trim()
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
@@ -147,6 +164,7 @@ pub enum Field {
     Format,
     FontSize,
     FontFamily,
+    ClickPath,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Problems {
@@ -154,6 +172,8 @@ pub struct Problems {
     pub font: Option<String>,
     /// The typed family is not installed on this machine.
     pub font_family: Option<String>,
+    /// The click-action launch path is empty or structurally invalid.
+    pub click_path: Option<String>,
     /// Set only when format and font are valid but the text would not fit.
     pub fit: Option<String>,
 }
@@ -162,6 +182,7 @@ impl Problems {
         self.format.is_none()
             && self.font.is_none()
             && self.font_family.is_none()
+            && self.click_path.is_none()
             && self.fit.is_none()
     }
     /// Where Apply should send the keyboard focus.
@@ -172,6 +193,8 @@ impl Problems {
             Some(Field::FontSize)
         } else if self.font_family.is_some() {
             Some(Field::FontFamily)
+        } else if self.click_path.is_some() {
+            Some(Field::ClickPath)
         } else if self.fit.is_some() {
             Some(Field::Format)
         } else {
@@ -233,6 +256,12 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_font_family(&mut self, text: &str) {
         self.draft.font_family = text.to_owned();
+    }
+    pub fn set_click_launch(&mut self, launch: bool) {
+        self.draft.click_launch = launch;
+    }
+    pub fn set_click_path(&mut self, text: &str) {
+        self.draft.click_path = text.to_owned();
     }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
@@ -314,6 +343,15 @@ impl<S: PreferencesStore> SettingsController<S> {
         let family = self.draft.font_family.trim();
         if !family.is_empty() && !layout.has_font(family) {
             problems.font_family = Some(FONT_FAMILY_MESSAGE.to_owned());
+        }
+        // The same structural rules the core validates; reported next to the
+        // control before Apply ever runs.
+        if self.draft.click_launch {
+            let path = self.draft.click_path.trim();
+            if path.is_empty() || path.chars().count() > 1024 || path.chars().any(char::is_control)
+            {
+                problems.click_path = Some(CLICK_PATH_MESSAGE.to_owned());
+            }
         }
         let compiled = CompiledFormat::parse(&self.draft.format);
         let preview = match &compiled {
@@ -823,6 +861,51 @@ mod tests {
         );
         assert!(c.is_dirty());
         c.set_font_family("");
+        assert!(!c.is_dirty());
+    }
+
+    #[test]
+    fn click_path_is_validated_and_a_blank_launch_path_blocks_apply() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        // The calendar action is the clean default and never dirty.
+        assert!(!c.is_dirty());
+        c.set_click_launch(true);
+        c.set_click_path("");
+        let eval = c.evaluate(&mut layout, now());
+        assert_eq!(
+            eval.problems.click_path.as_deref(),
+            Some("Enter the full path of a program or document.")
+        );
+        assert_eq!(eval.problems.first(), Some(Field::ClickPath));
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Invalid
+        ));
+        // Control characters and absurd lengths are rejected like the core is.
+        for bad in ["a\u{0}b", &"x".repeat(1025)] {
+            c.set_click_path(bad);
+            assert!(c.evaluate(&mut layout, now()).problems.click_path.is_some());
+        }
+        // A real path is clean and dirty; switching back to the calendar is clean.
+        c.set_click_path("  C:\\Tools\\clock.bat  ");
+        let eval = c.evaluate(&mut layout, now());
+        assert!(eval.problems.click_path.is_none());
+        assert!(c.is_dirty());
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(ref validated)
+                if *validated.click_action()
+                    == clock_core::ClickAction::Launch("C:\\Tools\\clock.bat".into())
+        ));
+        c.set_click_launch(false);
+        // Back to the calendar is a change of its own: dirty until applied.
+        assert!(c.is_dirty());
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(ref validated)
+                if *validated.click_action() == clock_core::ClickAction::Calendar
+        ));
         assert!(!c.is_dirty());
     }
 

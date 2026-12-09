@@ -93,6 +93,11 @@ const ID_ITALIC: i32 = 1308;
 const ID_CUSTOM_COLOR: i32 = 1309;
 const ID_COLOR_PICK: i32 = 1310;
 const ID_FONT_FAMILY: i32 = 1311;
+const ID_CLICK_CALENDAR: i32 = 1312;
+const ID_CLICK_LAUNCH: i32 = 1313;
+const ID_CLICK_PATH: i32 = 1314;
+const ID_CLICK_BROWSE: i32 = 1315;
+const ID_CLICK_ERROR: i32 = 1316;
 
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
@@ -956,6 +961,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR),
                 draft.font_color.is_some(),
             );
+            checked(
+                control(dialog, PAGE_APPEARANCE, ID_CLICK_CALENDAR),
+                !draft.click_launch,
+            );
+            checked(
+                control(dialog, PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+                draft.click_launch,
+            );
+            set_text(
+                control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH),
+                &draft.click_path,
+            );
         });
         // A newer app wrote the saved data: nothing here may be edited or saved.
         let editable = !self.controller.saving_blocked();
@@ -973,9 +990,23 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_ITALIC),
             (PAGE_APPEARANCE, ID_CUSTOM_COLOR),
             (PAGE_APPEARANCE, ID_COLOR_PICK),
+            (PAGE_APPEARANCE, ID_CLICK_CALENDAR),
+            (PAGE_APPEARANCE, ID_CLICK_LAUNCH),
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
+        // The path field follows its radio button.
+        let launch_on = self.controller.draft().click_launch && editable;
+        enable(
+            dialog,
+            control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH),
+            launch_on,
+        );
+        enable(
+            dialog,
+            control(dialog, PAGE_APPEARANCE, ID_CLICK_BROWSE),
+            launch_on,
+        );
     }
 
     /// Messages, preview and button states from the draft. Never rewrites an edit
@@ -1008,6 +1039,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             set_text(
                 control(dialog, PAGE_APPEARANCE, ID_FONT_ERROR),
                 font_message,
+            );
+            set_text(
+                control(dialog, PAGE_APPEARANCE, ID_CLICK_ERROR),
+                problems.click_path.as_deref().unwrap_or(""),
             );
             set_text(control(dialog, PAGE_DATE, ID_PREVIEW), &evaluation.preview);
         });
@@ -1421,6 +1456,34 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         })
     }
 
+    /// The standard file picker, for the click-action path. `None` on cancel.
+    fn browse_path(&self, dialog: HWND) -> Option<String> {
+        let mut buffer = vec![0u16; 1024];
+        // Double-NUL-terminated filter list, plus its own terminating NUL.
+        let filter: Vec<u16> = "Programs and documents\0*.exe;*.lnk;*.bat;*.cmd;*.msc;*\0\0"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut ofn = OPENFILENAMEW {
+            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: dialog,
+            lpstrFilter: PCWSTR(filter.as_ptr()),
+            lpstrFile: PWSTR(buffer.as_mut_ptr()),
+            nMaxFile: buffer.len() as u32,
+            Flags: (OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER) as u32,
+            ..Default::default()
+        };
+        // SAFETY: GetOpenFileNameW fills in lpstrFile; the buffers outlive the
+        // call and no borrowed state crosses it.
+        let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+        ok.as_bool()
+            .then(|| {
+                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                String::from_utf16_lossy(&buffer[..len])
+            })
+            .filter(|text| !text.trim().is_empty())
+    }
+
     fn pull_inputs(&mut self, dialog: HWND) {
         let format = get_text(control(dialog, PAGE_DATE, ID_FORMAT));
         self.controller.set_format(&format);
@@ -1428,6 +1491,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.set_font_size(&font);
         let family = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
         self.controller.set_font_family(&family);
+        let launch = send(
+            control(dialog, PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+            BM_GETCHECK as u32,
+            0,
+            0,
+        ) == 1;
+        self.controller.set_click_launch(launch);
+        let path = get_text(control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH));
+        self.controller.set_click_path(&path);
     }
 
     fn handle<P: Platform>(&mut self, dialog: HWND, event: UiEvent, runtime: &mut Runtime<P>) {
@@ -1592,6 +1664,40 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_font_size(&text);
                     edited(self, runtime);
                 }
+                (ID_CLICK_CALENDAR, 0) | (ID_CLICK_LAUNCH, 0) => {
+                    let launch = send(
+                        control(dialog, PAGE_APPEARANCE, ID_CLICK_LAUNCH),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_click_launch(launch);
+                    // The path field only matters while its radio is chosen.
+                    let editable = !self.controller.saving_blocked();
+                    enable(
+                        dialog,
+                        control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH),
+                        launch && editable,
+                    );
+                    enable(
+                        dialog,
+                        control(dialog, PAGE_APPEARANCE, ID_CLICK_BROWSE),
+                        launch && editable,
+                    );
+                    edited(self, runtime);
+                }
+                (ID_CLICK_PATH, EN_CHANGE) => {
+                    let text = get_text(control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH));
+                    self.controller.set_click_path(&text);
+                    edited(self, runtime);
+                }
+                (ID_CLICK_BROWSE, 0) => {
+                    if let Some(path) = self.browse_path(dialog) {
+                        set_text(control(dialog, PAGE_APPEARANCE, ID_CLICK_PATH), &path);
+                        self.controller.set_click_path(&path);
+                        edited(self, runtime);
+                    }
+                }
                 (ID_FONT_FAMILY, code) if code == EN_CHANGE || code == CBN_SELCHANGE as u32 => {
                     let text = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
                     self.controller.set_font_family(&text);
@@ -1692,6 +1798,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let (page_id, id) = match problems.first() {
             Some(Field::FontSize) => (PAGE_APPEARANCE, ID_FONT),
             Some(Field::FontFamily) => (PAGE_APPEARANCE, ID_FONT_FAMILY),
+            Some(Field::ClickPath) => (PAGE_APPEARANCE, ID_CLICK_PATH),
             _ => (PAGE_DATE, ID_FORMAT),
         };
         select_page(dialog, page_id);

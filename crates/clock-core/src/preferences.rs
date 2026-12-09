@@ -32,6 +32,15 @@ pub struct TextStyle {
     pub bold: bool,
     pub italic: bool,
 }
+/// What a left click, or a screen-reader Invoke, on an overlay does.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum ClickAction {
+    /// Open the Windows calendar (the historical behaviour).
+    #[default]
+    Calendar,
+    /// Launch the user's program or document at this path via the shell.
+    Launch(String),
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preferences {
     pub format: String,
@@ -45,6 +54,9 @@ pub struct Preferences {
     /// `None` uses the system message font. Whether the family exists on the
     /// machine is checked by the Windows settings layer, not here.
     pub font_family: Option<String>,
+    /// What clicking the overlay does. Structural checks only; whether the path
+    /// exists is the shell's answer at click time.
+    pub click_action: ClickAction,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -57,6 +69,7 @@ impl Default for Preferences {
             font_color: None,
             text_style: TextStyle::default(),
             font_family: None,
+            click_action: ClickAction::default(),
         }
     }
 }
@@ -67,6 +80,7 @@ pub enum PreferencesError {
     InvalidMonitors(String),
     InvalidTheme(String),
     InvalidFontFamily,
+    InvalidClickPath,
 }
 impl fmt::Display for PreferencesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -76,6 +90,7 @@ impl fmt::Display for PreferencesError {
             Self::InvalidMonitors(_) => f.write_str("Unrecognized display selection."),
             Self::InvalidTheme(_) => f.write_str("Unrecognized theme."),
             Self::InvalidFontFamily => f.write_str("Invalid font family name."),
+            Self::InvalidClickPath => f.write_str("Invalid program path."),
         }
     }
 }
@@ -106,6 +121,20 @@ impl Preferences {
                 self.font_family = Some(family);
             }
         }
+        // A blank path means the calendar action, like an empty font family.
+        self.click_action = match std::mem::replace(&mut self.click_action, ClickAction::Calendar) {
+            ClickAction::Launch(path) => {
+                let path = path.trim();
+                if path.is_empty() {
+                    ClickAction::Calendar
+                } else if path.chars().count() > 1024 || path.chars().any(char::is_control) {
+                    return Err(PreferencesError::InvalidClickPath);
+                } else {
+                    ClickAction::Launch(path.to_owned())
+                }
+            }
+            ClickAction::Calendar => ClickAction::Calendar,
+        };
         Ok(ValidatedPreferences {
             draft: self,
             compiled,
@@ -142,6 +171,9 @@ impl ValidatedPreferences {
     }
     pub fn font_family(&self) -> Option<&str> {
         self.draft.font_family.as_deref()
+    }
+    pub fn click_action(&self) -> &ClickAction {
+        &self.draft.click_action
     }
 }
 impl TryFrom<&str> for Monitors {

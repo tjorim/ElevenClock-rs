@@ -136,6 +136,34 @@ impl Tray {
             self.registered = unsafe { Shell_NotifyIconW(NIM_MODIFY as u32, &data) }.as_bool();
         }
     }
+
+    /// The left-click launch path did not work. The path itself never appears
+    /// in the balloon (redaction); the user is pointed at Settings.
+    pub fn notify_launch_failed(&mut self) {
+        if !self.registered {
+            return;
+        }
+        let mut data = self.data();
+        data.uFlags = crate::bindings::NIF_INFO as u32;
+        let message =
+            "ElevenClock-rs could not open the program or document. Check its path in Settings.";
+        for (slot, unit) in data.szInfo.iter_mut().take(255).zip(message.encode_utf16()) {
+            *slot = unit;
+        }
+        for (slot, unit) in data
+            .szInfoTitle
+            .iter_mut()
+            .zip("ElevenClock-rs".encode_utf16())
+        {
+            *slot = unit;
+        }
+        data.dwInfoFlags = crate::bindings::NIIF_ERROR as u32;
+        // SAFETY: initialized structure and bounded NUL-terminated inline buffers;
+        // this call runs on the tray's owning UI thread.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY as u32, &data);
+        }
+    }
 }
 
 impl Drop for Tray {

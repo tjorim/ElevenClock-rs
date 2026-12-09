@@ -505,3 +505,9 @@ Windows.Win32.WinHttpSendRequest
 Windows.Win32.WinHttpSetOption
 Windows.Win32.WinHttpSetStatusCallback
 Windows.Win32.WinHttpSetTimeouts
+Windows.Win32.GetOpenFileNameW
+OPENFILENAMEW
+Windows.Win32.OFN_FILEMUSTEXIST
+Windows.Win32.OFN_PATHMUSTEXIST
+Windows.Win32.OFN_EXPLORER
+Windows.Win32.NIIF_ERROR

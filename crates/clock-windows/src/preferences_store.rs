@@ -1,6 +1,7 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    FontColor, Monitors, Preferences, PreferencesError, TextStyle, Theme, ValidatedPreferences,
+    ClickAction, FontColor, Monitors, Preferences, PreferencesError, TextStyle, Theme,
+    ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -259,6 +260,10 @@ struct Document {
     // system font. Optional in every version, so no presence check is needed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     font_family: Option<String>,
+    // Version 5 addition: the left-click launch path; absent means the calendar
+    // action. Optional in every version, so no presence check is needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    click_action: Option<String>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -275,7 +280,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         .get("version")
         .and_then(|v| v.as_u64())
         .ok_or(StoreError::DamagedData)?;
-    if version != 1 && version != 2 && version != 3 && version != VERSION {
+    if version != 1 && version != 2 && version != 3 && version != 4 && version != VERSION {
         return Err(StoreError::UnsupportedVersion(version));
     }
     let doc: Document = serde_json::from_slice(bytes).map_err(|_| StoreError::DamagedData)?;
@@ -303,6 +308,10 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 italic: doc.italic,
             },
             font_family: doc.font_family,
+            click_action: doc
+                .click_action
+                .map(ClickAction::Launch)
+                .unwrap_or_default(),
         }
         .validate()
     })()
@@ -338,6 +347,10 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         italic: p.text_style().italic,
         font_color: p.font_color().map(|color| [color.r, color.g, color.b]),
         font_family: p.font_family().map(str::to_owned),
+        click_action: match p.click_action() {
+            ClickAction::Calendar => None,
+            ClickAction::Launch(path) => Some(path.clone()),
+        },
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -665,7 +678,7 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 4.into();
+            expected["version"] = 5.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
             expected["bold"] = false.into();
@@ -678,11 +691,11 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v4-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v5-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v4-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v5-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -796,7 +809,7 @@ mod tests {
         );
         // Saving a v2 file upgrades it to the current version.
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 4.into();
+        expected["version"] = 5.into();
         expected["bold"] = false.into();
         expected["italic"] = false.into();
         assert_eq!(
@@ -859,6 +872,44 @@ mod tests {
             decode(serde_json::to_vec(&missing).unwrap().as_slice()),
             Err(StoreError::DamagedData)
         ));
+    }
+
+    #[test]
+    fn click_action_survives_the_round_trip_and_v4_files_stay_readable() {
+        // A version-4 document (no click_action field) decodes as the calendar.
+        let v4 = serde_json::json!({
+            "version": 4,
+            "format": "%H:%M\n%g%V.%u",
+            "monitors": "primary",
+            "font_size_pt": 9,
+            "theme": "system",
+            "first_run_completed": false,
+            "update_check_enabled": false,
+            "updates": {"last_update_check": null, "last_notified_version": null, "backoff_until": 0},
+            "bold": false,
+            "italic": false,
+        });
+        let stored = decode(serde_json::to_vec(&v4).unwrap().as_slice()).unwrap();
+        assert_eq!(*stored.preferences.click_action(), ClickAction::Calendar);
+
+        // A version-5 document carrying the launch path survives decode -> encode.
+        let mut v5 = v4.as_object().unwrap().clone();
+        v5.insert("version".into(), serde_json::json!(5));
+        v5.insert(
+            "click_action".into(),
+            serde_json::json!("C:\\Tools\\clock.bat"),
+        );
+        let stored = decode(serde_json::to_vec(&v5).unwrap().as_slice()).unwrap();
+        assert_eq!(
+            *stored.preferences.click_action(),
+            ClickAction::Launch("C:\\Tools\\clock.bat".into())
+        );
+        let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        assert_eq!(again["version"], serde_json::json!(5));
+        assert_eq!(
+            again["click_action"],
+            serde_json::json!("C:\\Tools\\clock.bat")
+        );
     }
 
     #[test]
@@ -943,7 +994,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 5, u64::MAX] {
+        for version in [0, 6, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -981,29 +1032,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":5,\"new_shape\":true}";
+        let bytes = b"{\"version\":6,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(5))
+            Err(StoreError::UnsupportedVersion(6))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(5))
+            Err(StoreError::UnsupportedVersion(6))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(5))
+            Err(StoreError::UnsupportedVersion(6))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(5))
+            Err(StoreError::UnsupportedVersion(6))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(5))
+            Err(StoreError::UnsupportedVersion(6))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }

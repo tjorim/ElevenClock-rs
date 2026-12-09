@@ -537,6 +537,11 @@ pub unsafe fn GetNativeSystemInfo(lpsysteminfo: *mut SYSTEM_INFO) {
     unsafe { GetNativeSystemInfo(lpsysteminfo as _) }
 }
 #[inline]
+pub unsafe fn GetOpenFileNameW(param0: *mut OPENFILENAMEW) -> windows_core::BOOL {
+    windows_core::link!("comdlg32.dll" "system" fn GetOpenFileNameW(param0 : *mut OPENFILENAMEW) -> windows_core::BOOL);
+    unsafe { GetOpenFileNameW(param0 as _) }
+}
+#[inline]
 pub unsafe fn GetProcessHandleCount(
     hprocess: HANDLE,
     pdwhandlecount: *mut u32,
@@ -4203,6 +4208,9 @@ pub struct LPARAM(pub isize);
 pub type LPCCHOOKPROC = Option<
     unsafe extern "system" fn(param0: HWND, param1: u32, param2: WPARAM, param3: LPARAM) -> usize,
 >;
+pub type LPOFNHOOKPROC = Option<
+    unsafe extern "system" fn(param0: HWND, param1: u32, param2: WPARAM, param3: LPARAM) -> usize,
+>;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LRESULT(pub isize);
@@ -4252,6 +4260,7 @@ pub const NIF_INFO: i32 = 16;
 pub const NIF_MESSAGE: i32 = 1;
 pub const NIF_SHOWTIP: i32 = 128;
 pub const NIF_TIP: i32 = 4;
+pub const NIIF_ERROR: i32 = 3;
 pub const NIIF_INFO: i32 = 1;
 pub const NIM_ADD: i32 = 0;
 pub const NIM_DELETE: i32 = 2;
@@ -4398,6 +4407,9 @@ pub struct OBJECT_ATTRIBUTES {
 pub const OBJID_CLIENT: i32 = -4;
 pub const OBJID_WINDOW: i32 = 0;
 pub const OBJ_CASE_INSENSITIVE: i32 = 64;
+pub const OFN_EXPLORER: i32 = 524288;
+pub const OFN_FILEMUSTEXIST: i32 = 4096;
+pub const OFN_PATHMUSTEXIST: i32 = 2048;
 pub type OLDFONTENUMPROCW = Option<
     unsafe extern "system" fn(
         param0: *const LOGFONTW,
@@ -4406,6 +4418,66 @@ pub type OLDFONTENUMPROCW = Option<
         param3: LPARAM,
     ) -> i32,
 >;
+#[repr(C, packed(1))]
+#[cfg(target_arch = "x86")]
+#[derive(Clone, Copy, Default)]
+pub struct OPENFILENAMEW {
+    pub lStructSize: u32,
+    pub hwndOwner: HWND,
+    pub hInstance: HINSTANCE,
+    pub lpstrFilter: windows_core::PCWSTR,
+    pub lpstrCustomFilter: windows_core::PWSTR,
+    pub nMaxCustFilter: u32,
+    pub nFilterIndex: u32,
+    pub lpstrFile: windows_core::PWSTR,
+    pub nMaxFile: u32,
+    pub lpstrFileTitle: windows_core::PWSTR,
+    pub nMaxFileTitle: u32,
+    pub lpstrInitialDir: windows_core::PCWSTR,
+    pub lpstrTitle: windows_core::PCWSTR,
+    pub Flags: u32,
+    pub nFileOffset: u16,
+    pub nFileExtension: u16,
+    pub lpstrDefExt: windows_core::PCWSTR,
+    pub lCustData: LPARAM,
+    pub lpfnHook: LPOFNHOOKPROC,
+    pub lpTemplateName: windows_core::PCWSTR,
+    pub pvReserved: *mut core::ffi::c_void,
+    pub dwReserved: u32,
+    pub FlagsEx: u32,
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OPENFILENAMEW {
+    pub lStructSize: u32,
+    pub hwndOwner: HWND,
+    pub hInstance: HINSTANCE,
+    pub lpstrFilter: windows_core::PCWSTR,
+    pub lpstrCustomFilter: windows_core::PWSTR,
+    pub nMaxCustFilter: u32,
+    pub nFilterIndex: u32,
+    pub lpstrFile: windows_core::PWSTR,
+    pub nMaxFile: u32,
+    pub lpstrFileTitle: windows_core::PWSTR,
+    pub nMaxFileTitle: u32,
+    pub lpstrInitialDir: windows_core::PCWSTR,
+    pub lpstrTitle: windows_core::PCWSTR,
+    pub Flags: u32,
+    pub nFileOffset: u16,
+    pub nFileExtension: u16,
+    pub lpstrDefExt: windows_core::PCWSTR,
+    pub lCustData: LPARAM,
+    pub lpfnHook: LPOFNHOOKPROC,
+    pub lpTemplateName: windows_core::PCWSTR,
+    pub pvReserved: *mut core::ffi::c_void,
+    pub dwReserved: u32,
+    pub FlagsEx: u32,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OVERLAPPED {

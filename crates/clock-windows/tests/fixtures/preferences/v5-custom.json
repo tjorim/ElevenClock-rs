@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "format": "%Y-%m-%d %H:%M:%S",
   "monitors": "all",
   "font_size_pt": 24,

@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "format": "%H:%M\n%g%V.%u",
   "monitors": "primary",
   "font_size_pt": 9,

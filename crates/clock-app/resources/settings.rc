@@ -81,7 +81,7 @@ BEGIN
 END
 
 // Page 2: Appearance.
-112 DIALOGEX 0, 0, 324, 226
+112 DIALOGEX 0, 0, 324, 292
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI Variable Text"
@@ -105,6 +105,13 @@ BEGIN
     PUSHBUTTON "&Choose color…", 1310, 168, 156, 76, 14, WS_TABSTOP
     LTEXT "Font &family (blank uses the system font):", -1, 4, 174, 316, 10
     COMBOBOX 1311, 4, 186, 316, 300, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    LTEXT "When the clock is clicked:", -1, 4, 206, 150, 10
+    AUTORADIOBUTTON "Open Windows &calendar (default)", 1312, 12, 218, 300, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Open a &program or document", 1313, 12, 232, 300, 12
+    LTEXT "Program or document &path:", -1, 4, 248, 150, 10
+    EDITTEXT 1314, 4, 260, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Browse…", 1315, 276, 259, 44, 16, WS_TABSTOP
+    LTEXT "", 1316, 4, 276, 316, 10
 END
 
 // Page 5: presentation templates. Import stages a draft; Apply remains explicit.
