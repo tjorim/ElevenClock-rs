@@ -976,11 +976,6 @@ pub fn run<S: PreferencesStore>(
     let mut runtime = Runtime::new(platform, initial);
     runtime.start();
     settings.service_updates(&mut runtime);
-    logging::log(&format!(
-        "launch: interactive={} show_settings_on_launch={}",
-        launch == LaunchMode::Interactive,
-        settings.show_settings_on_launch()
-    ));
     if launch == LaunchMode::Interactive && settings.show_settings_on_launch() {
         settings.show_or_focus(&mut runtime)?;
     }
