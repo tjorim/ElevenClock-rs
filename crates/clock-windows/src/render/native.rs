@@ -81,6 +81,54 @@ fn system_font_family() -> String {
     }
 }
 
+/// The installed font families, for the Settings pulldown. English names where
+/// the collection has them (the names the validation matches), else the first.
+pub fn font_families() -> Vec<String> {
+    let Ok(factory) =
+        (unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) })
+    else {
+        return Vec::new();
+    };
+    // SAFETY: shared factory on this thread; every interface outlives its use.
+    let mut collection: Option<IDWriteFontCollection> = None;
+    let _ = unsafe { factory.GetSystemFontCollection(&mut collection, false) };
+    let Some(collection) = collection else {
+        return Vec::new();
+    };
+    let english = null_terminated("en-US");
+    let mut families = Vec::new();
+    for index in 0..unsafe { collection.GetFontFamilyCount() } {
+        let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else {
+            continue;
+        };
+        let Ok(strings) = (unsafe { family.GetFamilyNames() }) else {
+            continue;
+        };
+        let count = unsafe { strings.GetCount() };
+        if count == 0 {
+            continue;
+        }
+        let mut locale = 0;
+        let mut exists = windows_core::BOOL(0);
+        let _ =
+            unsafe { strings.FindLocaleName(PCWSTR(english.as_ptr()), &mut locale, &mut exists) };
+        let pick = if exists.0 != 0 { locale } else { 0 };
+        let length = match unsafe { strings.GetStringLength(pick) } {
+            Ok(length) => length,
+            Err(_) => continue,
+        };
+        let mut buffer = vec![0u16; length as usize + 1];
+        let ok = unsafe { strings.GetString(pick, buffer.as_mut_ptr(), length + 1) }.is_ok();
+        if ok {
+            let name = String::from_utf16_lossy(&buffer[..length as usize]);
+            if !name.is_empty() {
+                families.push(name);
+            }
+        }
+    }
+    families
+}
+
 /// Is `family` installed? Asked of the same engine that renders: the DWrite
 /// system font collection, exact and case-insensitive, no GDI charset filtering.
 /// Empty names are rejected by the callers; this answers "installed or not".

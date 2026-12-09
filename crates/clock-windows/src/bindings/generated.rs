@@ -2661,6 +2661,24 @@ windows_core::imp::define_interface!(
 );
 windows_core::imp::interface_hierarchy!(IDWriteFontCollection, windows_core::IUnknown);
 impl IDWriteFontCollection {
+    pub unsafe fn GetFontFamilyCount(&self) -> u32 {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetFontFamilyCount)(
+                windows_core::Interface::as_raw(self),
+            )
+        }
+    }
+    pub unsafe fn GetFontFamily(&self, index: u32) -> windows_core::Result<IDWriteFontFamily> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFontFamily)(
+                windows_core::Interface::as_raw(self),
+                index,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
     pub unsafe fn FindFamilyName<P0>(
         &self,
         familyname: P0,
@@ -2683,8 +2701,12 @@ impl IDWriteFontCollection {
 #[repr(C)]
 pub struct IDWriteFontCollection_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
-    GetFontFamilyCount: usize,
-    GetFontFamily: usize,
+    pub GetFontFamilyCount: unsafe extern "system" fn(*mut core::ffi::c_void) -> u32,
+    pub GetFontFamily: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     pub FindFamilyName: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         windows_core::PCWSTR,
@@ -2694,6 +2716,321 @@ pub struct IDWriteFontCollection_Vtbl {
     GetFontFromFontFace: usize,
 }
 impl windows_core::RuntimeName for IDWriteFontCollection {}
+windows_core::imp::define_interface!(
+    IDWriteFontFamily,
+    IDWriteFontFamily_Vtbl,
+    0xda20d8ef_812a_4c43_9802_62ec4abd7add
+);
+impl core::ops::Deref for IDWriteFontFamily {
+    type Target = IDWriteFontList;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(IDWriteFontFamily, windows_core::IUnknown, IDWriteFontList);
+impl IDWriteFontFamily {
+    pub unsafe fn GetFamilyNames(&self) -> windows_core::Result<IDWriteLocalizedStrings> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFamilyNames)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+}
+#[repr(C)]
+pub struct IDWriteFontFamily_Vtbl {
+    pub base__: IDWriteFontList_Vtbl,
+    pub GetFamilyNames: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    GetFirstMatchingFont: usize,
+    GetMatchingFonts: usize,
+}
+impl windows_core::RuntimeName for IDWriteFontFamily {}
+windows_core::imp::define_interface!(
+    IDWriteFontList,
+    IDWriteFontList_Vtbl,
+    0x1a0d8438_1d97_4ec1_aef9_a2fb86ed6acb
+);
+windows_core::imp::interface_hierarchy!(IDWriteFontList, windows_core::IUnknown);
+#[repr(C)]
+pub struct IDWriteFontList_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    GetFontCollection: usize,
+    GetFontCount: usize,
+    GetFont: usize,
+}
+impl windows_core::RuntimeName for IDWriteFontList {}
+windows_core::imp::define_interface!(
+    IDWriteLocalizedStrings,
+    IDWriteLocalizedStrings_Vtbl,
+    0x08256209_099a_4b34_b86d_c22b110e7771
+);
+windows_core::imp::interface_hierarchy!(IDWriteLocalizedStrings, windows_core::IUnknown);
+impl IDWriteLocalizedStrings {
+    pub unsafe fn GetCount(&self) -> u32 {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetCount)(windows_core::Interface::as_raw(self))
+        }
+    }
+    pub unsafe fn FindLocaleName<P0>(
+        &self,
+        localename: P0,
+        index: *mut u32,
+        exists: *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).FindLocaleName)(
+                windows_core::Interface::as_raw(self),
+                localename.param().abi(),
+                index as _,
+                exists as _,
+            )
+        }
+    }
+    pub unsafe fn GetLocaleNameLength(&self, index: u32) -> windows_core::Result<u32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetLocaleNameLength)(
+                windows_core::Interface::as_raw(self),
+                index,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetLocaleName(
+        &self,
+        index: u32,
+        localename: *mut u16,
+        size: u32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetLocaleName)(
+                windows_core::Interface::as_raw(self),
+                index,
+                localename as _,
+                size,
+            )
+        }
+    }
+    pub unsafe fn GetStringLength(&self, index: u32) -> windows_core::Result<u32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetStringLength)(
+                windows_core::Interface::as_raw(self),
+                index,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetString(
+        &self,
+        index: u32,
+        stringbuffer: *mut u16,
+        size: u32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetString)(
+                windows_core::Interface::as_raw(self),
+                index,
+                stringbuffer as _,
+                size,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IDWriteLocalizedStrings_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetCount: unsafe extern "system" fn(*mut core::ffi::c_void) -> u32,
+    pub FindLocaleName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        *mut u32,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    pub GetLocaleNameLength:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut u32) -> windows_core::HRESULT,
+    pub GetLocaleName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut u16,
+        u32,
+    ) -> windows_core::HRESULT,
+    pub GetStringLength:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u32, *mut u32) -> windows_core::HRESULT,
+    pub GetString: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut u16,
+        u32,
+    ) -> windows_core::HRESULT,
+}
+pub trait IDWriteLocalizedStrings_Impl: windows_core::IUnknownImpl {
+    fn GetCount(&self) -> u32;
+    fn FindLocaleName(
+        &self,
+        localename: &windows_core::PCWSTR,
+        index: *mut u32,
+        exists: *mut windows_core::BOOL,
+    ) -> windows_core::Result<()>;
+    fn GetLocaleNameLength(&self, index: u32) -> windows_core::Result<u32>;
+    fn GetLocaleName(
+        &self,
+        index: u32,
+        localename: *mut u16,
+        size: u32,
+    ) -> windows_core::Result<()>;
+    fn GetStringLength(&self, index: u32) -> windows_core::Result<u32>;
+    fn GetString(&self, index: u32, stringbuffer: *mut u16, size: u32) -> windows_core::Result<()>;
+}
+impl IDWriteLocalizedStrings_Vtbl {
+    pub const fn new<Identity: IDWriteLocalizedStrings_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn GetCount<
+            Identity: IDWriteLocalizedStrings_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+        ) -> u32 {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteLocalizedStrings_Impl::GetCount(this)
+            }
+        }
+        unsafe extern "system" fn FindLocaleName<
+            Identity: IDWriteLocalizedStrings_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            localename: windows_core::PCWSTR,
+            index: *mut u32,
+            exists: *mut windows_core::BOOL,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteLocalizedStrings_Impl::FindLocaleName(
+                    this,
+                    core::mem::transmute(&localename),
+                    core::mem::transmute_copy(&index),
+                    core::mem::transmute_copy(&exists),
+                )
+                .into()
+            }
+        }
+        unsafe extern "system" fn GetLocaleNameLength<
+            Identity: IDWriteLocalizedStrings_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            index: u32,
+            length: *mut u32,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                match IDWriteLocalizedStrings_Impl::GetLocaleNameLength(
+                    this,
+                    core::mem::transmute_copy(&index),
+                ) {
+                    Ok(ok__) => {
+                        length.write(ok__);
+                        windows_core::HRESULT(0)
+                    }
+                    Err(err) => err.into(),
+                }
+            }
+        }
+        unsafe extern "system" fn GetLocaleName<
+            Identity: IDWriteLocalizedStrings_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            index: u32,
+            localename: *mut u16,
+            size: u32,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteLocalizedStrings_Impl::GetLocaleName(
+                    this,
+                    core::mem::transmute_copy(&index),
+                    core::mem::transmute_copy(&localename),
+                    core::mem::transmute_copy(&size),
+                )
+                .into()
+            }
+        }
+        unsafe extern "system" fn GetStringLength<
+            Identity: IDWriteLocalizedStrings_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            index: u32,
+            length: *mut u32,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                match IDWriteLocalizedStrings_Impl::GetStringLength(
+                    this,
+                    core::mem::transmute_copy(&index),
+                ) {
+                    Ok(ok__) => {
+                        length.write(ok__);
+                        windows_core::HRESULT(0)
+                    }
+                    Err(err) => err.into(),
+                }
+            }
+        }
+        unsafe extern "system" fn GetString<
+            Identity: IDWriteLocalizedStrings_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            index: u32,
+            stringbuffer: *mut u16,
+            size: u32,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteLocalizedStrings_Impl::GetString(
+                    this,
+                    core::mem::transmute_copy(&index),
+                    core::mem::transmute_copy(&stringbuffer),
+                    core::mem::transmute_copy(&size),
+                )
+                .into()
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            GetCount: GetCount::<Identity, OFFSET>,
+            FindLocaleName: FindLocaleName::<Identity, OFFSET>,
+            GetLocaleNameLength: GetLocaleNameLength::<Identity, OFFSET>,
+            GetLocaleName: GetLocaleName::<Identity, OFFSET>,
+            GetStringLength: GetStringLength::<Identity, OFFSET>,
+            GetString: GetString::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IDWriteLocalizedStrings as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IDWriteLocalizedStrings {}
 windows_core::imp::define_interface!(
     IDWriteTextFormat,
     IDWriteTextFormat_Vtbl,

@@ -918,10 +918,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             let format = control(dialog, PAGE_DATE, ID_FORMAT);
             set_text(format, &draft.format);
             set_text(control(dialog, PAGE_APPEARANCE, ID_FONT), &draft.font_size);
-            set_text(
-                control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY),
-                &draft.font_family,
-            );
+            // The family list is machine state; refresh it with the draft text.
+            let family_combo = control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY);
+            send(family_combo, CB_RESETCONTENT as u32, 0, 0);
+            for family in crate::render::font_families() {
+                add_string(family_combo, &family);
+            }
+            set_text(family_combo, &draft.font_family);
             checked(
                 control(dialog, PAGE_APPEARANCE, ID_MONITORS_PRIMARY),
                 draft.monitors == Monitors::Primary,
@@ -1589,7 +1592,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_font_size(&text);
                     edited(self, runtime);
                 }
-                (ID_FONT_FAMILY, EN_CHANGE) => {
+                (ID_FONT_FAMILY, code) if code == EN_CHANGE || code == CBN_SELCHANGE as u32 => {
                     let text = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
                     self.controller.set_font_family(&text);
                     edited(self, runtime);

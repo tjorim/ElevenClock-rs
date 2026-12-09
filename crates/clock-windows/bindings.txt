@@ -84,7 +84,9 @@ Windows.Win32.EM_LIMITTEXT
 // resolves by bare name.
 EnumFontFamiliesExW
 Windows.Win32.IDWriteFactory::GetSystemFontCollection
-Windows.Win32.IDWriteFontCollection::FindFamilyName
+Windows.Win32.IDWriteFontCollection::{FindFamilyName, GetFontFamilyCount, GetFontFamily}
+Windows.Win32.IDWriteFontFamily::GetFamilyNames
+Windows.Win32.IDWriteLocalizedStrings
 Windows.Win32.GetDC
 Windows.Win32.ReleaseDC
 Windows.Win32.EM_SETSEL
