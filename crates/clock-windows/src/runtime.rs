@@ -44,6 +44,46 @@ use std::{
 };
 use time::OffsetDateTime;
 
+/// Phase 5c: physical-px sliver covering the native clock's drawn edge that the
+/// shell's UIA clock rect leaves out. Measured at 3 px on the field VM; tune
+/// against the VM before freezing.
+pub const EDGE_SLIVER: i32 = 3;
+
+/// Phase 5b/5c placement: the validated clock rect grown by `EDGE_SLIVER` on
+/// each side (5c), and — when the user opts in — right across the notification
+/// area up to (never including) Show Desktop (5b). Clamped to the taskbar rect.
+/// Returns the placement bounds and, when covering, the click-through strip's
+/// screen x-range.
+pub fn grow_placement(
+    clock: PhysicalRect,
+    cover: bool,
+    show_desktop: Option<PhysicalRect>,
+    taskbar: PhysicalRect,
+) -> (PhysicalRect, Option<(i32, i32)>) {
+    let left = clock.left().saturating_sub(EDGE_SLIVER).max(taskbar.left());
+    let right = if cover {
+        show_desktop
+            .map(PhysicalRect::left)
+            .unwrap_or(taskbar.right())
+    } else {
+        clock.right() + EDGE_SLIVER
+    };
+    let right = right.clamp(left + 1, taskbar.right());
+    let strip = if cover && right > clock.right() {
+        Some((clock.right(), right))
+    } else {
+        None
+    };
+    let bounds = PhysicalRect::new(
+        left,
+        clock.top(),
+        right - left,
+        clock.bottom() - clock.top(),
+    )
+    .expect("grow keeps a positive rect");
+    (bounds, strip)
+}
+
 pub mod shell;
 pub use shell::{Observation, Placement};
 
@@ -155,8 +195,18 @@ pub trait Platform {
         false
     }
     fn observe(&mut self, taskbar: &TaskbarSnapshot) -> Observation;
-    fn create_overlay(&mut self, key: TaskbarKey, bounds: PhysicalRect) -> Result<(), String>;
-    fn set_bounds(&mut self, key: TaskbarKey, bounds: PhysicalRect) -> Result<(), String>;
+    fn create_overlay(
+        &mut self,
+        key: TaskbarKey,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+    ) -> Result<(), String>;
+    fn set_bounds(
+        &mut self,
+        key: TaskbarKey,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+    ) -> Result<(), String>;
     fn destroy_overlay(&mut self, key: TaskbarKey);
     fn paint(&mut self, key: TaskbarKey, context: &PaintContext<'_>) -> PaintResult;
     fn hide(&mut self, key: TaskbarKey);
@@ -364,6 +414,25 @@ pub struct Runtime<P: Platform> {
 }
 
 impl<P: Platform> Runtime<P> {
+    /// Phase 5b/5c: placement bounds for an overlay of this taskbar, grown from
+    /// the validated clock rect. Without snapshot metadata the rect passes
+    /// through ungrown (discovery has not reported yet).
+    fn placement(
+        &self,
+        key: TaskbarKey,
+        bounds: PhysicalRect,
+    ) -> (PhysicalRect, Option<(i32, i32)>) {
+        let Some(snapshot) = self.snapshots.get(&key.id.0) else {
+            return (bounds, None);
+        };
+        grow_placement(
+            bounds,
+            self.state().preferences().cover_notifications(),
+            snapshot.show_desktop,
+            snapshot.taskbar_rect,
+        )
+    }
+
     pub fn new(mut platform: P, preferences: ValidatedPreferences) -> Self {
         let tracker = AppearanceTracker::new(platform.system_appearance());
         Self {
@@ -829,7 +898,8 @@ impl<P: Platform> Runtime<P> {
                     // Recreate hidden at the current authoritative bounds. This
                     // handles both missing windows and failed moves identically.
                     self.platform.destroy_overlay(key);
-                    if let Err(reason) = self.platform.create_overlay(key, bounds) {
+                    let (bounds, strip) = self.placement(key, bounds);
+                    if let Err(reason) = self.platform.create_overlay(key, bounds, strip) {
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                         continue;
                     }
@@ -1096,12 +1166,14 @@ impl<P: Platform> Runtime<P> {
                     }
                 }
                 Effect::CreateOverlay { key, bounds } => {
-                    if let Err(reason) = self.platform.create_overlay(key, bounds) {
+                    let (bounds, strip) = self.placement(key, bounds);
+                    if let Err(reason) = self.platform.create_overlay(key, bounds, strip) {
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                     }
                 }
                 Effect::SetBounds { key, bounds } => {
-                    if let Err(reason) = self.platform.set_bounds(key, bounds) {
+                    let (bounds, strip) = self.placement(key, bounds);
+                    if let Err(reason) = self.platform.set_bounds(key, bounds, strip) {
                         self.platform.hide(key);
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                     }

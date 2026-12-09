@@ -24,6 +24,7 @@ fn snapshot(id: u64, generation: u64) -> TaskbarSnapshot {
         monitor_rect: PhysicalRect::new(-1920, -1080, 1920, 1080).unwrap(),
         taskbar_rect: PhysicalRect::new(-1920, -40, 1920, 40).unwrap(),
         clock_rect: Some(PhysicalRect::new(-120, -40, 120, 40).unwrap()),
+        show_desktop: None,
         dpi: 144,
         primary: id == 1,
         visibility: TaskbarVisibility::Visible,

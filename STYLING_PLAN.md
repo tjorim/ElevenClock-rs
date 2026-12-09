@@ -182,7 +182,13 @@ Design points either way:
   BitBlt itself is `native.rs`. Update the `theme.rs` module doc when the
   "no pixel sampling" promise changes.
 
-### 5b. Cover the notification area (optional, off by default)
+### 5b. Cover the notification area (optional, off by default) — DONE, awaiting field check
+
+Shipped: Interaction-tab checkbox (store v6). The overlay's placement grows
+right across the tray buttons up to Show Desktop's left edge (never covering it);
+`WM_NCHITTEST` answers HTTRANSPARENT in that strip so the buttons underneath keep
+working natively. Discovery re-probes when the tray changes (toast bell appearing),
+so the strip adapts on its own.
 
 The user wants an opt-in setting to let the overlay grow rightward over the Win11
 notification/bell area to reclaim the empty strip. The discovery layer already
@@ -219,7 +225,11 @@ rejects any overlap with neighbours.
 - Settings UI: one checkbox on the Appearance page + a docs note; `settings_model`
   rules (e.g. force-off on secondary taskbars?) tested on any host.
 
-### 5c. Edge slivers (field note, 2026-12-09)
+### 5c. Edge slivers (field note, 2026-12-09) — DONE, awaiting field check
+
+`EDGE_SLIVER = 3` physical px per side (measured 3 px on the VM crop, not the
+guessed 5); the placement rect grows both sides, clamped to the taskbar rect.
+Tune against the VM before freezing.
 
 The user's VM shows ~5px of the *native* clock's drawn edges poking through on
 both sides of the overlay: the shell's UIA clock rectangle is a hair tighter than

@@ -84,6 +84,7 @@ fn report(generation: u64, mode: Mode) -> windows_core::Result<Report> {
                 .flatten()
                 .map(|c| ClockRecord {
                     rect: protocol::rect_to_wire(c.rect),
+                    show_desktop: c.show_desktop.map(protocol::rect_to_wire),
                     adjacent: c.adjacent.into_iter().map(protocol::rect_to_wire).collect(),
                     exclusions_complete: c.exclusions_complete,
                 });

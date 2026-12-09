@@ -295,6 +295,7 @@ pub fn collect_with(
                 },
                 taskbar_rect,
                 clock_rect: None,
+                show_desktop: None,
                 monitor: MonitorId(monitor_index as u64 + 1),
                 monitor_rect,
                 // SAFETY: read-only query; zero remains observable, never guessed.

@@ -36,10 +36,27 @@ thread_local! {
     /// on the UI thread that created every overlay, so no lock is needed.
     static PROVIDERS: RefCell<HashMap<u64, IRawElementProviderSimple>> =
         RefCell::new(HashMap::new());
+    /// Phase 5b: the click-through strip's screen x-range per window id.
+    /// Points inside fall to the tray controls underneath (HTTRANSPARENT);
+    /// the clock rect stays ours.
+    static COVER: RefCell<HashMap<u64, (i32, i32)>> = RefCell::new(HashMap::new());
 }
 
 pub fn window_id(hwnd: HWND) -> u64 {
     hwnd.0 as usize as u64
+}
+
+/// Phase 5b: registers (or clears) a window's click-through strip: the screen
+/// x-range whose hit tests fall to the tray controls underneath.
+fn set_cover_strip(hwnd: HWND, strip: Option<(i32, i32)>) {
+    COVER.with(|cover| match strip {
+        Some(range) => {
+            cover.borrow_mut().insert(window_id(hwnd), range);
+        }
+        None => {
+            cover.borrow_mut().remove(&window_id(hwnd));
+        }
+    });
 }
 
 /// Registers the window class for the life of the runtime.
@@ -86,6 +103,7 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         let id = window_id(self.hwnd);
         PROVIDERS.with(|providers| providers.borrow_mut().remove(&id));
+        COVER.with(|cover| cover.borrow_mut().remove(&id));
         PRESS.with(|press| {
             let mut tracker = press.get();
             tracker.cancel();
@@ -174,7 +192,12 @@ fn relative_predecessor(root: HWND, root_topmost: bool) -> Result<Option<HWND>> 
 }
 
 impl Overlay {
-    pub fn create(renderer: &Renderer, taskbar: HWND, bounds: PhysicalRect) -> Result<Self> {
+    pub fn create(
+        renderer: &Renderer,
+        taskbar: HWND,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+    ) -> Result<Self> {
         // Born in the taskbar's band: Windows ignores a later HWND_TOPMOST from
         // this background process while the desktop is foreground (#23).
         let band = if topmost(taskbar) { WS_EX_TOPMOST } else { 0 };
@@ -204,6 +227,7 @@ impl Overlay {
                 .borrow_mut()
                 .insert(window_id(hwnd), accessible.provider())
         });
+        set_cover_strip(hwnd, strip);
         Ok(Self {
             surface: renderer.create_surface(hwnd),
             hwnd,
@@ -227,7 +251,7 @@ impl Overlay {
         self.last_text = Some(text.clone());
     }
 
-    pub fn set_bounds(&mut self, bounds: PhysicalRect) -> Result<()> {
+    pub fn set_bounds(&mut self, bounds: PhysicalRect, strip: Option<(i32, i32)>) -> Result<()> {
         // SAFETY: moves our own window without activation or z-order change.
         unsafe {
             SetWindowPos(
@@ -242,6 +266,7 @@ impl Overlay {
             .ok()?;
         }
         self.bounds = bounds;
+        set_cover_strip(self.hwnd, strip);
         Ok(())
     }
 
@@ -413,6 +438,16 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
     // SAFETY: the contract above.
     unsafe {
         match message as i32 {
+            WM_NCHITTEST => {
+                let x = i32::from(lp.0 as u16 as i16);
+                match COVER.with(|cover| cover.borrow().get(&window_id(hwnd)).copied()) {
+                    Some((left, right)) if x >= left && x < right => {
+                        LRESULT(HTTRANSPARENT as isize)
+                    }
+                    Some(_) => LRESULT(HTCLIENT as isize),
+                    None => DefWindowProcW(hwnd, message, wp, lp),
+                }
+            }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_ERASEBKGND => LRESULT(1),
             WM_GETOBJECT if is_root_object(lp) => {
@@ -535,7 +570,7 @@ mod tests {
         .unwrap();
         let renderer = Renderer::new().unwrap();
         let bounds = PhysicalRect::new(-10_000, -10_000, 92, 40).unwrap();
-        let mut overlay = Overlay::create(&renderer, taskbar, bounds).unwrap();
+        let mut overlay = Overlay::create(&renderer, taskbar, bounds, None).unwrap();
         let pending = |hwnd| unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
 
         overlay.show_anchored().unwrap();

@@ -523,3 +523,6 @@ Windows.Win32.SRCCOPY
 Windows.Win32.DIB_RGB_COLORS
 Windows.Win32.BI_RGB
 Windows.Win32.ID2D1RenderTarget::FillRectangle
+WM_NCHITTEST
+HTTRANSPARENT
+HTCLIENT

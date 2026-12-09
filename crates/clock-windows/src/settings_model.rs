@@ -56,6 +56,8 @@ pub struct Draft {
     pub monitors: Monitors,
     pub theme: Theme,
     pub update_check_enabled: bool,
+    /// Phase 5b: grow the overlay right across the notification area.
+    pub cover_notifications: bool,
     pub text_style: TextStyle,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
@@ -73,6 +75,7 @@ impl Draft {
             monitors: preferences.monitors,
             theme: preferences.theme,
             update_check_enabled: preferences.update_check_enabled,
+            cover_notifications: preferences.cover_notifications,
             text_style: preferences.text_style,
             font_color: preferences.font_color,
             click_launch: matches!(preferences.click_action, clock_core::ClickAction::Launch(_)),
@@ -98,6 +101,7 @@ impl Draft {
             font_size_pt: self.font().ok()?,
             theme: self.theme,
             update_check_enabled: self.update_check_enabled,
+            cover_notifications: self.cover_notifications,
             font_color: self.font_color,
             text_style: self.text_style,
             font_family: (!self.font_family.trim().is_empty())
@@ -265,6 +269,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
+    }
+    pub fn set_cover_notifications(&mut self, enabled: bool) {
+        self.draft.cover_notifications = enabled;
     }
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;

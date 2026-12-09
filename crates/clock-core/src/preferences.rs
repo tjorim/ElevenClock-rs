@@ -59,6 +59,10 @@ pub struct Preferences {
     /// What clicking the overlay does. Structural checks only; whether the path
     /// exists is the shell's answer at click time.
     pub click_action: ClickAction,
+    /// Phase 5b: grow the overlay right across the notification area so the
+    /// strip reads clean. The tray buttons underneath keep working (clicks
+    /// pass through); Show Desktop is never covered.
+    pub cover_notifications: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -68,6 +72,7 @@ impl Default for Preferences {
             font_size_pt: 9,
             theme: Theme::System,
             update_check_enabled: false,
+            cover_notifications: false,
             font_color: None,
             text_style: TextStyle::default(),
             font_family: None,
@@ -176,6 +181,9 @@ impl ValidatedPreferences {
     }
     pub fn click_action(&self) -> &ClickAction {
         &self.draft.click_action
+    }
+    pub fn cover_notifications(&self) -> bool {
+        self.draft.cover_notifications
     }
 }
 impl TryFrom<&str> for Monitors {

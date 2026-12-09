@@ -2258,6 +2258,8 @@ pub type HMODULE = HINSTANCE;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HMONITOR(pub *mut core::ffi::c_void);
+pub const HTCLIENT: i32 = 1;
+pub const HTTRANSPARENT: i32 = -1;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HWINEVENTHOOK(pub *mut core::ffi::c_void);
@@ -5140,6 +5142,7 @@ pub const WM_LBUTTONUP: i32 = 514;
 pub const WM_MOUSEACTIVATE: i32 = 33;
 pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_NCDESTROY: i32 = 130;
+pub const WM_NCHITTEST: i32 = 132;
 pub const WM_NEXTDLGCTL: i32 = 40;
 pub const WM_NOTIFY: i32 = 78;
 pub const WM_NULL: i32 = 0;

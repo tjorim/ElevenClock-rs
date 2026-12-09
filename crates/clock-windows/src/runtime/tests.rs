@@ -39,6 +39,7 @@ fn bar(generation: u64, id: u64, clock: bool) -> TaskbarSnapshot {
         key: key(generation, id),
         taskbar_rect: rect(left, 1032, 1920, 48),
         clock_rect: clock.then(|| rect(left + 1800, 1032, 100, 48)),
+        show_desktop: None,
         monitor: MonitorId(id),
         monitor_rect: rect(left, 0, 1920, 1080),
         dpi: if id == 1 { 96 } else { 144 },
@@ -171,7 +172,12 @@ impl Platform for Fake {
                 tray: None,
             })
     }
-    fn create_overlay(&mut self, key: TaskbarKey, bounds: PhysicalRect) -> Result<(), String> {
+    fn create_overlay(
+        &mut self,
+        key: TaskbarKey,
+        bounds: PhysicalRect,
+        _: Option<(i32, i32)>,
+    ) -> Result<(), String> {
         self.calls.push(Call::Create(key));
         self.created_bounds.push(bounds);
         if self.create_error {
@@ -180,7 +186,12 @@ impl Platform for Fake {
         self.overlays.insert(key);
         Ok(())
     }
-    fn set_bounds(&mut self, key: TaskbarKey, _: PhysicalRect) -> Result<(), String> {
+    fn set_bounds(
+        &mut self,
+        key: TaskbarKey,
+        _: PhysicalRect,
+        _: Option<(i32, i32)>,
+    ) -> Result<(), String> {
         self.calls.push(Call::SetBounds(key));
         if self.bounds_error {
             return Err("SetWindowPos failed".into());
@@ -1958,6 +1969,7 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             font_color: None,
             text_style: TextStyle::default(),
             font_family: None,
+            cover_notifications: false,
             click_action: ClickAction::default(),
         }
         .validate()
@@ -2252,8 +2264,38 @@ fn failed_move_hides_immediately_and_recreates_at_latest_bounds() {
         &[Call::Destroy(key(0, 1)), Call::Create(key(0, 1))]
     );
     assert_eq!(paints(&calls), 1);
-    assert_eq!(runtime.platform.created_bounds.last(), Some(&bounds));
+    assert_eq!(
+        runtime.platform.created_bounds.last(),
+        Some(&grow_placement(bounds, false, None, rect(0, 1032, 1920, 48)).0)
+    );
     assert_eq!(runtime.diagnostics().taskbars[0].reason, None);
+}
+
+#[test]
+fn placement_grows_slivers_and_optionally_covers_the_notification_area() {
+    let taskbar = rect(0, 1032, 1920, 48);
+    let clock = rect(1700, 1032, 100, 48);
+    let show_desktop = rect(1900, 1032, 20, 48);
+
+    // 5c: slivers on both sides; nothing click-through while the cover is off.
+    let (bounds, strip) = grow_placement(clock, false, Some(show_desktop), taskbar);
+    assert_eq!((bounds.left(), bounds.right()), (1697, 1803));
+    assert_eq!(strip, None);
+
+    // 5b: the cover grows right to Show Desktop's left edge, and the strip is
+    // exactly that span (click-through; Show Desktop itself stays visible).
+    let (bounds, strip) = grow_placement(clock, true, Some(show_desktop), taskbar);
+    assert_eq!((bounds.left(), bounds.right()), (1697, 1900));
+    assert_eq!(strip, Some((1800, 1900)));
+
+    // No Show Desktop (secondary taskbar): the cover reaches the taskbar edge.
+    let (bounds, strip) = grow_placement(clock, true, None, taskbar);
+    assert_eq!((bounds.right(), strip), (1920, Some((1800, 1920))));
+
+    // A clock flush to the taskbar edge cannot grow outward past it.
+    let edge = rect(1820, 1032, 100, 48);
+    let (bounds, _) = grow_placement(edge, false, None, taskbar);
+    assert_eq!((bounds.left(), bounds.right()), (1817, 1920));
 }
 
 #[test]

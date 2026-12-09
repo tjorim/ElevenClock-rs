@@ -121,6 +121,7 @@ BEGIN
     PUSHBUTTON "&Browse…", 1315, 276, 79, 44, 16, WS_TABSTOP
     LTEXT "", 1316, 4, 98, 316, 10
     LTEXT "The action applies to every overlay; the tray menu and screen-reader Invoke do the same thing. A launch that fails keeps the overlay and says so in the tray.", -1, 4, 116, 316, 30
+    AUTOCHECKBOX "&Cover the notification area (buttons underneath stay clickable)", 1317, 4, 152, 316, 12, WS_TABSTOP
 END
 
 // Page 5: presentation templates. Import stages a draft; Apply remains explicit.

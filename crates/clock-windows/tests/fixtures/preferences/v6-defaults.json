@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "format": "%H:%M\n%g%V.%u",
   "monitors": "primary",
   "font_size_pt": 9,
@@ -12,5 +12,6 @@
     "backoff_until": 0
   },
   "bold": false,
-  "italic": false
+  "italic": false,
+  "cover_notifications": false
 }

@@ -430,22 +430,32 @@ impl Platform for NativePlatform {
             tray: rect.and_then(|taskbar| tray_rect(hwnd, taskbar)),
         }
     }
-    fn create_overlay(&mut self, key: TaskbarKey, bounds: PhysicalRect) -> Result<(), String> {
+    fn create_overlay(
+        &mut self,
+        key: TaskbarKey,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+    ) -> Result<(), String> {
         let taskbar = self
             .taskbar_window(key)
             .ok_or_else(|| "taskbar window is no longer current".to_string())?;
         let overlay =
-            Overlay::create(&self.renderer, taskbar, bounds).map_err(|e| e.to_string())?;
+            Overlay::create(&self.renderer, taskbar, bounds, strip).map_err(|e| e.to_string())?;
         self.bounds.insert(key, bounds);
         self.overlays.insert(key, overlay);
         Ok(())
     }
-    fn set_bounds(&mut self, key: TaskbarKey, bounds: PhysicalRect) -> Result<(), String> {
+    fn set_bounds(
+        &mut self,
+        key: TaskbarKey,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+    ) -> Result<(), String> {
         self.bounds.insert(key, bounds);
         self.overlays
             .get_mut(&key)
             .ok_or_else(|| "no overlay window".to_string())?
-            .set_bounds(bounds)
+            .set_bounds(bounds, strip)
             .map_err(|e| e.to_string())
     }
     fn destroy_overlay(&mut self, key: TaskbarKey) {

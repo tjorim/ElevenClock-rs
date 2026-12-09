@@ -28,6 +28,9 @@ pub struct CandidateElement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Candidate {
     pub rect: PhysicalRect,
+    /// The Show Desktop button's rect when present; the phase 5b cover strip
+    /// stops at its left edge.
+    pub show_desktop: Option<PhysicalRect>,
     pub adjacent: Vec<PhysicalRect>,
     /// Inventory was complete: not truncated, no provider failures, and every
     /// sibling button had a measurable rectangle.
@@ -109,8 +112,13 @@ pub fn select(
         return None;
     }
     let measurable = neighbours.iter().all(|e| e.rect.is_some());
+    let show_desktop = neighbours
+        .iter()
+        .find(|e| e.class == "SystemTray.ShowDesktopButton")
+        .and_then(|e| e.rect);
     Some(Candidate {
         rect,
+        show_desktop,
         adjacent: neighbours.iter().filter_map(|e| e.rect).collect(),
         exclusions_complete: inventory_complete && measurable,
     })

@@ -92,6 +92,7 @@ const ID_FONT_SPIN: i32 = 1304;
 const ID_FONT_ERROR: i32 = 1305;
 pub const ID_THEME: i32 = 1306;
 const ID_BOLD: i32 = 1307;
+const ID_COVER: i32 = 1317;
 const ID_ITALIC: i32 = 1308;
 const ID_CUSTOM_COLOR: i32 = 1309;
 const ID_COLOR_PICK: i32 = 1310;
@@ -970,6 +971,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 !draft.click_launch,
             );
             checked(
+                control(dialog, PAGE_INTERACTION, ID_COVER),
+                draft.cover_notifications,
+            );
+            checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
                 draft.click_launch,
             );
@@ -996,6 +1001,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_COLOR_PICK),
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
+            (PAGE_INTERACTION, ID_COVER),
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
@@ -1536,6 +1542,16 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 (id, _) if id == IDCANCEL => self.finish(dialog),
                 (id, _) if id == IDOK => self.apply(dialog, runtime, true),
                 (ID_APPLY, _) => self.apply(dialog, runtime, false),
+                (ID_COVER, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_INTERACTION, ID_COVER),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_cover_notifications(on);
+                    edited(self, runtime);
+                }
                 (ID_BOLD, 0) => {
                     let on = send(
                         control(dialog, PAGE_APPEARANCE, ID_BOLD),
