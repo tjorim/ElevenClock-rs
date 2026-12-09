@@ -491,13 +491,19 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 let in_strip = range.is_some_and(|(left, right)| x >= left && x < right);
                 if clicked {
                     // Field diagnostics: which side of the overlay took the click.
+                    let mut rect = RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut rect);
                     logging::log(&format!(
-                        "overlay click: {} x={x} strip={range:?}",
+                        "overlay click: {} x={x} strip={range:?} window=({},{})-({},{})",
                         if in_strip {
                             "cover strip"
                         } else {
                             "clock face"
-                        }
+                        },
+                        rect.left,
+                        rect.top,
+                        rect.right,
+                        rect.bottom
                     ));
                 }
                 if clicked && in_strip {
