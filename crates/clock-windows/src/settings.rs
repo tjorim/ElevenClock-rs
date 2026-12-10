@@ -93,7 +93,6 @@ const ID_FONT_ERROR: i32 = 1305;
 pub const ID_THEME: i32 = 1306;
 const ID_BOLD: i32 = 1307;
 const ID_COVER: i32 = 1317;
-const ID_SETTINGS_ON_LAUNCH: i32 = 1318;
 const ID_ITALIC: i32 = 1308;
 const ID_CUSTOM_COLOR: i32 = 1309;
 const ID_COLOR_PICK: i32 = 1310;
@@ -929,20 +928,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         Ok(())
     }
 
-    /// The launch-visibility preference, read live by the message loop.
-    pub fn show_settings_on_launch(&self) -> bool {
-        self.controller.active().show_settings_on_launch()
-    }
-
     /// Controls from the draft. Used when the code, not the user, changed it.
     fn sync_all(&self, dialog: HWND) {
         let draft = self.controller.draft();
         quietly(|| {
             checked(item(dialog, ID_AUTO_UPDATE), draft.update_check_enabled);
-            checked(
-                control(dialog, PAGE_STARTUP, ID_SETTINGS_ON_LAUNCH),
-                draft.show_settings_on_launch,
-            );
             let format = control(dialog, PAGE_DATE, ID_FORMAT);
             set_text(format, &draft.format);
             set_text(control(dialog, PAGE_APPEARANCE, ID_FONT), &draft.font_size);
@@ -1567,16 +1557,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 (id, _) if id == IDCANCEL => self.finish(dialog),
                 (id, _) if id == IDOK => self.apply(dialog, runtime, true),
                 (ID_APPLY, _) => self.apply(dialog, runtime, false),
-                (ID_SETTINGS_ON_LAUNCH, 0) => {
-                    let on = send(
-                        control(dialog, PAGE_STARTUP, ID_SETTINGS_ON_LAUNCH),
-                        BM_GETCHECK as u32,
-                        0,
-                        0,
-                    ) == 1;
-                    self.controller.set_show_settings_on_launch(on);
-                    edited(self, runtime);
-                }
                 (ID_COVER, 0) => {
                     let on = send(
                         control(dialog, PAGE_INTERACTION, ID_COVER),

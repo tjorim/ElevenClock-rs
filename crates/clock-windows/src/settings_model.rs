@@ -58,8 +58,6 @@ pub struct Draft {
     pub update_check_enabled: bool,
     /// Phase 5b: grow the overlay right across the notification area.
     pub cover_notifications: bool,
-    /// Whether a launch opens the Settings window.
-    pub show_settings_on_launch: bool,
     pub text_style: TextStyle,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
@@ -78,7 +76,6 @@ impl Draft {
             theme: preferences.theme,
             update_check_enabled: preferences.update_check_enabled,
             cover_notifications: preferences.cover_notifications,
-            show_settings_on_launch: preferences.show_settings_on_launch,
             text_style: preferences.text_style,
             font_color: preferences.font_color,
             click_launch: matches!(preferences.click_action, clock_core::ClickAction::Launch(_)),
@@ -105,7 +102,6 @@ impl Draft {
             theme: self.theme,
             update_check_enabled: self.update_check_enabled,
             cover_notifications: self.cover_notifications,
-            show_settings_on_launch: self.show_settings_on_launch,
             font_color: self.font_color,
             text_style: self.text_style,
             font_family: (!self.font_family.trim().is_empty())
@@ -127,7 +123,6 @@ impl Draft {
             && self.font_color == other.font_color
             && self.font_family.trim() == other.font_family.trim()
             && self.cover_notifications == other.cover_notifications
-            && self.show_settings_on_launch == other.show_settings_on_launch
             && self.click_launch == other.click_launch
             && self.click_path.trim() == other.click_path.trim()
             && match (self.font(), other.font()) {
@@ -279,9 +274,6 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_cover_notifications(&mut self, enabled: bool) {
         self.draft.cover_notifications = enabled;
-    }
-    pub fn set_show_settings_on_launch(&mut self, enabled: bool) {
-        self.draft.show_settings_on_launch = enabled;
     }
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;
