@@ -2,7 +2,7 @@
 
 ## What the user gets
 
-One window, five pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
+One window, six pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 `Ctrl+PageUp/PageDown` also switch pages):
 
 | Page | Contents |

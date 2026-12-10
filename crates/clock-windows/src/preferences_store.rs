@@ -286,20 +286,13 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         .get("version")
         .and_then(|v| v.as_u64())
         .ok_or(StoreError::DamagedData)?;
-    if version != 1
-        && version != 2
-        && version != 3
-        && version != 4
-        && version != 5
-        && version != 6
-        && version != VERSION
-    {
+    if !(1..=VERSION).contains(&version) {
         return Err(StoreError::UnsupportedVersion(version));
     }
     let doc: Document = serde_json::from_slice(bytes).map_err(|_| StoreError::DamagedData)?;
     if (version == 1 && (raw.get("update_check_enabled").is_some() || raw.get("updates").is_some()))
         || (version == 2 && (doc.update_check_enabled.is_none() || doc.updates.is_none()))
-        || (version == 3 && (raw.get("bold").is_none() || raw.get("italic").is_none()))
+        || (version >= 3 && (raw.get("bold").is_none() || raw.get("italic").is_none()))
         || doc
             .updates
             .as_ref()
@@ -335,7 +328,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         preferences,
         first_run_completed: doc.first_run_completed,
         updates: doc.updates.unwrap_or_default(),
-        needs_migration: version == 1,
+        needs_migration: version != VERSION,
     })
 }
 fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
@@ -835,7 +828,8 @@ mod tests {
     fn retained_v2_update_state_roundtrips_and_survives_settings_commit() {
         let bytes = include_bytes!("../tests/fixtures/preferences/v2-updates-enabled.json");
         let stored = decode(bytes).unwrap();
-        assert!(!stored.needs_migration);
+        // The released format: its original is kept when this version rewrites it.
+        assert!(stored.needs_migration);
         assert!(stored.preferences.update_check_enabled());
         assert_eq!(
             stored.updates.last_notified_version.as_deref(),

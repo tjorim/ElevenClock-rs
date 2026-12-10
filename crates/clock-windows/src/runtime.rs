@@ -49,24 +49,38 @@ use time::OffsetDateTime;
 /// against the VM before freezing.
 pub const EDGE_SLIVER: i32 = 3;
 
+/// Placement bounds, and the screen x-range of the covered notification area.
+pub type Placed = (PhysicalRect, Option<(i32, i32)>);
+
 /// Phase 5b/5c placement: the validated clock rect grown by `EDGE_SLIVER` on
 /// each side (5c), and — when the user opts in — right across the notification
 /// area up to (never including) Show Desktop (5b). Clamped to the taskbar rect.
-/// Returns the placement bounds and, when covering, the click-through strip's
-/// screen x-range.
+/// Returns the placement bounds and, when covering, the covered strip's screen
+/// x-range.
 pub fn grow_placement(
     clock: PhysicalRect,
     cover: bool,
     show_desktop: Option<PhysicalRect>,
     taskbar: PhysicalRect,
-) -> (PhysicalRect, Option<(i32, i32)>) {
-    let left = clock.left().saturating_sub(EDGE_SLIVER).max(taskbar.left());
+) -> Placed {
+    let after = show_desktop
+        .map(PhysicalRect::left)
+        .filter(|left| *left >= clock.right());
+    let before = show_desktop
+        .map(PhysicalRect::right)
+        .filter(|right| *right <= clock.left());
+    // A mirrored (right-to-left) taskbar has Show Desktop before the clock, and
+    // then there is no notification area to the right to cover.
+    let cover = cover && before.is_none();
+    let left = clock
+        .left()
+        .saturating_sub(EDGE_SLIVER)
+        .max(before.unwrap_or(taskbar.left()));
+    let limit = after.unwrap_or(taskbar.right());
     let right = if cover {
-        show_desktop
-            .map(PhysicalRect::left)
-            .unwrap_or(taskbar.right())
+        limit
     } else {
-        clock.right() + EDGE_SLIVER
+        clock.right().saturating_add(EDGE_SLIVER).min(limit)
     };
     let right = right.clamp(left + 1, taskbar.right());
     let strip = if cover && right > clock.right() {
@@ -82,6 +96,26 @@ pub fn grow_placement(
     )
     .expect("grow keeps a positive rect");
     (bounds, strip)
+}
+
+/// Where an overlay's content goes, in client pixels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OverlayLayout {
+    /// `(left, width)` of the native clock inside the overlay. Text is fitted and
+    /// centred here, so it does not move when the overlay grows around it.
+    pub text_area: Option<(i32, i32)>,
+    /// Where a covered notification area begins.
+    pub divider_x: Option<i32>,
+}
+
+pub fn overlay_layout(clock: PhysicalRect, placed: Placed) -> OverlayLayout {
+    let (bounds, strip) = placed;
+    let left = clock.left().max(bounds.left());
+    let width = clock.right().min(bounds.right()).saturating_sub(left);
+    OverlayLayout {
+        text_area: (width > 0).then(|| (left - bounds.left(), width)),
+        divider_x: strip.map(|(start, _)| start - bounds.left()),
+    }
 }
 
 pub mod shell;
@@ -212,6 +246,7 @@ pub trait Platform {
     fn hide(&mut self, key: TaskbarKey);
     /// Would `current` and every worst-case line fit a clock slot of `region` at
     /// `dpi`? Used by Settings before Apply. `None` when this platform cannot measure.
+    #[allow(clippy::too_many_arguments)]
     fn plan_fit(
         &mut self,
         _current: &ClockText,
@@ -220,6 +255,7 @@ pub trait Platform {
         _dpi: u32,
         _font_pt: u8,
         _style: TextStyle,
+        _family: Option<&str>,
     ) -> Option<Result<Fit, RenderError>> {
         None
     }
@@ -376,6 +412,7 @@ struct FitVerdict {
     targets: Vec<(bool, PixelSize, u32)>,
     font_pt: u8,
     style: TextStyle,
+    family: Option<String>,
     revision: u64,
     problems: Vec<FitProblem>,
 }
@@ -384,7 +421,8 @@ pub struct Runtime<P: Platform> {
     platform: P,
     /// Created overlays, mirrored from the effects so a preference change that
     /// alters placement (the cover opt-in) can re-place them without discovery.
-    placed: BTreeMap<u64, TaskbarKey>,
+    /// Created overlays and where each one was last put.
+    placed: BTreeMap<u64, (TaskbarKey, Placed)>,
     state: Option<State>,
     tracker: AppearanceTracker,
     theme_revision: u64,
@@ -420,31 +458,44 @@ pub struct Runtime<P: Platform> {
 }
 
 impl<P: Platform> Runtime<P> {
-    /// Phase 5b: a preference change that alters placement (the cover opt-in)
-    /// never reaches discovery, so re-place the created overlays here.
-    fn reapply_placement(&mut self) {
-        let ids: Vec<u64> = self.placed.keys().copied().collect();
-        let cover = self.state().preferences().cover_notifications();
-        for id in ids {
-            let Some(snapshot) = self.snapshots.get(&id) else {
+    /// Placement depends on more than the clock rect the reducer compares: the
+    /// cover opt-in, the Show Desktop button and the taskbar's edges. Move any
+    /// overlay whose placement changed while its clock stayed put.
+    fn reconcile_placement(&mut self) {
+        let placed: Vec<_> = self.placed.values().copied().collect();
+        for (key, current) in placed {
+            let Some(clock) = self
+                .snapshots
+                .get(&key.id.0)
+                .filter(|snapshot| snapshot.key == key)
+                .and_then(|snapshot| snapshot.clock_rect)
+            else {
                 continue;
             };
-            let Some(clock) = snapshot.clock_rect else {
-                continue;
-            };
-            let (bounds, strip) =
-                grow_placement(clock, cover, snapshot.show_desktop, snapshot.taskbar_rect);
-            if let Err(reason) = self.platform.set_bounds(snapshot.key, bounds, strip) {
-                self.platform.hide(snapshot.key);
-                self.faults
-                    .insert(snapshot.key, Reason::PlacementFailed(reason));
+            let wanted = self.placement(key, clock);
+            if wanted == current || !self.move_overlay(key, wanted) {
                 continue;
             }
             // The geometry changed behind the reducer, so no Paint effect will
-            // follow it: repaint now or the text waits for the next tick.
-            if let Some(text) = self.state().painted_text(snapshot.key) {
-                let text = text.clone();
-                self.paint(snapshot.key, &text);
+            // follow it. A hidden overlay is painted when it is shown again.
+            if self.state().overlay_state(key) == OverlayState::Visible
+                && let Some(text) = self.state().painted_text(key).cloned()
+            {
+                self.paint(key, &text);
+            }
+        }
+    }
+
+    fn move_overlay(&mut self, key: TaskbarKey, placed: Placed) -> bool {
+        match self.platform.set_bounds(key, placed.0, placed.1) {
+            Ok(()) => {
+                self.placed.insert(key.id.0, (key, placed));
+                true
+            }
+            Err(reason) => {
+                self.platform.hide(key);
+                self.faults.insert(key, Reason::PlacementFailed(reason));
+                false
             }
         }
     }
@@ -452,11 +503,7 @@ impl<P: Platform> Runtime<P> {
     /// Phase 5b/5c: placement bounds for an overlay of this taskbar, grown from
     /// the validated clock rect. Without snapshot metadata the rect passes
     /// through ungrown (discovery has not reported yet).
-    fn placement(
-        &self,
-        key: TaskbarKey,
-        bounds: PhysicalRect,
-    ) -> (PhysicalRect, Option<(i32, i32)>) {
+    fn placement(&self, key: TaskbarKey, bounds: PhysicalRect) -> Placed {
         let Some(snapshot) = self.snapshots.get(&key.id.0) else {
             return (bounds, None);
         };
@@ -470,6 +517,8 @@ impl<P: Platform> Runtime<P> {
 
     pub fn new(mut platform: P, preferences: ValidatedPreferences) -> Self {
         let tracker = AppearanceTracker::new(platform.system_appearance());
+        // A saved family override must reach the renderer before the first paint.
+        platform.set_font_family(preferences.font_family());
         Self {
             worst_case: WorstCase::for_format(preferences.format()),
             platform,
@@ -562,8 +611,6 @@ impl<P: Platform> Runtime<P> {
             Input::Discovery(report) => self.discovery(report),
             Input::Action(action) => self.action(action),
             Input::Preferences(preferences) => {
-                let cover = self.state().preferences().cover_notifications();
-                let incoming_cover = preferences.cover_notifications();
                 if self.state().preferences().format_source() != preferences.format_source() {
                     self.worst_case = WorstCase::for_format(preferences.format());
                 }
@@ -571,9 +618,7 @@ impl<P: Platform> Runtime<P> {
                     self.platform.set_font_family(preferences.font_family());
                 }
                 self.dispatch(Event::PreferencesApplied(preferences));
-                if cover != incoming_cover {
-                    self.reapply_placement();
-                }
+                self.reconcile_placement();
             }
             Input::Quit => self.quit(),
         }
@@ -1168,6 +1213,7 @@ impl<P: Platform> Runtime<P> {
             generation,
             snapshots,
         });
+        self.reconcile_placement();
         // New taskbars start with fullscreen=false in the reducer; read the truth.
         self.observe_all();
     }
@@ -1208,17 +1254,14 @@ impl<P: Platform> Runtime<P> {
                 }
                 Effect::CreateOverlay { key, bounds } => {
                     let (bounds, strip) = self.placement(key, bounds);
-                    self.placed.insert(key.id.0, key);
+                    self.placed.insert(key.id.0, (key, (bounds, strip)));
                     if let Err(reason) = self.platform.create_overlay(key, bounds, strip) {
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                     }
                 }
                 Effect::SetBounds { key, bounds } => {
-                    let (bounds, strip) = self.placement(key, bounds);
-                    if let Err(reason) = self.platform.set_bounds(key, bounds, strip) {
-                        self.platform.hide(key);
-                        self.faults.insert(key, Reason::PlacementFailed(reason));
-                    }
+                    let placed = self.placement(key, bounds);
+                    self.move_overlay(key, placed);
                 }
                 Effect::DestroyOverlay(key) => {
                     self.placed.remove(&key.id.0);
@@ -1399,6 +1442,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         format: &CompiledFormat,
         font_pt: u8,
         style: TextStyle,
+        family: Option<&str>,
         monitors: Monitors,
         now: OffsetDateTime,
     ) -> Vec<FitProblem> {
@@ -1426,6 +1470,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
             && verdict.targets == targets
             && verdict.font_pt == font_pt
             && verdict.style == style
+            && verdict.family.as_deref() == family
             && verdict.revision == self.theme_revision
         {
             return verdict.problems.clone();
@@ -1433,10 +1478,15 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         let mut problems = Vec::new();
         let mut cacheable = true;
         for &(primary, region, dpi) in &targets {
-            match self
-                .platform
-                .plan_fit(&current, &cache.worst_case, region, dpi, font_pt, style)
-            {
+            match self.platform.plan_fit(
+                &current,
+                &cache.worst_case,
+                region,
+                dpi,
+                font_pt,
+                style,
+                family,
+            ) {
                 Some(Ok(Fit::Overflow(overflow))) => {
                     problems.push(FitProblem { primary, overflow })
                 }
@@ -1450,6 +1500,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
             targets,
             font_pt,
             style,
+            family: family.map(str::to_owned),
             revision: self.theme_revision,
             problems: problems.clone(),
         });

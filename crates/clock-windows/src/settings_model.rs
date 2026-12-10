@@ -151,6 +151,7 @@ pub trait LayoutCheck {
         format: &CompiledFormat,
         font_pt: u8,
         style: TextStyle,
+        family: Option<&str>,
         monitors: Monitors,
         now: OffsetDateTime,
     ) -> Vec<FitProblem>;
@@ -363,7 +364,7 @@ impl<S: PreferencesStore> SettingsController<S> {
         // The same structural rules the core validates; reported next to the
         // control before Apply ever runs.
         if self.draft.click_launch {
-            let path = self.draft.click_path.trim();
+            let path = clock_core::preferences::unquoted_path(&self.draft.click_path);
             if path.is_empty() || path.chars().count() > 1024 || path.chars().any(char::is_control)
             {
                 problems.click_path = Some(CLICK_PATH_MESSAGE.to_owned());
@@ -382,6 +383,7 @@ impl<S: PreferencesStore> SettingsController<S> {
                 format,
                 *font_pt,
                 self.draft.text_style,
+                (!family.is_empty()).then_some(family),
                 self.draft.monitors,
                 now,
             );
@@ -611,6 +613,7 @@ mod tests {
     struct FakeLayout {
         problems: Vec<FitProblem>,
         calls: Vec<(String, u8, Monitors)>,
+        families: Vec<Option<String>>,
         /// The one family this machine claims is not installed.
         deny_family: Option<String>,
     }
@@ -620,10 +623,12 @@ mod tests {
             format: &CompiledFormat,
             font_pt: u8,
             _style: TextStyle,
+            family: Option<&str>,
             monitors: Monitors,
             _: OffsetDateTime,
         ) -> Vec<FitProblem> {
             let text = format.render(now()).unwrap().lines.join("\n");
+            self.families.push(family.map(str::to_owned));
             self.calls.push((text, font_pt, monitors));
             self.problems.clone()
         }
@@ -878,7 +883,7 @@ mod tests {
             ApplyOutcome::Invalid
         ));
         // A family the machine has is clean, and clearing it returns to clean.
-        c.set_font_family("Courier New");
+        c.set_font_family(" Courier New ");
         assert!(
             c.evaluate(&mut layout, now())
                 .problems
@@ -886,6 +891,11 @@ mod tests {
                 .is_none()
         );
         assert!(c.is_dirty());
+        // The draft family, not the committed one, is what gets measured.
+        assert_eq!(
+            layout.families.last(),
+            Some(&Some("Courier New".to_owned()))
+        );
         c.set_font_family("");
         assert!(!c.is_dirty());
     }

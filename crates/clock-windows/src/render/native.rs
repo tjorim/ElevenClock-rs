@@ -150,6 +150,8 @@ pub fn font_families() -> Vec<String> {
             }
         }
     }
+    families.sort_by_cached_key(|name| name.to_lowercase());
+    families.dedup();
     families
 }
 
@@ -270,9 +272,56 @@ impl Renderer {
         font_pt: u8,
         style: TextStyle,
     ) -> Result<Fit, RenderError> {
+        self.plan_fit_with(
+            &self.family_wide,
+            current,
+            worst_case,
+            region,
+            dpi,
+            font_pt,
+            style,
+        )
+    }
+
+    /// [`Self::plan_fit`] for a family override that is not applied yet
+    /// (`None` = system font): Settings measures its draft with this.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plan_fit_for(
+        &self,
+        family: Option<&str>,
+        current: &ClockText,
+        worst_case: &WorstCase,
+        region: PixelSize,
+        dpi: u32,
+        font_pt: u8,
+        style: TextStyle,
+    ) -> Result<Fit, RenderError> {
+        let family = family.map_or_else(system_font_family, str::to_owned);
+        self.plan_fit_with(
+            &null_terminated(&family),
+            current,
+            worst_case,
+            region,
+            dpi,
+            font_pt,
+            style,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn plan_fit_with(
+        &self,
+        family_wide: &[u16],
+        current: &ClockText,
+        worst_case: &WorstCase,
+        region: PixelSize,
+        dpi: u32,
+        font_pt: u8,
+        style: TextStyle,
+    ) -> Result<Fit, RenderError> {
         auto_fit(font_pt, |size| {
             let font_px = font_size_px(size, dpi).ok_or(RenderError::InvalidScale)?;
-            let format = self.text_format(font_px, style)?;
+            let format = self.text_format_in(family_wide, font_px, style)?;
             let mut measurer = DirectWriteMeasurer {
                 renderer: self,
                 format: &format,
@@ -293,10 +342,19 @@ impl Renderer {
         font_px: f32,
         style: TextStyle,
     ) -> Result<IDWriteTextFormat, RenderError> {
+        self.text_format_in(&self.family_wide, font_px, style)
+    }
+
+    fn text_format_in(
+        &self,
+        family_wide: &[u16],
+        font_px: f32,
+        style: TextStyle,
+    ) -> Result<IDWriteTextFormat, RenderError> {
         // SAFETY: `family_wide` is NUL-terminated and outlives the call.
         let format = unsafe {
             self.dwrite.CreateTextFormat(
-                self.family_wide.as_ptr(),
+                family_wide.as_ptr(),
                 None,
                 if style.bold {
                     DWRITE_FONT_WEIGHT_BOLD
@@ -385,12 +443,12 @@ pub struct PaintRequest<'a> {
     /// The taskbar's own 1px top line, reproduced at the overlay's top edge;
     /// `None` leaves the edge alone.
     pub edge: Option<Rgb>,
+    /// `(left, width)` of the area the text is fitted and centred in; `None` is
+    /// the whole window. The background always fills the window.
+    pub text_area: Option<(i32, i32)>,
     /// Client x of a 1px vertical divider marking where the clock ends and the
     /// covered notification area begins; `None` draws no divider.
     pub divider_x: Option<i32>,
-    /// Horizontal offset for the centered text: negative shifts left so the text
-    /// centers on the clock area, not on clock-plus-cover.
-    pub text_shift: i32,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaintOutcome {
@@ -409,7 +467,7 @@ struct PaintKey {
     palette: Palette,
     edge: Option<Rgb>,
     divider_x: Option<i32>,
-    text_shift: i32,
+    text_area: Option<(i32, i32)>,
     font_bits: u32,
     style: TextStyle,
     font_color: Option<FontColor>,
@@ -556,12 +614,16 @@ impl ClockSurface {
                 available: region,
             }));
         }
+        let slot = request.text_area.map_or(region, |(_, width)| PixelSize {
+            width: width.clamp(1, region.width),
+            height: region.height,
+        });
         // Cache the fitted size for future date samples so ordinary ticks do
         // not repeatedly search sizes or change the appearance.
         let key = VerdictKey {
             font_bits: font_px.to_bits(),
             style: request.style,
-            region,
+            region: slot,
             padding,
             worst_case: request.worst_case.fingerprint(),
             font_generation: renderer.font_generation,
@@ -572,7 +634,7 @@ impl ClockSurface {
                 let verdict = renderer.plan_fit(
                     &ClockText { lines: Vec::new() },
                     request.worst_case,
-                    region,
+                    slot,
                     request.dpi,
                     request.font_pt,
                     request.style,
@@ -599,7 +661,7 @@ impl ClockSurface {
                 &mut measurer,
                 request.text,
                 &current,
-                region,
+                slot,
                 padding,
                 layout.font_px
             )?,
@@ -609,7 +671,7 @@ impl ClockSurface {
             match renderer.plan_fit(
                 request.text,
                 request.worst_case,
-                region,
+                slot,
                 request.dpi,
                 request.font_pt,
                 request.style,
@@ -629,7 +691,7 @@ impl ClockSurface {
             palette: request.palette,
             edge: request.edge,
             divider_x: request.divider_x,
-            text_shift: request.text_shift,
+            text_area: request.text_area,
             font_bits: font_px.to_bits(),
             style: request.style,
             font_color: request.font_color,
@@ -644,7 +706,7 @@ impl ClockSurface {
         // One retry: the first EndDraw may report a lost device.
         for attempt in 0..2 {
             let device_generation = self.device_generation;
-            match self.draw(renderer, &format, request, region, padding) {
+            match self.draw(renderer, &format, request, (region, slot), padding) {
                 Ok(Some(overflow)) => {
                     self.painted = None;
                     return Ok(PaintOutcome::Overflow(overflow));
@@ -676,11 +738,11 @@ impl ClockSurface {
         renderer: &Renderer,
         format: &IDWriteTextFormat,
         request: &PaintRequest<'_>,
-        region: PixelSize,
+        (region, slot): (PixelSize, PixelSize),
         padding: i32,
     ) -> Result<Option<Overflow>, RenderError> {
-        let box_width = (region.width - padding * 2).max(1) as f32;
-        let box_height = region.height as f32;
+        let box_width = (slot.width - padding * 2).max(1) as f32;
+        let box_height = slot.height as f32;
         let text = request.text.lines.join("\n");
         let (layout, metrics) = renderer.metrics(format, &text, box_width, box_height)?;
         // Final guard on the exact layout being drawn: no silent truncation.
@@ -693,7 +755,7 @@ impl ClockSurface {
                         .saturating_add(padding * 2),
                     height: metrics.height.ceil() as i32,
                 },
-                available: region,
+                available: slot,
             }));
         }
         self.ensure_target(renderer, region)?;
@@ -720,44 +782,47 @@ impl ClockSurface {
             }
         };
         let background = color(palette.background);
+        let solid = |rgb: Rgb| {
+            let value = color(rgb);
+            // SAFETY: `value` outlives the call.
+            unsafe { target.CreateSolidColorBrush(&value, None) }
+                .map_err(native("CreateSolidColorBrush"))
+        };
+        // The taskbar's own 1px line, so the overlay joins it instead of cutting it.
+        let edge_brush = request.edge.map(solid).transpose()?;
+        // Where the clock ends and the covered notification area begins: a subtle
+        // step off the background, lighter on dark layouts and darker on light
+        // ones, so it reads as a seam and not a border.
+        let divider = match request.divider_x {
+            Some(x) => Some((x, solid(subtle_divider(palette.background))?)),
+            None => None,
+        };
+        let text_left = request.text_area.map_or(0, |(left, _)| left);
         // SAFETY: draw calls are bracketed on the UI thread that owns the target.
         unsafe {
             target.BeginDraw();
             target.Clear(Some(&background));
-            if let Some(edge) = request.edge {
-                // The taskbar's own 1px line, so the overlay joins it instead of
-                // cutting it. High contrast keeps the system palette's edge.
-                let value = color(edge);
-                let edge_brush = target
-                    .CreateSolidColorBrush(&value, None)
-                    .map_err(native("CreateSolidColorBrush"))?;
+            if let Some(edge_brush) = &edge_brush {
                 let rect = D2D_RECT_F {
                     left: 0.0,
                     top: 0.0,
                     right: region.width as f32,
                     bottom: 1.0,
                 };
-                target.FillRectangle(core::ptr::from_ref(&rect), &edge_brush);
+                target.FillRectangle(core::ptr::from_ref(&rect), edge_brush);
             }
-            if let Some(divider) = request.divider_x {
-                // Where the clock ends and the covered notification area begins:
-                // a subtle step off the background, lighter on dark layouts and
-                // darker on light ones, so it reads as a seam and not a border.
-                let value = color(subtle_divider(palette.background));
-                let divider_brush = target
-                    .CreateSolidColorBrush(&value, None)
-                    .map_err(native("CreateSolidColorBrush"))?;
+            if let Some((divider, divider_brush)) = &divider {
                 let rect = D2D_RECT_F {
-                    left: divider as f32,
+                    left: *divider as f32,
                     top: 0.0,
-                    right: (divider + 1) as f32,
+                    right: (*divider + 1) as f32,
                     bottom: region.height as f32,
                 };
-                target.FillRectangle(core::ptr::from_ref(&rect), &divider_brush);
+                target.FillRectangle(core::ptr::from_ref(&rect), divider_brush);
             }
             target.DrawTextLayout(
                 Vector2 {
-                    x: (padding as f32 + request.text_shift as f32).max(0.0),
+                    x: (text_left + padding) as f32,
                     y: 0.0,
                 },
                 &layout,

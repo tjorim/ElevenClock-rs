@@ -424,7 +424,7 @@ pub fn run(
                     palette,
                     edge: None,
                     divider_x: None,
-                    text_shift: 0,
+                    text_area: None,
                 };
                 match window.surface.paint(&renderer, &request) {
                     Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {}

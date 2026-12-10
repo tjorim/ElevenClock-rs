@@ -60,8 +60,8 @@ pub struct Preferences {
     /// exists is the shell's answer at click time.
     pub click_action: ClickAction,
     /// Phase 5b: grow the overlay right across the notification area so the
-    /// strip reads clean. The tray buttons underneath keep working (clicks
-    /// pass through); Show Desktop is never covered.
+    /// strip reads clean. A click on the covered strip opens the notification
+    /// center; Show Desktop is never covered.
     pub cover_notifications: bool,
     /// Whether a launch opens the Settings window. Off keeps boot launches quiet;
     /// the tray menu still reaches Settings.
@@ -112,6 +112,14 @@ pub struct ValidatedPreferences {
     draft: Preferences,
     compiled: CompiledFormat,
 }
+/// A launch path as typed or pasted: trimmed, and without the quotes that
+/// Explorer's "Copy as path" puts around it.
+pub fn unquoted_path(path: &str) -> &str {
+    let path = path.trim();
+    path.strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .map_or(path, str::trim)
+}
 impl Preferences {
     pub fn validate(mut self) -> Result<ValidatedPreferences, PreferencesError> {
         if !(6..=24).contains(&self.font_size_pt) {
@@ -135,7 +143,7 @@ impl Preferences {
         // A blank path means the calendar action, like an empty font family.
         self.click_action = match std::mem::replace(&mut self.click_action, ClickAction::Calendar) {
             ClickAction::Launch(path) => {
-                let path = path.trim();
+                let path = unquoted_path(&path);
                 if path.is_empty() {
                     ClickAction::Calendar
                 } else if path.chars().count() > 1024 || path.chars().any(char::is_control) {
@@ -226,6 +234,12 @@ impl Eq for ValidatedPreferences {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_launch_path_loses_the_quotes_copy_as_path_adds() {
+        assert_eq!(unquoted_path(r#" "C:\Apps\a b.exe" "#), r"C:\Apps\a b.exe");
+        assert_eq!(unquoted_path(r#""unbalanced"#), r#""unbalanced"#);
+        assert_eq!(unquoted_path(r#""""#), "");
+    }
     #[test]
     fn defaults_and_bounds() {
         let p = Preferences::default().validate().unwrap();

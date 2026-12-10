@@ -17,6 +17,8 @@ pub struct Tray {
     paused: bool,
     registered: bool,
     release_url: Option<String>,
+    /// A launch failed while there was no icon to say so.
+    launch_failure_pending: bool,
 }
 
 impl Tray {
@@ -28,6 +30,7 @@ impl Tray {
             paused: false,
             registered: false,
             release_url: None,
+            launch_failure_pending: false,
         }
     }
 
@@ -75,6 +78,9 @@ impl Tray {
                 let _ = Shell_NotifyIconW(NIM_SETVERSION as u32, &mut data);
             }
             self.registered = added;
+        }
+        if self.registered && std::mem::take(&mut self.launch_failure_pending) {
+            self.notify_launch_failed();
         }
         self.registered
     }
@@ -141,8 +147,11 @@ impl Tray {
     /// in the balloon (redaction); the user is pointed at Settings.
     pub fn notify_launch_failed(&mut self) {
         if !self.registered {
+            self.launch_failure_pending = true;
             return;
         }
+        // A click on this balloon must not open an earlier update's release page.
+        self.release_url = None;
         let mut data = self.data();
         data.uFlags = crate::bindings::NIF_INFO as u32;
         let message =

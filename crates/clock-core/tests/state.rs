@@ -190,32 +190,54 @@ fn style_and_color_only_changes_repaint_the_overlays() {
     let (state, effects) = reduce(state, Event::PreferencesApplied(bold.clone()));
     assert_eq!(paints(&effects), 2); // one per visible taskbar
     // Identical preferences again: no new work.
-    let (state, effects) = reduce(state, Event::PreferencesApplied(bold));
+    let (_, effects) = reduce(state, Event::PreferencesApplied(bold));
     assert!(effects.is_empty());
-    // A colour-only change repaints too.
-    let colored = Preferences {
+}
+
+/// Each appearance preference repaints on its own, so every case changes exactly
+/// one field from the same starting point and then clears it again.
+#[test]
+fn each_font_preference_repaints_on_its_own() {
+    let base = || Preferences {
         format: "%H:%M".into(),
         monitors: Monitors::All,
-        font_color: Some(FontColor::new(1, 2, 3)),
         ..Preferences::default()
+    };
+    let changes = [
+        Preferences {
+            text_style: TextStyle {
+                bold: true,
+                italic: false,
+            },
+            ..base()
+        },
+        Preferences {
+            text_style: TextStyle {
+                bold: false,
+                italic: true,
+            },
+            ..base()
+        },
+        Preferences {
+            font_color: Some(FontColor::new(1, 2, 3)),
+            ..base()
+        },
+        Preferences {
+            font_family: Some("Courier New".into()),
+            ..base()
+        },
+    ];
+    for changed in changes {
+        let plain = base().validate().unwrap();
+        let (state, _) = reduce(ready(), Event::PreferencesApplied(plain.clone()));
+        let changed = changed.validate().unwrap();
+        let (state, effects) = reduce(state, Event::PreferencesApplied(changed.clone()));
+        assert_eq!(paints(&effects), 2, "{changed:?}"); // one per visible taskbar
+        let (state, effects) = reduce(state, Event::PreferencesApplied(changed));
+        assert!(effects.is_empty());
+        let (_, effects) = reduce(state, Event::PreferencesApplied(plain));
+        assert_eq!(paints(&effects), 2);
     }
-    .validate()
-    .unwrap();
-    let (state, effects) = reduce(state, Event::PreferencesApplied(colored));
-    assert_eq!(paints(&effects), 2);
-    // A family-only change repaints too; clearing it back repaints again.
-    let family = Preferences {
-        format: "%H:%M".into(),
-        monitors: Monitors::All,
-        font_family: Some("Courier New".into()),
-        ..Preferences::default()
-    }
-    .validate()
-    .unwrap();
-    let (state, effects) = reduce(state, Event::PreferencesApplied(family.clone()));
-    assert_eq!(paints(&effects), 2);
-    let (_, effects) = reduce(state, Event::PreferencesApplied(family));
-    assert!(effects.is_empty());
 }
 
 #[test]

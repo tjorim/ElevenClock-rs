@@ -433,6 +433,11 @@ where
     unsafe { FindWindowW(lpclassname.param().abi(), lpwindowname.param().abi()) }
 }
 #[inline]
+pub unsafe fn GdiFlush() -> windows_core::BOOL {
+    windows_core::link!("gdi32.dll" "system" fn GdiFlush() -> windows_core::BOOL);
+    unsafe { GdiFlush() }
+}
+#[inline]
 pub unsafe fn GetAsyncKeyState(vkey: i32) -> SHORT {
     windows_core::link!("user32.dll" "system" fn GetAsyncKeyState(vkey : i32) -> SHORT);
     unsafe { GetAsyncKeyState(vkey) }
@@ -1862,9 +1867,12 @@ pub const BM_SETCHECK: i32 = 241;
 pub type BOOLEAN = u8;
 pub const BST_CHECKED: i32 = 1;
 pub type BYTE = u8;
+pub const CBN_EDITCHANGE: i32 = 5;
 pub const CBN_SELCHANGE: i32 = 1;
 pub const CB_ADDSTRING: i32 = 323;
 pub const CB_GETCURSEL: i32 = 327;
+pub const CB_GETLBTEXT: i32 = 328;
+pub const CB_GETLBTEXTLEN: i32 = 329;
 pub const CB_RESETCONTENT: i32 = 331;
 pub const CB_SETCURSEL: i32 = 334;
 pub const CC_FULLOPEN: i32 = 2;
@@ -1922,6 +1930,8 @@ impl Default for CHOOSECOLORW {
 pub type CLSCTX = i32;
 pub const CLSCTX_INPROC_SERVER: CLSCTX = 1;
 pub type COINIT = i32;
+pub const COINIT_APARTMENTTHREADED: COINIT = 2;
+pub const COINIT_DISABLE_OLE1DDE: COINIT = 4;
 pub const COINIT_MULTITHREADED: COINIT = 0;
 pub type COLORREF = u32;
 pub const COLOR_WINDOW: i32 = 5;
@@ -2304,8 +2314,6 @@ pub type HMONITOR = *mut HMONITOR__;
 pub struct HMONITOR__ {
     pub unused: i32,
 }
-pub const HTCLIENT: i32 = 1;
-pub const HTTRANSPARENT: i32 = -1;
 pub type HWINEVENTHOOK = *mut HWINEVENTHOOK__;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -4676,6 +4684,7 @@ pub const OBJID_WINDOW: LONG = 0x0_u32 as _;
 pub const OBJ_CASE_INSENSITIVE: i32 = 64;
 pub const OFN_EXPLORER: i32 = 524288;
 pub const OFN_FILEMUSTEXIST: i32 = 4096;
+pub const OFN_NOCHANGEDIR: i32 = 8;
 pub const OFN_PATHMUSTEXIST: i32 = 2048;
 #[repr(C, packed(1))]
 #[cfg(target_arch = "x86")]
@@ -5192,7 +5201,6 @@ pub const WM_LBUTTONUP: i32 = 514;
 pub const WM_MOUSEACTIVATE: i32 = 33;
 pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_NCDESTROY: i32 = 130;
-pub const WM_NCHITTEST: i32 = 132;
 pub const WM_NEXTDLGCTL: i32 = 40;
 pub const WM_NOTIFY: i32 = 78;
 pub const WM_NULL: i32 = 0;

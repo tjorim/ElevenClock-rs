@@ -83,7 +83,7 @@ fn request<'a>(case: &'a Case, dpi: u32, font_pt: u8) -> PaintRequest<'a> {
         palette: Palette::DARK,
         edge: None,
         divider_x: None,
-        text_shift: 0,
+        text_area: None,
     }
 }
 /// Typical Windows 11 clock-only region: 74 x 48 at 96 DPI (hosted-desktop evidence).
@@ -161,6 +161,28 @@ fn style_and_color_changes_force_a_new_frame() {
     assert_eq!(
         surface.paint(&renderer, &styled).unwrap(),
         PaintOutcome::Unchanged
+    );
+}
+#[test]
+fn text_is_fitted_to_the_clock_area_inside_a_covering_window() {
+    let renderer = Renderer::new().unwrap();
+    let case = case("%A %d %B %Y");
+    let (width, height) = region(96);
+    // Wide enough for the long date, with the text held to the clock's own slot.
+    let host = Host::new(width * 8, height);
+    let mut surface = renderer.create_surface(host.0);
+    let covering = PaintRequest {
+        text_area: Some((3, width)),
+        divider_x: Some(3 + width),
+        ..request(&case, 96, 9)
+    };
+    assert!(matches!(
+        surface.paint(&renderer, &covering).unwrap(),
+        PaintOutcome::Overflow(_)
+    ));
+    assert_eq!(
+        surface.paint(&renderer, &request(&case, 96, 9)).unwrap(),
+        PaintOutcome::Painted
     );
 }
 #[test]

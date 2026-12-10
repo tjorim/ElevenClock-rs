@@ -36,9 +36,8 @@ thread_local! {
     /// on the UI thread that created every overlay, so no lock is needed.
     static PROVIDERS: RefCell<HashMap<u64, IRawElementProviderSimple>> =
         RefCell::new(HashMap::new());
-    /// Phase 5b: the click-through strip's screen x-range per window id.
-    /// Points inside fall to the tray controls underneath (HTTRANSPARENT);
-    /// the clock rect stays ours.
+    /// Phase 5b: the covered notification area's screen x-range per window id.
+    /// A click there opens the notification center, not the click action.
     static COVER: RefCell<HashMap<u64, (i32, i32)>> = RefCell::new(HashMap::new());
 }
 
@@ -46,8 +45,7 @@ pub fn window_id(hwnd: HWND) -> u64 {
     hwnd as usize as u64
 }
 
-/// Phase 5b: registers (or clears) a window's click-through strip: the screen
-/// x-range whose hit tests fall to the tray controls underneath.
+/// Phase 5b: registers (or clears) a window's covered strip.
 fn set_cover_strip(hwnd: HWND, strip: Option<(i32, i32)>) {
     COVER.with(|cover| match strip {
         Some(range) => {
@@ -436,24 +434,6 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
     // SAFETY: the contract above.
     unsafe {
         match message as i32 {
-            WM_NCHITTEST => {
-                let x = i32::from(lp as u16 as i16);
-                // The covered strip is ours: fallthrough proved unreliable on
-                // the field shell, so we own the click and open the
-                // notification center from it (WM_LBUTTONUP below).
-                let in_strip = COVER.with(|cover| {
-                    cover
-                        .borrow()
-                        .get(&window_id(hwnd))
-                        .copied()
-                        .is_some_and(|(left, right)| x >= left && x < right)
-                });
-                if in_strip || COVER.with(|cover| cover.borrow().contains_key(&window_id(hwnd))) {
-                    HTCLIENT as isize
-                } else {
-                    DefWindowProcW(hwnd, message, wp, lp)
-                }
-            }
             WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
             WM_ERASEBKGND => 1,
             WM_GETOBJECT if is_root_object(lp) => {
@@ -661,7 +641,7 @@ mod tests {
             palette: Palette::DARK,
             edge: None,
             divider_x: None,
-            text_shift: 0,
+            text_area: None,
         };
         assert_eq!(
             surface.paint(&renderer, &request).unwrap(),

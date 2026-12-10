@@ -9,7 +9,8 @@
 
 use crate::bindings::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, HGDIOBJ, ReleaseDC, SRCCOPY,
+    SelectObject,
 };
 use crate::theme::Rgb;
 use clock_core::PhysicalRect;
@@ -62,7 +63,7 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
             let _ = ReleaseDC(None, screen);
             return None;
         }
-        SelectObject(memory, section as HGDIOBJ);
+        let original = SelectObject(memory, section as HGDIOBJ);
         let copied = BitBlt(
             memory,
             0,
@@ -75,13 +76,16 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
             SRCCOPY,
         );
         let mut result = None;
-        if copied.as_bool() {
+        // GDI batches drawing: flush before reading the section's memory.
+        if copied.as_bool() && GdiFlush().as_bool() {
             let pixels = std::slice::from_raw_parts(bits as *const u32, (width * height) as usize);
             if let (Some(background), Some(edge)) = (mode(pixels), mode(&pixels[..width as usize]))
             {
                 result = Some((to_rgb(background), to_rgb(edge)));
             }
         }
+        // A bitmap still selected into a DC cannot be deleted.
+        SelectObject(memory, original);
         let _ = DeleteObject(section as HGDIOBJ);
         let _ = DeleteDC(memory);
         let _ = ReleaseDC(None, screen);

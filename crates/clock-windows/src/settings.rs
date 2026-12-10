@@ -237,6 +237,20 @@ fn get_text(hwnd: HWND) -> String {
         String::from_utf16_lossy(&buffer[..copied])
     }
 }
+/// The text of a combo box's selected list item.
+fn selected_item(combo: HWND) -> Option<String> {
+    let index = usize::try_from(send(combo, CB_GETCURSEL as u32, 0, 0)).ok()?;
+    let length = usize::try_from(send(combo, CB_GETLBTEXTLEN as u32, index, 0)).ok()?;
+    let mut buffer = vec![0u16; length + 1];
+    let copied = send(
+        combo,
+        CB_GETLBTEXT as u32,
+        index,
+        buffer.as_mut_ptr() as isize,
+    );
+    let copied = usize::try_from(copied).ok()?.min(length);
+    Some(String::from_utf16_lossy(&buffer[..copied]))
+}
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
@@ -917,7 +931,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// The launch-visibility preference, read live by the message loop.
     pub fn show_settings_on_launch(&self) -> bool {
-        self.controller.draft().show_settings_on_launch
+        self.controller.active().show_settings_on_launch()
     }
 
     /// Controls from the draft. Used when the code, not the user, changed it.
@@ -928,10 +942,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             checked(
                 control(dialog, PAGE_STARTUP, ID_SETTINGS_ON_LAUNCH),
                 draft.show_settings_on_launch,
-            );
-            checked(
-                control(dialog, PAGE_INTERACTION, ID_COVER),
-                draft.cover_notifications,
             );
             let format = control(dialog, PAGE_DATE, ID_FORMAT);
             set_text(format, &draft.format);
@@ -1446,12 +1456,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
     }
 
-    /// Take the text of both edit controls as the draft. Multi-line edits send no
-    /// notification when their text is set from outside (for example by assistive
-    /// technology), so the controls, not the notifications, are the source of truth.
     /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
     /// on OK, `None` on cancel or error.
     fn pick_color(&self, dialog: HWND) -> Option<FontColor> {
+        // Start from the draft's colour, not from black.
+        let current = self.controller.draft().font_color.map_or(0, |c| {
+            COLORREF::from(c.r) | COLORREF::from(c.g) << 8 | COLORREF::from(c.b) << 16
+        });
         // ChooseColorW requires lpCustColors to point at 16 valid values; a
         // NULL there crashes the dialog on Windows. The array need not outlive
         // the call.
@@ -1459,6 +1470,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let mut cc = CHOOSECOLORW {
             lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
             hwndOwner: dialog,
+            rgbResult: current,
             lpCustColors: cust.as_mut_ptr(),
             Flags: (CC_FULLOPEN | CC_RGBINIT) as u32,
             ..Default::default()
@@ -1489,9 +1501,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             lpstrFilter: PCWSTR(filter.as_ptr()),
             lpstrFile: PWSTR(buffer.as_mut_ptr()),
             nMaxFile: buffer.len() as u32,
-            Flags: (OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER) as u32,
+            Flags: (OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR) as u32,
             ..Default::default()
         };
+        let _com = crate::apartment::Apartment::enter();
         // SAFETY: GetOpenFileNameW fills in lpstrFile; the buffers outlive the
         // call and no borrowed state crosses it.
         let ok = unsafe { GetOpenFileNameW(&mut ofn) };
@@ -1503,6 +1516,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             .filter(|text| !text.trim().is_empty())
     }
 
+    /// Take the text of the edit controls as the draft. Multi-line edits send no
+    /// notification when their text is set from outside (for example by assistive
+    /// technology), so the controls, not the notifications, are the source of truth.
     fn pull_inputs(&mut self, dialog: HWND) {
         let format = get_text(control(dialog, PAGE_DATE, ID_FORMAT));
         self.controller.set_format(&format);
@@ -1737,8 +1753,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         edited(self, runtime);
                     }
                 }
-                (ID_FONT_FAMILY, code) if code == EN_CHANGE || code == CBN_SELCHANGE as u32 => {
-                    let text = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
+                (ID_FONT_FAMILY, code)
+                    if code == CBN_EDITCHANGE as u32 || code == CBN_SELCHANGE as u32 =>
+                {
+                    let combo = control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY);
+                    // On a selection the edit field still holds the previous name.
+                    if code == CBN_SELCHANGE as u32
+                        && let Some(name) = selected_item(combo)
+                    {
+                        set_text(combo, &name);
+                    }
+                    let text = get_text(combo);
                     self.controller.set_font_family(&text);
                     edited(self, runtime);
                 }
