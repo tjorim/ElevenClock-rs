@@ -28,11 +28,11 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
     // section's bits pointer is valid while the section lives.
     unsafe {
         let screen = GetDC(None);
-        if screen.0.is_null() {
+        if screen.is_null() {
             return None;
         }
         let memory = CreateCompatibleDC(Some(screen));
-        if memory.0.is_null() {
+        if memory.is_null() {
             let _ = ReleaseDC(None, screen);
             return None;
         }
@@ -57,12 +57,12 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
             None,
             0,
         );
-        if section.0.is_null() || bits.is_null() {
+        if section.is_null() || bits.is_null() {
             let _ = DeleteDC(memory);
             let _ = ReleaseDC(None, screen);
             return None;
         }
-        SelectObject(memory, HGDIOBJ(section.0));
+        SelectObject(memory, section as HGDIOBJ);
         let copied = BitBlt(
             memory,
             0,
@@ -82,7 +82,7 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
                 result = Some((to_rgb(background), to_rgb(edge)));
             }
         }
-        let _ = DeleteObject(HGDIOBJ(section.0));
+        let _ = DeleteObject(section as HGDIOBJ);
         let _ = DeleteDC(memory);
         let _ = ReleaseDC(None, screen);
         result
