@@ -121,6 +121,7 @@ pub const ID_SUPPORT_COPY: i32 = 1504;
 const ID_SUPPORT_FEEDBACK: i32 = 1505;
 const ID_SUPPORT_FILE_ISSUE: i32 = 1506;
 const ID_SUPPORT_CONTACT_IT: i32 = 1507;
+const ID_SUPPORT_RESTART: i32 = 1508;
 
 const EN_CHANGE: u32 = 0x0300;
 
@@ -1161,6 +1162,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 page(ID_SUPPORT_REPORT),
                 &support::report(&self.support.environment, &diagnostics, support::now_utc()),
             );
+            // SAFETY: `ID_SUPPORT_RESTART` is a child control on the Support page.
+            unsafe {
+                let _ = ShowWindow(
+                    page(ID_SUPPORT_RESTART),
+                    if diagnostics.discovery_disabled {
+                        SW_SHOW
+                    } else {
+                        SW_HIDE
+                    },
+                );
+            }
             // What was last copied no longer matches the preview.
             if self.support.shown.is_some() && finished.is_none() && self.support.refresh.is_none()
             {
@@ -1748,6 +1760,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_STARTUP_REPAIR, 0) => self.change_startup(dialog, StartupAction::Repair),
                 (ID_SUPPORT_REFRESH, _) => self.start_refresh(dialog, runtime),
+                (ID_SUPPORT_RESTART, 0) if runtime.diagnostics().discovery_disabled => {
+                    crate::runtime::native::request_restart();
+                    self.finish(dialog);
+                }
                 (ID_SUPPORT_COPY, _) => self.copy_report(dialog),
                 (ID_SUPPORT_FILE_ISSUE, 0) => self.open_problem_form(dialog),
                 (ID_PRESET, code) if code == CBN_SELCHANGE as u32 => {

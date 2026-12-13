@@ -12,7 +12,7 @@ use clock_windows::{
     preferences_store::{
         LocalPreferencesStore, PreferenceSession, PreferencesStore, UnavailableStore,
     },
-    runtime::native::run,
+    runtime::native::{ExitAction, run},
     taskbar::helper,
 };
 use std::{process::ExitCode, time::Duration};
@@ -93,16 +93,37 @@ fn application(
                 }
             };
             logging::stopped();
-            result
+            drop(guard);
+            match result? {
+                ExitAction::Stop => Ok(()),
+                ExitAction::Restart => restart_self(),
+            }
         }
     }
+}
+
+fn restart_self() -> Result<(), PlatformError> {
+    let exe = std::env::current_exe().map_err(|_| {
+        PlatformError::message(
+            "ElevenClock-rs could not restart itself. Start ElevenClock-rs again to retry.",
+        )
+    })?;
+    std::process::Command::new(exe)
+        .arg(instance::STARTUP_MARKER)
+        .spawn()
+        .map_err(|_| {
+            PlatformError::message(
+                "ElevenClock-rs could not restart itself. Start ElevenClock-rs again to retry.",
+            )
+        })?;
+    Ok(())
 }
 
 fn start<S: PreferencesStore>(
     store: S,
     launch: LaunchMode,
     guard: &instance::InstanceGuard,
-) -> Result<(), PlatformError> {
+) -> Result<ExitAction, PlatformError> {
     let session = PreferenceSession::open(store);
     if let Some(error) = session.load_error() {
         logging::load_failed(error);
