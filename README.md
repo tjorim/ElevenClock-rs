@@ -105,6 +105,14 @@ Build, test and packaging instructions are in the
 [contributor guide](https://tjorim.github.io/ElevenClock-rs/docs/contributing/) and the [release guide](https://tjorim.github.io/ElevenClock-rs/docs/releasing/).
 The [docs index](https://tjorim.github.io/ElevenClock-rs/docs/) maps the design records and Windows evidence.
 
+## Contributors
+
+Thanks to everyone who has contributed to ElevenClock-rs, including:
+
+- [@flyingjackal456](https://github.com/flyingjackal456) — font styling, click action, Match taskbar, notification cover, multi-monitor discovery fix, and memory diagnostics docs
+
+See the [GitHub contributors list](https://github.com/tjorim/ElevenClock-rs/graphs/contributors) for the full history.
+
 ## Name
 
 ElevenClock-rs is a Rust rewrite of [ElevenClock](https://github.com/marticliment/ElevenClock)
