@@ -10,6 +10,7 @@ Settings → **Support** (reachable by `Ctrl+PageDown` or the tab strip) looks l
 | --- | --- |
 | **Status** (read-only text) | App version, Windows build, a one-word state and a plain explanation. When the native clock is showing, the text says why and what to do (see the table below) |
 | **Refresh status** (`Alt+F`) | Asks for a fresh, bounded discovery. The window stays responsive; the line below the page says "Checking the taskbars...", then "Status refreshed." |
+| **Restart ElevenClock-rs** (`Alt+R`) | Shown next to Refresh status only when taskbar discovery is turned off for the session (after a helper program could not be stopped safely). Exits cleanly, releases the single-instance lock and starts a fresh quiet copy |
 | **Report text that Copy diagnostics will copy** (read-only, selectable) | Exactly the text that will be copied |
 | **Copy diagnostics** (`Alt+D`) | Writes that text to the clipboard **only on this click**. The line below the page says "Diagnostics copied to the clipboard." or what went wrong |
 | **Report a problem** (`Alt+P`) | Opens the public GitHub taskbar clock issue form in the default browser. Use Copy diagnostics and paste the report into the form yourself. Managed installs show a reminder to share diagnostics with the IT administrator in this space |
@@ -26,7 +27,7 @@ Settings' main status line does.
 | Active on some taskbars | At least one but not all selected taskbars | Names each remaining taskbar and why |
 | Active, clock hidden for now | Hidden by design (full screen, locked, taskbar auto-hidden) | It returns by itself |
 | Paused | The user paused from the clock/tray menu | Choose Resume |
-| Windows clock in use | Position unverified, unusable geometry, text does not fit, draw/placement failure, calendar action failed, discovery failed, Explorer not running, discovery turned off | One actionable sentence per cause: shorter format or smaller font, Pause then Resume, restart Explorer, Exit and start again, Check taskbars again from the clock or tray menu, then open Settings → Support → Copy diagnostics if it persists |
+| Windows clock in use | Position unverified, unusable geometry, text does not fit, draw/placement failure, calendar action failed, discovery failed, Explorer not running, discovery turned off | One actionable sentence per cause: shorter format or smaller font, Pause then Resume, restart Explorer, Restart ElevenClock-rs (or exit and start again), Check taskbars again from the clock or tray menu, then open Settings → Support → Copy diagnostics if it persists |
 | Looking for the taskbar | Discovery has not answered yet | Wait |
 
 ## The report

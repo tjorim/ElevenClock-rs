@@ -373,7 +373,7 @@ fn status_without_taskbars() {
     assert_eq!(s.replacement, Replacement::NativeClock);
     assert!(s.explanation.contains("tries again automatically"));
     d.discovery_disabled = true;
-    assert!(status(&d).explanation.contains("Exit and start"));
+    assert!(status(&d).explanation.contains("Restart ElevenClock-rs"));
 }
 
 #[test]

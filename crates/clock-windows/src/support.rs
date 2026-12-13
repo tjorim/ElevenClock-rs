@@ -368,7 +368,7 @@ pub fn status(diagnostics: &Diagnostics) -> Status {
             Replacement::NativeClock,
             "ElevenClock-rs stopped looking for the taskbar after a helper program could \
              not be stopped safely. The Windows clock is showing and was not changed. \
-             Exit and start ElevenClock-rs again to retry."
+             Choose Restart ElevenClock-rs below, or exit and start ElevenClock-rs again to retry."
                 .to_owned(),
         );
     }

@@ -59,6 +59,7 @@ thread_local! {
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
+    static RESTART: Cell<bool> = const { Cell::new(false) };
     /// Timers `SetTimer` refused, with the delay they were meant to have. They are
     /// tried again after the next message so a transient failure cannot freeze the
     /// clock or stop recovery polling.
@@ -70,6 +71,20 @@ thread_local! {
 /// Quitting removes every overlay; the native clock was never modified.
 pub(crate) fn request_exit() {
     EXIT.set(true);
+}
+
+/// Ask the loop to quit and launch a fresh copy of the executable (Settings →
+/// Support "Restart ElevenClock-rs" when discovery was disabled for the session).
+pub(crate) fn request_restart() {
+    RESTART.set(true);
+    EXIT.set(true);
+}
+
+/// What the caller should do after [`run`] finishes tearing down the session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExitAction {
+    Stop,
+    Restart,
 }
 
 fn render_error(error: RenderError) -> windows_core::Error {
@@ -885,7 +900,8 @@ pub fn run<S: PreferencesStore>(
     session: PreferenceSession<S>,
     launch: LaunchMode,
     instance: &InstanceGuard,
-) -> Result<(), PlatformError> {
+) -> Result<ExitAction, PlatformError> {
+    RESTART.set(false);
     // The runtime starts from the saved value; Settings keeps the session so that
     // Apply persists through it.
     let initial = session.active().clone();
@@ -978,7 +994,14 @@ pub fn run<S: PreferencesStore>(
     drop(runtime);
     interaction::clear_host();
     drop(host);
-    result
+    let restart = RESTART.take();
+    result.map(|()| {
+        if restart {
+            ExitAction::Restart
+        } else {
+            ExitAction::Stop
+        }
+    })
 }
 
 /// Convert recorded flags and queued signals into runtime inputs, outside any
