@@ -93,10 +93,11 @@ Extract the ZIP's files to a folder on the share, for example:
 
 ### Permissions
 
-Give users **read-only** access to the folder (read and execute on the share and the NTFS
-folder). Users never write to it, and only the people who maintain the app need write
-access. Anyone who can write there can change what every user runs, so keep that group
-small. The checksum list and the version check do not protect against such a person.
+Give users **read-only** access to the launcher share and the NTFS folder containing
+the executables. Limit write access there to the people who maintain the app, since
+anyone who can replace those files can change what every user runs. The checksum list
+and the version check do not protect against such a person. To publish reports into
+a subfolder, [share that subfolder separately](#set-up-the-drop-box-folder).
 
 ### Trust for unsigned files
 
@@ -396,14 +397,14 @@ Ordinary logs and app diagnostics remain free of names and paths.
 
 ### Optional central report destination
 
-Add `report_directory` to send the same snapshot to another existing folder, for
-example a reporting subfolder on the existing share:
+Add `report_directory` to send the same snapshot to an existing drop-box folder.
+For example, use the UNC path of a dedicated share for the reports folder:
 
 ```json
 {
   "schema_version": 1,
   "local_inventory_enabled": true,
-  "report_directory": "\\\\fileserver\\apps\\ElevenClock-reports"
+  "report_directory": "\\\\fileserver\\ElevenClock-reports"
 }
 ```
 
@@ -416,7 +417,7 @@ Central reports are **drop-box files**. Every account may use the app, so nothin
 provisioned per user: the launcher writes one file straight into `report_directory`.
 
 ```text
-\\fileserver\apps\ElevenClock-reports\S-1-5-21-123-456-789-1001.12345678-1234-4234-8234-123456789abc.json
+\\fileserver\ElevenClock-reports\S-1-5-21-123-456-789-1001.12345678-1234-4234-8234-123456789abc.json
 ```
 
 The name is `<SID>.<installation-ID>.json`, so a person with several PCs has one file
@@ -439,12 +440,21 @@ The local `latest.json` then gains a publication-failure issue and loses its
 
 #### Set up the drop-box folder
 
-Use a new folder that is **not** below the read-only deployed executables, because
-permissions inherited from there would let every user read the reports. Everything
-below changes only that one folder and its share; nothing touches the app files.
+You can create a `Reports` folder inside the managed launcher folder. For example,
+if the launcher is at `\\fileserver\apps\ElevenClock-rs`, create
+`\\fileserver\apps\ElevenClock-rs\Reports` as an administrator. On the file server,
+share that subfolder as `ElevenClock-reports`. Use the dedicated share path
+`\\fileserver\ElevenClock-reports` in `report_directory` and in the checks below.
+Keep the `apps` share read-only for ordinary users. The path through `apps` is
+read-only even when the reports share allows publishing.
+
+Apply the following permissions to the reports folder and its share. Step 2
+disables NTFS inheritance on `Reports` and removes the read access inherited from
+the launcher folder. If you provision the drop box elsewhere, use its share path
+and apply the same permissions.
 
 1. **Share permissions.** In the folder's *Properties > Sharing > Advanced Sharing >
-   Permissions* (or on the file server's existing share), allow **Change** for
+   Permissions* for the reports share, allow **Change** for
    *Authenticated Users* and **Full Control** for *Administrators*. NTFS cannot grant
    more than the share does, so a share that is read-only breaks publishing.
 2. **Stop inheritance.** In *Properties > Security > Advanced*, choose **Disable
@@ -465,10 +475,10 @@ below changes only that one folder and its share; nothing touches the app files.
 The same result with commands, run once from an administrator session:
 
 ```text
-icacls "\\fileserver\apps\ElevenClock-reports" /inheritance:r
-icacls "\\fileserver\apps\ElevenClock-reports" /grant "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
-icacls "\\fileserver\apps\ElevenClock-reports" /grant "*S-1-5-11:(WD)"
-icacls "\\fileserver\apps\ElevenClock-reports" /grant "*S-1-3-0:(OI)(IO)(WD,AD,WA,WEA,RA,RC,S)"
+icacls "\\fileserver\ElevenClock-reports" /inheritance:r
+icacls "\\fileserver\ElevenClock-reports" /grant "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
+icacls "\\fileserver\ElevenClock-reports" /grant "*S-1-5-11:(WD)"
+icacls "\\fileserver\ElevenClock-reports" /grant "*S-1-3-0:(OI)(IO)(WD,AD,WA,WEA,RA,RC,S)"
 ```
 
 The resulting list under *Security* should be exactly: SYSTEM, Administrators,
@@ -485,10 +495,10 @@ Replace the path with your own and use any file name.
 
 | As | Action | Expected |
 | --- | --- | --- |
-| A | `Set-Content "\\fileserver\apps\ElevenClock-reports\test.json" '{"a":1}'` | works |
+| A | `Set-Content "\\fileserver\ElevenClock-reports\test.json" '{"a":1}'` | works |
 | A | the same command again with different, shorter text | works |
-| A | `dir "\\fileserver\apps\ElevenClock-reports"` | access denied |
-| A | `Get-Content "\\fileserver\apps\ElevenClock-reports\test.json"` | access denied |
+| A | `dir "\\fileserver\ElevenClock-reports"` | access denied |
+| A | `Get-Content "\\fileserver\ElevenClock-reports\test.json"` | access denied |
 | A | `Remove-Item` or `Rename-Item` on `test.json` | access denied |
 | B | `Set-Content` on the same `test.json` | access denied |
 | B | `Get-Content`, `Remove-Item` or `Rename-Item` on `test.json` | access denied |
@@ -550,7 +560,7 @@ the user's committed clock format in both local and central snapshots:
   "schema_version": 1,
   "local_inventory_enabled": true,
   "include_clock_format": true,
-  "report_directory": "\\\\fileserver\\apps\\ElevenClock-reports"
+  "report_directory": "\\\\fileserver\\ElevenClock-reports"
 }
 ```
 
@@ -793,7 +803,7 @@ permissions and writes a JSON file:
 ```powershell
 $job = Start-Process .\elevenclock-rs-launcher.exe -ArgumentList @(
     '--inventory-summary',
-    '"\\fileserver\apps\ElevenClock-reports"',
+    '"\\fileserver\ElevenClock-reports"',
     '"C:\Admin Reports\clock-summary.json"',
     '30'
 ) -Wait -PassThru -WindowStyle Hidden
