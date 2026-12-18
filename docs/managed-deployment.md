@@ -96,8 +96,9 @@ Extract the ZIP's files to a folder on the share, for example:
 Give users **read-only** access to the launcher share and the NTFS folder containing
 the executables. Limit write access there to the people who maintain the app, since
 anyone who can replace those files can change what every user runs. The checksum list
-and the version check do not protect against such a person. To publish reports into
-a subfolder, [share that subfolder separately](#set-up-the-drop-box-folder).
+and the version check do not protect against such a person. If the launcher is on
+an existing share that grants users Change access, enforce read-only access to the
+launcher folder through NTFS. See [setting up a reports subfolder](#set-up-the-drop-box-folder).
 
 ### Trust for unsigned files
 
@@ -442,11 +443,18 @@ The local `latest.json` then gains a publication-failure issue and loses its
 
 You can create a `Reports` folder inside the managed launcher folder. For example,
 if the launcher is at `\\fileserver\apps\ElevenClock-rs`, create
-`\\fileserver\apps\ElevenClock-rs\Reports` as an administrator. On the file server,
-share that subfolder as `ElevenClock-reports`. Use the dedicated share path
-`\\fileserver\ElevenClock-reports` in `report_directory` and in the checks below.
-Keep the `apps` share read-only for ordinary users. The path through `apps` is
-read-only even when the reports share allows publishing.
+`\\fileserver\apps\ElevenClock-rs\Reports`.
+
+- **Existing share with Change access for ordinary users.** Use the full subfolder
+  path in `report_directory` and in the checks below. Keep the launcher folder
+  read-only through NTFS and apply the drop-box NTFS permissions to `Reports`.
+  This setup requires no share changes.
+- **Existing share with Read access only.** Folder permissions alone cannot enable
+  publishing over this path. A file server administrator can share the same
+  subfolder separately as `ElevenClock-reports` with Change access for ordinary
+  users. Use `\\fileserver\ElevenClock-reports` in `report_directory` and in the
+  checks below. If you have no writable share to use, omit `report_directory`
+  to keep inventory local.
 
 Apply the following permissions to the reports folder and its share. Step 2
 disables NTFS inheritance on `Reports` and removes the read access inherited from
@@ -454,9 +462,10 @@ the launcher folder. If you provision the drop box elsewhere, use its share path
 and apply the same permissions.
 
 1. **Share permissions.** In the folder's *Properties > Sharing > Advanced Sharing >
-   Permissions* for the reports share, allow **Change** for
+   Permissions* for a dedicated reports share, allow **Change** for
    *Authenticated Users* and **Full Control** for *Administrators*. NTFS cannot grant
    more than the share does, so a share that is read-only breaks publishing.
+   If you are using an existing share with Change access, continue with step 2.
 2. **Stop inheritance.** In *Properties > Security > Advanced*, choose **Disable
    inheritance** and then **Convert inherited permissions into explicit permissions**.
    Then remove every entry except *SYSTEM* and *Administrators* (both Full control,
