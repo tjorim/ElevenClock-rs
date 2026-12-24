@@ -91,6 +91,10 @@ function Snapshot([string]$folder) {
         "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)|$(if (!$_.PSIsContainer) { Hash $_.FullName })"
     }) -join "`n"
 }
+function Assert-Portable([string]$after) {
+    $changes = Compare-Object ($portableBefore -split "`n") ((Snapshot $portable) -split "`n") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
+    Assert (!$changes) "The portable folder changed after ${after}:`n$($changes -join "`n")"
+}
 function Test-Log([string]$label, [string]$text) { [bool](Select-String -LiteralPath "$evidence/$label.log" -SimpleMatch $text -Quiet) }
 function Start-Setup([string]$label, [string[]]$extra = @(), [string]$file = $installer) {
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$evidence/$label.log`"") + $extra
@@ -246,6 +250,8 @@ try {
     if (!(Test-Path $run)) { New-Item -Path $run -Force | Out-Null }
     if (!(Test-Path $approved)) { New-Item -Path $approved -Force | Out-Null }
     New-ItemProperty -LiteralPath $run -Name 'elevenClock' -Value $legacy -PropertyType String | Out-Null
+
+    Assert-Portable 'extraction'
 
     # A normal install with the flag, and the hash of the candidate.
     Reset-Preferences
@@ -413,6 +419,7 @@ try {
 
     # Portable copy without the flag: as before.
     Start-Portable 'on'
+    Assert-Portable 'starting it'
     $flag = Read-Approved
     Invoke-Setup 'portable-no-flag' '/CLOSEAPP'
     Wait-Clock $portableExe | Out-Null
@@ -420,6 +427,7 @@ try {
     Assert ((Read-Handler) -eq "`"$portableExe`" --template `"%1`"") 'Setup without the flag changed portable template links'
     Stop-Clock
     Uninstall 'uninstall-portable-no-flag'
+    Assert-Portable 'portable-no-flag'
     Done 'portableWithoutFlag' 'same portable copy started again, its registrations kept'
 
     # Setup fails after closing the portable copy: that same copy starts again.
@@ -440,6 +448,7 @@ try {
         Test-Switch $label $case[0] $case[1]
         Uninstall "uninstall-$label"
         Assert-StartupRemoved
+        Assert-Portable $label
     }
     Done 'portableSwitch' 'startup on, off and disabled in Windows, running and not running, from a path with spaces and non-ASCII characters'
 
@@ -465,7 +474,7 @@ try {
     Uninstall 'uninstall-unrecognised'
     Done 'unrecognisedValues' "$index startup values and two template handlers left alone"
 
-    Assert ((Snapshot $portable) -eq $portableBefore) 'The portable folder changed'
+    Assert-Portable 'all cases'
     Assert (((Snapshot $central) -replace '\|\d+\|', '|') -eq ($centralBefore -replace '\|\d+\|', '|')) 'The central share changed'
     Assert ((Read-Run 'elevenClock') -eq $legacy) 'The original ElevenClock startup entry changed'
     Done 'untouched' 'portable folder, central share and the original ElevenClock entry'
