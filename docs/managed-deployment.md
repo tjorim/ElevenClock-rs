@@ -17,6 +17,9 @@ copy follows at their next launch or sign-in.
 If users look after their own machines, point them to the installer or the portable ZIP
 instead (see the [README](../README.md#install)). Neither needs a share.
 
+If you have a deployment tool that can deliver and upgrade the normal installer for each
+user, see the [installer deployment guide](installer-deployment.md).
+
 Know the limits before you roll out:
 
 - The running app is never replaced. A newer version is applied at the user's next start
