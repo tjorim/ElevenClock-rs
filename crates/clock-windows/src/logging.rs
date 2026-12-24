@@ -12,7 +12,7 @@
 use crate::support;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -178,6 +178,63 @@ pub fn enabled() -> bool {
     LOG.lock().is_ok_and(|slot| slot.is_some())
 }
 
+/// Lines and bytes of the log that the diagnostics report quotes.
+pub const RECENT_LINES: usize = 30;
+const RECENT_BYTES: u64 = 16 * 1024;
+
+/// The folder the log is written to, once logging is started.
+pub fn directory() -> Option<PathBuf> {
+    let slot = LOG.lock().ok()?;
+    slot.as_ref().map(|log| log.directory.clone())
+}
+
+/// The newest log lines, oldest first, for the diagnostics report. They survive a
+/// restart of the app, unlike its in-memory history. Empty if nothing can be read.
+pub fn recent() -> Vec<String> {
+    directory().map_or_else(Vec::new, |directory| {
+        recent_in(&directory, RECENT_LINES, RECENT_BYTES)
+    })
+}
+
+fn recent_in(directory: &Path, max_lines: usize, max_bytes: u64) -> Vec<String> {
+    let mut lines = tail(&file_path(directory, BASE, 0), max_bytes);
+    if lines.len() < max_lines {
+        // Just rotated: continue in the previous file.
+        let used: u64 = lines.iter().map(|line| line.len() as u64 + 1).sum();
+        let mut older = tail(
+            &file_path(directory, BASE, 1),
+            max_bytes.saturating_sub(used),
+        );
+        older.append(&mut lines);
+        lines = older;
+    }
+    lines.drain(..lines.len().saturating_sub(max_lines));
+    // Redacted when written; again here in case an older version wrote the line or
+    // the file was edited.
+    lines.iter().map(|line| support::redact(line)).collect()
+}
+
+/// The whole lines within the last `max_bytes` of a file.
+fn tail(path: &Path, max_bytes: u64) -> Vec<String> {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        // One byte more shows whether the first line is whole.
+        let start = file.metadata()?.len().saturating_sub(max_bytes + 1);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+        if start > 0 {
+            let whole = bytes.iter().position(|byte| *byte == b'\n');
+            bytes.drain(..whole.map_or(bytes.len(), |end| end + 1));
+        }
+        Ok(bytes)
+    };
+    String::from_utf8_lossy(&read().unwrap_or_default())
+        .lines()
+        .map(|line| line.replace(char::is_control, " "))
+        .collect()
+}
+
 /// Record one transition. A no-op until logging is started, and never fails.
 pub fn log(message: &str) {
     let line = stamped(message);
@@ -264,6 +321,28 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn recent_lines_are_whole_bounded_redacted_and_continue_across_rotation() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path();
+        assert!(recent_in(folder, 5, 1000).is_empty(), "no log yet");
+        fs::write(folder.join("elevenclock-rs.1.log"), "one\ntwo\nthree\n").unwrap();
+        fs::write(
+            folder.join("elevenclock-rs.log"),
+            "four\nopened C:\\Users\\someone\\x failed\n",
+        )
+        .unwrap();
+        assert_eq!(
+            recent_in(folder, 3, 1000),
+            ["three", "four", "opened <path> failed"]
+        );
+        // The byte bound cuts at a line start, never inside a line.
+        fs::write(folder.join("elevenclock-rs.log"), "aaaa\nbbbb\ncccc\n").unwrap();
+        assert_eq!(recent_in(folder, 9, 12), ["bbbb", "cccc"]);
+        assert_eq!(recent_in(folder, 9, 10), ["bbbb", "cccc"]);
+        assert_eq!(recent_in(folder, 2, 1000), ["bbbb", "cccc"]);
     }
 
     #[test]

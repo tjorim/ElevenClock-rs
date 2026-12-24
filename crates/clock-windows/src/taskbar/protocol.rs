@@ -14,7 +14,7 @@ use clock_core::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SCHEMA: u64 = 3;
+pub const SCHEMA: u64 = 4;
 /// A real report is a few hundred bytes per taskbar. Anything near this bound is
 /// a misbehaving helper, not data.
 pub const MAX_OUTPUT_BYTES: u64 = 256 * 1024;
@@ -54,7 +54,7 @@ pub struct TaskbarRecord {
     pub visible: bool,
     pub clock: Option<ClockRecord>,
     pub refusal: Option<candidate::Refusal>,
-    pub layout: Vec<layout::Element>,
+    pub layout: layout::Layout,
 }
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -72,13 +72,15 @@ pub struct Parsed {
     pub shell: Option<ShellIdentity>,
     pub snapshots: Vec<TaskbarSnapshot>,
     pub handles: Vec<(TaskbarKey, u64)>,
-    pub refusals: BTreeMap<u64, RefusedClock>,
+    pub inspections: BTreeMap<u64, Inspection>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RefusedClock {
-    pub reason: Refusal,
-    pub layout: Vec<layout::Element>,
+/// What was found on one taskbar, kept for diagnostics whether or not its clock
+/// was accepted.
+pub struct Inspection {
+    pub refusal: Option<Refusal>,
+    pub layout: layout::Layout,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,7 +165,7 @@ pub fn parse_report(bytes: &[u8], requested: ShellGeneration) -> Result<Parsed, 
     let mut ids = BTreeSet::new();
     let mut snapshots = Vec::with_capacity(report.taskbars.len());
     let mut handles = Vec::with_capacity(report.taskbars.len());
-    let mut refusals = BTreeMap::new();
+    let mut inspections = BTreeMap::new();
     for record in report.taskbars {
         if !ids.insert(record.id) {
             return Err(rejected("duplicate taskbar id"));
@@ -188,16 +190,9 @@ pub fn parse_report(bytes: &[u8], requested: ShellGeneration) -> Result<Parsed, 
             },
             strategy: DiscoveryStrategy::UiAutomation,
         };
-        if record.layout.len() > layout::MAX_ELEMENTS {
-            return Err(rejected("oversized tray layout"));
-        }
-        for (index, element) in record.layout.iter().enumerate() {
-            if element.parent.is_some_and(|parent| parent >= index) {
-                return Err(rejected("invalid tray layout parent"));
-            }
-            if let Some(rect) = element.rect {
-                rect_from_wire(rect)?;
-            }
+        record.layout.validate().map_err(rejected)?;
+        for rect in record.layout.elements.iter().filter_map(|e| e.rect) {
+            rect_from_wire(rect)?;
         }
         let refusal = match (&record.clock, record.refusal) {
             (Some(clock), None) => match clock_rect(&snapshot, requested, clock)? {
@@ -210,15 +205,13 @@ pub fn parse_report(bytes: &[u8], requested: ShellGeneration) -> Result<Parsed, 
             (None, Some(reason)) => Some(Refusal::Selection(reason)),
             _ => return Err(rejected("expected a clock candidate or refusal")),
         };
-        if let Some(reason) = refusal {
-            refusals.insert(
-                record.id,
-                RefusedClock {
-                    reason,
-                    layout: record.layout,
-                },
-            );
-        }
+        inspections.insert(
+            record.id,
+            Inspection {
+                refusal,
+                layout: record.layout,
+            },
+        );
         snapshot.show_desktop = record
             .clock
             .as_ref()
@@ -236,7 +229,7 @@ pub fn parse_report(bytes: &[u8], requested: ShellGeneration) -> Result<Parsed, 
         }),
         snapshots,
         handles,
-        refusals,
+        inspections,
     })
 }
 
@@ -245,15 +238,21 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn layout(elements: serde_json::Value) -> serde_json::Value {
+        json!({
+            "elements": elements, "total": 9, "omitted": 0, "foreign": 0,
+            "truncated": false, "native_incomplete": false, "failed": null,
+        })
+    }
     fn report(generation: u64) -> serde_json::Value {
         json!({
-            "schema": 3, "generation": generation,
+            "schema": 4, "generation": generation,
             "shell": {"pid": 4242, "started": 133_000_000_000_000_000u64},
             "taskbars": [{
                 "id": 1, "hwnd": 65_538, "taskbar": [-1920, 1032, 1920, 48],
                 "monitor_id": 1, "monitor": [-1920, 0, 1920, 1080], "dpi": 144,
                 "primary": false, "visible": true,
-                "layout": [],
+                "layout": layout(json!([])),
                 "clock": {
                     "rect": [-120, 1032, 100, 48],
                     "adjacent": [[-20, 1032, 20, 48]],
@@ -314,7 +313,10 @@ mod tests {
             bad["taskbars"][0]["clock"][field] = value;
             let parsed = parse(&bad, 7).unwrap();
             assert_eq!(parsed.snapshots[0].clock_rect, None, "{field}");
-            assert_eq!(parsed.refusals[&1].reason, Refusal::Geometry(reason));
+            assert_eq!(
+                parsed.inspections[&1].refusal,
+                Some(Refusal::Geometry(reason))
+            );
         }
     }
 
@@ -324,18 +326,19 @@ mod tests {
         let bar = &mut value["taskbars"][0];
         bar["clock"] = json!(null);
         bar["refusal"] = json!("ExtraVisibleContent");
-        bar["layout"] = json!([{
+        bar["layout"] = layout(json!([{
             "class": "SystemTray.OmniButtonLeft", "automation_id": "SystemTrayIcon",
             "parent": null, "rect": [-120, 1032, 100, 48], "offscreen": false,
-        }]);
+            "control_type": 50000,
+        }]));
         let parsed = parse(&value, 7).unwrap();
         assert_eq!(parsed.snapshots[0].clock_rect, None);
-        let refusal = &parsed.refusals[&1];
+        let inspection = &parsed.inspections[&1];
         assert_eq!(
-            refusal.reason,
-            Refusal::Selection(candidate::Refusal::ExtraVisibleContent)
+            inspection.refusal,
+            Some(Refusal::Selection(candidate::Refusal::ExtraVisibleContent))
         );
-        assert_eq!(refusal.layout.len(), 1);
+        assert_eq!(inspection.layout.elements.len(), 1);
         for (field, invalid) in [
             ("automation_id", json!("Appid: PrivateApp")),
             ("class", json!("Private Window Title")),
@@ -343,7 +346,7 @@ mod tests {
             ("parent", json!(1)),
         ] {
             let mut bad = value.clone();
-            bad["taskbars"][0]["layout"][0][field] = invalid;
+            bad["taskbars"][0]["layout"]["elements"][0][field] = invalid;
             assert!(parse(&bad, 7).is_err(), "{field}");
         }
     }
@@ -400,7 +403,7 @@ mod tests {
 
     #[test]
     fn no_taskbars_and_no_shell_are_representable() {
-        let value = json!({"schema": 3, "generation": 3, "shell": null, "taskbars": []});
+        let value = json!({"schema": 4, "generation": 3, "shell": null, "taskbars": []});
         let parsed = parse(&value, 3).unwrap();
         assert!(parsed.snapshots.is_empty());
         assert_eq!(parsed.shell, None);

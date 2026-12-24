@@ -23,6 +23,8 @@ pub struct Element {
 pub struct Inventory {
     pub elements: Vec<Element>,
     pub failures: Vec<String>,
+    /// The first failed call and its HRESULT, for the diagnostics report.
+    pub first_failure: Option<(&'static str, i32)>,
     pub truncated: bool,
     pub elapsed_micros: u128,
     pub longest_call_micros: u128,
@@ -63,6 +65,7 @@ fn timed<T>(
     });
     if let Err(error) = &result {
         report.failures.push(format!("{name}: {error}"));
+        report.first_failure.get_or_insert((name, error.code().0));
     }
     result
 }
@@ -102,6 +105,7 @@ pub fn inventory(hwnd: HWND) -> Inventory {
     let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED as u32) }.ok();
     if let Err(error) = result {
         report.failures.push(format!("CoInitializeEx: {error}"));
+        report.first_failure = Some(("CoInitializeEx", error.code().0));
         return report;
     }
     let _apartment = Apartment;

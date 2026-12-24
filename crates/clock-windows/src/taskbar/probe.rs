@@ -225,14 +225,16 @@ pub fn current_shell() -> Option<(u32, u64)> {
 /// Returns value records only. Any shell replacement during a taskbar probe
 /// invalidates the complete result. IDs are local ordinals, never HWND values.
 pub fn collect(generation: ShellGeneration) -> windows_core::Result<Vec<TaskbarObservation>> {
-    collect_with(generation, true)
+    collect_with(generation, true, &mut || {})
 }
 
+/// `uia_starting` is called once, before the first UI Automation call.
 /// `with_uia = false` skips the blocking UI Automation inventory entirely and
 /// gives native queries only (the fixture and native-only helper mode).
 pub fn collect_with(
     generation: ShellGeneration,
     with_uia: bool,
+    uia_starting: &mut dyn FnMut(),
 ) -> windows_core::Result<Vec<TaskbarObservation>> {
     let handles = taskbar_handles()?;
     let initial: Vec<_> = handles
@@ -272,6 +274,9 @@ pub fn collect_with(
             );
         }
         let uia = if with_uia {
+            if index == 0 {
+                uia_starting();
+            }
             crate::taskbar::uia::inventory(hwnd)
         } else {
             crate::taskbar::uia::Inventory::default()

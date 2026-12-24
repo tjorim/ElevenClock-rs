@@ -49,8 +49,19 @@ fn read_handshake(mut input: impl Read) -> Option<Mode> {
     }
 }
 
+/// Record in the output file that the next stage was reached (see `health::Stage`).
+/// Best effort: a failure here shows up when the report itself is written.
+fn mark_stage() {
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(b"\n").and_then(|()| stdout.flush());
+}
+
 fn report(generation: u64, mode: Mode) -> windows_core::Result<Report> {
-    let observations = probe::collect_with(ShellGeneration(generation), mode == Mode::Uia)?;
+    let observations = probe::collect_with(
+        ShellGeneration(generation),
+        mode == Mode::Uia,
+        &mut mark_stage,
+    )?;
     let shell = observations
         .first()
         .map(|o| (o.shell_pid, o.shell_started))
@@ -104,7 +115,15 @@ fn report(generation: u64, mode: Mode) -> windows_core::Result<Report> {
                 visible: s.visibility == clock_core::TaskbarVisibility::Visible,
                 clock,
                 refusal,
-                layout: layout::capture(&elements, o.shell_pid),
+                layout: layout::Layout {
+                    truncated: o.uia.truncated,
+                    native_incomplete: o.native_inventory_incomplete,
+                    failed: o.uia.first_failure.map(|(call, code)| layout::FailedCall {
+                        call: call.to_owned(),
+                        code,
+                    }),
+                    ..layout::capture(&elements, o.shell_pid)
+                },
             }
         })
         .collect();
@@ -116,12 +135,13 @@ fn report(generation: u64, mode: Mode) -> windows_core::Result<Report> {
     })
 }
 
-/// Entry point; returns the process exit code. Output is the JSON report on
-/// stdout (a file the parent created); nothing else is ever printed.
+/// Entry point; returns the process exit code. Output is one newline per stage
+/// and then the JSON report, on stdout (a file the parent created); nothing else is ever printed.
 pub fn run(generation: u64) -> i32 {
     let Some(mode) = read_handshake(std::io::stdin().lock()) else {
         return 2;
     };
+    mark_stage();
     // The embedded manifest makes the app per-monitor-v2 aware; without it every
     // rectangle would be virtualized and wrong, so refuse rather than guess.
     // SAFETY: pure query of the calling thread's DPI awareness.

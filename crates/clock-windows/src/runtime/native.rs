@@ -387,6 +387,9 @@ impl Platform for NativePlatform {
             notifications.retarget(shell.map_or(0, |s| s.pid));
         }
     }
+    fn discovery_health(&self) -> crate::taskbar::health::Health {
+        self.worker.stats().health()
+    }
     fn request_discovery(&mut self, generation: ShellGeneration) {
         self.worker.request(generation);
     }

@@ -30,7 +30,10 @@ use crate::{
     render::{Fit, Overflow, PixelSize, RenderError, WorstCase},
     settings_model::{FitProblem, LayoutCheck},
     support,
-    taskbar::protocol::RefusedClock,
+    taskbar::{
+        health::{Health, Stop},
+        protocol::Inspection,
+    },
     theme::{AppearanceTracker, SystemAppearance},
 };
 use clock_core::{
@@ -156,8 +159,12 @@ pub enum DiscoveryFailure {
     Unavailable(String),
     /// Explorer is running but exposed no taskbar (yet): retry, do not trust.
     NoTaskbar,
-    /// Helper exit could not be observed. Fatal: no replacement may be started.
+    /// A terminated helper has not exited yet. No replacement may be started until
+    /// the worker reports `TeardownDelayed`.
     TeardownFailed,
+    /// The helper behind an earlier `TeardownFailed` has now exited: discovery may
+    /// be requested again.
+    TeardownDelayed,
 }
 impl fmt::Display for DiscoveryFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -170,7 +177,10 @@ impl fmt::Display for DiscoveryFailure {
             Self::Unavailable(why) => write!(f, "Taskbar discovery could not start: {why}"),
             Self::NoTaskbar => f.write_str("Windows did not report a taskbar yet."),
             Self::TeardownFailed => {
-                f.write_str("Taskbar discovery was turned off after a helper failed to stop.")
+                f.write_str("Taskbar discovery is on hold until a helper has stopped.")
+            }
+            Self::TeardownDelayed => {
+                f.write_str("Taskbar discovery was held up by a helper that was slow to stop.")
             }
         }
     }
@@ -183,7 +193,7 @@ pub struct DiscoveryReport {
     /// Shell identity the helper observed; must still be current when delivered.
     pub shell: Option<ShellIdentity>,
     pub outcome: Result<Vec<TaskbarSnapshot>, DiscoveryFailure>,
-    pub refusals: BTreeMap<u64, RefusedClock>,
+    pub inspections: BTreeMap<u64, Inspection>,
 }
 
 pub struct PaintContext<'a> {
@@ -212,6 +222,10 @@ pub trait Platform {
     /// Apply the user's font family override (`None` = system font).
     fn set_font_family(&mut self, _family: Option<&str>) -> bool {
         false
+    }
+    /// What the discovery helpers did so far, for diagnostics.
+    fn discovery_health(&self) -> Health {
+        Health::default()
     }
     /// Is `family` installed on this machine?
     fn font_family_exists(&mut self, _family: &str) -> bool {
@@ -360,9 +374,10 @@ pub struct TaskbarDiagnostic {
     pub monitor_rect: PhysicalRect,
     pub dpi: u32,
     pub strategy: DiscoveryStrategy,
-    /// Whether clock-only bounds were proven for this taskbar.
-    pub clock_located: bool,
-    pub refusal: Option<RefusedClock>,
+    pub taskbar_rect: PhysicalRect,
+    /// Proven clock-only bounds, if any.
+    pub clock_rect: Option<PhysicalRect>,
+    pub inspection: Option<Inspection>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostics {
@@ -370,9 +385,14 @@ pub struct Diagnostics {
     /// The user paused replacement: the native clock is showing on purpose.
     pub paused: bool,
     pub taskbars: Vec<TaskbarDiagnostic>,
+    /// Only while `taskbars` is empty: the last batch that was not, so a failure
+    /// does not erase what had been found.
+    pub last_seen: Vec<TaskbarDiagnostic>,
     pub last_discovery_failure: Option<DiscoveryFailure>,
     pub consecutive_failures: u32,
+    /// On hold: a terminated helper has not exited yet, so none may be started.
     pub discovery_disabled: bool,
+    pub discovery_health: Health,
     /// Windows Explorer (the shell) was running when last checked.
     pub shell_running: bool,
     /// A discovery is running or about to start.
@@ -388,6 +408,7 @@ struct Logged {
     failure: Option<String>,
     paused: bool,
     disabled: bool,
+    stops: Vec<Stop>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -434,7 +455,8 @@ pub struct Runtime<P: Platform> {
     fit_cache: Option<FitCache>,
     shell: Option<ShellIdentity>,
     snapshots: BTreeMap<u64, TaskbarSnapshot>,
-    refusals: BTreeMap<u64, RefusedClock>,
+    last_seen: Vec<TaskbarDiagnostic>,
+    inspections: BTreeMap<u64, Inspection>,
     reported: HashMap<TaskbarKey, (TaskbarVisibility, bool)>,
     faults: HashMap<TaskbarKey, Reason>,
     relocation_seen: BTreeMap<u64, PhysicalRect>,
@@ -535,7 +557,8 @@ impl<P: Platform> Runtime<P> {
             theme_revision: 0,
             shell: None,
             snapshots: BTreeMap::new(),
-            refusals: BTreeMap::new(),
+            inspections: BTreeMap::new(),
+            last_seen: Vec::new(),
             reported: HashMap::new(),
             faults: HashMap::new(),
             relocation_seen: BTreeMap::new(),
@@ -674,9 +697,14 @@ impl<P: Platform> Runtime<P> {
         let mut seen: BTreeMap<u64, String> = BTreeMap::new();
         for bar in &diagnostics.taskbars {
             let mut summary = support::taskbar_summary(bar);
-            if let Some(refusal) = &bar.refusal {
+            if let Some(inspection) = &bar.inspection
+                && let Some(refusal) = inspection.refusal
+            {
                 summary.push_str(". Clock verification refused: ");
-                summary.push_str(refusal.reason.description());
+                summary.push_str(refusal.description());
+                if let Some(why) = inspection.layout.incomplete() {
+                    summary.push_str(&format!(" ({why})"));
+                }
             }
             if self.logged.taskbars.get(&bar.key.id.0) != Some(&summary) {
                 lines.push(format!(
@@ -711,6 +739,15 @@ impl<P: Platform> Runtime<P> {
             }
         }
         self.logged.taskbars = seen;
+        // Before the failure it explains. A late exit changes a known entry, so the
+        // same helper is logged once when it is stopped and once when it is gone.
+        let stops = diagnostics.discovery_health.stops;
+        for stop in &stops {
+            if !self.logged.stops.contains(stop) {
+                lines.push(format!("taskbar discovery {stop}"));
+            }
+        }
+        self.logged.stops = stops;
         let failure = diagnostics.last_discovery_failure.map(|f| f.to_string());
         if failure != self.logged.failure {
             lines.push(match &failure {
@@ -733,9 +770,16 @@ impl<P: Platform> Runtime<P> {
             );
             self.logged.paused = diagnostics.paused;
         }
-        if diagnostics.discovery_disabled && !self.logged.disabled {
-            lines.push("taskbar discovery turned off for this session".to_owned());
-            self.logged.disabled = true;
+        if diagnostics.discovery_disabled != self.logged.disabled {
+            lines.push(
+                if diagnostics.discovery_disabled {
+                    "taskbar discovery on hold: a helper has not stopped"
+                } else {
+                    "taskbar discovery available again: the helper stopped"
+                }
+                .to_owned(),
+            );
+            self.logged.disabled = diagnostics.discovery_disabled;
         }
         lines
     }
@@ -756,10 +800,9 @@ impl<P: Platform> Runtime<P> {
             .collect()
     }
 
-    pub fn diagnostics(&self) -> Diagnostics {
+    fn taskbar_diagnostics(&self) -> Vec<TaskbarDiagnostic> {
         let state = self.state();
-        let taskbars = self
-            .snapshots
+        self.snapshots
             .values()
             .map(|snapshot| {
                 let key = snapshot.key;
@@ -783,18 +826,30 @@ impl<P: Platform> Runtime<P> {
                     monitor_rect: snapshot.monitor_rect,
                     dpi: snapshot.dpi,
                     strategy: snapshot.strategy,
-                    clock_located: snapshot.clock_rect.is_some(),
-                    refusal: self.refusals.get(&key.id.0).cloned(),
+                    taskbar_rect: snapshot.taskbar_rect,
+                    clock_rect: snapshot.clock_rect,
+                    inspection: self.inspections.get(&key.id.0).cloned(),
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    pub fn diagnostics(&self) -> Diagnostics {
+        let state = self.state();
+        let taskbars = self.taskbar_diagnostics();
         Diagnostics {
             generation: state.generation(),
             paused: state.is_paused(),
+            last_seen: if taskbars.is_empty() {
+                self.last_seen.clone()
+            } else {
+                Vec::new()
+            },
             taskbars,
             last_discovery_failure: self.last_failure.clone(),
             consecutive_failures: self.retry.failures,
             discovery_disabled: self.discovery_disabled,
+            discovery_health: self.platform.discovery_health(),
             shell_running: self.shell.is_some(),
             discovery_pending: self.in_flight.is_some() || self.settle_due.is_some(),
             discovery_completed: self.discovery_completed,
@@ -917,7 +972,7 @@ impl<P: Platform> Runtime<P> {
             // registration fails quietly and the next poll or `TaskbarCreated` retries.
             self.platform.restore_tray();
             self.snapshots.clear();
-            self.refusals.clear();
+            self.inspections.clear();
             self.reported.clear();
             self.faults.clear();
             self.relocation_seen.clear();
@@ -1134,8 +1189,8 @@ impl<P: Platform> Runtime<P> {
 
     fn discovery(&mut self, report: DiscoveryReport) {
         if matches!(report.outcome, Err(DiscoveryFailure::TeardownFailed)) {
-            // Fatal and independent of generation: the worker has stopped for good,
-            // so whatever request is outstanding will never be answered. Release
+            // Independent of generation: the worker starts nothing while the helper
+            // may be alive, so whatever request is outstanding will never be answered. Release
             // the reducer with an authoritative empty batch (native clock shows).
             self.discovery_disabled = true;
             self.menu_check_pending = false;
@@ -1146,6 +1201,15 @@ impl<P: Platform> Runtime<P> {
             self.settle_due = None;
             let generation = self.state().generation();
             self.accept(generation, Vec::new(), BTreeMap::new());
+            return;
+        }
+        if matches!(report.outcome, Err(DiscoveryFailure::TeardownDelayed)) {
+            // Also independent of generation. Retry with the usual backoff, so
+            // helpers that are always slow to stop cannot cause a tight loop.
+            self.discovery_disabled = false;
+            self.last_failure = Some(DiscoveryFailure::TeardownDelayed);
+            let now = self.platform.monotonic();
+            self.retry.failed(now);
             return;
         }
         // Look at the live shell first: a result for a replaced Explorer must not
@@ -1190,7 +1254,7 @@ impl<P: Platform> Runtime<P> {
                 } else {
                     self.unverified_retry.reset();
                 }
-                self.accept(generation, snapshots, report.refusals);
+                self.accept(generation, snapshots, report.inspections);
                 if std::mem::take(&mut self.topology_dirty) {
                     self.topology_changed();
                 }
@@ -1198,17 +1262,12 @@ impl<P: Platform> Runtime<P> {
             Err(failure) => {
                 self.unverified_retry.due = None;
                 self.menu_check_pending = false;
-                if failure == DiscoveryFailure::TeardownFailed {
-                    self.discovery_disabled = true;
-                }
                 self.last_failure = Some(failure);
                 // Fail closed: an authoritative empty batch removes every overlay
                 // and releases the reducer's "discovery pending" state.
                 self.accept(generation, Vec::new(), BTreeMap::new());
-                if !self.discovery_disabled {
-                    let now = self.platform.monotonic();
-                    self.retry.failed(now);
-                }
+                let now = self.platform.monotonic();
+                self.retry.failed(now);
                 self.topology_dirty = false;
             }
         }
@@ -1218,9 +1277,9 @@ impl<P: Platform> Runtime<P> {
         &mut self,
         generation: ShellGeneration,
         snapshots: Vec<TaskbarSnapshot>,
-        refusals: BTreeMap<u64, RefusedClock>,
+        inspections: BTreeMap<u64, Inspection>,
     ) {
-        self.refusals = refusals;
+        self.inspections = inspections;
         self.platform.note_taskbars(&snapshots);
         self.discovery_completed = self.discovery_completed.wrapping_add(1);
         let previous = std::mem::take(&mut self.reported);
@@ -1244,6 +1303,10 @@ impl<P: Platform> Runtime<P> {
         self.reconcile_placement();
         // New taskbars start with fullscreen=false in the reducer; read the truth.
         self.observe_all();
+        let seen = self.taskbar_diagnostics();
+        if !seen.is_empty() {
+            self.last_seen = seen;
+        }
     }
 
     // ---- reducer plumbing ---------------------------------------------------
@@ -1458,7 +1521,7 @@ impl<P: Platform> Runtime<P> {
             self.finished = true;
             self.in_flight = None;
             self.snapshots.clear();
-            self.refusals.clear();
+            self.inspections.clear();
             self.platform.stop();
         }
     }

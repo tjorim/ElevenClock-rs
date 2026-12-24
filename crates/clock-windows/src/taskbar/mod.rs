@@ -3,6 +3,7 @@
 //! Geometry validation is portable; HWNDs and COM objects never leave the helper.
 pub mod candidate;
 pub mod geometry;
+pub mod health;
 #[cfg(windows)]
 pub mod helper;
 pub mod layout;

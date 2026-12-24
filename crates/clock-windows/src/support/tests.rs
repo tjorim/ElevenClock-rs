@@ -44,8 +44,14 @@ fn bar(id: u64, state: OverlayState, reason: Option<Reason>) -> TaskbarDiagnosti
         } else {
             DiscoveryStrategy::NativeChildren
         },
-        refusal: None,
-        clock_located: reason != Some(Reason::ClockPositionUnverified),
+        taskbar_rect: if primary {
+            rect(0, 1008, 1920, 72)
+        } else {
+            rect(-2560, 1392, 2560, 48)
+        },
+        clock_rect: (reason != Some(Reason::ClockPositionUnverified))
+            .then(|| rect(1750, 1008, 140, 72)),
+        inspection: None,
     }
 }
 fn tray_element(
@@ -64,18 +70,18 @@ fn tray_element(
     }
 }
 
-fn refused(layout: Vec<crate::taskbar::layout::Element>) -> TaskbarDiagnostic {
+fn refused(layout: crate::taskbar::layout::Layout) -> TaskbarDiagnostic {
     use crate::taskbar::{
         candidate,
-        protocol::{Refusal, RefusedClock},
+        protocol::{Inspection, Refusal},
     };
     let mut bar = bar(
         2,
         OverlayState::Unavailable,
         Some(Reason::ClockPositionUnverified),
     );
-    bar.refusal = Some(RefusedClock {
-        reason: Refusal::Selection(candidate::Refusal::ExtraVisibleContent),
+    bar.inspection = Some(Inspection {
+        refusal: Some(Refusal::Selection(candidate::Refusal::ExtraVisibleContent)),
         layout,
     });
     bar
@@ -86,9 +92,11 @@ fn diagnostics(taskbars: Vec<TaskbarDiagnostic>) -> Diagnostics {
         generation: ShellGeneration(1),
         paused: false,
         taskbars,
+        last_seen: Vec::new(),
         last_discovery_failure: None,
         consecutive_failures: 0,
         discovery_disabled: false,
+        discovery_health: Default::default(),
         shell_running: true,
         discovery_pending: false,
         discovery_completed: 1,
@@ -186,19 +194,23 @@ Summary: The ElevenClock-rs clock is showing on 1 of 2 taskbars. The Windows clo
 Paused by user: no
 Windows Explorer running: yes
 Taskbar discovery: last attempt succeeded
+Discovery helpers: 0 started, 0 finished
 
 Taskbars: 2
 1. Primary taskbar: clock replaced
    Monitor: 1920x1080 px at (0, 0), DPI 144 (150%)
-   Discovery strategy: UI Automation; clock located: yes
+   Taskbar: 1920x72 px at (0, 1008)
+   Discovery strategy: UI Automation; clock located: 140x72 px at (1750, 1008)
 2. Secondary taskbar: Windows clock in use: ElevenClock-rs could not verify where the Windows clock is on this taskbar, so it leaves the Windows clock alone. Choose Check taskbars again from the clock or tray menu to retry. If it persists, go to Settings → Support → Copy diagnostics
    Monitor: 2560x1440 px at (-2560, 0), DPI 96 (100%)
+   Taskbar: 2560x48 px at (-2560, 1392)
    Discovery strategy: native child windows; clock located: no
    Clock verification refused: extra visible content in the clock button
+   Tray inventory: 3 elements, 3 listed, 0 other, 0 from other processes
    Tray layout (rect: left, top, width, height in physical pixels):
-     0: class=Shell_SecondaryTrayWnd, automation id=-, parent=-, rect=[-120, 1392, 100, 48], offscreen=no
-     1: class=SystemTray.OmniButtonLeft, automation id=SystemTrayIcon, parent=0, rect=[-120, 1392, 100, 48], offscreen=no
-     2: class=TextBlock, automation id=InnerTextBlock, parent=1, rect=-, offscreen=yes
+     0: class=Shell_SecondaryTrayWnd, automation id=-, type=50000, parent=-, rect=[-120, 1392, 100, 48], offscreen=no
+     1: class=SystemTray.OmniButtonLeft, automation id=SystemTrayIcon, type=50000, parent=0, rect=[-120, 1392, 100, 48], offscreen=no
+     2: class=TextBlock, automation id=InnerTextBlock, type=50000, parent=1, rect=-, offscreen=yes
 ";
     assert_eq!(report(&environment(), &d, generated()), expected);
 }
@@ -233,14 +245,17 @@ fn refused_tray_layout_omits_app_identity_and_unlisted_uia_strings() {
         "PrivateApp",
         "Private Window Title",
         "Somebody",
-        "TimeInnerTextBlock",
         "TaskListButton",
         r"C:\Users",
     ] {
         assert!(!text.contains(secret), "{text}");
     }
-    assert!(text.contains("class=SystemTray.OmniButtonLeft, automation id=-, parent=0"));
-    assert!(text.contains("class=TextBlock, automation id=DateInnerTextBlock, parent=1"));
+    assert!(text.contains(
+        "class=SystemTray.OmniButtonLeft, automation id=(unlisted), type=50000, parent=0"
+    ));
+    assert!(
+        text.contains("class=TextBlock, automation id=DateInnerTextBlock, type=50000, parent=2")
+    );
 }
 
 #[test]
@@ -279,6 +294,46 @@ fn report_never_contains_paths_or_the_user_name_from_failure_reasons() {
         assert!(!text.contains(forbidden), "{forbidden} leaked:\n{text}");
     }
     assert!(text.contains("<path>"), "{text}");
+}
+
+#[test]
+fn the_report_explains_stopped_helpers_even_after_discovery_recovered() {
+    use crate::taskbar::health::{Stage, Stop, StopReason};
+    let mut d = diagnostics(vec![visible(1)]);
+    d.discovery_health.started = 2;
+    d.discovery_health
+        .record_finished(std::time::Duration::from_millis(812));
+    d.discovery_health.record_stop(Stop {
+        at: generated(),
+        reason: StopReason::Deadline,
+        stage: Stage::UiAutomation,
+        ran: std::time::Duration::from_secs(5),
+        terminate_error: None,
+        exited_after: Some(std::time::Duration::from_millis(3400)),
+    });
+    let text = report(&environment(), &d, generated());
+    let at = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Generated (UTC): "))
+        .unwrap();
+    assert!(
+        text.contains(&format!(
+            "Taskbar discovery: last attempt succeeded\n\
+             Discovery helpers: 2 started, 1 finished (last 0.81 s, slowest 0.81 s)\n   \
+             {at} UTC: helper timed out after 5.00 s during UI Automation; \
+             termination accepted; exited 3.40 s later\n"
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_log_section_follows_the_report_and_says_when_it_is_empty() {
+    assert_eq!(log_section(&[]), "\nRecent log: none\n");
+    assert_eq!(
+        log_section(&["a".to_owned(), "b".to_owned()]),
+        "\nRecent log (UTC, newest last): 2 lines\n   a\n   b\n"
+    );
 }
 
 #[test]
