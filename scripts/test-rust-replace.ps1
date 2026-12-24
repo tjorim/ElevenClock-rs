@@ -174,6 +174,8 @@ function Uninstall([string]$label) {
     Wait-Setup (Start-Setup $label '/CLOSEAPP' (Join-Path $install 'unins000.exe')) $label 0
     Wait-NoProcess
     Assert (!(Test-Path $entry) -and !(Test-Path $shortcut)) 'Uninstall left its entry or shortcut'
+    # The uninstaller's own file goes just after its process has ended.
+    Wait-Until { !(Test-Path "$install\unins000.exe") } 'Uninstall left its own program'
     $left = @(Get-ChildItem -LiteralPath $install -Force -ErrorAction SilentlyContinue)
     Assert (!$left) "Uninstall left files: $($left.Name -join ', ')"
 }
