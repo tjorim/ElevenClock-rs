@@ -1,7 +1,8 @@
 //! The native Settings window.
 //!
-//! A standard Win32 dialog (`settings.rc`) with a tab strip and four page dialogs:
-//! Date and time, Appearance, Startup and Support. The dialog manager owns fonts,
+//! A standard Win32 dialog (`settings.rc`) with a tab strip and seven page dialogs:
+//! Date and time, Appearance, Startup, Support, Templates, Interaction and
+//! Position. The dialog manager owns fonts,
 //! DPI-v2 layout, tab order and mnemonics. This file only reads and writes
 //! controls: every rule (validation, preview, fit, Apply/Cancel/Reset, recovery)
 //! lives in `settings_model`.
@@ -25,7 +26,8 @@ use crate::{
     update_policy,
 };
 use clock_core::{
-    FontColor, Monitors, TextAlignment, Theme, format::PRESETS, template::TemplateError,
+    ClockLocation, FontColor, Monitors, TextAlignment, Theme, format::PRESETS,
+    template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -40,21 +42,24 @@ const PAGE_STARTUP: i32 = 113;
 const PAGE_SUPPORT: i32 = 114;
 const PAGE_TEMPLATES: i32 = 115;
 const PAGE_INTERACTION: i32 = 116;
-const PAGES: [i32; 6] = [
+const PAGE_POSITION: i32 = 117;
+const PAGES: [i32; 7] = [
     PAGE_DATE,
     PAGE_APPEARANCE,
     PAGE_STARTUP,
     PAGE_SUPPORT,
     PAGE_TEMPLATES,
     PAGE_INTERACTION,
+    PAGE_POSITION,
 ];
-const PAGE_TITLES: [&str; 6] = [
+const PAGE_TITLES: [&str; 7] = [
     "Date and time",
     "Appearance",
     "Startup",
     "Support",
     "Templates",
     "Interaction",
+    "Position",
 ];
 pub const ID_TEMPLATE_NAME: i32 = 1601;
 pub const ID_TEMPLATE_LIST: i32 = 1602;
@@ -103,6 +108,16 @@ const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
 const ID_CLOCK_LEFT: i32 = 1323;
 const ID_COVER_CLOCK: i32 = 1324;
+const ID_SECOND_CLOCK: i32 = 1325;
+const ID_LOCATION: i32 = 1326;
+const ID_Y_OFFSET: i32 = 1327;
+const ID_PIN_DESKTOP: i32 = 1328;
+/// The entries of the location list, in the order shown.
+const LOCATIONS: [(ClockLocation, &str); 3] = [
+    (ClockLocation::Taskbar, "On the taskbar"),
+    (ClockLocation::ScreenTop, "Top of the screen"),
+    (ClockLocation::ScreenBottom, "Bottom of the screen"),
+];
 
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
@@ -929,18 +944,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
         let font = control(dialog, PAGE_APPEARANCE, ID_FONT);
         send(font, EM_LIMITTEXT as u32, 3, 0);
-        send(
-            control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH),
-            EM_LIMITTEXT as u32,
-            3,
-            0,
-        );
-        send(
-            control(dialog, PAGE_INTERACTION, ID_X_OFFSET),
-            EM_LIMITTEXT as u32,
-            4,
-            0,
-        );
+        for (id, limit) in [(ID_EXTRA_WIDTH, 3), (ID_X_OFFSET, 4), (ID_Y_OFFSET, 4)] {
+            send(
+                control(dialog, PAGE_POSITION, id),
+                EM_LIMITTEXT as u32,
+                limit,
+                0,
+            );
+        }
+        let location = control(dialog, PAGE_POSITION, ID_LOCATION);
+        for (_, label) in LOCATIONS {
+            add_string(location, label);
+        }
         let spin = control(dialog, PAGE_APPEARANCE, ID_FONT_SPIN);
         send(spin, UDM_SETBUDDY as u32, font as usize, 0);
         // The arrows are a separate accessible object; give them a name of their own.
@@ -1031,15 +1046,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 !draft.click_launch,
             );
             checked(
-                control(dialog, PAGE_INTERACTION, ID_COVER),
+                control(dialog, PAGE_POSITION, ID_COVER),
                 draft.cover_notifications,
             );
             checked(
-                control(dialog, PAGE_INTERACTION, ID_CLOCK_LEFT),
+                control(dialog, PAGE_POSITION, ID_CLOCK_LEFT),
                 draft.clock_on_left,
             );
             checked(
-                control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+                control(dialog, PAGE_POSITION, ID_COVER_CLOCK),
                 draft.cover_windows_clock,
             );
             checked(
@@ -1051,12 +1066,28 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 &draft.click_path,
             );
             set_text(
-                control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH),
+                control(dialog, PAGE_POSITION, ID_EXTRA_WIDTH),
                 &draft.extra_width,
             );
-            set_text(
-                control(dialog, PAGE_INTERACTION, ID_X_OFFSET),
-                &draft.x_offset,
+            set_text(control(dialog, PAGE_POSITION, ID_X_OFFSET), &draft.x_offset);
+            checked(
+                control(dialog, PAGE_POSITION, ID_SECOND_CLOCK),
+                draft.second_clock,
+            );
+            let location = LOCATIONS
+                .iter()
+                .position(|(location, _)| *location == draft.location)
+                .unwrap_or(0);
+            send(
+                control(dialog, PAGE_POSITION, ID_LOCATION),
+                CB_SETCURSEL as u32,
+                location,
+                0,
+            );
+            set_text(control(dialog, PAGE_POSITION, ID_Y_OFFSET), &draft.y_offset);
+            checked(
+                control(dialog, PAGE_POSITION, ID_PIN_DESKTOP),
+                draft.pin_to_desktop,
             );
         });
         // A newer app wrote the saved data: nothing here may be edited or saved.
@@ -1082,10 +1113,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_COLOR_PICK),
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
-            (PAGE_INTERACTION, ID_COVER),
-            (PAGE_INTERACTION, ID_CLOCK_LEFT),
-            (PAGE_INTERACTION, ID_EXTRA_WIDTH),
-            (PAGE_INTERACTION, ID_X_OFFSET),
+            (PAGE_POSITION, ID_COVER),
+            (PAGE_POSITION, ID_SECOND_CLOCK),
+            (PAGE_POSITION, ID_EXTRA_WIDTH),
+            (PAGE_POSITION, ID_X_OFFSET),
+            (PAGE_POSITION, ID_LOCATION),
+            (PAGE_POSITION, ID_Y_OFFSET),
+            (PAGE_POSITION, ID_PIN_DESKTOP),
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
@@ -1101,12 +1135,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
             launch_on,
         );
-        // Replacement always covers the Windows slot; the cover option is for
-        // left-of-taskbar placement.
+        self.enable_placement_options(dialog);
+    }
+
+    /// The options that depend on other placement choices: a second clock decides
+    /// both ends of the taskbar, and covering only matters while no clock is in the
+    /// Windows clock's place.
+    fn enable_placement_options(&self, dialog: HWND) {
+        let editable = !self.controller.saving_blocked();
+        let draft = self.controller.draft();
         enable(
             dialog,
-            control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
-            editable && self.controller.draft().clock_on_left,
+            control(dialog, PAGE_POSITION, ID_CLOCK_LEFT),
+            editable && !draft.second_clock,
+        );
+        enable(
+            dialog,
+            control(dialog, PAGE_POSITION, ID_COVER_CLOCK),
+            editable && draft.leaves_windows_clock_place(),
         );
     }
 
@@ -1149,9 +1195,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 .extra_width
                 .as_deref()
                 .or(problems.x_offset.as_deref())
+                .or(problems.y_offset.as_deref())
                 .unwrap_or("");
             set_text(
-                control(dialog, PAGE_INTERACTION, ID_LAYOUT_ERROR),
+                control(dialog, PAGE_POSITION, ID_LAYOUT_ERROR),
                 layout_message,
             );
             set_text(control(dialog, PAGE_DATE, ID_PREVIEW), &evaluation.preview);
@@ -1159,11 +1206,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let blocked = self.controller.saving_blocked();
         enable(dialog, item(dialog, ID_APPLY), evaluation.dirty && !blocked);
         enable(dialog, item(dialog, ID_RESET), !blocked);
-        enable(
-            dialog,
-            control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
-            !blocked && self.controller.draft().clock_on_left,
-        );
+        self.enable_placement_options(dialog);
         self.show_status(dialog, runtime);
     }
 
@@ -1726,10 +1769,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.set_click_launch(launch);
         let path = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
         self.controller.set_click_path(&path);
-        let extra = get_text(control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH));
+        let extra = get_text(control(dialog, PAGE_POSITION, ID_EXTRA_WIDTH));
         self.controller.set_extra_width(&extra);
-        let offset = get_text(control(dialog, PAGE_INTERACTION, ID_X_OFFSET));
+        let offset = get_text(control(dialog, PAGE_POSITION, ID_X_OFFSET));
         self.controller.set_x_offset(&offset);
+        let offset = get_text(control(dialog, PAGE_POSITION, ID_Y_OFFSET));
+        self.controller.set_y_offset(&offset);
     }
 
     fn handle<P: Platform>(&mut self, dialog: HWND, event: UiEvent, runtime: &mut Runtime<P>) {
@@ -1764,7 +1809,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 (ID_APPLY, _) => self.apply(dialog, runtime, false),
                 (ID_COVER, 0) => {
                     let on = send(
-                        control(dialog, PAGE_INTERACTION, ID_COVER),
+                        control(dialog, PAGE_POSITION, ID_COVER),
                         BM_GETCHECK as u32,
                         0,
                         0,
@@ -1774,7 +1819,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_CLOCK_LEFT, 0) => {
                     let on = send(
-                        control(dialog, PAGE_INTERACTION, ID_CLOCK_LEFT),
+                        control(dialog, PAGE_POSITION, ID_CLOCK_LEFT),
                         BM_GETCHECK as u32,
                         0,
                         0,
@@ -1784,12 +1829,46 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_COVER_CLOCK, 0) => {
                     let on = send(
-                        control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+                        control(dialog, PAGE_POSITION, ID_COVER_CLOCK),
                         BM_GETCHECK as u32,
                         0,
                         0,
                     ) == 1;
                     self.controller.set_cover_windows_clock(on);
+                    edited(self, runtime);
+                }
+                (ID_SECOND_CLOCK, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_POSITION, ID_SECOND_CLOCK),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_second_clock(on);
+                    edited(self, runtime);
+                }
+                (ID_LOCATION, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_POSITION, ID_LOCATION),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let location = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| LOCATIONS.get(index))
+                        .map_or(ClockLocation::Taskbar, |(location, _)| *location);
+                    self.controller.set_location(location);
+                    edited(self, runtime);
+                }
+                (ID_PIN_DESKTOP, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_POSITION, ID_PIN_DESKTOP),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_pin_to_desktop(on);
                     edited(self, runtime);
                 }
                 (ID_BOLD, 0) => {
@@ -1952,13 +2031,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     edited(self, runtime);
                 }
                 (ID_EXTRA_WIDTH, EN_CHANGE) => {
-                    let text = get_text(control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH));
+                    let text = get_text(control(dialog, PAGE_POSITION, ID_EXTRA_WIDTH));
                     self.controller.set_extra_width(&text);
                     edited(self, runtime);
                 }
                 (ID_X_OFFSET, EN_CHANGE) => {
-                    let text = get_text(control(dialog, PAGE_INTERACTION, ID_X_OFFSET));
+                    let text = get_text(control(dialog, PAGE_POSITION, ID_X_OFFSET));
                     self.controller.set_x_offset(&text);
+                    edited(self, runtime);
+                }
+                (ID_Y_OFFSET, EN_CHANGE) => {
+                    let text = get_text(control(dialog, PAGE_POSITION, ID_Y_OFFSET));
+                    self.controller.set_y_offset(&text);
                     edited(self, runtime);
                 }
                 (ID_CLICK_CALENDAR, 0) | (ID_CLICK_LAUNCH, 0) => {
@@ -2107,8 +2191,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             Some(Field::FontSize) => (PAGE_APPEARANCE, ID_FONT),
             Some(Field::FontFamily) => (PAGE_APPEARANCE, ID_FONT_FAMILY),
             Some(Field::ClickPath) => (PAGE_INTERACTION, ID_CLICK_PATH),
-            Some(Field::ExtraWidth) => (PAGE_INTERACTION, ID_EXTRA_WIDTH),
-            Some(Field::Offset) => (PAGE_INTERACTION, ID_X_OFFSET),
+            Some(Field::ExtraWidth) => (PAGE_POSITION, ID_EXTRA_WIDTH),
+            Some(Field::Offset) => (PAGE_POSITION, ID_X_OFFSET),
+            Some(Field::VerticalOffset) => (PAGE_POSITION, ID_Y_OFFSET),
             _ => (PAGE_DATE, ID_FORMAT),
         };
         select_page(dialog, page_id);

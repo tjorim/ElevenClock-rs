@@ -30,6 +30,26 @@ and surface the `Overflow` values in Settings/diagnostics. Route
 `WM_DISPLAYCHANGE` must call `mark_dirty` (the overlay prototype shows the pattern:
 the window procedure only bumps an epoch counter and validates the rectangle).
 
+## Placement
+
+`runtime/placement.rs` is the portable rule set from the verified Windows clock, Show
+Desktop, taskbar and monitor rectangles to the windows of one taskbar: the clock, an
+optional second clock and an optional cover over the Windows clock or the notification
+area.
+
+- **Side taskbars.** A taskbar taller than it is wide uses the horizontal rules with x
+  and y swapped, so "left" is its top end. Cover strips, the text area and the divider
+  run from top to bottom (`PaintRequest::vertical`), both offsets move the clock along
+  the bar, and no taskbar edge line is painted. Text is never rotated.
+- **Second clock.** One clock takes the Windows clock's place and one the far end of
+  the taskbar. The far one is left out when it has no room.
+- **Off the taskbar.** A top or bottom screen location, or a vertical offset on a
+  horizontal taskbar, moves the clock in screen coordinates. It stays on its monitor,
+  never covers Show Desktop, and leaves the Windows clock visible unless covering is on.
+- **Layers.** A clock on the taskbar, and one moved off it, sits immediately above the
+  taskbar. With the desktop pin, a clock that does not overlap the taskbar is not
+  topmost and is anchored directly above the window that draws the desktop icons.
+
 ## Behavior notes
 
 - Text is single-line-per-format-line, `NO_WRAP`, centered, no trimming; the exact

@@ -423,7 +423,8 @@ pub fn run(
                     font_color: None,
                     palette,
                     edge: None,
-                    divider_x: None,
+                    divider: None,
+                    vertical: false,
                     text_area: None,
                 };
                 match window.surface.paint(&renderer, &request) {

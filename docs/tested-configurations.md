@@ -49,6 +49,14 @@ The script cannot see timer-wake or discovery rates.
 
 ## Not checked, or known limitations
 
+- **Taskbar on the top or side of the screen.** The placement rules are covered by
+  portable tests only. It has not been run on Windows, so it is unknown whether
+  discovery can confirm the clock on a side taskbar; if it cannot, the Windows clock is
+  left alone.
+- **Clocks away from the Windows clock's place.** A second clock, a clock at the top or
+  bottom of the screen or moved by a vertical offset, and a clock pinned to the desktop
+  have not been checked on Windows. This includes what pinned clocks do after
+  **Show desktop** (`Win+D`).
 - **Other Windows builds.** Only 26300.9711 (and 26200 during development) were run.
   Other stock Windows 11 x64 builds are assumed to work. If discovery cannot confirm
   the clock, the native clock is left alone.

@@ -15,6 +15,17 @@ pub enum Theme {
     /// Sample the composited taskbar and paint its colour (phase 5a).
     TaskbarMatch,
 }
+/// Where the clock sits vertically.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ClockLocation {
+    /// In the taskbar's row.
+    #[default]
+    Taskbar,
+    /// Against the top edge of the screen.
+    ScreenTop,
+    /// Against the bottom edge of the screen.
+    ScreenBottom,
+}
 /// A user-chosen text color. Components are sRGB bytes; there is no alpha.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FontColor {
@@ -81,15 +92,26 @@ pub struct Preferences {
     pub x_offset_dip: i16,
     /// Place the visible clock on the left of the taskbar.
     pub clock_on_left: bool,
-    /// Cover the Windows clock. Default false. Used when the custom clock is on
-    /// the left of the taskbar; replacement placement always covers that slot.
+    /// Cover the Windows clock. Default false. Used when the custom clock is
+    /// not in its place (on the left of the taskbar, or off the taskbar);
+    /// replacement placement always covers that slot.
     pub cover_windows_clock: bool,
+    /// Show a second clock at the other end of the taskbar: one over the Windows
+    /// clock and one at the far end, whatever `clock_on_left` says.
+    pub second_clock: bool,
+    pub location: ClockLocation,
+    /// Vertical shift in 96-DPI pixels. Negative moves up.
+    pub y_offset_dip: i16,
+    /// Keep a clock that is off the taskbar behind other windows.
+    pub pin_to_desktop: bool,
 }
 
 /// Inclusive bounds for extra clock width, in 96-DPI pixels.
 pub const EXTRA_WIDTH_MAX: u16 = 200;
 /// Inclusive bounds for the horizontal clock offset, in 96-DPI pixels.
 pub const X_OFFSET_MAX: i16 = 200;
+/// Inclusive bounds for the vertical clock offset, in 96-DPI pixels.
+pub const Y_OFFSET_MAX: i16 = 200;
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -107,6 +129,10 @@ impl Default for Preferences {
             x_offset_dip: 0,
             clock_on_left: false,
             cover_windows_clock: false,
+            second_clock: false,
+            location: ClockLocation::default(),
+            y_offset_dip: 0,
+            pin_to_desktop: false,
         }
     }
 }
@@ -121,6 +147,8 @@ pub enum PreferencesError {
     InvalidClickPath,
     ExtraWidthOutOfRange(i64),
     OffsetOutOfRange(i64),
+    VerticalOffsetOutOfRange(i64),
+    InvalidLocation(String),
 }
 impl fmt::Display for PreferencesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -138,6 +166,10 @@ impl fmt::Display for PreferencesError {
             Self::OffsetOutOfRange(_) => {
                 f.write_str("Horizontal offset must be between -200 and 200 px.")
             }
+            Self::VerticalOffsetOutOfRange(_) => {
+                f.write_str("Vertical offset must be between -200 and 200 px.")
+            }
+            Self::InvalidLocation(_) => f.write_str("Unrecognized clock location."),
         }
     }
 }
@@ -171,6 +203,11 @@ impl Preferences {
         if self.x_offset_dip < -X_OFFSET_MAX || self.x_offset_dip > X_OFFSET_MAX {
             return Err(PreferencesError::OffsetOutOfRange(i64::from(
                 self.x_offset_dip,
+            )));
+        }
+        if self.y_offset_dip < -Y_OFFSET_MAX || self.y_offset_dip > Y_OFFSET_MAX {
+            return Err(PreferencesError::VerticalOffsetOutOfRange(i64::from(
+                self.y_offset_dip,
             )));
         }
         let compiled = CompiledFormat::parse(&self.format).map_err(PreferencesError::Format)?;
@@ -255,6 +292,18 @@ impl ValidatedPreferences {
     pub fn cover_windows_clock(&self) -> bool {
         self.draft.cover_windows_clock
     }
+    pub fn second_clock(&self) -> bool {
+        self.draft.second_clock
+    }
+    pub fn location(&self) -> ClockLocation {
+        self.draft.location
+    }
+    pub fn y_offset_dip(&self) -> i16 {
+        self.draft.y_offset_dip
+    }
+    pub fn pin_to_desktop(&self) -> bool {
+        self.draft.pin_to_desktop
+    }
 }
 impl std::str::FromStr for Monitors {
     type Err = PreferencesError;
@@ -274,6 +323,17 @@ impl std::str::FromStr for TextAlignment {
             "center" => Ok(Self::Center),
             "right" => Ok(Self::Right),
             _ => Err(PreferencesError::InvalidAlignment(value.into())),
+        }
+    }
+}
+impl std::str::FromStr for ClockLocation {
+    type Err = PreferencesError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "taskbar" => Ok(Self::Taskbar),
+            "top" => Ok(Self::ScreenTop),
+            "bottom" => Ok(Self::ScreenBottom),
+            _ => Err(PreferencesError::InvalidLocation(value.into())),
         }
     }
 }
@@ -301,6 +361,27 @@ impl Eq for ValidatedPreferences {}
 mod tests {
     use super::*;
     use std::str::FromStr;
+    #[test]
+    fn placement_options_default_off_and_are_bounded() {
+        let p = Preferences::default().validate().unwrap();
+        assert!(!p.second_clock());
+        assert_eq!(p.location(), ClockLocation::Taskbar);
+        assert_eq!(p.y_offset_dip(), 0);
+        assert!(!p.pin_to_desktop());
+        for y_offset_dip in [-Y_OFFSET_MAX - 1, Y_OFFSET_MAX + 1] {
+            assert_eq!(
+                Preferences {
+                    y_offset_dip,
+                    ..Preferences::default()
+                }
+                .validate()
+                .unwrap_err(),
+                PreferencesError::VerticalOffsetOutOfRange(i64::from(y_offset_dip))
+            );
+        }
+        assert_eq!("top".parse::<ClockLocation>(), Ok(ClockLocation::ScreenTop));
+        assert!("left".parse::<ClockLocation>().is_err());
+    }
     #[test]
     fn a_launch_path_loses_the_quotes_copy_as_path_adds() {
         assert_eq!(unquoted_path(r#" "C:\Apps\a b.exe" "#), r"C:\Apps\a b.exe");

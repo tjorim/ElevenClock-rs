@@ -19,9 +19,9 @@ use crate::{
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError, FormatErrorKind, Monitors,
-    Preferences, PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
-    X_OFFSET_MAX, format::PRESETS,
+    ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError, FormatErrorKind,
+    Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
+    X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -33,6 +33,16 @@ const FONT_FAMILY_MESSAGE: &str = "Font family not found on this PC.";
 const CLICK_PATH_MESSAGE: &str = "Enter the full path of a program or document.";
 const EXTRA_WIDTH_MESSAGE: &str = "Extra width must be between 0 and 200 px.";
 const OFFSET_MESSAGE: &str = "Horizontal offset must be between -200 and 200 px.";
+const VERTICAL_OFFSET_MESSAGE: &str = "Vertical offset must be between -200 and 200 px.";
+
+/// A whole number of pixels within `-max..=max`, as typed.
+fn offset(text: &str, max: i16) -> Option<i16> {
+    text.trim()
+        .parse::<i64>()
+        .ok()
+        .and_then(|offset| i16::try_from(offset).ok())
+        .filter(|offset| (-max..=max).contains(offset))
+}
 
 /// What the tokens mean, as shown beside the format editor. Every directive the
 /// core accepts is listed (a test keeps the two in step).
@@ -76,6 +86,14 @@ pub struct Draft {
     pub clock_on_left: bool,
     /// Cover the Windows clock. Default false.
     pub cover_windows_clock: bool,
+    /// A second clock at the other end of the taskbar.
+    pub second_clock: bool,
+    /// The taskbar's row, or the top or bottom of the screen.
+    pub location: ClockLocation,
+    /// Vertical clock offset in 96-DPI pixels, as typed.
+    pub y_offset: String,
+    /// Keep a clock that is off the taskbar behind other windows.
+    pub pin_to_desktop: bool,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -98,7 +116,18 @@ impl Draft {
             x_offset: preferences.x_offset_dip.to_string(),
             clock_on_left: preferences.clock_on_left,
             cover_windows_clock: preferences.cover_windows_clock,
+            second_clock: preferences.second_clock,
+            location: preferences.location,
+            y_offset: preferences.y_offset_dip.to_string(),
+            pin_to_desktop: preferences.pin_to_desktop,
         }
+    }
+    /// Whether these choices can leave the Windows clock's place without a clock,
+    /// which is when covering it matters. A second clock keeps one there.
+    pub fn leaves_windows_clock_place(&self) -> bool {
+        (self.clock_on_left && !self.second_clock)
+            || self.location != ClockLocation::Taskbar
+            || self.y_offset().is_ok_and(|offset| offset != 0)
     }
     fn font(&self) -> Result<u8, String> {
         self.font_size
@@ -119,13 +148,10 @@ impl Draft {
             .ok_or_else(|| EXTRA_WIDTH_MESSAGE.to_owned())
     }
     fn x_offset(&self) -> Result<i16, String> {
-        self.x_offset
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .and_then(|offset| i16::try_from(offset).ok())
-            .filter(|offset| (-X_OFFSET_MAX..=X_OFFSET_MAX).contains(offset))
-            .ok_or_else(|| OFFSET_MESSAGE.to_owned())
+        offset(&self.x_offset, X_OFFSET_MAX).ok_or_else(|| OFFSET_MESSAGE.to_owned())
+    }
+    fn y_offset(&self) -> Result<i16, String> {
+        offset(&self.y_offset, Y_OFFSET_MAX).ok_or_else(|| VERTICAL_OFFSET_MESSAGE.to_owned())
     }
     fn preferences(&self) -> Option<Preferences> {
         Some(Preferences {
@@ -148,6 +174,10 @@ impl Draft {
             x_offset_dip: self.x_offset().ok()?,
             clock_on_left: self.clock_on_left,
             cover_windows_clock: self.cover_windows_clock,
+            second_clock: self.second_clock,
+            location: self.location,
+            y_offset_dip: self.y_offset().ok()?,
+            pin_to_desktop: self.pin_to_desktop,
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -176,6 +206,13 @@ impl Draft {
             }
             && self.clock_on_left == other.clock_on_left
             && self.cover_windows_clock == other.cover_windows_clock
+            && self.second_clock == other.second_clock
+            && self.location == other.location
+            && match (self.y_offset(), other.y_offset()) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => self.y_offset == other.y_offset,
+            }
+            && self.pin_to_desktop == other.pin_to_desktop
     }
 }
 
@@ -194,6 +231,9 @@ pub struct FitQuery {
     pub cover_notifications: bool,
     pub clock_on_left: bool,
     pub cover_windows_clock: bool,
+    pub second_clock: bool,
+    pub location: ClockLocation,
+    pub y_offset_dip: i16,
 }
 /// Measures a candidate against the clock slots of the displays that would show
 /// it. An empty answer means it fits (or there is nothing to measure yet).
@@ -230,6 +270,7 @@ pub enum Field {
     ClickPath,
     ExtraWidth,
     Offset,
+    VerticalOffset,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Problems {
@@ -241,6 +282,7 @@ pub struct Problems {
     pub click_path: Option<String>,
     pub extra_width: Option<String>,
     pub x_offset: Option<String>,
+    pub y_offset: Option<String>,
     /// Set only when format and font are valid but the text would not fit.
     pub fit: Option<String>,
 }
@@ -252,6 +294,7 @@ impl Problems {
             && self.click_path.is_none()
             && self.extra_width.is_none()
             && self.x_offset.is_none()
+            && self.y_offset.is_none()
             && self.fit.is_none()
     }
     /// Where Apply should send the keyboard focus.
@@ -268,6 +311,8 @@ impl Problems {
             Some(Field::ExtraWidth)
         } else if self.x_offset.is_some() {
             Some(Field::Offset)
+        } else if self.y_offset.is_some() {
+            Some(Field::VerticalOffset)
         } else if self.fit.is_some() {
             Some(Field::Format)
         } else {
@@ -341,6 +386,18 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_x_offset(&mut self, text: &str) {
         self.draft.x_offset = text.to_owned();
+    }
+    pub fn set_second_clock(&mut self, enabled: bool) {
+        self.draft.second_clock = enabled;
+    }
+    pub fn set_location(&mut self, location: ClockLocation) {
+        self.draft.location = location;
+    }
+    pub fn set_y_offset(&mut self, text: &str) {
+        self.draft.y_offset = text.to_owned();
+    }
+    pub fn set_pin_to_desktop(&mut self, enabled: bool) {
+        self.draft.pin_to_desktop = enabled;
     }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
@@ -458,6 +515,10 @@ impl<S: PreferencesStore> SettingsController<S> {
         if let Err(message) = &x_offset {
             problems.x_offset = Some(message.clone());
         }
+        let y_offset = self.draft.y_offset();
+        if let Err(message) = &y_offset {
+            problems.y_offset = Some(message.clone());
+        }
         let compiled = CompiledFormat::parse(&self.draft.format);
         let preview = match &compiled {
             Ok(format) => preview_text(format, now),
@@ -466,8 +527,8 @@ impl<S: PreferencesStore> SettingsController<S> {
                 "Fix the format to see a preview.".to_owned()
             }
         };
-        if let (Ok(format), Ok(font_pt), Ok(extra_width), Ok(x_offset)) =
-            (&compiled, &font, &extra_width, &x_offset)
+        if let (Ok(format), Ok(font_pt), Ok(extra_width), Ok(x_offset), Ok(y_offset)) =
+            (&compiled, &font, &extra_width, &x_offset, &y_offset)
         {
             let found = layout.check(
                 format,
@@ -481,6 +542,9 @@ impl<S: PreferencesStore> SettingsController<S> {
                     cover_notifications: self.draft.cover_notifications,
                     clock_on_left: self.draft.clock_on_left,
                     cover_windows_clock: self.draft.cover_windows_clock,
+                    second_clock: self.draft.second_clock,
+                    location: self.draft.location,
+                    y_offset_dip: *y_offset,
                 },
                 now,
             );
@@ -865,6 +929,58 @@ mod tests {
         assert!(c.is_dirty());
         c.set_cover_windows_clock(false);
         assert!(!c.is_dirty());
+    }
+
+    #[test]
+    fn placement_options_are_draft_changes_and_the_vertical_offset_is_validated() {
+        let (mut c, _) = fresh();
+        assert_eq!(c.draft().y_offset, "0");
+        for change in [
+            |c: &mut SettingsController<_>| c.set_second_clock(true),
+            |c: &mut SettingsController<_>| c.set_location(ClockLocation::ScreenTop),
+            |c: &mut SettingsController<_>| c.set_y_offset("-12"),
+            |c: &mut SettingsController<_>| c.set_pin_to_desktop(true),
+        ] {
+            change(&mut c);
+            assert!(c.is_dirty());
+            c.discard();
+            assert!(!c.is_dirty());
+        }
+        let mut layout = FakeLayout::default();
+        c.set_y_offset("201");
+        let problems = c.evaluate(&mut layout, now()).problems;
+        assert_eq!(
+            problems.y_offset.as_deref(),
+            Some("Vertical offset must be between -200 and 200 px.")
+        );
+        assert_eq!(problems.first(), Some(Field::VerticalOffset));
+        c.set_y_offset("-200");
+        c.set_location(ClockLocation::ScreenBottom);
+        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("a valid placement applies");
+        };
+        assert_eq!(applied.location(), ClockLocation::ScreenBottom);
+        assert_eq!(applied.y_offset_dip(), -200);
+    }
+
+    #[test]
+    fn the_windows_clock_cover_applies_only_when_its_place_can_be_left_empty() {
+        let draft = |change: fn(&mut Draft)| {
+            let mut draft = Draft::from_preferences(&Preferences::default());
+            change(&mut draft);
+            draft.leaves_windows_clock_place()
+        };
+        assert!(!draft(|_| ()));
+        assert!(draft(|d| d.clock_on_left = true));
+        // A second clock keeps one in the Windows clock's place.
+        assert!(!draft(|d| {
+            d.clock_on_left = true;
+            d.second_clock = true;
+        }));
+        assert!(draft(|d| d.location = ClockLocation::ScreenTop));
+        assert!(draft(|d| d.y_offset = "-12".into()));
+        assert!(!draft(|d| d.y_offset = "far".into()));
     }
 
     #[test]

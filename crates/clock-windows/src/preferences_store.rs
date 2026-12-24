@@ -1,7 +1,7 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    ClickAction, FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle,
-    Theme, ValidatedPreferences,
+    ClickAction, ClockLocation, FontColor, Monitors, Preferences, PreferencesError, TextAlignment,
+    TextStyle, Theme, ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 11;
+const VERSION: u64 = 12;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -285,6 +285,16 @@ struct Document {
     // it is always stored (checked in `decode`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cover_windows_clock: Option<bool>,
+    // Version 12: placement. All absent in the default placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    second_clock: Option<bool>,
+    // "top" or "bottom"; absent means the taskbar's row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    y_offset_dip: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pin_to_desktop: Option<bool>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -350,6 +360,15 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             cover_windows_clock: doc
                 .cover_windows_clock
                 .unwrap_or(doc.clock_on_left.unwrap_or(false)),
+            second_clock: doc.second_clock.unwrap_or(false),
+            location: doc
+                .location
+                .as_deref()
+                .map(str::parse::<ClockLocation>)
+                .transpose()?
+                .unwrap_or_default(),
+            y_offset_dip: doc.y_offset_dip.unwrap_or(0),
+            pin_to_desktop: doc.pin_to_desktop.unwrap_or(false),
         }
         .validate()
     })()
@@ -400,6 +419,14 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         x_offset_dip: (p.x_offset_dip() != 0).then_some(p.x_offset_dip()),
         clock_on_left: p.clock_on_left().then_some(true),
         cover_windows_clock: Some(p.cover_windows_clock()),
+        second_clock: p.second_clock().then_some(true),
+        location: match p.location() {
+            ClockLocation::Taskbar => None,
+            ClockLocation::ScreenTop => Some("top".into()),
+            ClockLocation::ScreenBottom => Some("bottom".into()),
+        },
+        y_offset_dip: (p.y_offset_dip() != 0).then_some(p.y_offset_dip()),
+        pin_to_desktop: p.pin_to_desktop().then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -741,7 +768,7 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 11.into();
+            expected["version"] = 12.into();
             expected["cover_notifications"] = false.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
@@ -756,11 +783,11 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v11-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v12-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v11-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v12-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -875,7 +902,7 @@ mod tests {
         );
         // Saving a v2 file upgrades it to the current version.
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 11.into();
+        expected["version"] = 12.into();
         expected["cover_notifications"] = false.into();
         expected["bold"] = false.into();
         expected["italic"] = false.into();
@@ -986,7 +1013,7 @@ mod tests {
         assert_eq!(stored.preferences.extra_width_dip(), 0);
         assert_eq!(stored.preferences.x_offset_dip(), 0);
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(encoded["version"], serde_json::json!(11));
+        assert_eq!(encoded["version"], serde_json::json!(12));
         assert!(encoded.get("extra_width_dip").is_none());
         assert!(encoded.get("x_offset_dip").is_none());
 
@@ -1028,11 +1055,11 @@ mod tests {
         assert!(stored.needs_migration);
         assert!(!stored.preferences.clock_on_left());
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(encoded["version"], serde_json::json!(11));
+        assert_eq!(encoded["version"], serde_json::json!(12));
         assert!(encoded.get("clock_on_left").is_none());
 
         let custom = decode(include_bytes!(
-            "../tests/fixtures/preferences/v11-left-covered.json"
+            "../tests/fixtures/preferences/v12-left-covered.json"
         ))
         .unwrap();
         assert!(!custom.needs_migration);
@@ -1056,7 +1083,7 @@ mod tests {
             assert!(stored.preferences.cover_windows_clock());
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-            assert_eq!(encoded["version"], serde_json::json!(11));
+            assert_eq!(encoded["version"], serde_json::json!(12));
             assert_eq!(encoded["cover_windows_clock"], serde_json::json!(true));
         }
 
@@ -1097,9 +1124,52 @@ mod tests {
     }
 
     #[test]
+    fn placement_options_round_trip_and_v11_files_default_them() {
+        let stored = decode(include_bytes!(
+            "../tests/fixtures/preferences/v11-left-covered.json"
+        ))
+        .unwrap();
+        assert!(stored.needs_migration);
+        assert!(stored.preferences.cover_windows_clock());
+        assert!(!stored.preferences.second_clock());
+        assert_eq!(stored.preferences.location(), ClockLocation::Taskbar);
+        assert_eq!(stored.preferences.y_offset_dip(), 0);
+        assert!(!stored.preferences.pin_to_desktop());
+
+        let bytes = include_bytes!("../tests/fixtures/preferences/v12-placement.json");
+        let custom = decode(bytes).unwrap();
+        assert!(!custom.needs_migration);
+        assert!(custom.preferences.second_clock());
+        assert_eq!(custom.preferences.location(), ClockLocation::ScreenTop);
+        assert_eq!(custom.preferences.y_offset_dip(), -12);
+        assert!(custom.preferences.pin_to_desktop());
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&custom).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        doc["location"] = "left".into();
+        assert!(matches!(
+            decode(&serde_json::to_vec(&doc).unwrap()),
+            Err(StoreError::InvalidPreferences(
+                PreferencesError::InvalidLocation(_)
+            ))
+        ));
+        doc["location"] = "bottom".into();
+        doc["y_offset_dip"] = 201.into();
+        assert!(matches!(
+            decode(&serde_json::to_vec(&doc).unwrap()),
+            Err(StoreError::InvalidPreferences(
+                PreferencesError::VerticalOffsetOutOfRange(201)
+            ))
+        ));
+    }
+
+    #[test]
     fn a_current_file_without_the_covering_choice_is_damaged() {
         let mut doc: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../tests/fixtures/preferences/v11-defaults.json"
+            "../tests/fixtures/preferences/v12-defaults.json"
         ))
         .unwrap();
         doc.as_object_mut().unwrap().remove("cover_windows_clock");
@@ -1140,7 +1210,7 @@ mod tests {
             ClickAction::Launch("C:\\Tools\\clock.bat".into())
         );
         let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(again["version"], serde_json::json!(11));
+        assert_eq!(again["version"], serde_json::json!(12));
         assert_eq!(
             again["click_action"],
             serde_json::json!("C:\\Tools\\clock.bat")
@@ -1229,7 +1299,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 12, u64::MAX] {
+        for version in [0, 13, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -1267,29 +1337,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":12,\"new_shape\":true}";
+        let bytes = b"{\"version\":13,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(12))
+            Err(StoreError::UnsupportedVersion(13))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(12))
+            Err(StoreError::UnsupportedVersion(13))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(12))
+            Err(StoreError::UnsupportedVersion(13))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(12))
+            Err(StoreError::UnsupportedVersion(13))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(12))
+            Err(StoreError::UnsupportedVersion(13))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
