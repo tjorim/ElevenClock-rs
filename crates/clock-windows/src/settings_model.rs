@@ -19,8 +19,9 @@ use crate::{
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    CompiledFormat, FontColor, FormatError, FormatErrorKind, Monitors, Preferences,
-    PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences, format::PRESETS,
+    CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError, FormatErrorKind, Monitors,
+    Preferences, PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
+    X_OFFSET_MAX, format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -30,6 +31,8 @@ pub const FONT_MAX: u8 = 24;
 const FONT_MESSAGE: &str = "Font size must be between 6 and 24 pt.";
 const FONT_FAMILY_MESSAGE: &str = "Font family not found on this PC.";
 const CLICK_PATH_MESSAGE: &str = "Enter the full path of a program or document.";
+const EXTRA_WIDTH_MESSAGE: &str = "Extra width must be between 0 and 200 px.";
+const OFFSET_MESSAGE: &str = "Horizontal offset must be between -200 and 200 px.";
 
 /// What the tokens mean, as shown beside the format editor. Every directive the
 /// core accepts is listed (a test keeps the two in step).
@@ -65,6 +68,14 @@ pub struct Draft {
     pub click_launch: bool,
     /// The launch path text; only meaningful when `click_launch` is set.
     pub click_path: String,
+    /// Extra clock width in 96-DPI pixels, as typed.
+    pub extra_width: String,
+    /// Horizontal clock offset in 96-DPI pixels, as typed.
+    pub x_offset: String,
+    /// Place the visible clock on the left of the taskbar.
+    pub clock_on_left: bool,
+    /// Cover the Windows clock. Default true.
+    pub cover_windows_clock: bool,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -83,6 +94,10 @@ impl Draft {
                 clock_core::ClickAction::Launch(path) => path.clone(),
                 clock_core::ClickAction::Calendar => String::new(),
             },
+            extra_width: preferences.extra_width_dip.to_string(),
+            x_offset: preferences.x_offset_dip.to_string(),
+            clock_on_left: preferences.clock_on_left,
+            cover_windows_clock: preferences.cover_windows_clock,
         }
     }
     fn font(&self) -> Result<u8, String> {
@@ -93,6 +108,24 @@ impl Draft {
             .and_then(|size| u8::try_from(size).ok())
             .filter(|size| (FONT_MIN..=FONT_MAX).contains(size))
             .ok_or_else(|| FONT_MESSAGE.to_owned())
+    }
+    fn extra_width(&self) -> Result<u16, String> {
+        self.extra_width
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .and_then(|width| u16::try_from(width).ok())
+            .filter(|width| *width <= EXTRA_WIDTH_MAX)
+            .ok_or_else(|| EXTRA_WIDTH_MESSAGE.to_owned())
+    }
+    fn x_offset(&self) -> Result<i16, String> {
+        self.x_offset
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .and_then(|offset| i16::try_from(offset).ok())
+            .filter(|offset| (-X_OFFSET_MAX..=X_OFFSET_MAX).contains(offset))
+            .ok_or_else(|| OFFSET_MESSAGE.to_owned())
     }
     fn preferences(&self) -> Option<Preferences> {
         Some(Preferences {
@@ -111,6 +144,10 @@ impl Draft {
             } else {
                 clock_core::ClickAction::Calendar
             },
+            extra_width_dip: self.extra_width().ok()?,
+            x_offset_dip: self.x_offset().ok()?,
+            clock_on_left: self.clock_on_left,
+            cover_windows_clock: self.cover_windows_clock,
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -129,6 +166,16 @@ impl Draft {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
             }
+            && match (self.extra_width(), other.extra_width()) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => self.extra_width == other.extra_width,
+            }
+            && match (self.x_offset(), other.x_offset()) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => self.x_offset == other.x_offset,
+            }
+            && self.clock_on_left == other.clock_on_left
+            && self.cover_windows_clock == other.cover_windows_clock
     }
 }
 
@@ -137,6 +184,16 @@ impl Draft {
 pub struct FitProblem {
     pub primary: bool,
     pub overflow: Overflow,
+}
+/// Display selection and clock placement used when measuring fit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FitQuery {
+    pub monitors: Monitors,
+    pub extra_width_dip: u16,
+    pub x_offset_dip: i16,
+    pub cover_notifications: bool,
+    pub clock_on_left: bool,
+    pub cover_windows_clock: bool,
 }
 /// Measures a candidate against the clock slots of the displays that would show
 /// it. An empty answer means it fits (or there is nothing to measure yet).
@@ -147,7 +204,7 @@ pub trait LayoutCheck {
         font_pt: u8,
         style: TextStyle,
         family: Option<&str>,
-        monitors: Monitors,
+        query: FitQuery,
         now: OffsetDateTime,
     ) -> Vec<FitProblem>;
     /// Is `family` installed on this machine? Defaults to yes; the real
@@ -171,6 +228,8 @@ pub enum Field {
     FontSize,
     FontFamily,
     ClickPath,
+    ExtraWidth,
+    Offset,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Problems {
@@ -180,6 +239,8 @@ pub struct Problems {
     pub font_family: Option<String>,
     /// The click-action launch path is empty or structurally invalid.
     pub click_path: Option<String>,
+    pub extra_width: Option<String>,
+    pub x_offset: Option<String>,
     /// Set only when format and font are valid but the text would not fit.
     pub fit: Option<String>,
 }
@@ -189,6 +250,8 @@ impl Problems {
             && self.font.is_none()
             && self.font_family.is_none()
             && self.click_path.is_none()
+            && self.extra_width.is_none()
+            && self.x_offset.is_none()
             && self.fit.is_none()
     }
     /// Where Apply should send the keyboard focus.
@@ -201,6 +264,10 @@ impl Problems {
             Some(Field::FontFamily)
         } else if self.click_path.is_some() {
             Some(Field::ClickPath)
+        } else if self.extra_width.is_some() {
+            Some(Field::ExtraWidth)
+        } else if self.x_offset.is_some() {
+            Some(Field::Offset)
         } else if self.fit.is_some() {
             Some(Field::Format)
         } else {
@@ -269,11 +336,23 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_click_path(&mut self, text: &str) {
         self.draft.click_path = text.to_owned();
     }
+    pub fn set_extra_width(&mut self, text: &str) {
+        self.draft.extra_width = text.to_owned();
+    }
+    pub fn set_x_offset(&mut self, text: &str) {
+        self.draft.x_offset = text.to_owned();
+    }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
     }
     pub fn set_cover_notifications(&mut self, enabled: bool) {
         self.draft.cover_notifications = enabled;
+    }
+    pub fn set_clock_on_left(&mut self, enabled: bool) {
+        self.draft.clock_on_left = enabled;
+    }
+    pub fn set_cover_windows_clock(&mut self, enabled: bool) {
+        self.draft.cover_windows_clock = enabled;
     }
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;
@@ -365,6 +444,14 @@ impl<S: PreferencesStore> SettingsController<S> {
                 problems.click_path = Some(CLICK_PATH_MESSAGE.to_owned());
             }
         }
+        let extra_width = self.draft.extra_width();
+        if let Err(message) = &extra_width {
+            problems.extra_width = Some(message.clone());
+        }
+        let x_offset = self.draft.x_offset();
+        if let Err(message) = &x_offset {
+            problems.x_offset = Some(message.clone());
+        }
         let compiled = CompiledFormat::parse(&self.draft.format);
         let preview = match &compiled {
             Ok(format) => preview_text(format, now),
@@ -373,13 +460,22 @@ impl<S: PreferencesStore> SettingsController<S> {
                 "Fix the format to see a preview.".to_owned()
             }
         };
-        if let (Ok(format), Ok(font_pt)) = (&compiled, &font) {
+        if let (Ok(format), Ok(font_pt), Ok(extra_width), Ok(x_offset)) =
+            (&compiled, &font, &extra_width, &x_offset)
+        {
             let found = layout.check(
                 format,
                 *font_pt,
                 self.draft.text_style,
                 (!family.is_empty()).then_some(family),
-                self.draft.monitors,
+                FitQuery {
+                    monitors: self.draft.monitors,
+                    extra_width_dip: *extra_width,
+                    x_offset_dip: *x_offset,
+                    cover_notifications: self.draft.cover_notifications,
+                    clock_on_left: self.draft.clock_on_left,
+                    cover_windows_clock: self.draft.cover_windows_clock,
+                },
                 now,
             );
             if !found.is_empty() {
@@ -619,12 +715,12 @@ mod tests {
             font_pt: u8,
             _style: TextStyle,
             family: Option<&str>,
-            monitors: Monitors,
+            query: FitQuery,
             _: OffsetDateTime,
         ) -> Vec<FitProblem> {
             let text = format.render(now()).unwrap().lines.join("\n");
             self.families.push(family.map(str::to_owned));
-            self.calls.push((text, font_pt, monitors));
+            self.calls.push((text, font_pt, query.monitors));
             self.problems.clone()
         }
         fn has_font(&mut self, family: &str) -> bool {
@@ -726,6 +822,47 @@ mod tests {
         c.set_alignment(TextAlignment::Right);
         assert!(c.is_dirty());
         c.set_alignment(TextAlignment::Center);
+        assert!(!c.is_dirty());
+    }
+
+    #[test]
+    fn extra_width_and_offset_are_validated_beside_the_controls() {
+        let (mut c, _) = fresh();
+        assert_eq!(c.draft().extra_width, "0");
+        assert_eq!(c.draft().x_offset, "0");
+        c.set_extra_width("40");
+        c.set_x_offset("-12");
+        assert!(c.is_dirty());
+        let mut layout = FakeLayout::default();
+        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        c.set_extra_width("201");
+        let problems = c.evaluate(&mut layout, now()).problems;
+        assert_eq!(
+            problems.extra_width.as_deref(),
+            Some("Extra width must be between 0 and 200 px.")
+        );
+        assert_eq!(problems.first(), Some(Field::ExtraWidth));
+        c.set_extra_width("40");
+        c.set_x_offset("201");
+        let problems = c.evaluate(&mut layout, now()).problems;
+        assert_eq!(
+            problems.x_offset.as_deref(),
+            Some("Horizontal offset must be between -200 and 200 px.")
+        );
+        assert_eq!(problems.first(), Some(Field::Offset));
+        c.set_x_offset("-12");
+        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        c.set_extra_width("0");
+        c.set_x_offset("0");
+        assert!(!c.is_dirty());
+        c.set_clock_on_left(true);
+        assert!(c.is_dirty());
+        c.set_clock_on_left(false);
+        assert!(!c.is_dirty());
+        assert!(c.draft().cover_windows_clock);
+        c.set_cover_windows_clock(false);
+        assert!(c.is_dirty());
+        c.set_cover_windows_clock(true);
         assert!(!c.is_dirty());
     }
 

@@ -27,8 +27,8 @@ use crate::{
     events::{RECOVERY_POLL, ShellEvent, Signal, TransitionPoll},
     interaction::{ActivationGate, CalendarOutcome, MenuCommand, ScreenPoint},
     logging,
-    render::{Fit, Overflow, PixelSize, RenderError, WorstCase},
-    settings_model::{FitProblem, LayoutCheck},
+    render::{Fit, Overflow, PixelSize, RenderError, WorstCase, scale_dip},
+    settings_model::{FitProblem, FitQuery, LayoutCheck},
     support,
     taskbar::{
         health::{Health, Stop},
@@ -55,6 +55,38 @@ pub const EDGE_SLIVER: i32 = 3;
 
 /// Placement bounds, and the screen x-range of the covered notification area.
 pub type Placed = (PhysicalRect, Option<(i32, i32)>);
+
+/// Extra width, offset and left-of-taskbar placement, in 96-DPI pixels.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClockPlacement {
+    pub dpi: u32,
+    pub extra_width_dip: u16,
+    pub x_offset_dip: i16,
+    pub cover_notifications: bool,
+    pub clock_on_left: bool,
+    pub cover_windows_clock: bool,
+}
+impl Default for ClockPlacement {
+    fn default() -> Self {
+        Self {
+            dpi: 0,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+            clock_on_left: false,
+            cover_windows_clock: true,
+        }
+    }
+}
+
+/// Where the visible clock goes, and the extra overlay when it sits on the
+/// left of the taskbar: a Windows-clock cover, a notification-area strip, or
+/// both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OverlayPlacement {
+    pub clock: Placed,
+    pub native_cover: Option<Placed>,
+}
 
 /// Phase 5b/5c placement: the validated clock rect grown by `EDGE_SLIVER` on
 /// each side (5c), and — when the user opts in — right across the notification
@@ -102,11 +134,219 @@ pub fn grow_placement(
     (bounds, strip)
 }
 
+fn desktop_limits(
+    clock: PhysicalRect,
+    show_desktop: Option<PhysicalRect>,
+    taskbar: PhysicalRect,
+) -> (i32, i32, bool) {
+    let after = show_desktop
+        .map(PhysicalRect::left)
+        .filter(|left| *left >= clock.right());
+    let before = show_desktop
+        .map(PhysicalRect::right)
+        .filter(|right| *right <= clock.left());
+    (
+        before.unwrap_or(taskbar.left()),
+        after.unwrap_or(taskbar.right()),
+        before.is_some(),
+    )
+}
+
+/// Placement after extra width and a horizontal offset. Values are 96-DPI
+/// pixels, scaled by the taskbar DPI. The overlay still covers the native
+/// clock, stays on the taskbar, and never covers Show Desktop.
+pub fn place_overlay(
+    clock: PhysicalRect,
+    cover: bool,
+    show_desktop: Option<PhysicalRect>,
+    taskbar: PhysicalRect,
+    dpi: u32,
+    extra_width_dip: u16,
+    x_offset_dip: i16,
+) -> Placed {
+    let (base, _) = grow_placement(clock, cover, show_desktop, taskbar);
+    if extra_width_dip == 0 && x_offset_dip == 0 {
+        return grow_placement(clock, cover, show_desktop, taskbar);
+    }
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    let extra = scale_dip(i32::from(extra_width_dip), dpi).max(0);
+    let offset = scale_dip(i32::from(x_offset_dip), dpi);
+    let (left_limit, right_limit, mirrored) = desktop_limits(clock, show_desktop, taskbar);
+    let covering = cover && !mirrored;
+    let mut left = base.left();
+    let mut right = base.right();
+    if extra > 0 {
+        if mirrored {
+            right = right.saturating_add(extra).min(right_limit);
+        } else {
+            left = left.saturating_sub(extra).max(left_limit);
+        }
+    }
+    if offset != 0 {
+        left = left.saturating_add(offset);
+        if !covering {
+            right = right.saturating_add(offset);
+        }
+    }
+    left = left.min(clock.left()).max(left_limit);
+    right = if covering {
+        base.right()
+    } else {
+        right.max(clock.right()).min(right_limit)
+    };
+    if right <= left {
+        return (base, grow_placement(clock, cover, show_desktop, taskbar).1);
+    }
+    let strip = if covering && right > clock.right() {
+        Some((clock.right(), right))
+    } else {
+        None
+    };
+    let bounds = PhysicalRect::new(
+        left,
+        clock.top(),
+        right - left,
+        clock.bottom() - clock.top(),
+    )
+    .unwrap_or(base);
+    (bounds, strip)
+}
+
+/// The notification-area strip alone, leaving the Windows clock uncovered.
+fn notification_cover(
+    clock: PhysicalRect,
+    cover: bool,
+    show_desktop: Option<PhysicalRect>,
+    taskbar: PhysicalRect,
+) -> Option<Placed> {
+    if !cover {
+        return None;
+    }
+    let (grown, strip) = grow_placement(clock, true, show_desktop, taskbar);
+    let left = clock.right();
+    let right = grown.right();
+    if right <= left {
+        return None;
+    }
+    let bounds = PhysicalRect::new(
+        left,
+        clock.top(),
+        right - left,
+        clock.bottom() - clock.top(),
+    )
+    .ok()?;
+    Some((bounds, strip.or(Some((left, right)))))
+}
+
+/// True when the custom clock does not sit on the Windows clock.
+pub fn sits_off_native_clock(placed: PhysicalRect, clock: PhysicalRect) -> bool {
+    placed.right() <= clock.left() || placed.left() >= clock.right()
+}
+
+/// Placement of the visible clock. Replacement always covers the Windows slot.
+/// On the left of the taskbar a second overlay covers the Windows clock unless
+/// covering is turned off; otherwise this is [`place_overlay`].
+pub fn place_clock(
+    clock: PhysicalRect,
+    show_desktop: Option<PhysicalRect>,
+    taskbar: PhysicalRect,
+    placement: ClockPlacement,
+) -> OverlayPlacement {
+    let replacement = place_overlay(
+        clock,
+        placement.cover_notifications,
+        show_desktop,
+        taskbar,
+        placement.dpi,
+        placement.extra_width_dip,
+        placement.x_offset_dip,
+    );
+    if !placement.clock_on_left {
+        return OverlayPlacement {
+            clock: replacement,
+            native_cover: None,
+        };
+    }
+    let clock_cover = grow_placement(clock, false, show_desktop, taskbar);
+    let native_cover = if placement.cover_windows_clock {
+        Some(grow_placement(
+            clock,
+            placement.cover_notifications,
+            show_desktop,
+            taskbar,
+        ))
+    } else {
+        notification_cover(clock, placement.cover_notifications, show_desktop, taskbar)
+    };
+    let dpi = if placement.dpi == 0 {
+        96
+    } else {
+        placement.dpi
+    };
+    let extra = scale_dip(i32::from(placement.extra_width_dip), dpi).max(0);
+    let offset = scale_dip(i32::from(placement.x_offset_dip), dpi);
+    let width = clock.width().saturating_add(extra).max(1);
+    let (left_limit, _, _) = desktop_limits(clock, show_desktop, taskbar);
+    let right_limit = clock_cover.0.left().min(taskbar.right());
+    let mut left = taskbar.left().saturating_add(offset).max(left_limit);
+    let mut right = left.saturating_add(width).min(right_limit);
+    if right.saturating_sub(left) < clock.width() {
+        left = right
+            .saturating_sub(width)
+            .max(left_limit)
+            .max(taskbar.left());
+        right = left.saturating_add(width).min(right_limit);
+    }
+    if right <= left || right > right_limit {
+        if placement.cover_windows_clock {
+            return OverlayPlacement {
+                clock: replacement,
+                native_cover: None,
+            };
+        }
+        // Covering is off: keep the Windows clock exposed even when the left
+        // interval cannot hold the overlay (mirrored taskbars put the clock
+        // immediately after Show Desktop).
+        let (_, far_right, _) = desktop_limits(clock, show_desktop, taskbar);
+        left = clock_cover
+            .0
+            .right()
+            .max(clock.right())
+            .saturating_add(offset)
+            .max(clock.right());
+        right = left
+            .saturating_add(width)
+            .min(far_right)
+            .min(taskbar.right());
+        if right <= left {
+            left = clock.right();
+            right = far_right.min(taskbar.right()).max(left.saturating_add(1));
+        }
+    }
+    let fallback = if placement.cover_windows_clock {
+        replacement.0
+    } else {
+        PhysicalRect::new(clock.right(), clock.top(), 1, clock.height()).unwrap_or(clock)
+    };
+    let bounds = PhysicalRect::new(
+        left,
+        clock.top(),
+        right - left,
+        clock.bottom() - clock.top(),
+    )
+    .unwrap_or(fallback);
+    OverlayPlacement {
+        clock: (bounds, None),
+        native_cover,
+    }
+}
+
 /// Where an overlay's content goes, in client pixels.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct OverlayLayout {
-    /// `(left, width)` of the native clock inside the overlay. Text is fitted and
-    /// centred here, so it does not move when the overlay grows around it.
+    /// `(left, width)` of the text area inside the overlay. By default this is
+    /// the native clock, so the text does not move when slivers or the cover
+    /// grow the window. Extra width and offset let the text use that space.
     pub text_area: Option<(i32, i32)>,
     /// Where a covered notification area begins.
     pub divider_x: Option<i32>,
@@ -114,8 +354,21 @@ pub struct OverlayLayout {
 
 pub fn overlay_layout(clock: PhysicalRect, placed: Placed) -> OverlayLayout {
     let (bounds, strip) = placed;
-    let left = clock.left().max(bounds.left());
-    let width = clock.right().min(bounds.right()).saturating_sub(left);
+    let custom = bounds.left() < clock.left().saturating_sub(EDGE_SLIVER)
+        || (strip.is_none() && bounds.right() > clock.right().saturating_add(EDGE_SLIVER));
+    let (left, right) = if custom {
+        let right = strip
+            .map(|(start, _)| start)
+            .unwrap_or(bounds.right())
+            .min(bounds.right());
+        (bounds.left(), right)
+    } else {
+        (
+            clock.left().max(bounds.left()),
+            clock.right().min(bounds.right()),
+        )
+    };
+    let width = right.saturating_sub(left);
     OverlayLayout {
         text_area: (width > 0).then(|| (left - bounds.left(), width)),
         divider_x: strip.map(|(start, _)| start - bounds.left()),
@@ -245,18 +498,8 @@ pub trait Platform {
         false
     }
     fn observe(&mut self, taskbar: &TaskbarSnapshot) -> Observation;
-    fn create_overlay(
-        &mut self,
-        key: TaskbarKey,
-        bounds: PhysicalRect,
-        strip: Option<(i32, i32)>,
-    ) -> Result<(), String>;
-    fn set_bounds(
-        &mut self,
-        key: TaskbarKey,
-        bounds: PhysicalRect,
-        strip: Option<(i32, i32)>,
-    ) -> Result<(), String>;
+    fn create_overlay(&mut self, key: TaskbarKey, placed: OverlayPlacement) -> Result<(), String>;
+    fn set_bounds(&mut self, key: TaskbarKey, placed: OverlayPlacement) -> Result<(), String>;
     fn destroy_overlay(&mut self, key: TaskbarKey);
     fn paint(&mut self, key: TaskbarKey, context: &PaintContext<'_>) -> PaintResult;
     fn hide(&mut self, key: TaskbarKey);
@@ -447,7 +690,7 @@ pub struct Runtime<P: Platform> {
     /// Created overlays, mirrored from the effects so a preference change that
     /// alters placement (the cover opt-in) can re-place them without discovery.
     /// Created overlays and where each one was last put.
-    placed: BTreeMap<u64, (TaskbarKey, Placed)>,
+    placed: BTreeMap<u64, (TaskbarKey, OverlayPlacement)>,
     state: Option<State>,
     tracker: AppearanceTracker,
     theme_revision: u64,
@@ -514,8 +757,8 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
-    fn move_overlay(&mut self, key: TaskbarKey, placed: Placed) -> bool {
-        match self.platform.set_bounds(key, placed.0, placed.1) {
+    fn move_overlay(&mut self, key: TaskbarKey, placed: OverlayPlacement) -> bool {
+        match self.platform.set_bounds(key, placed) {
             Ok(()) => {
                 self.placed.insert(key.id.0, (key, placed));
                 true
@@ -531,15 +774,26 @@ impl<P: Platform> Runtime<P> {
     /// Phase 5b/5c: placement bounds for an overlay of this taskbar, grown from
     /// the validated clock rect. Without snapshot metadata the rect passes
     /// through ungrown (discovery has not reported yet).
-    fn placement(&self, key: TaskbarKey, bounds: PhysicalRect) -> Placed {
+    fn placement(&self, key: TaskbarKey, bounds: PhysicalRect) -> OverlayPlacement {
         let Some(snapshot) = self.snapshots.get(&key.id.0) else {
-            return (bounds, None);
+            return OverlayPlacement {
+                clock: (bounds, None),
+                native_cover: None,
+            };
         };
-        grow_placement(
+        let preferences = self.state().preferences();
+        place_clock(
             bounds,
-            self.state().preferences().cover_notifications(),
             snapshot.show_desktop,
             snapshot.taskbar_rect,
+            ClockPlacement {
+                dpi: snapshot.dpi,
+                extra_width_dip: preferences.extra_width_dip(),
+                x_offset_dip: preferences.x_offset_dip(),
+                cover_notifications: preferences.cover_notifications(),
+                clock_on_left: preferences.clock_on_left(),
+                cover_windows_clock: preferences.cover_windows_clock(),
+            },
         )
     }
 
@@ -791,12 +1045,41 @@ impl<P: Platform> Runtime<P> {
     }
 
     /// Taskbars whose clock slot is known and that a given display selection would
-    /// use, as (is primary, slot size, DPI).
-    fn fit_targets(&self, monitors: Monitors) -> Vec<(bool, PixelSize, u32)> {
+    /// use, as (is primary, slot size, DPI). Slot size is the text area after
+    /// extra width and offset, so a wider clock can accept a longer format.
+    fn fit_targets(&self, query: FitQuery) -> Vec<(bool, PixelSize, u32)> {
         self.snapshots
             .values()
-            .filter(|s| monitors == Monitors::All || s.primary)
-            .filter_map(|s| Some((s.primary, PixelSize::of(s.clock_rect?), s.dpi)))
+            .filter(|s| query.monitors == Monitors::All || s.primary)
+            .filter_map(|s| {
+                let clock = s.clock_rect?;
+                let placed = place_clock(
+                    clock,
+                    s.show_desktop,
+                    s.taskbar_rect,
+                    ClockPlacement {
+                        dpi: s.dpi,
+                        extra_width_dip: query.extra_width_dip,
+                        x_offset_dip: query.x_offset_dip,
+                        cover_notifications: query.cover_notifications,
+                        clock_on_left: query.clock_on_left,
+                        cover_windows_clock: query.cover_windows_clock,
+                    },
+                );
+                let layout_clock = if sits_off_native_clock(placed.clock.0, clock) {
+                    placed.clock.0
+                } else {
+                    clock
+                };
+                let size = overlay_layout(layout_clock, placed.clock)
+                    .text_area
+                    .map(|(_, width)| PixelSize {
+                        width,
+                        height: clock.height(),
+                    })
+                    .unwrap_or_else(|| PixelSize::of(clock));
+                Some((s.primary, size, s.dpi))
+            })
             .collect()
     }
 
@@ -1053,8 +1336,9 @@ impl<P: Platform> Runtime<P> {
                     // Recreate hidden at the current authoritative bounds. This
                     // handles both missing windows and failed moves identically.
                     self.platform.destroy_overlay(key);
-                    let (bounds, strip) = self.placement(key, bounds);
-                    if let Err(reason) = self.platform.create_overlay(key, bounds, strip) {
+                    let placed = self.placement(key, bounds);
+                    self.placed.insert(key.id.0, (key, placed));
+                    if let Err(reason) = self.platform.create_overlay(key, placed) {
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                         continue;
                     }
@@ -1344,9 +1628,9 @@ impl<P: Platform> Runtime<P> {
                     }
                 }
                 Effect::CreateOverlay { key, bounds } => {
-                    let (bounds, strip) = self.placement(key, bounds);
-                    self.placed.insert(key.id.0, (key, (bounds, strip)));
-                    if let Err(reason) = self.platform.create_overlay(key, bounds, strip) {
+                    let placed = self.placement(key, bounds);
+                    self.placed.insert(key.id.0, (key, placed));
+                    if let Err(reason) = self.platform.create_overlay(key, placed) {
                         self.faults.insert(key, Reason::PlacementFailed(reason));
                     }
                 }
@@ -1539,10 +1823,10 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         font_pt: u8,
         style: TextStyle,
         family: Option<&str>,
-        monitors: Monitors,
+        query: FitQuery,
         now: OffsetDateTime,
     ) -> Vec<FitProblem> {
-        let targets = self.fit_targets(monitors);
+        let targets = self.fit_targets(query);
         let Ok(current) = format.render(now) else {
             return Vec::new();
         };
