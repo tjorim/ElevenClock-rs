@@ -120,14 +120,20 @@ try {
     Assert ($status -like 'ElevenClock-rs version * (managed by your organization)*') "Support status lacks the managed note: $status"
     $report = Wait-Report $window 'Managed: yes'
     Assert ($report.Contains('Startup: off')) "Startup should start off: $report"
+    # The update controls are on the Support page (tab 3): show it (TCM_SETCURFOCUS), or
+    # they would be invisible whatever managed mode did.
+    [ManagedWindow]::SendMessage((Control $window 0 1100), 0x1330, [IntPtr]3, [IntPtr]::Zero) | Out-Null
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (![ManagedWindow]::IsWindowVisible((Control $window $PAGE.Support 1501)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Assert ([ManagedWindow]::IsWindowVisible((Control $window $PAGE.Support 1501))) 'The Support page did not show'
     foreach ($id in 1108, 1109, 1110) {
-        $control = Control $window 0 $id
+        $control = Control $window $PAGE.Support $id
         Assert ($control -ne [IntPtr]::Zero) "Update control $id is missing from Settings"
         Assert (![ManagedWindow]::IsWindowVisible($control)) "Managed mode must hide update control $id"
     }
     [ManagedWindow]::SendMessage($window, 0x0111, [IntPtr]1109, [IntPtr]::Zero) | Out-Null
     # A started check disables the button until it completes.
-    Assert ([ManagedWindow]::IsWindowEnabled((Control $window 0 1109))) 'Synthetic Check now must not start a managed check'
+    Assert ([ManagedWindow]::IsWindowEnabled((Control $window $PAGE.Support 1109))) 'Synthetic Check now must not start a managed check'
     $report = [ManagedWindow]::Text((Control $window $PAGE.Support 1503))
     Assert ($report -like '*Update checks: disabled (managed)*') 'Managed update policy missing from diagnostics'
     Assert ($report -like '*Last update check: not checked*') 'Synthetic Check now must not start a managed check'
