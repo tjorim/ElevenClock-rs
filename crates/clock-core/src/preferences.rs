@@ -256,9 +256,9 @@ impl ValidatedPreferences {
         self.draft.cover_windows_clock
     }
 }
-impl TryFrom<&str> for Monitors {
-    type Error = PreferencesError;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl std::str::FromStr for Monitors {
+    type Err = PreferencesError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "primary" => Ok(Self::Primary),
             "all" => Ok(Self::All),
@@ -266,9 +266,9 @@ impl TryFrom<&str> for Monitors {
         }
     }
 }
-impl TryFrom<&str> for TextAlignment {
-    type Error = PreferencesError;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl std::str::FromStr for TextAlignment {
+    type Err = PreferencesError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "left" => Ok(Self::Left),
             "center" => Ok(Self::Center),
@@ -277,9 +277,9 @@ impl TryFrom<&str> for TextAlignment {
         }
     }
 }
-impl TryFrom<&str> for Theme {
-    type Error = PreferencesError;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl std::str::FromStr for Theme {
+    type Err = PreferencesError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "system" => Ok(Self::System),
             "light" => Ok(Self::Light),
@@ -300,6 +300,7 @@ impl Eq for ValidatedPreferences {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
     #[test]
     fn a_launch_path_loses_the_quotes_copy_as_path_adds() {
         assert_eq!(unquoted_path(r#" "C:\Apps\a b.exe" "#), r"C:\Apps\a b.exe");
@@ -383,17 +384,17 @@ mod tests {
         .unwrap();
         assert_eq!(p.format_source(), "%H\n%M");
         assert_eq!(
-            Theme::try_from("unknown"),
+            Theme::from_str("unknown"),
             Err(PreferencesError::InvalidTheme("unknown".into()))
         );
-        assert_eq!(Theme::try_from("taskbar"), Ok(Theme::TaskbarMatch));
-        assert_eq!(TextAlignment::try_from("right"), Ok(TextAlignment::Right));
+        assert_eq!(Theme::from_str("taskbar"), Ok(Theme::TaskbarMatch));
+        assert_eq!(TextAlignment::from_str("right"), Ok(TextAlignment::Right));
         assert_eq!(
-            TextAlignment::try_from("justify"),
+            TextAlignment::from_str("justify"),
             Err(PreferencesError::InvalidAlignment("justify".into()))
         );
         assert_eq!(
-            Monitors::try_from("secondary"),
+            Monitors::from_str("secondary"),
             Err(PreferencesError::InvalidMonitors("secondary".into()))
         );
     }
