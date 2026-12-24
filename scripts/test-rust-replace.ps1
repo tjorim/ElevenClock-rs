@@ -85,10 +85,11 @@ function Wait-Until([scriptblock]$condition, [string]$message, [int]$seconds = 2
     }
 }
 function Hash([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
-# Names, contents and times of every file below a folder.
+# Every name below a folder, with the contents and time of each file. Windows settles a
+# folder's own time some milliseconds after the last change in it, so that is left out.
 function Snapshot([string]$folder) {
     (Get-ChildItem -LiteralPath $folder -Recurse -Force | Sort-Object FullName | ForEach-Object {
-        "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)|$(if (!$_.PSIsContainer) { Hash $_.FullName })"
+        "$($_.FullName)|$(if (!$_.PSIsContainer) { "$($_.LastWriteTimeUtc.Ticks)|$(Hash $_.FullName)" })"
     }) -join "`n"
 }
 function Assert-Portable([string]$after) {
