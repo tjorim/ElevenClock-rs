@@ -216,8 +216,12 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
   again if setup closed it.
 - Setup waits up to about a minute for a launcher that is running. A clock started by hand
   or at sign-in while setup is working does not stay open; start it again afterwards.
-- With exit code 20 because the launcher is still there, setup does not start the clock: it
-  would run as a managed copy. Sign-in and the Start menu still start it.
+- If startup or template links cannot be moved, setup keeps the launcher of a managed copy,
+  so that detection does not report the switch as complete.
+- With exit code 20, setup does not start the clock if the launcher is still there, because
+  it would run as a managed copy, or if the app file is not the one from this setup. The
+  second run does not start it either, because it is no longer running. The user starts it
+  from the Start menu or by signing in.
 
 Limits: a portable copy that is not running and has no startup entry cannot be found, and
 stays usable. Shortcuts to a portable copy or to the central launcher remain. Preferences
@@ -230,7 +234,7 @@ original ElevenClock is a different product and is left alone.
 | `launcher file removed:` | One known launcher file was removed |
 | `other copy replaced` | The switch is complete |
 | `incomplete:` | Exit code 20; what is still to do |
-| `restart withheld:` | The clock was not started because the launcher is still there |
+| `restart withheld:` | The clock was not started: the launcher is still there, or the app file is not the one from this setup |
 
 ## Runtime and licensing
 
@@ -292,7 +296,7 @@ managed and portable ZIPs, pinned by SHA-256 in the workflow:
 ```
 
 It covers startup on, off and disabled in Windows with the clock running and not running,
-the refusals, unrecognised registrations, a failed, an interrupted and an incomplete switch
+the refusals, unrecognised and write-protected registrations, a failed, an interrupted and an incomplete switch
 with a rerun, launchers that run during setup, and uninstalling afterwards.
 Two distinct development builds can verify replacement/rollback mechanics even
 before a supported release exists; record their hashes and distinguish this from

@@ -233,6 +233,17 @@ function Deny-Delete([string]$file) {
 function Allow-Delete([string]$file) {
     foreach ($path in $file, $install) { if (Test-Path -LiteralPath $path) { & icacls.exe $path /remove:d "*$sid" | Out-Null } }
 }
+# Lets this account read its Run key, but not write to it.
+function Set-RunDenied([bool]$denied) {
+    $rights = [Security.AccessControl.RegistryRights]'ReadKey, ChangePermissions'
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', 'ReadWriteSubTree', $rights)
+    try {
+        $acl = $key.GetAccessControl('Access')
+        $rule = New-Object Security.AccessControl.RegistryAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'SetValue', 'Deny')
+        if ($denied) { $acl.AddAccessRule($rule) } else { $acl.RemoveAccessRuleSpecific($rule) }
+        $key.SetAccessControl($acl)
+    } finally { $key.Dispose() }
+}
 function Done([string]$name, [string]$text) { $results[$name] = "passed: $text"; Write-Host "passed $name" }
 $setup = $null
 try {
@@ -324,6 +335,17 @@ try {
     Wait-Clock $exe | Out-Null
     Done 'earlyFailure' 'managed copy untouched, started again and usable'
 
+    # Another file cannot be replaced: the app itself is still the old one.
+    New-Item -ItemType Directory -Path "$install\README.txt" | Out-Null
+    $setup = Start-Setup 'managed-other-file-failure' $replace
+    Assert ($setup.WaitForExit(240000)) 'Setup timed out: managed-other-file-failure'
+    Assert ($setup.ExitCode -ne 0) 'Setup reported success although it could not replace a file'
+    Remove-Item -LiteralPath "$install\README.txt"
+    Assert ((Hash $exe) -eq $oldHash -and (Test-Path $localLauncher) -and (Test-Path "$install\source.txt") -and !(Test-Path $entry)) 'A failure on another file changed the managed copy'
+    Assert ((Read-Run) -eq "`"$localLauncher`" --startup") 'A failure on another file changed startup'
+    Wait-Clock $exe | Out-Null
+    Done 'otherFileFailure' 'the old app stays and starts again'
+
     # The launcher cannot be removed: reported, and finished by a second run.
     Deny-Delete $localLauncher
     try {
@@ -338,6 +360,21 @@ try {
     Uninstall 'uninstall-incomplete-rerun'
     Assert-StartupRemoved
     Done 'incompleteAndRerun' 'exit code 20 while the launcher stays; a rerun finishes'
+
+    # Startup cannot be moved: the launcher stays, so detection does not report success.
+    Deploy-Managed 'on' $true
+    Set-RunDenied $true
+    try {
+        Invoke-Setup 'managed-startup-denied' $replace 20
+        Assert (Test-Log 'managed-startup-denied' 'startup: could not be moved') 'The failed startup change was not logged'
+        Assert (Test-Log 'managed-startup-denied' 'incomplete: startup or template links') 'The incomplete switch was not logged'
+        Assert ((Test-Path $localLauncher) -and [ReplaceWindow]::ClockProcess() -eq 0) 'The launcher is gone, or the app was started in managed mode'
+        Assert ((Read-Run) -eq "`"$localLauncher`" --startup") 'Startup changed although writing was denied'
+    } finally { Set-RunDenied $false }
+    Test-Switch 'managed-startup-denied-rerun' 'on' $false
+    Uninstall 'uninstall-startup-denied-rerun'
+    Assert-StartupRemoved
+    Done 'startupDeniedAndRerun' 'exit code 20 and the launcher kept while startup cannot be moved; a rerun finishes'
 
     # Setup is killed halfway through the switch.
     Deploy-Managed 'on' $true

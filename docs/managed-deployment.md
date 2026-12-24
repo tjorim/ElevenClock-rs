@@ -265,14 +265,19 @@ and details are in [Replacing a managed or portable copy](releasing.md#replacing
 - **Keep the share until every account has moved.** Accounts that have not still update
   from it. Setup does not touch the share or its reports, and a switched account
   sends no more reports.
-- Remove shortcuts to the central launcher yourself. After the switch it only shows that
-  ElevenClock-rs is already installed, so it cannot switch the account back.
-- After exit code 20, run the same command again: the launcher could not be removed.
+- Remove shortcuts and logon scripts that start the central launcher yourself. After the
+  switch it only shows that ElevenClock-rs is already installed, so it cannot switch the
+  account back, and it does not start the clock. Users who relied on a logon script turn on
+  startup in Settings.
+- Exit code 20 means that the switch is not complete: the launcher could not be removed,
+  startup or template links could not be moved, or the app file changed during setup. The
+  `incomplete:` line in the log says which. Fix the cause and run the same command again.
 - A user who signs in while setup is working may have to start the clock by hand once.
 - Updates no longer come from the share, so deploy new versions with your own tool. The
-  installed app gets the update controls in Settings; automatic checks are off until the
-  user turns them on. A [machine policy](adr/0003-update-checks.md#machine-policy) turns
-  the checks off for everyone.
+  installed app gets the update controls in Settings. Automatic checks are off by default,
+  but a user who turned them on earlier, in a portable or installed copy, gets them back. To
+  prevent that, set the [machine policy](adr/0003-update-checks.md#machine-policy) before
+  the switch.
 
 ## Where things are on a client
 

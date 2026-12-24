@@ -70,7 +70,7 @@ The policy is separate from managed mode: it does not change the version note, t
 startup target or the support page. If both apply, managed mode determines what is shown.
 
 The value is never cached. It is read again whenever the app handles an event, when
-Settings opens, before every request and before a result or notification is used. A change therefore needs no restart, and an open Settings window
+Settings opens, on the worker right before a request is sent, and before a result or notification is used. A change therefore needs no restart, and an open Settings window
 follows it.
 
 ### Dependencies and request boundary

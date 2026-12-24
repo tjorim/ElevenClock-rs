@@ -1875,6 +1875,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_RESET, _) => {
                     self.controller.reset_to_defaults();
+                    // The policy can go before Apply, which would then save the default.
+                    if !self.read_update_access().is_available() {
+                        self.controller.keep_saved_update_choice();
+                    }
                     self.status.clear();
                     self.sync_all(dialog);
                     self.refresh(dialog, runtime);

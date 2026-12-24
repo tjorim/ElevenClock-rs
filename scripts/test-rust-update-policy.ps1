@@ -178,7 +178,9 @@ try {
         Assert-Blocked "$($value[1]) $($value[0])"
     }
 
-    # 7. Removing the policy brings back the controls and the saved choice.
+    # 7. Removing the policy brings back the controls and the saved choice, also when Reset
+    # to defaults was used under the policy and not applied yet.
+    Click (Item 1104)
     $policy.DeleteValue('DisableUpdateChecks')
     Assert-Available 'policy removed'
     Assert (Is-Checked) 'Removing the policy must restore the saved automatic choice'

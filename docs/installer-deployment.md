@@ -189,7 +189,7 @@ Codes 1 and 7 can have more than one cause. These log lines tell them apart:
 | `restarted:`, `restart skipped:`, `restart failed:` | What happened to the clock afterwards. A failed restart does not change the exit code |
 | `other copy replaced` | `/REPLACEOTHER` finished |
 | `incomplete:` | What `/REPLACEOTHER` could not finish (code 20) |
-| `restart withheld:` | The clock was not started, because the managed launcher is still there (code 20) |
+| `restart withheld:` | The clock was not started: the managed launcher is still there, or the app file is not the one from this setup (code 20) |
 | `startup:`, `template links:` | Whether the user's entry was moved to the installed copy, or left alone |
 | `launcher file removed:` | One file of the managed launcher was removed |
 
@@ -251,8 +251,9 @@ Know what stays behind:
 - **Portable folders.** Setup never deletes one, because it can hold the user's own files.
 - **Unknown portable copies.** Setup cannot find a portable copy that is not running and has
   no startup entry. The user can still start it by hand.
-- **Shortcuts** to a portable copy or to the central launcher. Remove those you deployed.
-  The central launcher refuses to run for an account with the installed copy.
+- **Shortcuts and logon scripts** that start a portable copy or the central launcher. Remove
+  those you deployed. The central launcher refuses to run for an account with the installed
+  copy, so a logon script no longer starts the clock.
 - **The central share and its reports.** Setup does not touch them. Remove the share only
   when every account has moved.
 
@@ -265,10 +266,14 @@ What can go wrong:
   setup stops with code 7 and changes no files.
 - **Setup fails before the new files are in place.** The old copy stays usable, and starts
   again if setup closed it.
-- **The switch is not complete.** Setup ends with code 20. If the launcher is still there,
-  setup does not start the clock, because it would run as a managed copy. Run the same
-  command again to finish. The [detection script](#detection) does not report the app as
-  installed while the launcher is there.
+- **The switch is not complete.** Setup ends with code 20, and the `incomplete:` line in the
+  log gives the reason. Fix it and run the same command again. For a managed copy, the
+  launcher normally stays until everything else has moved, so the
+  [detection script](#detection) does not report the app as installed. For a portable copy,
+  only the exit code shows it.
+- **The clock is not running after code 20.** Setup does not start it while the launcher is
+  there, because it would run as a managed copy. The second run does not start it either.
+  Tell the user to start it from the Start menu.
 - **The user starts the clock while setup is working,** by hand or by signing in. That clock
   does not stay open. The user starts it again afterwards.
 

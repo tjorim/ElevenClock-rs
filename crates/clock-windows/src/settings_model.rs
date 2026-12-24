@@ -357,7 +357,7 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;
     }
-    /// Put the saved automatic-check choice back in the draft. Used on Apply while
+    /// Put the saved automatic-check choice back in the draft. Used on Reset and Apply while
     /// update checks are unavailable: their checkbox is hidden, so nothing else in the
     /// dialog (such as Reset to defaults) may change the choice.
     pub fn keep_saved_update_choice(&mut self) {

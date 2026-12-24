@@ -110,6 +110,7 @@ pub struct Worker {
 }
 impl Worker {
     /// A second managed-mode and policy check protects the native dispatch boundary itself.
+    /// The worker repeats it just before it sends the request.
     pub fn start(thread: u32, wake: u32) -> Option<Self> {
         if !UpdateAccess::detect().is_available() {
             return None;
@@ -199,6 +200,7 @@ fn request(
             port: 443,
             path: w!("/repos/tjorim/ElevenClock-rs/releases/latest"),
             flags: WINHTTP_FLAG_SECURE as u32,
+            allowed: || UpdateAccess::detect().is_available(),
         },
     )
 }
@@ -210,6 +212,8 @@ struct Target {
     port: u16,
     path: PCWSTR,
     flags: u32,
+    /// Asked right before the request is sent.
+    allowed: fn() -> bool,
 }
 fn request_to(
     context: Arc<Context>,
@@ -290,6 +294,9 @@ fn request_to(
         }
         if Instant::now() >= deadline {
             return Err(Failure::Timeout);
+        }
+        if !(target.allowed)() {
+            return Err(Failure::Cancelled);
         }
         if !WinHttpSendRequest(request.0, None, 0, None, 0, 0, value).as_bool() {
             return Err(Failure::Network);
@@ -408,6 +415,14 @@ mod tests {
         }
     }
     fn fixture(response: Vec<u8>, stall: bool, limit: Duration) -> Fixture {
+        fixture_with(response, stall, limit, || true)
+    }
+    fn fixture_with(
+        response: Vec<u8>,
+        stall: bool,
+        limit: Duration,
+        allowed: fn() -> bool,
+    ) -> Fixture {
         use std::{
             io::{Read, Write},
             net::TcpListener,
@@ -457,6 +472,7 @@ mod tests {
                     port,
                     path: w!("/fixture"),
                     flags: 0,
+                    allowed,
                 },
             );
             let _ = result_tx.send(answer);
@@ -520,6 +536,12 @@ mod tests {
         f.headers.recv_timeout(Duration::from_secs(3)).unwrap();
         f.cancel.send(Completion::Cancel).unwrap();
         assert_eq!(answer(&f), Err(Failure::Cancelled));
+    }
+    #[test]
+    fn winhttp_sends_nothing_when_checks_were_turned_off_after_the_worker_started() {
+        let f = fixture_with(Vec::new(), false, LIMIT, || false);
+        assert_eq!(answer(&f), Err(Failure::Cancelled));
+        assert!(f.headers.try_recv().is_err(), "no request reached the peer");
     }
     #[test]
     fn winhttp_rejects_redirects_rate_limits_and_streamed_overflow() {

@@ -194,7 +194,16 @@ exists, so it cannot switch an account back.
   covers the moment in which setup has deleted the old app file but not yet put the new
   one in place, when a launcher sees no local copy and would deploy one.
 * A launcher file that cannot be removed is a reported failure (exit code 20), and a
-  second run finishes the switch.
+  second run finishes the switch. If startup or template links cannot be moved, setup keeps
+  the launcher and reports the same failure, so that deployment tools do not see a complete
+  switch. An app that fails the hash check is not started.
+* The app is the last file setup replaces, so a failure on another file leaves the old one.
+
+Accepted limits: setup recognises a running launcher by name and in its own session. A
+central launcher that was renamed, or one of the same account in another Windows session,
+can still write after setup has finished, if it started before the uninstall entry existed.
+At worst that leaves a staged copy or, from another session, the managed copy's files.
+Running setup again repairs it.
 
 Rejected: writing the uninstall entry before the files, because an interrupted setup would
 then leave a managed copy whose launcher refuses; and running `--uninstall`, because it

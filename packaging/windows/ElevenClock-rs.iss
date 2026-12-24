@@ -46,11 +46,13 @@ ChangesAssociations=yes
 
 [Files]
 ; An explicit allowlist: no probes, scripts, PDBs, Python or Qt.
-Source: "{#PayloadDir}\elevenclock-rs.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\RUST-COPYRIGHT.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Last: Inno does not promise to restore a replaced file, so a failure on any other file
+; must leave the old app in place.
+Source: "{#PayloadDir}\elevenclock-rs.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\ElevenClock-rs"; Filename: "{app}\elevenclock-rs.exe"; WorkingDir: "{app}"; AppUserModelID: "tjorim.ElevenClockRs"
@@ -689,6 +691,8 @@ end;
 // The app files and the uninstall entry are in place, so every launcher that starts
 // from now on refuses. Startup moves first: should setup be interrupted after it,
 // the next sign-in starts the app instead of a launcher that refuses.
+// The launcher goes last, and only if the rest was moved: while it is there, deployment
+// tools can see that the switch is not complete.
 procedure ReplaceOther();
 var
   Exe, Folder: String;
@@ -699,7 +703,9 @@ begin
     ReplaceFailed := True;
   if not MoveTemplateLinks() then
     ReplaceFailed := True;
-  if SameFolder(Folder, ManagedFolder()) then begin
+  if ReplaceFailed then
+    Log('incomplete: startup or template links could not be moved; run setup again')
+  else if SameFolder(Folder, ManagedFolder()) then begin
     if not RemoveLauncher(Folder) then begin
       Log('incomplete: a launcher file could not be removed; run setup again');
       ReplaceFailed := True;
@@ -707,6 +713,9 @@ begin
     if not InstalledAppIsOurs(Exe) then begin
       Log('incomplete: the installed app was changed during setup; run setup again');
       ReplaceFailed := True;
+      if ClosedExe <> '' then
+        Log('restart withheld: the installed app is not the one from this setup');
+      ClosedExe := '';
     end;
   end;
   if ClosedExe <> '' then
