@@ -315,6 +315,7 @@ try {
         Assert ($code -eq 7) "Setup must stop with code 7 when the clock does not exit, not $code"
         Assert (Test-Log 'close-timeout' 'timed out: ') 'Timeout was not logged'
         Assert (!(Test-Log 'close-timeout' 'restarted: ')) 'Setup started a second clock beside the unresponsive one'
+        Assert (Test-Log 'close-timeout' 'restart skipped: ') 'The skipped restart was not logged'
         Assert-SameClock $clock 'Setup terminated an unresponsive clock'
     } finally { [PackageWindow]::NtResumeProcess($clock.Handle) | Out-Null }
     Assert ($clock.WaitForExit(20000)) 'The resumed clock ignored the close request'

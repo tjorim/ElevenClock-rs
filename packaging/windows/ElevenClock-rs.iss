@@ -296,7 +296,7 @@ begin
   if Exe = '' then
     Exit;
   if AppIsRunning() then
-    Log('not restarted: app is still or already running')
+    Log('restart skipped: app is still or already running')
   else if Exec(Exe, StartupMarker, '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
     Log('restarted: ' + Exe)
   else

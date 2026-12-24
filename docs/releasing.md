@@ -185,7 +185,7 @@ when it refused or failed. Log lines start with:
 | `refused: app still running` | No `/CLOSEAPP`, the user chose No, or the app cannot be asked (elevated) |
 | `closing:`, `closed:` | The app was asked to exit; it has ended |
 | `timed out:` | The app, its helper or another session still uses the executable |
-| `restarted:`, `not restarted:`, `restart failed:` | What happened to the clock afterwards |
+| `restarted:`, `restart skipped:`, `restart failed:` | What happened to the clock afterwards |
 
 ## Runtime and licensing
 
