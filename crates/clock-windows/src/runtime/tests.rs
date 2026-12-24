@@ -1,6 +1,7 @@
 //! Deterministic coordinator tests. No test sleeps, reads live time or touches
 //! the OS: every platform answer is scripted, so each rule is checked on any host.
 use super::*;
+use crate::settings_model::FitQuery;
 use crate::{
     events::{ShellEvent, Signal},
     interaction::{ACTIVATION_COOLDOWN, CalendarOutcome, MenuCommand, ScreenPoint},
@@ -1836,7 +1837,12 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
         9,
         TextStyle::default(),
         None,
-        Monitors::Primary,
+        FitQuery {
+            monitors: Monitors::Primary,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
         now,
     );
     assert_eq!(primary.len(), 1);
@@ -1849,7 +1855,12 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
         14,
         TextStyle::default(),
         None,
-        Monitors::All,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
         now,
     );
     assert_eq!(
@@ -1894,7 +1905,12 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                 9,
                 TextStyle::default(),
                 None,
-                Monitors::All,
+                FitQuery {
+                    monitors: Monitors::All,
+                    extra_width_dip: 0,
+                    x_offset_dip: 0,
+                    cover_notifications: false,
+                },
                 now
             )
             .is_empty()
@@ -1907,7 +1923,12 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                 9,
                 TextStyle::default(),
                 None,
-                Monitors::All,
+                FitQuery {
+                    monitors: Monitors::All,
+                    extra_width_dip: 0,
+                    x_offset_dip: 0,
+                    cover_notifications: false,
+                },
                 now
             )
             .is_empty()
@@ -1922,7 +1943,12 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                 9,
                 TextStyle::default(),
                 None,
-                Monitors::All,
+                FitQuery {
+                    monitors: Monitors::All,
+                    extra_width_dip: 0,
+                    x_offset_dip: 0,
+                    cover_notifications: false,
+                },
                 now
             )
             .is_empty()
@@ -1943,9 +1969,33 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
     };
     // The draft's style reaches the measurement, and the cached verdict only
     // serves identical inputs.
-    runtime.check(&fit_format(), 9, bold, None, Monitors::All, now);
+    runtime.check(
+        &fit_format(),
+        9,
+        bold,
+        None,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
     assert_eq!(runtime.platform.fit_styles, [bold]);
-    runtime.check(&fit_format(), 9, bold, None, Monitors::All, now);
+    runtime.check(
+        &fit_format(),
+        9,
+        bold,
+        None,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
     assert_eq!(runtime.platform.fit_styles.len(), 1);
     runtime.check(
         &fit_format(),
@@ -1956,7 +2006,12 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             ..TextStyle::default()
         },
         None,
-        Monitors::All,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
         now,
     );
     assert_eq!(runtime.platform.fit_styles.len(), 2);
@@ -1983,7 +2038,19 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
     let format = fit_format();
     let builds = WorstCase::builds();
 
-    let first = runtime.check(&format, 9, TextStyle::default(), None, Monitors::All, now);
+    let first = runtime.check(
+        &format,
+        9,
+        TextStyle::default(),
+        None,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
     assert_eq!(first.len(), 2);
     assert_eq!(
         measured(&runtime),
@@ -1995,7 +2062,19 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
     for seconds in [0, 1, 30, 45] {
         let later = now + time::Duration::seconds(seconds);
         assert_eq!(
-            runtime.check(&format, 9, TextStyle::default(), None, Monitors::All, later),
+            runtime.check(
+                &format,
+                9,
+                TextStyle::default(),
+                None,
+                FitQuery {
+                    monitors: Monitors::All,
+                    extra_width_dip: 0,
+                    x_offset_dip: 0,
+                    cover_notifications: false,
+                },
+                later
+            ),
             first
         );
     }
@@ -2008,13 +2087,30 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
         9,
         TextStyle::default(),
         None,
-        Monitors::Primary,
+        FitQuery {
+            monitors: Monitors::Primary,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
         now,
     );
     assert_eq!(measured(&runtime), 3);
     // Only the second display's slot changes: both are measured again.
     runtime.snapshots.get_mut(&2).unwrap().clock_rect = Some(rect(-120, 1032, 120, 48));
-    runtime.check(&format, 9, TextStyle::default(), None, Monitors::All, now);
+    runtime.check(
+        &format,
+        9,
+        TextStyle::default(),
+        None,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
     assert_eq!(measured(&runtime), 5);
     assert_eq!(
         WorstCase::builds(),
@@ -2024,7 +2120,19 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
 
     // A different format replaces the sweep and the verdict.
     let other = CompiledFormat::parse("%H:%M").unwrap();
-    runtime.check(&other, 9, TextStyle::default(), None, Monitors::All, now);
+    runtime.check(
+        &other,
+        9,
+        TextStyle::default(),
+        None,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
     assert_eq!(measured(&runtime), 7);
     assert_eq!(WorstCase::builds(), builds + 2);
 }
@@ -2040,7 +2148,19 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
     for round in 1..=3 {
         assert!(
             runtime
-                .check(&format, 9, TextStyle::default(), None, Monitors::All, now)
+                .check(
+                    &format,
+                    9,
+                    TextStyle::default(),
+                    None,
+                    FitQuery {
+                        monitors: Monitors::All,
+                        extra_width_dip: 0,
+                        x_offset_dip: 0,
+                        cover_notifications: false,
+                    },
+                    now
+                )
                 .is_empty()
         );
         assert_eq!(measured(&runtime), 2 * round, "measured again each time");
@@ -2048,12 +2168,36 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
     runtime.platform.fit_error = false;
     assert_eq!(
         runtime
-            .check(&format, 9, TextStyle::default(), None, Monitors::All, now)
+            .check(
+                &format,
+                9,
+                TextStyle::default(),
+                None,
+                FitQuery {
+                    monitors: Monitors::All,
+                    extra_width_dip: 0,
+                    x_offset_dip: 0,
+                    cover_notifications: false,
+                },
+                now
+            )
             .len(),
         2
     );
     assert_eq!(measured(&runtime), 8);
-    runtime.check(&format, 9, TextStyle::default(), None, Monitors::All, now);
+    runtime.check(
+        &format,
+        9,
+        TextStyle::default(),
+        None,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
     assert_eq!(measured(&runtime), 8, "the success is held");
 }
 
@@ -2073,6 +2217,8 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             font_family: None,
             cover_notifications: false,
             click_action: ClickAction::default(),
+            extra_width_dip: 0,
+            x_offset_dip: 0,
         }
         .validate()
         .unwrap();
@@ -2574,6 +2720,96 @@ fn text_stays_on_the_clock_when_the_overlay_covers_the_notification_area() {
 }
 
 #[test]
+fn extra_width_and_offset_keep_the_native_clock_covered() {
+    let taskbar = rect(0, 1032, 1920, 48);
+    let clock = rect(1700, 1032, 100, 48);
+    let show_desktop = Some(rect(1900, 1032, 20, 48));
+
+    let (plain, _) = place_overlay(clock, false, show_desktop, taskbar, 96, 0, 0);
+    assert_eq!(plain, grow_placement(clock, false, show_desktop, taskbar).0);
+
+    let (wider, _) = place_overlay(clock, false, show_desktop, taskbar, 96, 40, 0);
+    assert_eq!((wider.left(), wider.right()), (1657, 1803));
+    assert!(wider.left() <= clock.left() && wider.right() >= clock.right());
+    let layout = overlay_layout(clock, (wider, None));
+    assert_eq!(layout.text_area, Some((0, 146)));
+
+    let (shifted, _) = place_overlay(clock, false, show_desktop, taskbar, 96, 40, -20);
+    assert!(shifted.left() <= clock.left() && shifted.right() >= clock.right());
+    assert!(shifted.right() <= 1900);
+
+    let (right, _) = place_overlay(clock, false, show_desktop, taskbar, 96, 0, 20);
+    assert!(right.left() <= clock.left() && right.right() >= clock.right());
+    assert!(right.right() <= 1900);
+
+    // Cover stays pinned to Show Desktop; extra width still grows left.
+    let (covered, strip) = place_overlay(clock, true, show_desktop, taskbar, 96, 40, 0);
+    assert_eq!((covered.left(), covered.right()), (1657, 1900));
+    assert_eq!(strip, Some((1800, 1900)));
+    let covered_layout = overlay_layout(clock, (covered, strip));
+    assert_eq!(covered_layout.divider_x, Some(143));
+    assert_eq!(covered_layout.text_area, Some((0, 143)));
+
+    // 150% DPI scales the 40 DIP extra width to 60 px.
+    let (scaled, _) = place_overlay(clock, false, show_desktop, taskbar, 144, 40, 0);
+    assert_eq!(scaled.left(), 1637);
+}
+
+#[test]
+fn extra_width_replaces_overlay_bounds_without_a_restart() {
+    let mut runtime = runtime(Monitors::Primary);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    runtime.handle(Input::Preferences(
+        Preferences {
+            extra_width_dip: 40,
+            ..Preferences::default()
+        }
+        .validate()
+        .unwrap(),
+    ));
+    assert_eq!(
+        runtime.platform.bounds_changes.last(),
+        Some(&rect(1757, 1032, 146, 48))
+    );
+}
+
+#[test]
+fn extra_width_lets_a_longer_format_fit_the_clock() {
+    let mut runtime = runtime(Monitors::Primary);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    runtime.platform.fit_needs_width = Some(130);
+    let now = wall("2026-10-13T09:15:00+02:00");
+    let tight = runtime.check(
+        &fit_format(),
+        9,
+        TextStyle::default(),
+        None,
+        FitQuery {
+            monitors: Monitors::Primary,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
+    assert_eq!(tight.len(), 1);
+    let wide = runtime.check(
+        &fit_format(),
+        9,
+        TextStyle::default(),
+        None,
+        FitQuery {
+            monitors: Monitors::Primary,
+            extra_width_dip: 40,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
+        now,
+    );
+    assert!(wide.is_empty());
+}
+
+#[test]
 fn creation_and_render_failures_recover_without_text_changes() {
     for creation in [false, true] {
         let mut runtime = runtime(Monitors::All);
@@ -2660,7 +2896,12 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
             font,
             TextStyle::default(),
             None,
-            Monitors::All,
+            FitQuery {
+                monitors: Monitors::All,
+                extra_width_dip: 0,
+                x_offset_dip: 0,
+                cover_notifications: false,
+            },
             time,
         )
     };
@@ -2689,7 +2930,12 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
         10,
         TextStyle::default(),
         None,
-        Monitors::All,
+        FitQuery {
+            monitors: Monitors::All,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+        },
         now,
     );
     assert_eq!(runtime.platform.fit_calls.len(), 7);

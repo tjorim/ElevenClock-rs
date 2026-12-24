@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 7;
+const VERSION: u64 = 8;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -270,6 +270,12 @@ struct Document {
     // Version 7 addition: "left" or "right"; absent means centred.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_alignment: Option<String>,
+    // Version 8: extra clock width and horizontal offset in 96-DPI pixels.
+    // Absent means 0, the native clock slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extra_width_dip: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    x_offset_dip: Option<i16>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -325,6 +331,8 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .click_action
                 .map(ClickAction::Launch)
                 .unwrap_or_default(),
+            extra_width_dip: doc.extra_width_dip.unwrap_or(0),
+            x_offset_dip: doc.x_offset_dip.unwrap_or(0),
         }
         .validate()
     })()
@@ -371,6 +379,8 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
             ClickAction::Calendar => None,
             ClickAction::Launch(path) => Some(path.clone()),
         },
+        extra_width_dip: (p.extra_width_dip() != 0).then_some(p.extra_width_dip()),
+        x_offset_dip: (p.x_offset_dip() != 0).then_some(p.x_offset_dip()),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -628,8 +638,8 @@ mod tests {
         let custom = StoreError::Io(io::Error::new(io::ErrorKind::NotFound, r"C:\Users\x\a"));
         assert_eq!(custom.log_text(), "storage error NotFound");
         assert_eq!(
-            StoreError::UnsupportedVersion(8).log_text(),
-            "saved preferences use unsupported version 8"
+            StoreError::UnsupportedVersion(9).log_text(),
+            "saved preferences use unsupported version 9"
         );
     }
 
@@ -712,7 +722,7 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 7.into();
+            expected["version"] = 8.into();
             expected["cover_notifications"] = false.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
@@ -726,11 +736,11 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v7-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v8-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v7-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v8-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -845,7 +855,7 @@ mod tests {
         );
         // Saving a v2 file upgrades it to the current version.
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 7.into();
+        expected["version"] = 8.into();
         expected["cover_notifications"] = false.into();
         expected["bold"] = false.into();
         expected["italic"] = false.into();
@@ -928,7 +938,7 @@ mod tests {
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
         assert!(encoded.get("text_alignment").is_none());
 
-        doc["version"] = 7.into();
+        doc["version"] = 8.into();
         for (name, alignment) in [
             ("left", TextAlignment::Left),
             ("right", TextAlignment::Right),
@@ -943,6 +953,49 @@ mod tests {
 
         doc["text_alignment"] = "justify".into();
         assert!(decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    }
+
+    #[test]
+    fn extra_width_and_offset_round_trip_and_v7_files_default_them() {
+        let stored = decode(include_bytes!(
+            "../tests/fixtures/preferences/v7-defaults.json"
+        ))
+        .unwrap();
+        assert!(stored.needs_migration);
+        assert_eq!(stored.preferences.extra_width_dip(), 0);
+        assert_eq!(stored.preferences.x_offset_dip(), 0);
+        let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        assert_eq!(encoded["version"], serde_json::json!(8));
+        assert!(encoded.get("extra_width_dip").is_none());
+        assert!(encoded.get("x_offset_dip").is_none());
+
+        let custom = decode(include_bytes!(
+            "../tests/fixtures/preferences/v8-layout.json"
+        ))
+        .unwrap();
+        assert!(!custom.needs_migration);
+        assert_eq!(custom.preferences.extra_width_dip(), 24);
+        assert_eq!(custom.preferences.x_offset_dip(), -12);
+        let encoded: serde_json::Value = serde_json::from_slice(&encode(&custom).unwrap()).unwrap();
+        assert_eq!(encoded["extra_width_dip"], serde_json::json!(24));
+        assert_eq!(encoded["x_offset_dip"], serde_json::json!(-12));
+
+        let mut doc = encoded;
+        doc["extra_width_dip"] = 201.into();
+        assert!(matches!(
+            decode(&serde_json::to_vec(&doc).unwrap()),
+            Err(StoreError::InvalidPreferences(
+                PreferencesError::ExtraWidthOutOfRange(201)
+            ))
+        ));
+        doc["extra_width_dip"] = 24.into();
+        doc["x_offset_dip"] = 201.into();
+        assert!(matches!(
+            decode(&serde_json::to_vec(&doc).unwrap()),
+            Err(StoreError::InvalidPreferences(
+                PreferencesError::OffsetOutOfRange(201)
+            ))
+        ));
     }
 
     #[test]
@@ -976,7 +1029,7 @@ mod tests {
             ClickAction::Launch("C:\\Tools\\clock.bat".into())
         );
         let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(again["version"], serde_json::json!(7));
+        assert_eq!(again["version"], serde_json::json!(8));
         assert_eq!(
             again["click_action"],
             serde_json::json!("C:\\Tools\\clock.bat")
@@ -1065,7 +1118,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 8, u64::MAX] {
+        for version in [0, 9, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -1103,29 +1156,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":8,\"new_shape\":true}";
+        let bytes = b"{\"version\":9,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(8))
+            Err(StoreError::UnsupportedVersion(9))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(8))
+            Err(StoreError::UnsupportedVersion(9))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(8))
+            Err(StoreError::UnsupportedVersion(9))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(8))
+            Err(StoreError::UnsupportedVersion(9))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(8))
+            Err(StoreError::UnsupportedVersion(9))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }

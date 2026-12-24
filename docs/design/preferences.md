@@ -3,7 +3,8 @@
 ## Contracts and encoding
 
 `clock-core::Preferences` is an editable Settings draft. `validate` checks 6–24
-integer pt and the format string, normalizing CRLF. `ValidatedPreferences` has
+integer pt, extra width 0–200, horizontal offset −200–200 and the format string,
+normalizing CRLF. `ValidatedPreferences` has
 private fields and carries the compiled format. Runtime consumers borrow it;
 `draft()` returns a separate editable copy. Initial preferences are primary,
 9 pt, system theme, automatic update checks off and `%H:%M\n%g%V.%u`.
@@ -28,16 +29,17 @@ manual-edit interface.
 
 Maintained Serde + serde_json provide a compact internal UTF-8 encoding with a
 version envelope. Reads are capped at 64 KiB; typed payload validation rejects
-unknown fields, missing fields, invalid enums, bounds and formats. Version 7
-is the current writer; versions 1 through 6 remain readable. Version 3 added
+unknown fields, missing fields, invalid enums, bounds and formats. Version 8
+is the current writer; versions 1 through 7 remain readable. Version 3 added
 `bold`, `italic` and `font_color`, version 4 the optional `font_family` override,
 version 5 the optional left-click `click_action` launch path, version 6 the optional
-`cover_notifications` opt-in and version 7
-the optional `text_alignment` (`left` or `right`; absent means centred). The theme
-value `taskbar` means *Match taskbar*. No legacy import is supported.
+`cover_notifications` opt-in, version 7
+the optional `text_alignment` (`left` or `right`; absent means centred) and version 8
+the optional `extra_width_dip` (0–200) and `x_offset_dip` (−200–200); absent means 0.
+The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
 
 Opening an older file copies and flushes the original before atomically committing
-version 7. A version 1 file retains format, monitors, font, theme and onboarding;
+version 8. A version 1 file retains format, monitors, font, theme and onboarding;
 `update_check_enabled` is false and the update history starts empty. A version 2
 file also retains its update consent and history. A failed preservation or commit
 leaves the original intact, keeps its values in use and blocks background writes
@@ -92,8 +94,10 @@ relevant enum/optional-field cases; ordinary same-format UI changes need none.
 
 Version 2 adds the editable `update_check_enabled` flag and private update history:
 `last_update_check` (UTC epoch seconds or none), `last_notified_version` (or none),
-and `backoff_until` (UTC epoch seconds). The `v7-defaults.json` and `v7-custom.json`
-fixtures record the expected migrated values; `v2-updates-enabled.json` records
+and `backoff_until` (UTC epoch seconds). The `v8-defaults.json` and `v8-custom.json`
+fixtures record the expected migrated values; `v7-defaults.json` and `v7-custom.json`
+remain as version 7 inputs, and `v8-layout.json` records non-zero extra width and
+offset. `v2-updates-enabled.json` records
 opt-in with nonempty attempt, notification and backoff state. The UI thread serializes background
 history commits and Settings Apply through the same session, preserving unsaved
 drafts and the latest committed opt-in. Attempt time is saved before dispatch;
@@ -101,8 +105,8 @@ notification version is saved before the tray call. Failed saves prevent those
 actions. A future attempt time defers checks after clock rollback. Managed mode
 ignores the flag and keeps it intact, including when other Settings are applied.
 
-An older executable treats version 7 as unsupported and cannot save it;
-returning to this executable retains the version 7 data. A migration must preserve
+An older executable treats version 8 as unsupported and cannot save it;
+returning to this executable retains the version 8 data. A migration must preserve
 its original input before committing and publish active values only after a successful save. Retain
 fixtures for every supported source version and expected target, with tests for
 upgrade, interrupted/failed commit, reopening and rollback expectations. If older

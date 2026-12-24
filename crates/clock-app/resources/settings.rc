@@ -124,6 +124,12 @@ BEGIN
     LTEXT "", 1316, 4, 98, 316, 10
     LTEXT "The action applies to every overlay; the tray menu and screen-reader Invoke do the same thing. A launch that fails keeps the overlay and says so in the tray.", -1, 4, 116, 316, 30
     AUTOCHECKBOX "Co&ver the notification area (a click in the covered strip opens the notification center)", 1317, 4, 152, 316, 12, WS_TABSTOP
+    LTEXT "E&xtra width (px):", -1, 4, 172, 84, 10
+    EDITTEXT 1320, 90, 170, 36, 14, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "0 to 200", -1, 130, 172, 52, 10
+    LTEXT "O&ffset (px):", -1, 188, 172, 58, 10
+    EDITTEXT 1321, 248, 170, 40, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "", 1322, 4, 188, 316, 16
 END
 
 // Page 5: presentation templates. Import stages a draft; Apply remains explicit.

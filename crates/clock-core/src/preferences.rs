@@ -72,7 +72,18 @@ pub struct Preferences {
     /// strip reads clean. A click on the covered strip opens the notification
     /// center; Show Desktop is never covered.
     pub cover_notifications: bool,
+    /// Extra width in 96-DPI pixels, added on the side away from Show Desktop.
+    /// The overlay never becomes narrower than the native clock.
+    pub extra_width_dip: u16,
+    /// Horizontal shift in 96-DPI pixels. Negative moves left. The overlay still
+    /// covers the native clock and stays on the taskbar.
+    pub x_offset_dip: i16,
 }
+
+/// Inclusive bounds for extra clock width, in 96-DPI pixels.
+pub const EXTRA_WIDTH_MAX: u16 = 200;
+/// Inclusive bounds for the horizontal clock offset, in 96-DPI pixels.
+pub const X_OFFSET_MAX: i16 = 200;
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -86,6 +97,8 @@ impl Default for Preferences {
             text_style: TextStyle::default(),
             font_family: None,
             click_action: ClickAction::default(),
+            extra_width_dip: 0,
+            x_offset_dip: 0,
         }
     }
 }
@@ -98,6 +111,8 @@ pub enum PreferencesError {
     InvalidAlignment(String),
     InvalidFontFamily,
     InvalidClickPath,
+    ExtraWidthOutOfRange(i64),
+    OffsetOutOfRange(i64),
 }
 impl fmt::Display for PreferencesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -109,6 +124,12 @@ impl fmt::Display for PreferencesError {
             Self::InvalidAlignment(_) => f.write_str("Unrecognized text alignment."),
             Self::InvalidFontFamily => f.write_str("Invalid font family name."),
             Self::InvalidClickPath => f.write_str("Invalid program path."),
+            Self::ExtraWidthOutOfRange(_) => {
+                f.write_str("Extra width must be between 0 and 200 px.")
+            }
+            Self::OffsetOutOfRange(_) => {
+                f.write_str("Horizontal offset must be between -200 and 200 px.")
+            }
         }
     }
 }
@@ -132,6 +153,16 @@ impl Preferences {
         if !(6..=24).contains(&self.font_size_pt) {
             return Err(PreferencesError::FontSizeOutOfRange(i64::from(
                 self.font_size_pt,
+            )));
+        }
+        if self.extra_width_dip > EXTRA_WIDTH_MAX {
+            return Err(PreferencesError::ExtraWidthOutOfRange(i64::from(
+                self.extra_width_dip,
+            )));
+        }
+        if self.x_offset_dip < -X_OFFSET_MAX || self.x_offset_dip > X_OFFSET_MAX {
+            return Err(PreferencesError::OffsetOutOfRange(i64::from(
+                self.x_offset_dip,
             )));
         }
         let compiled = CompiledFormat::parse(&self.format).map_err(PreferencesError::Format)?;
@@ -203,6 +234,12 @@ impl ValidatedPreferences {
     }
     pub fn cover_notifications(&self) -> bool {
         self.draft.cover_notifications
+    }
+    pub fn extra_width_dip(&self) -> u16 {
+        self.draft.extra_width_dip
+    }
+    pub fn x_offset_dip(&self) -> i16 {
+        self.draft.x_offset_dip
     }
 }
 impl TryFrom<&str> for Monitors {
@@ -282,6 +319,35 @@ mod tests {
                 .is_ok()
             );
         }
+        assert_eq!(p.extra_width_dip(), 0);
+        assert_eq!(p.x_offset_dip(), 0);
+        assert!(
+            Preferences {
+                extra_width_dip: EXTRA_WIDTH_MAX,
+                x_offset_dip: -X_OFFSET_MAX,
+                ..Preferences::default()
+            }
+            .validate()
+            .is_ok()
+        );
+        assert_eq!(
+            Preferences {
+                extra_width_dip: EXTRA_WIDTH_MAX + 1,
+                ..Preferences::default()
+            }
+            .validate()
+            .unwrap_err(),
+            PreferencesError::ExtraWidthOutOfRange(i64::from(EXTRA_WIDTH_MAX + 1))
+        );
+        assert_eq!(
+            Preferences {
+                x_offset_dip: X_OFFSET_MAX + 1,
+                ..Preferences::default()
+            }
+            .validate()
+            .unwrap_err(),
+            PreferencesError::OffsetOutOfRange(i64::from(X_OFFSET_MAX + 1))
+        );
     }
     #[test]
     fn formats_and_enums() {
