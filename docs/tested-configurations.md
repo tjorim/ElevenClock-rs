@@ -23,7 +23,7 @@ and Explorer-recovery checks on their own hardware.
 | Recovery | Explorer restart ×3 with the same process and flat handles; a forced kill of the app reveals the native clock; quiet `--startup` launch |
 | Startup and install | Per-user install, Start menu launch, startup on/off/repair without UAC on a standard account; update, uninstall and rollback between two development builds |
 | Managed ZIP | On the hosted Windows runner (disposable account): the real launcher deploys from a temporary source folder; the app reports `Managed: yes`; Startup registers the local launcher; a changed source replaces the local copy on the next launch; setup refuses while the managed copy is present; `--uninstall` removes it |
-| Managed inventory | Local Windows x64 validation: supervised local launcher reporting with an already-running app and invalid/missing central app payload; stable installation ID; configuration revocation; configuration reads and report replacement over loopback SMB (`\\localhost\C$`); administrator summary command and failure-preserves-output behavior. Native launch-to-report validation used a process-local scratch HKCU view to isolate the existing installer registration |
+| Managed inventory | Local Windows x64 validation: supervised local launcher reporting with an already-running app and invalid/missing central app payload; stable installation ID; configuration revocation; configuration reads and report replacement over loopback SMB (`\\localhost\C$`); administrator summary command and failure-preserves-output behavior. Native launch-to-report validation used a process-local scratch HKCU view to isolate the existing installer registration. On Windows Server 2022 (workgroup, this check): `LookupAccountSid` for the local account, 20 samples, median 0.25 ms (one 22 ms sample); `--inventory-summary --skip-owner-check` of 300 reports in 1.5 s from a local folder and 4.0 s through `\\localhost\C$`; two throwaway local accounts over a loopback SMB drop box, each able to create and rewrite its own file and unable to list, read, overwrite, delete or rename the other's |
 | Support | Status, Refresh and Copy diagnostics; the report contains no user name or path |
 | Templates | Local Windows x64: first/second-instance imports, draft preservation, Apply/Cancel, local preset save/load/delete, clipboard sharing, native dialog tab order and accessible button names; per-user `elevenclock:` enable/disable and real Shell dispatch including Unicode, ampersands and percent literals. The foreground keyboard-injection harness could not activate the dialog on this local desktop; direct native control/dispatch checks ran separately |
 | Accessibility | UIA name, role and Invoke on the clock; keyboard access to Settings and the tray menu; Settings layout at 100/125/150/200% and in high contrast (CI) |
@@ -58,7 +58,8 @@ The script cannot see timer-wake or discovery rates.
   update on the next launch, installer refusal, uninstall) runs on the hosted Windows
   runner only. Inventory configuration/publication and summary reads were checked over
   loopback SMB; this does not verify another server or per-user share/NTFS isolation.
-  Not tried: a remote file share, domain-account resolution, the Local intranet zone setup, a VPN or
+  Not tried: a remote file share, domain-account resolution (including `LookupAccountSid`
+  with no domain controller reachable), the Local intranet zone setup, a VPN or
   offline start, AppLocker or Software Restriction Policies, or Group Policy or Intune
   deployment. Non-persistent and roaming profiles are also untried (the startup entry
   roams, the files do not). The [managed deployment guide](managed-deployment.md) says

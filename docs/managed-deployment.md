@@ -344,8 +344,11 @@ path. See [Diagnostics](design/diagnostics.md).
 
 Managed launchers can record one latest local inventory snapshot after an eligible
 app start attempt. A share or staging launch requires evidence that the local launcher
-matches its refresh source. A launch from the fixed local launcher path can record
-even when refresh was skipped or failed, while central configuration remains readable.
+matches its refresh source. When the app is already running, that evidence is a hash
+match between the launcher that was started and the local launcher; both files are
+readable at that point, so a shortcut start can still report. A launch from the fixed
+local launcher path can record even when refresh was skipped or failed, while central
+configuration remains readable.
 This applies only to the launcher shipped in the managed release ZIP. The
 installer and portable ZIP do not include that launcher, and the app itself never
 collects inventory, even when the central configuration enables it.
@@ -373,15 +376,21 @@ the folder a central/staging launcher was started from, then the source remember
 the local launcher. It reads the configuration directly from that source only on
 launches eligible for the inventory helper. Local launcher starts can invoke their
 own helper implementation after skipped or failed refreshes; share/staging starts
-still require a verified local launcher. Configuration in the
-local executable folder (including aliases) is rejected. The launcher does not copy
-or cache the configuration or an enabled flag on clients.
+still require a verified local launcher. When the app is already running, a
+share/staging start verifies that launcher by comparing it with the file that was
+started. Configuration in the local executable folder (including aliases) is
+rejected. The launcher does not copy or cache the configuration or an enabled flag
+on clients.
 
 Set `local_inventory_enabled` to `false` or remove the file to revoke collection.
 Missing, unreadable, malformed or unreachable configuration disables collection for
 that launch. **Offline starts do not collect inventory**: the existing local app still
 starts through normal fallback, and the previous snapshot remains unchanged. This
 allows the share administrator to control collection without cached enablement.
+When a later launch can read the configuration again, a local snapshot that is still
+`publication_pending` or `publication_failed` is published first, then a new
+observation is taken if collection succeeds. An unreachable configuration still
+publishes nothing.
 The helper checks the configuration before looking up identity and again before
 saving. A write already in progress can complete during revocation. Replace the
 configuration atomically when editing it so clients do not see a partial file.
@@ -538,7 +547,7 @@ count on the file server and delete files whose owner does not match their name.
 The configuration is reread before publication and before the write; a changed
 setting or destination aborts export of the observation collected under the old
 configuration. Publication, including blocked SMB I/O, shares the existing helper's
-three-second deadline; there is no extra worker, timer or retry service. On timeout,
+fifteen-second deadline; there is no extra worker, timer or retry service. On timeout,
 the helper is terminated. An in-flight server operation can complete during
 revocation/termination; this is not a distributed transaction or remote cancellation
 guarantee.
@@ -546,8 +555,10 @@ guarantee.
 Removing/changing the destination does not delete existing reports. Administrators
 own central retention and cleanup, including old installation IDs after a reset.
 Collection remains disabled while the central configuration is unreachable, even if
-the report destination could otherwise be reached. There is no replay queue: a later
-successful launch publishes its new observation, not a backlog.
+the report destination could otherwise be reached. There is no history of missed
+reports: a later launch whose configuration is readable republishes the current local
+snapshot if publication is still pending or failed, then publishes the new
+observation when collection succeeds.
 
 ### Optional clock-format popularity reporting
 
@@ -628,8 +639,13 @@ Codes are the structured support vocabulary, not a guarantee that every failure
 can submit a report. A launch through the local launcher can report skipped refreshes
 and refresh/fallback failures, provided the central configuration remains readable.
 A share/staging launch without a verified local launcher still skips inventory.
-An offline configuration disables collection even when the local app starts normally.
-Inspect local launcher logs and central last-seen time when inventory cannot run.
+A shortcut start while the app is running verifies the local launcher by comparing
+it with the launcher that was started. An offline configuration disables collection
+even when the local app starts normally. Inspect local launcher logs and central
+last-seen time when inventory cannot run. The summary counts installations whose
+latest report shows `source_unreachable` or `publication_failed`, so a stale last
+seen can be read together with connectivity as a cause. `publication_failed` is
+usually local only, because a failed transport cannot publish that failure.
 
 Support fields contain no exception messages, raw log lines, profile/source/report
 paths, window titles, user-supplied text or serialized preference documents. Existing
@@ -656,7 +672,7 @@ Only the latest observation is retained. A later successful launch replaces earl
 errors; there is no historical event queue or per-tick reporting. Changing/revoking
 configuration follows the same checks and retention rules as other inventory fields.
 Support collection/publication cannot change launcher exit codes, show message boxes,
-prevent clock startup, or expand the helper's existing process deadline.
+prevent clock startup, or expand the helper's fifteen-second process deadline.
 
 Aggregation exposes `support_issue_usage`, keyed by fixed code with severity,
 installation and distinct-user counts, plus recent installation/user counts using
@@ -714,12 +730,14 @@ supports the helper role even if refresh was skipped or failed. This permits rep
 an already-running app, an invalid central app, a copy failure, or an unavailable app
 payload while configuration remains readable. Share/staging launches require a matching
 local-launcher hash, successful replacement, or the local file as the refresh source;
-otherwise they skip inventory rather than invoke an unknown older local executable.
-The freshness flag does not prove that the central file supports the helper marker;
-it is not a negotiated protocol/version boundary. Deployment administrators must keep
-the app and launcher from a compatible managed release together. On eligible launches
-the helper can still run when configuration is missing or disabled; it
-performs no identity lookup unless the central configuration explicitly enables it. The helper has a three-second deadline; on
+when the app is already running, that hash is compared with the launcher that was
+started. Otherwise they skip inventory rather than invoke an unknown older local
+executable. The freshness flag does not prove that the central file supports the
+helper marker; it is not a negotiated protocol/version boundary. Deployment
+administrators must keep the app and launcher from a compatible managed release
+together. On eligible launches the helper can still run when configuration is missing
+or disabled; it performs no identity lookup unless the central configuration
+explicitly enables it. The helper has a fifteen-second deadline; on
 timeout the job is closed and the parent observes exit for up to one more second.
 Parent loss also closes the job. Blocking share configuration reads, account resolution, local snapshot I/O and
 optional central publication stay in the helper process under the same deadline. There is no timed-out thread left running, retry service, clock
@@ -770,6 +788,11 @@ launcher observation, not active use or time spent in the app. An offline PC or 
 whose user never relaunches can remain stale indefinitely; there is no periodic app
 reporting. Reports from user-controlled clients are operational inventory, not an
 authenticated audit.
+
+`source_unreachable_installations` and `publication_failed_installations` count
+latest attributable reports that already carry those support codes. A stale last
+seen with neither code is a PC that was off, a user who never relaunched, or a
+sign-in whose configuration could not be read, not proof of one of those causes.
 
 `first_observed_utc` is the first time the launcher recorded that installation with
 inventory enabled, kept across refreshes. It is not the install date. Reports written
@@ -829,8 +852,9 @@ earlier layout still count; owner checks do not apply to those. Links and deeper
 directories are skipped. The same library rules above
 deduplicate records, exclude malformed/future records, and count unavailable values.
 The output contains overall counts, a version breakdown, formats sorted by recent
-distinct-user adoption, support counts, excluded-report and unverified-owner counts, and
-the latest snapshot for each installation.
+distinct-user adoption, support counts, source-unreachable and publication-failure
+counts, excluded-report and unverified-owner counts, and the latest snapshot for
+each installation.
 It therefore contains the same identity/format data as the input; restrict access and
 retention accordingly.
 

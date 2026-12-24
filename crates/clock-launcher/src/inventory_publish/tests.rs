@@ -135,6 +135,58 @@ fn drop_box_folder_accepts_create_and_rewrite() {
 }
 
 #[test]
+fn a_later_run_republishes_a_still_pending_local_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let mut value = snapshot();
+    value.add_issue(Code::PublicationPending);
+    crate::inventory::record_local(local.path(), value, || snapshot().installation_id).unwrap();
+    assert!(
+        republish_pending(root.path(), local.path(), || true).unwrap(),
+        "pending snapshot was not republished"
+    );
+    let published = crate::inventory::read_latest(&root.path().join(NAME)).unwrap();
+    assert!(
+        published
+            .support_issues
+            .unwrap()
+            .iter()
+            .all(|issue| issue.code != Code::PublicationPending)
+    );
+    let local_saved = crate::inventory::read_latest(&local.path().join("latest.json")).unwrap();
+    assert!(
+        local_saved
+            .support_issues
+            .unwrap()
+            .iter()
+            .all(|issue| !matches!(
+                issue.code,
+                Code::PublicationPending | Code::PublicationFailed
+            ))
+    );
+    assert!(!republish_pending(root.path(), local.path(), || true).unwrap());
+}
+
+#[test]
+fn pending_republish_requires_unchanged_readable_configuration() {
+    let root = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let mut value = snapshot();
+    value.add_issue(Code::PublicationPending);
+    crate::inventory::record_local(local.path(), value, || snapshot().installation_id).unwrap();
+    assert!(republish_pending(root.path(), local.path(), || false).is_err());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    assert!(
+        crate::inventory::read_latest(&local.path().join("latest.json"))
+            .unwrap()
+            .support_issues
+            .unwrap()
+            .iter()
+            .any(|issue| issue.code == Code::PublicationPending)
+    );
+}
+
+#[test]
 fn a_busy_publication_lock_or_a_newer_local_snapshot_writes_nothing() {
     let root = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();

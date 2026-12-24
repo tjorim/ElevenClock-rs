@@ -181,6 +181,8 @@ fn write_with(
         "unrecognized_files": unrecognized,
         "format_unavailable_installations": summary.format_unavailable_installations,
         "support_unavailable_installations": summary.support_unavailable_installations,
+        "source_unreachable_installations": summary.source_unreachable_installations,
+        "publication_failed_installations": summary.publication_failed_installations,
         "versions": version_breakdown(summary.latest.values(), now, recent_seconds),
         "formats": formats, "support_issues": issues,
         "latest": summary.latest.values().collect::<Vec<_>>()
@@ -495,6 +497,33 @@ mod tests {
         let value = version_breakdown(std::iter::empty(), 0, 0);
         assert_eq!(value["newest_observed"], Value::Null);
         assert_eq!(value["on_newest_percent"], 0.0);
+    }
+
+    #[test]
+    fn summary_counts_installations_whose_latest_report_shows_connectivity_failures() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("reports");
+        fs::create_dir(&root).unwrap();
+        let mut record: Value = serde_json::from_slice(include_bytes!(
+            "../tests/fixtures/inventory-v1-support.json"
+        ))
+        .unwrap();
+        record["support_issues"] = json!([
+            {"code": "source_unreachable", "severity": "warning"},
+            {"code": "publication_failed", "severity": "warning"}
+        ]);
+        let sid = record["sid"].as_str().unwrap();
+        let id = record["installation_id"].as_str().unwrap();
+        fs::write(
+            root.join(format!("{sid}.{id}.json")),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        let output = temp.path().join("summary.json");
+        write_checked(&root, &output, 1_900_000_000, 31_536_000, false).unwrap();
+        let value: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(value["source_unreachable_installations"], 1);
+        assert_eq!(value["publication_failed_installations"], 1);
     }
 
     #[test]

@@ -279,6 +279,13 @@ pub struct Summary {
     pub format_unavailable_installations: usize,
     pub support_issue_usage: BTreeMap<Code, IssueUsage>,
     pub support_unavailable_installations: usize,
+    /// Latest reports that recorded an unreachable source. Last seen alone cannot
+    /// distinguish a switched-off PC from sign-ins that never reached the share.
+    pub source_unreachable_installations: usize,
+    /// Latest reports that recorded a publication failure. A failed transport
+    /// usually cannot publish this code, so the count is what central reports
+    /// already carry.
+    pub publication_failed_installations: usize,
 }
 
 #[derive(Debug, Default)]
@@ -385,6 +392,12 @@ pub(crate) fn aggregate_records<B: AsRef<[u8]>>(
                     usage.recent_installations += 1;
                     usage.recent_users.insert(sid.clone());
                 }
+                if issue.code == Code::SourceUnreachable {
+                    summary.source_unreachable_installations += 1;
+                }
+                if issue.code == Code::PublicationFailed {
+                    summary.publication_failed_installations += 1;
+                }
             }
         } else {
             summary.support_unavailable_installations += 1;
@@ -411,6 +424,29 @@ pub(crate) fn aggregate_records<B: AsRef<[u8]>>(
 
 #[cfg(test)]
 mod tests;
+
+/// A local snapshot whose drop-box write never completed. Identity and time must
+/// already be present: publication never invents them.
+pub fn awaiting_publication(snapshot: &Snapshot) -> bool {
+    snapshot.sid.is_some()
+        && snapshot.installation_id.is_some()
+        && snapshot.observed_utc.is_some()
+        && snapshot.support_issues.as_ref().is_some_and(|issues| {
+            issues.iter().any(|issue| {
+                matches!(
+                    issue.code,
+                    Code::PublicationPending | Code::PublicationFailed
+                )
+            })
+        })
+}
+
+/// A pending snapshot may still carry a format collected while that setting was on.
+/// Republishing it after the administrator turns format reporting off would export
+/// a field the current configuration no longer allows.
+pub fn pending_matches_format_setting(snapshot: &Snapshot, include_clock_format: bool) -> bool {
+    include_clock_format || snapshot.clock_format.is_none()
+}
 
 /// Small local source-state read for the inventory helper. Unlike executable reads,
 /// this never allocates up to the app's 256 MiB source-file limit.

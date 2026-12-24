@@ -285,7 +285,18 @@ fn decide_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> Observ
         drop(claim);
         // The running app is already on screen: bring Settings forward first, and only
         // then look at the share, so a slow or absent share never delays the user.
-        let observation = started(host, request, &layout, refresh, false, false);
+        // Refresh is skipped, so launcher freshness cannot come from the share copy.
+        // The started file and the local launcher are both readable here: matching
+        // hashes let a share/staging start still report.
+        let local_launcher_current = started_launcher_matches_local(ctx, &layout);
+        let observation = started(
+            host,
+            request,
+            &layout,
+            refresh,
+            false,
+            local_launcher_current,
+        );
         if refresh == RefreshOutcome::SkippedRunning {
             stage_update(host, ctx, request, &layout);
         }
@@ -350,6 +361,15 @@ fn started(
         },
         update_staged: false,
     }
+}
+
+/// The executing launcher and the local launcher are the same bytes. Used when the
+/// app is already running, so this run never refreshed the local launcher from the
+/// share, but a share/staging start can still prove the local helper is current.
+fn started_launcher_matches_local(ctx: &Context, layout: &Layout) -> bool {
+    fsops::hash_of(&ctx.own_exe)
+        .zip(fsops::hash_of(&layout.launcher()))
+        .is_some_and(|(started, local)| started == local)
 }
 
 /// True when a staged file's content matches the hash in its name and that hash is

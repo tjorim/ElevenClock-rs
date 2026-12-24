@@ -449,6 +449,50 @@ fn first_seen_is_kept_across_updates_old_reports_and_rotation() {
 }
 
 #[test]
+fn pending_or_failed_publication_is_awaiting_only_with_identity_and_time() {
+    use crate::inventory_support::Code;
+    let mut pending = sample();
+    pending.add_issue(Code::PublicationPending);
+    assert!(awaiting_publication(&pending));
+    pending.remove_issue(Code::PublicationPending);
+    pending.add_issue(Code::PublicationFailed);
+    assert!(awaiting_publication(&pending));
+    pending.remove_issue(Code::PublicationFailed);
+    assert!(!awaiting_publication(&pending));
+    pending.add_issue(Code::PublicationPending);
+    pending.sid = None;
+    assert!(!awaiting_publication(&pending));
+    let mut formatted = sample();
+    formatted.clock_format = Some("%H:%M".into());
+    assert!(pending_matches_format_setting(&formatted, true));
+    assert!(!pending_matches_format_setting(&formatted, false));
+    formatted.clock_format = None;
+    assert!(pending_matches_format_setting(&formatted, false));
+}
+
+#[test]
+fn latest_connectivity_failures_are_counted_per_installation() {
+    use crate::inventory_support::Code;
+    let mut unreachable = sample();
+    unreachable.add_issue(Code::SourceUnreachable);
+    let mut failed = sample();
+    failed.installation_id = Some("aaaaaaaa-1234-4234-8234-123456789abc".into());
+    failed.add_issue(Code::PublicationFailed);
+    let mut both = sample();
+    both.sid = Some("S-1-5-21-456".into());
+    both.installation_id = Some("bbbbbbbb-1234-4234-8234-123456789abc".into());
+    both.add_issue(Code::SourceUnreachable);
+    both.add_issue(Code::PublicationFailed);
+    let bytes: Vec<_> = [unreachable, failed, both]
+        .iter()
+        .map(|snapshot| snapshot.encode().unwrap())
+        .collect();
+    let summary = aggregate(bytes.iter().map(Vec::as_slice), 200, 50).unwrap();
+    assert_eq!(summary.source_unreachable_installations, 2);
+    assert_eq!(summary.publication_failed_installations, 2);
+}
+
+#[test]
 fn first_seen_must_be_a_valid_time_not_after_the_last_observation() {
     let mut value = sample();
     value.first_observed_utc = Some(100);
