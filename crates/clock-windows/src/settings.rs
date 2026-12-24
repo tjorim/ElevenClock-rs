@@ -105,6 +105,11 @@ const ID_CLICK_LAUNCH: i32 = 1313;
 const ID_CLICK_PATH: i32 = 1314;
 const ID_CLICK_BROWSE: i32 = 1315;
 const ID_CLICK_ERROR: i32 = 1316;
+const ID_EXTRA_WIDTH: i32 = 1320;
+const ID_X_OFFSET: i32 = 1321;
+const ID_LAYOUT_ERROR: i32 = 1322;
+const ID_CLOCK_LEFT: i32 = 1323;
+const ID_COVER_CLOCK: i32 = 1324;
 
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
@@ -926,6 +931,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
         let font = control(dialog, PAGE_APPEARANCE, ID_FONT);
         send(font, EM_LIMITTEXT as u32, 3, 0);
+        send(
+            control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH),
+            EM_LIMITTEXT as u32,
+            3,
+            0,
+        );
+        send(
+            control(dialog, PAGE_INTERACTION, ID_X_OFFSET),
+            EM_LIMITTEXT as u32,
+            4,
+            0,
+        );
         let spin = control(dialog, PAGE_APPEARANCE, ID_FONT_SPIN);
         send(spin, UDM_SETBUDDY as u32, font as usize, 0);
         // The arrows are a separate accessible object; give them a name of their own.
@@ -1017,12 +1034,28 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 draft.cover_notifications,
             );
             checked(
+                control(dialog, PAGE_INTERACTION, ID_CLOCK_LEFT),
+                draft.clock_on_left,
+            );
+            checked(
+                control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+                draft.cover_windows_clock,
+            );
+            checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
                 draft.click_launch,
             );
             set_text(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
                 &draft.click_path,
+            );
+            set_text(
+                control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH),
+                &draft.extra_width,
+            );
+            set_text(
+                control(dialog, PAGE_INTERACTION, ID_X_OFFSET),
+                &draft.x_offset,
             );
         });
         // A newer app wrote the saved data: nothing here may be edited or saved.
@@ -1045,6 +1078,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_COVER),
+            (PAGE_INTERACTION, ID_CLOCK_LEFT),
+            (PAGE_INTERACTION, ID_EXTRA_WIDTH),
+            (PAGE_INTERACTION, ID_X_OFFSET),
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
@@ -1059,6 +1095,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             dialog,
             control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
             launch_on,
+        );
+        // Replacement always covers the Windows slot; the cover option is for
+        // left-of-taskbar placement.
+        enable(
+            dialog,
+            control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+            editable && self.controller.draft().clock_on_left,
         );
     }
 
@@ -1097,11 +1140,25 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 control(dialog, PAGE_INTERACTION, ID_CLICK_ERROR),
                 problems.click_path.as_deref().unwrap_or(""),
             );
+            let layout_message = problems
+                .extra_width
+                .as_deref()
+                .or(problems.x_offset.as_deref())
+                .unwrap_or("");
+            set_text(
+                control(dialog, PAGE_INTERACTION, ID_LAYOUT_ERROR),
+                layout_message,
+            );
             set_text(control(dialog, PAGE_DATE, ID_PREVIEW), &evaluation.preview);
         });
         let blocked = self.controller.saving_blocked();
         enable(dialog, item(dialog, ID_APPLY), evaluation.dirty && !blocked);
         enable(dialog, item(dialog, ID_RESET), !blocked);
+        enable(
+            dialog,
+            control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+            !blocked && self.controller.draft().clock_on_left,
+        );
         self.show_status(dialog, runtime);
     }
 
@@ -1627,6 +1684,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.set_click_launch(launch);
         let path = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
         self.controller.set_click_path(&path);
+        let extra = get_text(control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH));
+        self.controller.set_extra_width(&extra);
+        let offset = get_text(control(dialog, PAGE_INTERACTION, ID_X_OFFSET));
+        self.controller.set_x_offset(&offset);
     }
 
     fn handle<P: Platform>(&mut self, dialog: HWND, event: UiEvent, runtime: &mut Runtime<P>) {
@@ -1667,6 +1728,26 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                     ) == 1;
                     self.controller.set_cover_notifications(on);
+                    edited(self, runtime);
+                }
+                (ID_CLOCK_LEFT, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_INTERACTION, ID_CLOCK_LEFT),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_clock_on_left(on);
+                    edited(self, runtime);
+                }
+                (ID_COVER_CLOCK, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_cover_windows_clock(on);
                     edited(self, runtime);
                 }
                 (ID_BOLD, 0) => {
@@ -1821,6 +1902,16 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_font_size(&text);
                     edited(self, runtime);
                 }
+                (ID_EXTRA_WIDTH, EN_CHANGE) => {
+                    let text = get_text(control(dialog, PAGE_INTERACTION, ID_EXTRA_WIDTH));
+                    self.controller.set_extra_width(&text);
+                    edited(self, runtime);
+                }
+                (ID_X_OFFSET, EN_CHANGE) => {
+                    let text = get_text(control(dialog, PAGE_INTERACTION, ID_X_OFFSET));
+                    self.controller.set_x_offset(&text);
+                    edited(self, runtime);
+                }
                 (ID_CLICK_CALENDAR, 0) | (ID_CLICK_LAUNCH, 0) => {
                     let launch = send(
                         control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
@@ -1966,6 +2057,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             Some(Field::FontSize) => (PAGE_APPEARANCE, ID_FONT),
             Some(Field::FontFamily) => (PAGE_APPEARANCE, ID_FONT_FAMILY),
             Some(Field::ClickPath) => (PAGE_INTERACTION, ID_CLICK_PATH),
+            Some(Field::ExtraWidth) => (PAGE_INTERACTION, ID_EXTRA_WIDTH),
+            Some(Field::Offset) => (PAGE_INTERACTION, ID_X_OFFSET),
             _ => (PAGE_DATE, ID_FORMAT),
         };
         select_page(dialog, page_id);

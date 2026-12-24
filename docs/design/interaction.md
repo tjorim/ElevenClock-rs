@@ -4,7 +4,7 @@
 
 | Source | Result | Notes |
 | --- | --- | --- |
-| Left press **and** release inside an overlay | The configured click action: the Windows calendar (default — a single `SendInput` batch Win down, N down, N up, Win up) or `ShellExecuteW "open"` on the user's launch path (Settings → Interaction; surrounding quotes are dropped) | Mouse capture pairs press and release; release outside the slot or lost capture does nothing. A failed launch keeps the overlays, logs one generic line (no path) and shows a tray balloon, held until the icon returns if it is missing |
+| Left press **and** release inside an overlay | The configured click action: the Windows calendar (default — a single `SendInput` batch Win down, N down, N up, Win up) or `ShellExecuteW "open"` on the user's launch path (Settings → Interaction; surrounding quotes are dropped) | Mouse capture pairs press and release; release outside the slot or lost capture does nothing. A failed launch keeps the overlays, logs one generic line (no path) and shows a tray balloon, held until the icon returns if it is missing. When the clock is on the left of the taskbar and the Windows clock is covered, a click on that cover does the same thing. When covering is off, a click on the Windows clock reaches Windows |
 | A second activation within 400 ms | Ignored | Win+N toggles the flyout; a double click must not open and close it |
 | A click inside the grown notification-area strip ("Cover the notification area" on) | The overlay owns the click and opens the notification center (the Win+N batch the calendar action already sends): `HTTRANSPARENT` fallthrough proved unreliable for clicks on the field shell, so the strip is an ordinary part of the window and the loop synthesizes the action | One window, no extra surface; the tray buttons under the strip are not clickable; Show Desktop is never covered |
 | Calendar or notification-center activation while Ctrl, Shift, Alt, Win or N is physically held | Nothing sent, overlay unchanged, cooldown not consumed | A held modifier would form a different shortcut; the user's keys are never released by the app. A configured program or document launches regardless |
@@ -15,7 +15,7 @@
 | Menu **Check taskbars again** | Runs the same bounded discovery as Settings → Support → Refresh status | If a checked taskbar still has an unverified clock, the tray notification points to Settings → Support |
 | Menu **Pause clock replacement** / **Resume clock replacement** | Core `Event::SetPaused`: every overlay is hidden (native clock shows) / shown again; tooltip reads "ElevenClock (paused)" | Session only: not persisted, a new process starts running |
 | Menu **Exit** | `Quit`: overlays, tray icon, hooks and helper are removed; native clock untouched | Same path as the Settings Exit button |
-| UIA **Invoke** on the overlay element | Same as a left click (queued to the UI thread) | See below |
+| UIA **Invoke** on the overlay element | Same as a left click (queued to the UI thread) | See below. The Windows-clock cover is not in the UIA tree |
 | Anything while paused, fullscreen-hidden, faulted, or for a stale generation | Ignored | The runtime re-checks the reducer's `OverlayState` before acting |
 
 Out of scope and absent: double/middle-click customization, keyboard
@@ -33,8 +33,9 @@ invoke, only `Platform::open_calendar` changes.
 
 ## UI Automation provider
 
-* One element per overlay window (`accessibility.rs`, `IRawElementProviderSimple` +
-  `IInvokeProvider`, server-side, host provider from the HWND).
+* One element per visible clock window (`accessibility.rs`, `IRawElementProviderSimple` +
+  `IInvokeProvider`, server-side, host provider from the HWND). The Windows-clock
+  cover used with left-of-taskbar placement is not a second clock element.
 * **Name** = displayed text in reading order (`"12:34, 14/10/2026"`, trimmed, at most 256
   characters). **ControlType** = Button. **AutomationId** = `ElevenClock.Clock`. Help text
   "Opens the calendar and notifications, or the program chosen in Settings". Not keyboard focusable.
@@ -85,3 +86,7 @@ restore uses `NIM_MODIFY` and never stacks a second icon.
   failed (the call returns once queued); the failure is visible in diagnostics.
 * Menu strings are fixed English.
 * Pause is deliberately not persisted.
+* Left-of-taskbar placement occupies the left edge of the bottom taskbar. On a
+  left-aligned Windows taskbar that edge can include Start; a click there runs
+  the configured clock action. Discovery still fail-closes the Windows clock
+  candidate.

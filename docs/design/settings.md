@@ -9,7 +9,7 @@ One window, six pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 | --- | --- |
 | Date and time | Preset list (from `clock_core::format::PRESETS`, plus *Custom format*), multi-line format editor, live preview, token help |
 | Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour via the standard Windows colour dialog (ignored under a high-contrast theme) |
-| Interaction | The left-click action: open the Windows calendar (default) or open a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). Plus "Cover the notification area": grows the overlay right across the tray buttons; a click in the covered strip opens the notification center, and Show Desktop stays visible and clickable |
+| Interaction | The left-click action: open the Windows calendar (default) or open a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). "Show the clock on the left of the taskbar" places the visible clock at the left edge. Replacement placement always covers the Windows slot. "Cover the Windows clock" is on by default and applies when the clock is on the left: turning it off leaves the original clock visible. If that left placement cannot sit off the Windows clock, covering stays off and the custom clock uses the remaining taskbar space. Plus "Cover the notification area": grows the overlay right across the tray buttons; a click in the covered strip opens the notification center, and Show Desktop stays visible and clickable. Extra width 0–200 px (96-DPI units, scaled by the taskbar DPI) widens the visible clock; horizontal offset −200–200 px shifts it. The overlay stays on the taskbar and never covers Show Desktop. Invalid width or offset blocks Apply |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
 | Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
@@ -99,6 +99,8 @@ ISO week belongs to. Two-line formats show `line 1 ↵ line 2`.
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
 | three lines, control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |
 | font `30`, `5`, empty, `abc` | "Font size must be between 6 and 24 pt." | Under the font size |
+| extra width `201`, empty, `abc` | "Extra width must be between 0 and 200 px." | Under the Interaction width and offset fields |
+| offset `201`, `-201`, empty, `abc` | "Horizontal offset must be between -200 and 200 px." | same |
 | does not fit | "This does not fit the clock space on the primary taskbar (needs 94 × 40 px, 70 × 48 px available) and a secondary taskbar (…). Use a shorter format or a smaller font size." | Under the format **and** under the font size |
 
 ![Fit message](images/settings/font-does-not-fit.png)
@@ -106,7 +108,9 @@ ISO week belongs to. Two-line formats show `line 1 ↵ line 2`.
 **Fit** is measured, not guessed: `Runtime` hands the draft to the same DirectWrite
 measurement the overlay surface uses (`Renderer::plan_fit`), against the clock slot
 discovered for each taskbar the selection would use, at that taskbar's DPI, using the
-same worst-case lines (leap day, ISO week 53, AM/PM). If a taskbar has no proven clock slot, or nothing was discovered yet,
+same worst-case lines (leap day, ISO week 53, AM/PM). Extra width and a horizontal
+offset enlarge the measured text area, so a longer format can fit a wider clock. If a
+taskbar has no proven clock slot, or nothing was discovered yet,
 there is nothing to measure and Apply is not blocked; the paint path still reports a
 later overflow, and Settings shows that as a notice when it is open.
 
