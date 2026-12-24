@@ -13,6 +13,7 @@ use super::{
     Reason, Runtime, ShellIdentity, UserAction, overlay_layout,
     overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH},
     shell::{covers_monitor, is_click_through},
+    sits_off_native_clock,
 };
 use crate::bindings::*;
 use crate::{
@@ -397,7 +398,7 @@ impl NativePlatform {
     fn layout(&self, key: TaskbarKey) -> OverlayLayout {
         let clock = self.info.get(&key).and_then(|info| info.clock_rect);
         match (clock, self.placements.get(&key)) {
-            (Some(clock), Some(placed)) if placed.clock.0.right() <= clock.left() => {
+            (Some(clock), Some(placed)) if sits_off_native_clock(placed.clock.0, clock) => {
                 overlay_layout(placed.clock.0, placed.clock)
             }
             (Some(clock), Some(placed)) => overlay_layout(clock, placed.clock),

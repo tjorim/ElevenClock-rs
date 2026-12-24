@@ -38,7 +38,8 @@ the optional `text_alignment` (`left` or `right`; absent means centred), version
 the optional `extra_width_dip` (0–200) and `x_offset_dip` (−200–200); absent means 0,
 version 9 the optional `clock_on_left` flag; absent means the overlay stays over
 the Windows clock, and version 10 the optional `cover_windows_clock` flag; absent
-means the Windows clock stays covered.
+means the Windows clock stays covered. When covering is off, the custom clock sits
+off that slot.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
 
 Opening an older file copies and flushes the original before atomically committing

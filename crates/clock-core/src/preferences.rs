@@ -75,13 +75,14 @@ pub struct Preferences {
     /// Extra width in 96-DPI pixels, added on the side away from Show Desktop.
     /// The overlay never becomes narrower than the native clock.
     pub extra_width_dip: u16,
-    /// Horizontal shift in 96-DPI pixels. Negative moves left. The overlay still
-    /// covers the native clock and stays on the taskbar.
+    /// Horizontal shift in 96-DPI pixels. Negative moves left. When the Windows
+    /// clock is covered, the overlay still covers that slot and stays on the
+    /// taskbar.
     pub x_offset_dip: i16,
     /// Place the visible clock on the left of the taskbar.
     pub clock_on_left: bool,
-    /// Cover the Windows clock. Default true. Used when the custom clock is on
-    /// the left of the taskbar; replacement placement always covers that slot.
+    /// Cover the Windows clock. Default true. When false, the custom clock sits
+    /// off that slot so the original clock stays visible.
     pub cover_windows_clock: bool,
 }
 

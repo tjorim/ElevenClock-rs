@@ -2879,6 +2879,33 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
 }
 
 #[test]
+fn turning_covering_off_leaves_the_windows_clock_visible() {
+    let taskbar = rect(0, 1032, 1920, 48);
+    let clock = rect(1800, 1032, 100, 48);
+    let show_desktop = Some(rect(1900, 1032, 20, 48));
+    let placed = place_clock(
+        clock,
+        show_desktop,
+        taskbar,
+        ClockPlacement {
+            dpi: 96,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+            clock_on_left: false,
+            cover_windows_clock: false,
+        },
+    );
+    assert!(sits_off_native_clock(placed.clock.0, clock));
+    assert_eq!(placed.native_cover, None);
+    assert_eq!(
+        placed.clock.0.right(),
+        grow_placement(clock, false, show_desktop, taskbar).0.left()
+    );
+    assert_eq!(placed.clock.0.width(), clock.width());
+}
+
+#[test]
 fn clock_on_the_left_replaces_overlay_bounds_without_a_restart() {
     let mut runtime = runtime(Monitors::Primary);
     discover(&mut runtime, 0, vec![bar(0, 1, true)]);
@@ -2919,6 +2946,20 @@ fn clock_on_the_left_replaces_overlay_bounds_without_a_restart() {
         runtime.platform.bounds_changes.last(),
         Some(&rect(0, 1032, 100, 48))
     );
+    assert_eq!(
+        runtime.platform.cover_changes.last().copied().flatten(),
+        None
+    );
+    runtime.handle(Input::Preferences(
+        Preferences {
+            cover_windows_clock: false,
+            ..Preferences::default()
+        }
+        .validate()
+        .unwrap(),
+    ));
+    let beside = runtime.platform.bounds_changes.last().copied().unwrap();
+    assert!(sits_off_native_clock(beside, rect(1800, 1032, 100, 48)));
     assert_eq!(
         runtime.platform.cover_changes.last().copied().flatten(),
         None
