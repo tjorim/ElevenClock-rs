@@ -81,7 +81,7 @@ pub struct Preferences {
     pub x_offset_dip: i16,
     /// Place the visible clock on the left of the taskbar.
     pub clock_on_left: bool,
-    /// Cover the Windows clock. Default true. Used when the custom clock is on
+    /// Cover the Windows clock. Default false. Used when the custom clock is on
     /// the left of the taskbar; replacement placement always covers that slot.
     pub cover_windows_clock: bool,
 }
@@ -106,7 +106,7 @@ impl Default for Preferences {
             extra_width_dip: 0,
             x_offset_dip: 0,
             clock_on_left: false,
-            cover_windows_clock: true,
+            cover_windows_clock: false,
         }
     }
 }
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(p.extra_width_dip(), 0);
         assert_eq!(p.x_offset_dip(), 0);
         assert!(!p.clock_on_left());
-        assert!(p.cover_windows_clock());
+        assert!(!p.cover_windows_clock());
         assert!(
             Preferences {
                 extra_width_dip: EXTRA_WIDTH_MAX,

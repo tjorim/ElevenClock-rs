@@ -74,7 +74,7 @@ pub struct Draft {
     pub x_offset: String,
     /// Place the visible clock on the left of the taskbar.
     pub clock_on_left: bool,
-    /// Cover the Windows clock. Default true.
+    /// Cover the Windows clock. Default false.
     pub cover_windows_clock: bool,
 }
 impl Draft {
@@ -860,10 +860,10 @@ mod tests {
         assert!(c.is_dirty());
         c.set_clock_on_left(false);
         assert!(!c.is_dirty());
-        assert!(c.draft().cover_windows_clock);
-        c.set_cover_windows_clock(false);
-        assert!(c.is_dirty());
+        assert!(!c.draft().cover_windows_clock);
         c.set_cover_windows_clock(true);
+        assert!(c.is_dirty());
+        c.set_cover_windows_clock(false);
         assert!(!c.is_dirty());
     }
 
