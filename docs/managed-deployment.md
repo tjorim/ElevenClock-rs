@@ -293,7 +293,8 @@ If policy only allows programs from approved folders, these locations need a rul
   `%OSDRIVE%\Users\*\AppData\Local\Programs\ElevenClock-rs\*`.
 
 The files are unsigned, so a publisher rule cannot match them. Use path rules, or a file
-hash rule for each release (the hashes are in `SHA256SUMS.txt`), which then needs
+hash rule for each release (created from the files themselves: AppLocker uses the
+Authenticode hash, not the file hashes in `SHA256SUMS.txt`), which then needs
 updating with every update. If a policy blocks the app, the launcher still copies it, but
 starting it fails (typically exit code 5 and the "could not be started" message).
 

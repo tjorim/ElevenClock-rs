@@ -246,8 +246,9 @@ clean-runtime, non-admin or actual Windows-logon cases.
 User rollback: Exit through Settings/tray, uninstall in Windows Settings > Apps,
 install the saved earlier supported installer and launch from Start. Check its
 Support version; choose startup again in Settings if wanted. Private data remains;
-if the older version cannot read it, use its native Reset to defaults, not manual
-preference edits. Verify Exit reveals the Windows clock. Development-build
+if the older version cannot read it, it runs on defaults and refuses to save until the
+newer version returns ([Downgrade safety](design/preferences.md#compatibility-and-retained-fixtures)).
+Do not edit the preferences by hand. Verify Exit reveals the Windows clock. Development-build
 A → B → uninstall → A mechanics passed on a standard Windows 11 account; this
 does not establish cross-version release compatibility. See
 [tested configurations](tested-configurations.md) for the validation scope. Returning
