@@ -223,8 +223,10 @@ default install, shortcut launch, real Settings/Support journey, reinstall, owne
 startup removal, private/unowned/legacy preservation, quoted Unicode paths, portable
 startup preservation, ZIP launch and quiet marker launch. With the clock running it
 covers setup and uninstall with and without `/CLOSEAPP`, both prompts, an unresponsive
-app, a lingering helper and a portable copy. It preserves sentinel
-files intentionally, so use a fresh account per run. With an earlier installer it
+app, a lingering helper, a portable copy and, when the harness itself is elevated, an
+elevated clock that an unelevated setup may not close. These running-clock cases are
+independent: after a failure the rest still run, and the script then fails with all of
+them listed. It preserves sentinel files intentionally, so use a fresh account per run. With an earlier installer it
 checks update hashes, restoring/launching that earlier executable, and updating it with
 `/CLOSEAPP` while it runs, with its preferences and startup; `rust-release.yml` passes the
 published 0.4.0 setup, pinned by SHA-256. That update case writes version 7 preferences,
