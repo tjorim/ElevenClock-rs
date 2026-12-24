@@ -1027,7 +1027,7 @@ fn tray_icon() -> HICON {
         });
         match loaded {
             Some(handle) => handle.cast(),
-            None => LoadIconW(None, windows_core::PCWSTR(IDI_APPLICATION.0.cast())),
+            None => LoadIconW(None, IDI_APPLICATION),
         }
     }
 }

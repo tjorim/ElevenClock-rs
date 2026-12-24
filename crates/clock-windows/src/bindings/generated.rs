@@ -2720,8 +2720,8 @@ pub struct ID2D1SolidColorBrush_Vtbl {
 }
 impl windows_core::RuntimeName for ID2D1SolidColorBrush {}
 pub const IDCANCEL: i32 = 2;
-pub const IDC_ARROW: windows_core::PCSTR = windows_core::PCSTR(32512 as _);
-pub const IDI_APPLICATION: windows_core::PCSTR = windows_core::PCSTR(32512 as _);
+pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
+pub const IDI_APPLICATION: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const IDOK: i32 = 1;
 windows_core::imp::define_interface!(
     IDWriteFactory,

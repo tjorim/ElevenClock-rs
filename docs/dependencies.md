@@ -80,7 +80,7 @@ regressions; the dependency CI job runs them before the inventory.
 `windows-bindgen`, `windows-core` and `windows-numerics` come from the windows-rs
 repository. The bindings are generated against `windows-core`, so the three must stay
 compatible and Renovate updates them as one group. Their version numbers can differ:
-take the pairing from the `windows-bindgen` readme (0.102 goes with `windows-core`
+take the pairing from the `windows-bindgen` readme (0.104 goes with `windows-core`
 0.101). A version bump regenerates the
 bindings (`cargo run -p clock-bindgen --locked`) in the same PR; CI fails when the checked-in
 file differs from a fresh generation.
