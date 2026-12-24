@@ -1405,6 +1405,36 @@ fn a_checksum_list_that_differs_from_the_local_copy_still_reads_and_updates() {
 }
 
 #[test]
+fn a_share_start_with_the_app_running_can_prove_the_local_launcher_is_current() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+    assert_eq!(
+        fs::read(world.layout().launcher()).unwrap(),
+        fs::read(&ctx.own_exe).unwrap()
+    );
+
+    let mut host = FakeHost::new();
+    host.instance = Instance::Running;
+    let matching = observe_launch(&mut host, &ctx, &interactive());
+    assert_eq!(matching.refresh, RefreshOutcome::SkippedRunning);
+    assert!(matching.local_launcher_current);
+
+    fs::write(world.layout().launcher(), launcher("old-local")).unwrap();
+    let mut host = FakeHost::new();
+    host.instance = Instance::Running;
+    let stale = observe_launch(&mut host, &ctx, &interactive());
+    assert_eq!(stale.refresh, RefreshOutcome::SkippedRunning);
+    assert!(!stale.local_launcher_current);
+
+    fs::remove_file(world.layout().launcher()).unwrap();
+    let mut host = FakeHost::new();
+    host.instance = Instance::Running;
+    let missing = observe_launch(&mut host, &ctx, &interactive());
+    assert!(!missing.local_launcher_current);
+}
+
+#[test]
 fn a_running_app_reports_a_staged_update_for_inventory() {
     let world = World::with_app(OLD);
     let ctx = world.launched_from_share();

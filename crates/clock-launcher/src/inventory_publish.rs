@@ -86,5 +86,23 @@ pub fn publish_saved(
     published
 }
 
+/// Publish a still-unfinished local snapshot from an earlier helper run. The caller
+/// must have just read an enabled configuration from the share: this does not cache
+/// enablement, and a missing or unreadable `latest.json` is a no-op.
+pub fn republish_pending(
+    root: &Path,
+    local_directory: &Path,
+    configuration_unchanged: impl FnMut() -> bool,
+) -> io::Result<bool> {
+    let Ok(saved) = crate::inventory::read_latest(&local_directory.join("latest.json")) else {
+        return Ok(false);
+    };
+    if !crate::inventory::awaiting_publication(&saved) {
+        return Ok(false);
+    }
+    publish_saved(root, saved, local_directory, configuration_unchanged)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests;

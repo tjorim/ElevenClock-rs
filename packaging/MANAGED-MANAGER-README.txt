@@ -67,7 +67,10 @@ Users must retain read-only access to the executables/configuration. Publication
 needs suitable SMB and NTFS rights; the launcher creates no folders and changes no ACLs.
 Reports use <report_directory>\<SID>.<installation-ID>.json. The summary command
 trusts a report only if its file owner is the SID inside it. Local snapshots are
-saved first; central failure never prevents startup. A bounded helper owns all I/O.
+saved first; central failure never prevents startup. A bounded helper owns all I/O
+and has about fifteen seconds, including publication. If a launch saved a local
+snapshot but could not finish publication, the next launch republishes it when the
+central configuration is readable again.
 Omit report_directory for local-only inventory. Managers own central retention/cleanup.
 Existing snapshots remain after disabling inventory or uninstalling the managed app.
 Explain collection to users before enabling it. README.txt describes the possible
@@ -143,10 +146,12 @@ This reports the latest launcher observation, not live clock health or error his
 The executing local launcher can report failed/skipped refreshes, including an
 already-running app, while the central configuration remains readable. A launcher
 started from a share/staging folder requires a verified local launcher before it
-can report. Unreadable configuration still disables collection. Use local launcher
-logs and last-seen timestamps for failures that cannot report. Matching
-files do not negotiate helper protocol support; deploy compatible app/launcher files
-together from the managed release.
+can report. While the app is running, that check compares the local launcher with
+the file that was started. Unreadable configuration still disables collection. Use
+local launcher logs and last-seen timestamps for failures that cannot report. The
+summary counts latest reports with source_unreachable or publication_failed.
+Matching files do not negotiate helper protocol support; deploy compatible
+app/launcher files together from the managed release.
 
 Manager summary (no app launch or new collection):
   elevenclock-rs-launcher.exe --inventory-summary <report-root> <output.json> [recent-days] [--skip-owner-check]
@@ -156,7 +161,7 @@ recent window is 30 days. Output's existing parent must be outside the report tr
 copied in yourself, never for a drop-box folder.
 The JSON includes distinct users/installations, recent counts, a version breakdown with
 update percentages (relative to the newest version seen, not the central release), format adoption,
-support issues and latest snapshots. Protect it like the source identity-bearing
+support issues, source-unreachable and publication-failure counts, and latest snapshots. Protect it like the source identity-bearing
 reports. Invalid/future reports are excluded and counted; unreadable inputs fail
 without replacing a previous summary. Exit codes: 0 success, 1 I/O/limit failure,
 2 invalid arguments. No console output, dashboard or scheduled job is installed.
