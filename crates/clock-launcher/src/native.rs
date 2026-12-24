@@ -5,7 +5,9 @@
 //! atomic file replace, and cannot disagree about them.
 use crate::{
     args::{self, Command, STARTUP, UNINSTALL},
-    launch::{Claim, Context, Exit, Host, PROBE_TIMEOUT, observe_launch, report_after},
+    launch::{
+        COPY_TIMEOUT, Claim, Context, Exit, Host, PROBE_TIMEOUT, observe_launch, report_after,
+    },
     uninstall::uninstall,
 };
 use clock_windows::{
@@ -169,6 +171,7 @@ fn context() -> Option<Context> {
             .join("ElevenClock-rs"),
         own_exe: current_executable()?,
         probe_timeout: PROBE_TIMEOUT,
+        copy_timeout: COPY_TIMEOUT,
     })
 }
 
@@ -425,6 +428,7 @@ mod tests {
             destination: folder.clone(),
             own_exe: folder.join("elsewhere").join(LAUNCHER_EXE),
             probe_timeout: PROBE_TIMEOUT,
+            copy_timeout: COPY_TIMEOUT,
         };
         let mut host = NativeHost::with(&scratch.sub("Uninstall"), scratch.run_key(), None);
         let mut other_program = scratch.run_key();
