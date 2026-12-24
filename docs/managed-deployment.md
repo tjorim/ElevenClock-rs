@@ -17,6 +17,9 @@ copy follows at their next launch or sign-in.
 If users look after their own machines, point them to the installer or the portable ZIP
 instead (see the [README](../README.md#install)). Neither needs a share.
 
+If you have a deployment tool that can deliver and upgrade the normal installer for each
+user, see the [installer deployment guide](installer-deployment.md).
+
 Know the limits before you roll out:
 
 - The running app is never replaced. A newer version is applied at the user's next start
@@ -236,10 +239,45 @@ A user must not have the installed app and a managed (or portable) copy at the s
   (`%LOCALAPPDATA%\Programs\ElevenClock-rs`).
 - The launcher refuses to run while the installer's copy exists for the account, and the
   installer refuses to run while a managed copy is there.
-- To switch, uninstall the other one first: **Windows Settings > Apps** for the installed
-  copy, `elevenclock-rs-launcher.exe --uninstall` for the managed one.
+- To switch to a managed copy, uninstall the installed one first in **Windows Settings >
+  Apps**.
+- To switch from a managed copy, use the installer's `/REPLACEOTHER` flag, below. Or run
+  `elevenclock-rs-launcher.exe --uninstall` and then install; that drops the user's
+  startup choice.
 
 The app does no detection of this, so keep to one kind of copy per user.
+
+## Switch users to the installer
+
+Setup refuses while a managed copy is present, unless it is started with `/REPLACEOTHER`.
+Run it as the signed-in user, not elevated and not as SYSTEM:
+
+```bat
+ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /REPLACEOTHER /LOG="setup.log"
+```
+
+It closes a running clock (only with `/CLOSEAPP` when silent), installs the app, removes the
+launcher, its `source.txt` and staged copies, and starts the clock again if it was running.
+Login startup stays as the user had it, but starts the app directly. Preferences, presets,
+logs and the inventory folder stay. The same command replaces a portable copy. Exit codes
+and details are in [Replacing a managed or portable copy](releasing.md#replacing-a-managed-or-portable-copy).
+
+- **Keep the share until every account has moved.** Accounts that have not still update
+  from it. Setup does not touch the share or its reports, and a switched account
+  sends no more reports.
+- Remove shortcuts and logon scripts that start the central launcher yourself. After the
+  switch it only shows that ElevenClock-rs is already installed, so it cannot switch the
+  account back, and it does not start the clock. Users who relied on a logon script turn on
+  startup in Settings.
+- Exit code 20 means that the switch is not complete: the launcher could not be removed,
+  startup or template links could not be moved, or the app file changed during setup. The
+  `incomplete:` line in the log says which. Fix the cause and run the same command again.
+- A user who signs in while setup is working may have to start the clock by hand once.
+- Updates no longer come from the share, so deploy new versions with your own tool. The
+  installed app gets the update controls in Settings. Automatic checks are off by default,
+  but a user who turned them on earlier, in a portable or installed copy, gets them back. To
+  prevent that, set the [machine policy](adr/0003-update-checks.md#machine-policy) before
+  the switch.
 
 ## Where things are on a client
 
@@ -290,7 +328,8 @@ If policy only allows programs from approved folders, these locations need a rul
   `%OSDRIVE%\Users\*\AppData\Local\Programs\ElevenClock-rs\*`.
 
 The files are unsigned, so a publisher rule cannot match them. Use path rules, or a file
-hash rule for each release (the hashes are in `SHA256SUMS.txt`), which then needs
+hash rule for each release (created from the files themselves: AppLocker uses the
+Authenticode hash, not the file hashes in `SHA256SUMS.txt`), which then needs
 updating with every update. If a policy blocks the app, the launcher still copies it, but
 starting it fails (typically exit code 5 and the "could not be started" message).
 

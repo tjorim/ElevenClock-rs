@@ -33,6 +33,7 @@ pub mod sweep;
 pub mod template_protocol;
 pub mod templates;
 pub mod update_check;
+pub mod update_policy;
 
 pub mod render;
 pub mod theme;

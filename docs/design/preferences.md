@@ -108,7 +108,8 @@ history commits and Settings Apply through the same session, preserving unsaved
 drafts and the latest committed opt-in. Attempt time is saved before dispatch;
 notification version is saved before the tray call. Failed saves prevent those
 actions. A future attempt time defers checks after clock rollback. Managed mode
-ignores the flag and keeps it intact, including when other Settings are applied.
+and the [machine policy](../adr/0003-update-checks.md#machine-policy) ignore the flag and
+keep it intact, including when other Settings are applied.
 
 An older executable treats version 10 as unsupported and cannot save it;
 returning to this executable retains the version 10 data. A migration must preserve

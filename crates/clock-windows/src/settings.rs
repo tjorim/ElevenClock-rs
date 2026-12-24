@@ -16,15 +16,13 @@ use crate::{
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     runtime::{Diagnostics, Input, Platform, Reason, Runtime},
-    settings_model::{
-        ApplyOutcome, FONT_MAX, FONT_MIN, Field, SettingsController, TOKEN_HELP,
-        update_checks_available,
-    },
+    settings_model::{ApplyOutcome, FONT_MAX, FONT_MIN, Field, SettingsController, TOKEN_HELP},
     startup::{self, RegistryRunKey, StartupController, StartupState, current_executable},
     support::{
         self, Clipboard, Environment, Progress, RefreshWatch, WindowsClipboard, copy_message,
     },
-    update_check::{self, CheckResult, Failure, UpdateRuntime, native::Worker},
+    update_check::{self, CheckResult, Failure, UpdateAccess, UpdateRuntime, native::Worker},
+    update_policy,
 };
 use clock_core::{
     FontColor, Monitors, TextAlignment, Theme, format::PRESETS, template::TemplateError,
@@ -80,6 +78,8 @@ pub const ID_VERSION: i32 = 1107;
 pub const ID_UPDATES: i32 = 1108;
 pub const ID_CHECK_NOW: i32 = 1109;
 pub const ID_AUTO_UPDATE: i32 = 1110;
+/// Stands in for the update controls while the machine policy turns checks off.
+const ID_UPDATE_POLICY: i32 = 1111;
 
 pub const ID_PRESET: i32 = 1201;
 pub const ID_FORMAT: i32 = 1202;
@@ -289,6 +289,15 @@ fn enable(dialog: HWND, hwnd: HWND, enabled: bool) {
             send(dialog, WM_NEXTDLGCTL as u32, item(dialog, IDOK) as usize, 1);
         }
         let _ = crate::bindings::EnableWindow(hwnd, enabled);
+    }
+}
+fn show(dialog: HWND, hwnd: HWND, visible: bool) {
+    // SAFETY: as in `enable`: a hidden control cannot keep the keyboard either.
+    unsafe {
+        if !visible && GetFocus() == hwnd {
+            send(dialog, WM_NEXTDLGCTL as u32, item(dialog, IDOK) as usize, 1);
+        }
+        let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
     }
 }
 fn checked(hwnd: HWND, on: bool) {
@@ -607,19 +616,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 managed::version_text(env!("CARGO_PKG_VERSION"), managed)
             ),
         );
-        // SAFETY: these are our own buttons; hidden controls leave the tab order.
-        unsafe {
-            for id in [ID_UPDATES, ID_CHECK_NOW, ID_AUTO_UPDATE] {
-                let _ = ShowWindow(
-                    item(dialog, id),
-                    if update_checks_available(managed) {
-                        SW_SHOW
-                    } else {
-                        SW_HIDE
-                    },
-                );
-            }
+        // So is the update policy; the controls follow both.
+        if !self.read_update_access().is_available() {
+            self.cancel_update();
         }
+        self.show_update_controls(dialog);
         // SAFETY: exactly one of these controls is visible in the Support page.
         unsafe {
             let _ = ShowWindow(
@@ -630,9 +631,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 control(dialog, PAGE_SUPPORT, ID_SUPPORT_CONTACT_IT),
                 if managed { SW_SHOW } else { SW_HIDE },
             );
-        }
-        if managed {
-            self.cancel_update();
         }
         enable(
             dialog,
@@ -1440,6 +1438,41 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         Ok(())
     }
 
+    /// Reads managed mode and the update policy now, keeps the diagnostics facts in step
+    /// and, when the answer changed, the update controls of an open window.
+    fn read_update_access(&mut self) -> UpdateAccess {
+        let (managed, update_policy) = (managed::detect(), update_policy::disables_update_checks());
+        let environment = &mut self.support.environment;
+        if (environment.managed, environment.update_policy) != (managed, update_policy) {
+            environment.managed = managed;
+            environment.update_policy = update_policy;
+            self.support.shown = None;
+            if let Some(dialog) = open_dialog() {
+                self.show_update_controls(dialog);
+            }
+        }
+        self.support.environment.update_access()
+    }
+
+    /// Update controls are shown only while checks are available. Hidden controls leave
+    /// the tab order and their mnemonics.
+    fn show_update_controls(&self, dialog: HWND) {
+        let access = self.support.environment.update_access();
+        for id in [ID_UPDATES, ID_CHECK_NOW, ID_AUTO_UPDATE] {
+            show(dialog, item(dialog, id), access.is_available());
+        }
+        // The draft can change while the checkbox is hidden.
+        checked(
+            item(dialog, ID_AUTO_UPDATE),
+            self.controller.draft().update_check_enabled,
+        );
+        show(
+            dialog,
+            item(dialog, ID_UPDATE_POLICY),
+            access == UpdateAccess::Policy,
+        );
+    }
+
     fn cancel_update(&mut self) {
         self.updates.cancel();
         if let Some(worker) = &self.update_worker {
@@ -1448,10 +1481,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     fn start_update<P: Platform>(&mut self, dialog: HWND, runtime: &mut Runtime<P>) {
-        if managed::detect() {
+        let access = self.read_update_access();
+        if !access.is_available() {
             return;
         }
-        let context = runtime.update_context(managed::detect());
+        let context = runtime.update_context(access);
         if !self
             .updates
             .begin(&mut self.controller.session, context, false)
@@ -1480,12 +1514,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// Background update service, called by the host after lifecycle inputs.
     /// The Settings session also owns background commits, even without a dialog.
     pub fn service_updates<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
-        let context = runtime.update_context(managed::detect());
+        let context = runtime.update_context(self.read_update_access());
         let update_automatic = self.controller.active().update_check_enabled();
-        if self.support.environment.managed != context.managed
-            || self.support.environment.update_automatic != update_automatic
-        {
-            self.support.environment.managed = context.managed;
+        if self.support.environment.update_automatic != update_automatic {
             self.support.environment.update_automatic = update_automatic;
             self.support.shown = None;
         }
@@ -1549,7 +1580,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     fn finish_update<P: Platform>(&mut self, result: CheckResult, runtime: &mut Runtime<P>) {
-        let context = runtime.update_context(managed::detect());
+        let context = runtime.update_context(self.read_update_access());
         let eligible = self
             .updates
             .accepts_result(&self.controller.session, context);
@@ -1565,7 +1596,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 self.support.environment.update_result = result.kind();
                 self.support.shown = None;
             }
-            // A manual check that became ineligible (cancelled, managed) must not
+            // A manual check that became ineligible (cancelled, managed, policy) must not
             // leave its progress text behind.
             if self.status == CHECKING_STATUS {
                 self.status.clear();
@@ -1812,16 +1843,14 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         edited(self, runtime);
                     }
                 }
-                (ID_AUTO_UPDATE, 0) if !self.support.environment.managed => {
+                (ID_AUTO_UPDATE, 0) if self.read_update_access().is_available() => {
                     self.controller.set_update_check_enabled(
                         send(item(dialog, ID_AUTO_UPDATE), BM_GETCHECK as u32, 0, 0) == 1,
                     );
                     edited(self, runtime);
                 }
-                (ID_CHECK_NOW, 0) if update_checks_available(self.support.environment.managed) => {
-                    self.start_update(dialog, runtime)
-                }
-                (ID_UPDATES, 0) if update_checks_available(managed::detect()) => {
+                (ID_CHECK_NOW, 0) => self.start_update(dialog, runtime),
+                (ID_UPDATES, 0) if self.read_update_access().is_available() => {
                     let url: Vec<u16> = self.release_url.encode_utf16().chain(Some(0)).collect();
                     // SAFETY: validated URL, NUL-terminated strings; no borrowed state crosses
                     // the shell call. This runs on the dialog thread outside callbacks.
@@ -1846,6 +1875,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_RESET, _) => {
                     self.controller.reset_to_defaults();
+                    // The policy can go before Apply, which would then save the default.
+                    if !self.read_update_access().is_available() {
+                        self.controller.keep_saved_update_choice();
+                    }
                     self.status.clear();
                     self.sync_all(dialog);
                     self.refresh(dialog, runtime);
@@ -1990,13 +2023,14 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// Apply, and for OK also close. Persists before the clock is told.
     fn apply<P: Platform>(&mut self, dialog: HWND, runtime: &mut Runtime<P>, close: bool) {
-        if managed::detect() {
-            self.controller
-                .set_update_check_enabled(self.controller.active().update_check_enabled());
+        if !self.read_update_access().is_available() {
+            self.controller.keep_saved_update_choice();
         }
         if !self.controller.is_dirty() {
             if close {
                 self.finish(dialog);
+            } else {
+                self.refresh(dialog, runtime);
             }
             return;
         }
