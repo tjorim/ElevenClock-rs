@@ -3208,10 +3208,10 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
 }
 
 #[test]
-fn update_policy_uses_scripted_lifecycle_and_independent_managed_input() {
+fn update_policy_uses_scripted_lifecycle_and_independent_access_input() {
     use crate::{
         preferences_store::{MemoryPreferencesStore, PreferenceSession},
-        update_check::UpdateRuntime,
+        update_check::{UpdateAccess, UpdateRuntime},
     };
     let mut runtime = runtime(Monitors::Primary);
     let mut session = PreferenceSession::open(MemoryPreferencesStore::default());
@@ -3219,25 +3219,27 @@ fn update_policy_uses_scripted_lifecycle_and_independent_managed_input() {
     draft.update_check_enabled = true;
     session.apply(draft).unwrap();
     let mut updates = UpdateRuntime::default();
-    let initial = runtime.update_context(false);
+    let initial = runtime.update_context(UpdateAccess::Available);
     assert_eq!(
         updates.schedule(&session, initial),
         Some(initial.monotonic + Duration::from_secs(180))
     );
-    assert_eq!(
-        updates.schedule(&session, runtime.update_context(true)),
-        None
-    );
+    for access in [UpdateAccess::Managed, UpdateAccess::Policy] {
+        assert_eq!(
+            updates.schedule(&session, runtime.update_context(access)),
+            None
+        );
+    }
     assert!(session.active().update_check_enabled());
     runtime.handle(Input::Signal(Signal::SessionLocked));
     runtime.handle(Input::Signal(Signal::Suspended));
     runtime.handle(Input::Signal(Signal::Resumed));
     assert!(
-        !runtime.update_context(false).allowed,
+        !runtime.update_context(UpdateAccess::Available).allowed,
         "resume must not unlock the session"
     );
     runtime.handle(Input::Signal(Signal::SessionUnlocked));
-    let resumed = runtime.update_context(false);
+    let resumed = runtime.update_context(UpdateAccess::Available);
     assert!(resumed.allowed);
     assert_ne!(resumed.epoch, initial.epoch);
     assert_eq!(
@@ -3245,9 +3247,13 @@ fn update_policy_uses_scripted_lifecycle_and_independent_managed_input() {
         Some(resumed.monotonic + Duration::from_secs(180))
     );
     runtime.platform_mut().mono += Duration::from_secs(180);
-    assert!(updates.begin(&mut session, runtime.update_context(false), true));
+    assert!(updates.begin(
+        &mut session,
+        runtime.update_context(UpdateAccess::Available),
+        true
+    ));
     runtime.handle(Input::Quit);
-    let quit = runtime.update_context(false);
+    let quit = runtime.update_context(UpdateAccess::Available);
     assert!(!quit.allowed);
     assert_eq!(updates.schedule(&session, quit), None);
     assert_eq!(
@@ -3267,15 +3273,19 @@ fn update_policy_uses_scripted_lifecycle_and_independent_managed_input() {
 fn update_cancellation_survives_lock_and_unlock_in_one_message_batch() {
     use crate::{
         preferences_store::{MemoryPreferencesStore, PreferenceSession},
-        update_check::{CheckResult, UpdateRuntime},
+        update_check::{CheckResult, UpdateAccess, UpdateRuntime},
     };
     let mut runtime = runtime(Monitors::Primary);
     let mut session = PreferenceSession::open(MemoryPreferencesStore::default());
     let mut updates = UpdateRuntime::default();
-    assert!(updates.begin(&mut session, runtime.update_context(false), false));
+    assert!(updates.begin(
+        &mut session,
+        runtime.update_context(UpdateAccess::Available),
+        false
+    ));
     runtime.handle(Input::Signal(Signal::SessionLocked));
     runtime.handle(Input::Signal(Signal::SessionUnlocked));
-    let context = runtime.update_context(false);
+    let context = runtime.update_context(UpdateAccess::Available);
     assert!(context.allowed);
     updates.schedule(&session, context);
     assert!(updates.needs_cancel());

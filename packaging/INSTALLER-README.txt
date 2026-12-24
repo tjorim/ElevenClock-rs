@@ -19,7 +19,8 @@ links for your account unless another copy/program already owns them. Imported
 templates are drafts until you select Apply; startup and organization settings
 are never imported. Sharing includes any personal text in your format.
 
-Exit the app before updating, uninstalling or restoring an older installer.
+If the clock is running, Setup and Uninstall ask before closing it. Setup starts
+it again afterwards. Changes in Settings that you have not applied are lost.
 Uninstall through Windows Settings > Apps > Installed apps. Private preferences
 and logs in %LOCALAPPDATA%\ElevenClock-rs are preserved. The legacy ElevenClock
 installation and configuration are never removed. A portable copy's startup

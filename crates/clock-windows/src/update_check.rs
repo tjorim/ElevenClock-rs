@@ -181,6 +181,40 @@ pub fn backoff(now: u64, retry: Option<&str>, reset: Option<&str>) -> u64 {
         .unwrap_or_else(|| now.saturating_add(86400))
 }
 
+/// Whether this copy may check for updates. Everything that shows an update control,
+/// schedules, starts or reports a check asks this.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UpdateAccess {
+    Available,
+    /// The managed launcher provides updates (ADR 0004).
+    Managed,
+    /// The machine policy turns update checks off ([`crate::update_policy`]).
+    Policy,
+}
+impl UpdateAccess {
+    /// Managed mode wins when both apply: its launcher still provides updates.
+    pub fn new(managed: bool, disabled_by_policy: bool) -> Self {
+        if managed {
+            Self::Managed
+        } else if disabled_by_policy {
+            Self::Policy
+        } else {
+            Self::Available
+        }
+    }
+    /// Reads both sources now; nothing is cached.
+    #[cfg(windows)]
+    pub fn detect() -> Self {
+        Self::new(
+            crate::managed::detect(),
+            crate::update_policy::disables_update_checks(),
+        )
+    }
+    pub fn is_available(self) -> bool {
+        self == Self::Available
+    }
+}
+
 /// One coordinator survives Settings closing. Cancellation invalidates display
 /// eligibility immediately; a replacement cannot overlap the old worker.
 #[derive(Default)]
@@ -191,11 +225,8 @@ pub struct Coordinator {
     pub last: ResultKind,
 }
 impl Coordinator {
-    pub fn begin(&mut self, managed: bool, now: u64) -> bool {
-        if !crate::settings_model::update_checks_available(managed)
-            || self.active
-            || now < self.backoff_until
-        {
+    pub fn begin(&mut self, access: UpdateAccess, now: u64) -> bool {
+        if !access.is_available() || self.active || now < self.backoff_until {
             return false;
         }
         self.active = true;
@@ -205,11 +236,11 @@ impl Coordinator {
     pub fn cancel(&mut self) {
         self.visible = false;
     }
-    pub fn complete(&mut self, result: &CheckResult, managed: bool) -> bool {
+    pub fn complete(&mut self, result: &CheckResult, suppressed: bool) -> bool {
         if let CheckResult::Failed(Failure::RateLimited { until }) = result {
             self.backoff_until = self.backoff_until.max(*until);
         }
-        let show = self.active && self.visible && !managed;
+        let show = self.active && self.visible && !suppressed;
         self.active = false;
         self.visible = false;
         if show {
@@ -305,25 +336,27 @@ mod tests {
         }
     }
     #[test]
-    fn manual_only_managed_overlap_cancel_and_backoff() {
+    fn manual_only_unavailable_overlap_cancel_and_backoff() {
         let mut c = Coordinator::default();
-        assert!(!c.begin(true, 0));
+        assert!(!c.begin(UpdateAccess::Managed, 0));
         assert_eq!(c.last, ResultKind::NotChecked);
-        assert!(c.begin(false, 0));
-        assert!(!c.begin(false, 0));
+        assert!(c.begin(UpdateAccess::Available, 0));
+        assert!(!c.begin(UpdateAccess::Available, 0));
         c.cancel();
-        assert!(!c.begin(false, 0));
+        assert!(!c.begin(UpdateAccess::Available, 0));
         assert!(!c.complete(&CheckResult::UpToDate, false));
         assert_eq!(c.last, ResultKind::NotChecked);
-        assert!(c.begin(false, 0));
+        assert!(c.begin(UpdateAccess::Available, 0));
         assert!(c.complete(
             &CheckResult::Failed(Failure::RateLimited { until: 100 }),
             false
         ));
-        assert!(!c.begin(false, 99));
-        assert!(c.begin(false, 100));
+        assert!(!c.begin(UpdateAccess::Available, 99));
+        assert!(c.begin(UpdateAccess::Available, 100));
         assert!(!c.complete(&CheckResult::UpToDate, true));
-        assert!(!c.begin(true, 101));
+        assert!(!c.begin(UpdateAccess::Managed, 101));
+        assert!(!c.begin(UpdateAccess::Policy, 101));
+        assert!(c.begin(UpdateAccess::Available, 101));
     }
     #[test]
     fn server_backoff_and_bad_headers() {
@@ -350,7 +383,7 @@ pub struct UpdateRuntime {
 }
 #[derive(Clone, Copy)]
 pub struct UpdateContext {
-    pub managed: bool,
+    pub access: UpdateAccess,
     pub allowed: bool,
     pub epoch: u64,
     pub wall: u64,
@@ -363,7 +396,7 @@ impl UpdateRuntime {
         session: &crate::preferences_store::PreferenceSession<S>,
         context: UpdateContext,
     ) -> Option<std::time::Duration> {
-        let allowed = !context.managed && context.allowed;
+        let allowed = context.access.is_available() && context.allowed;
         let enabled =
             allowed && session.active().update_check_enabled() && session.load_error().is_none();
         if !allowed
@@ -420,7 +453,7 @@ impl UpdateRuntime {
         automatic: bool,
     ) -> bool {
         if self.active
-            || context.managed
+            || !context.access.is_available()
             || !context.allowed
             || context.wall
                 < session
@@ -447,7 +480,7 @@ impl UpdateRuntime {
             self.due = None;
             return false;
         }
-        if !self.coordinator.begin(context.managed, context.wall) {
+        if !self.coordinator.begin(context.access, context.wall) {
             return false;
         }
         self.active = true;
@@ -465,7 +498,7 @@ impl UpdateRuntime {
         self.active
             && self.active_epoch == context.epoch
             && !self.cancelled
-            && !context.managed
+            && context.access.is_available()
             && context.allowed
             && (!self.automatic || session.active().update_check_enabled())
     }
@@ -519,7 +552,7 @@ mod automatic_tests {
 
     fn context(seconds: u64) -> UpdateContext {
         UpdateContext {
-            managed: false,
+            access: UpdateAccess::Available,
             allowed: true,
             epoch: 0,
             wall: 1000 + seconds,
@@ -540,18 +573,38 @@ mod automatic_tests {
         }
     }
     #[test]
-    fn default_off_and_managed_never_schedule_or_dispatch() {
-        for (enabled, managed) in [(false, false), (false, true), (true, true)] {
+    fn managed_mode_and_policy_are_separate_and_managed_mode_wins() {
+        assert_eq!(UpdateAccess::new(false, false), UpdateAccess::Available);
+        assert_eq!(UpdateAccess::new(false, true), UpdateAccess::Policy);
+        assert_eq!(UpdateAccess::new(true, false), UpdateAccess::Managed);
+        assert_eq!(UpdateAccess::new(true, true), UpdateAccess::Managed);
+        assert!(UpdateAccess::Available.is_available());
+        assert!(!UpdateAccess::Policy.is_available());
+        assert!(!UpdateAccess::Managed.is_available());
+    }
+    #[test]
+    fn default_off_managed_and_policy_never_schedule_or_dispatch() {
+        for (enabled, access) in [
+            (false, UpdateAccess::Available),
+            (false, UpdateAccess::Managed),
+            (true, UpdateAccess::Managed),
+            (false, UpdateAccess::Policy),
+            (true, UpdateAccess::Policy),
+        ] {
             let mut session = session(enabled);
             let mut runtime = UpdateRuntime::default();
-            let ctx = UpdateContext {
-                managed,
-                ..context(0)
-            };
-            assert_eq!(runtime.schedule(&session, ctx), None);
-            assert!(!runtime.begin(&mut session, ctx, true));
-            if managed {
-                assert!(!runtime.begin(&mut session, ctx, false));
+            // Also long after an automatic check would have been due.
+            for seconds in [0, 180, 200_000] {
+                let ctx = UpdateContext {
+                    access,
+                    ..context(seconds)
+                };
+                assert_eq!(runtime.schedule(&session, ctx), None);
+                assert!(!runtime.is_due(ctx.monotonic));
+                assert!(!runtime.begin(&mut session, ctx, true));
+                if !access.is_available() {
+                    assert!(!runtime.begin(&mut session, ctx, false));
+                }
             }
             assert_eq!(session.update_history().last_update_check, None);
         }
@@ -561,6 +614,44 @@ mod automatic_tests {
         assert_eq!(
             runtime.complete(&mut session, &available("1.0.0"), context(1)),
             (true, false)
+        );
+    }
+    #[test]
+    fn removing_the_policy_resumes_the_saved_automatic_choice() {
+        let mut session = session(true);
+        let mut runtime = UpdateRuntime::default();
+        let blocked = |seconds| UpdateContext {
+            access: UpdateAccess::Policy,
+            ..context(seconds)
+        };
+        assert!(runtime.schedule(&session, context(0)).is_some());
+        // Set while a check is due: the wakeup goes away and nothing is dispatched.
+        assert!(!runtime.begin(&mut session, blocked(180), true));
+        assert_eq!(runtime.schedule(&session, blocked(180)), None);
+        assert!(session.active().update_check_enabled());
+        assert_eq!(session.update_history().last_update_check, None);
+        // Removed: the saved choice applies again, after the usual grace period.
+        assert_eq!(
+            runtime.schedule(&session, context(300)),
+            Some(Duration::from_secs(480))
+        );
+        assert!(runtime.begin(&mut session, context(480), true));
+    }
+    #[test]
+    fn a_manual_check_in_flight_is_dropped_when_the_policy_appears() {
+        let mut session = session(false);
+        let mut runtime = UpdateRuntime::default();
+        assert!(runtime.begin(&mut session, context(0), false));
+        let ctx = UpdateContext {
+            access: UpdateAccess::Policy,
+            ..context(1)
+        };
+        runtime.schedule(&session, ctx);
+        assert!(runtime.needs_cancel());
+        assert!(!runtime.accepts_result(&session, ctx));
+        assert_eq!(
+            runtime.complete(&mut session, &available("9.0.0"), ctx),
+            (false, false)
         );
     }
     #[test]
@@ -623,8 +714,8 @@ mod automatic_tests {
         );
     }
     #[test]
-    fn disable_lock_managed_and_exit_suppress_late_results_without_overlap() {
-        for cause in 0..4 {
+    fn disable_lock_managed_policy_and_exit_suppress_late_results_without_overlap() {
+        for cause in 0..5 {
             let mut session = session(true);
             let mut runtime = UpdateRuntime::default();
             runtime.schedule(&session, context(0));
@@ -637,7 +728,8 @@ mod automatic_tests {
                     session.apply(draft).unwrap();
                 }
                 1 => ctx.allowed = false,
-                2 => ctx.managed = true,
+                2 => ctx.access = UpdateAccess::Managed,
+                3 => ctx.access = UpdateAccess::Policy,
                 _ => runtime.cancel(),
             }
             runtime.schedule(&session, ctx);

@@ -75,7 +75,8 @@ where the Windows clock is, it draws nothing there and the Windows clock stays v
   where you left them.
 - **To an earlier ElevenClock-rs:** uninstall, install the earlier installer you kept,
   and start it from the Start menu. Your ElevenClock-rs settings are kept across
-  uninstall. If the earlier version cannot read them, use its **Reset to defaults**.
+  uninstall. If the earlier version cannot read them, it runs on its
+  defaults and cannot save changes; your settings return with the newer version.
 
 ## Legacy reference
 

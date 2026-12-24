@@ -55,6 +55,8 @@ BEGIN
     PUSHBUTTON "GitH&ub Releases", 1108, 8, 296, 90, 14, WS_TABSTOP
     PUSHBUTTON "Check &now", 1109, 104, 296, 66, 14, WS_TABSTOP
     AUTOCHECKBOX "Check for updates auto&matically", 1110, 8, 314, 324, 12, WS_TABSTOP
+    // Shown instead of the three controls above when the update policy is set.
+    LTEXT "Update checks are turned off by your organization.", 1111, 8, 298, 324, 12, NOT WS_VISIBLE
     LTEXT "", 1102, 8, 330, 324, 24
     PUSHBUTTON "E&xit ElevenClock-rs", 1003, 8, 360, 84, 14, WS_TABSTOP
     PUSHBUTTON "&Reset to defaults", 1104, 98, 360, 72, 14, WS_TABSTOP

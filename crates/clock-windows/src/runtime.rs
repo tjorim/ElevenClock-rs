@@ -854,9 +854,12 @@ impl<P: Platform> Runtime<P> {
         self.rearm_poll();
     }
 
-    pub fn update_context(&mut self, managed: bool) -> crate::update_check::UpdateContext {
+    pub fn update_context(
+        &mut self,
+        access: crate::update_check::UpdateAccess,
+    ) -> crate::update_check::UpdateContext {
         crate::update_check::UpdateContext {
-            managed,
+            access,
             allowed: !self.finished
                 && !self.update_suspended
                 && !self.state().is_locked()

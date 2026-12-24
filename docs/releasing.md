@@ -17,7 +17,7 @@ are in [product name](product-name.md).
    ```
 
 3. `rust-release.yml` checks that the tag matches the workspace version, builds in
-   `-Mode Distribution`, runs the installer lifecycle test and the managed ZIP test, then
+   `-Mode Distribution`, runs the installer lifecycle, managed ZIP and replacement tests, then
    creates the GitHub release with the artifacts. A failed build publishes nothing; fix it, delete the
    tag and push it again.
 
@@ -120,7 +120,8 @@ manage it together. Setup refuses (`InitializeSetup`, and `PrepareToInstall` for
 `/DIR` folder) when `elevenclock-rs-launcher.exe` is in the folder: "A copy managed by
 your organization is installed for this account." The uninstaller's file list is an
 explicit allowlist that never includes the launcher or its state file. The launcher
-refuses in turn when the installer's uninstall entry exists.
+refuses in turn when the installer's uninstall entry exists. The one exception is
+[`/REPLACEOTHER`](#replacing-a-managed-or-portable-copy).
 
 Inno uses `PrivilegesRequired=lowest` with no elevation override; packaging verifies
 the executable's `asInvoker` / `uiAccess=false` manifest. Startup stays off unless
@@ -130,8 +131,110 @@ actions or legacy process termination. It removes Run and StartupApproved values
 only when the Run command matches the quoted installed executable plus `--startup`
 (case-insensitive, outer whitespace ignored). Other portable commands, malformed
 values and legacy `elevenClock` are left alone. Updates preserve opt-in at the same
-path. Exit the app before install/update/uninstall; the runtime-window check asks
-the user to exit and does not terminate an overlay app.
+path. A running app is closed only with consent, and never terminated: see
+[Installing while the clock runs](#installing-while-the-clock-runs).
+
+## Installing while the clock runs
+
+| Situation | Setup | Uninstall |
+| --- | --- | --- |
+| Interactive, clock running | Asks before closing it; No changes nothing | Same |
+| Silent with `/CLOSEAPP`, clock running | Closes it, installs, starts it again | Closes it and uninstalls |
+| Silent without `/CLOSEAPP`, clock running | Refuses | Refuses |
+| Clock not running | Installs and does not start it | Uninstalls |
+
+`/CLOSEAPP` matters only with `/SILENT` or `/VERYSILENT`; an interactive run always asks.
+For an unattended install or update, and an unattended uninstall:
+
+```bat
+ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /LOG="setup.log"
+"%LOCALAPPDATA%\Programs\ElevenClock-rs\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /LOG="uninstall.log"
+```
+
+- Setup asks the app to exit (`WM_CLOSE`, the same as **Exit ElevenClock-rs**) at the
+  Preparing to Install step, so cancelling the wizard before that leaves the clock running.
+  This also works for installed versions that predate the flag, such as 0.4.0. Their
+  uninstaller does not know `/CLOSEAPP`; update first, or exit the app.
+- It then waits up to about 30 seconds for the app and its discovery helper to end and
+  release the executable. If they do not, it stops without replacing files. The request
+  cannot be withdrawn: an app that responds later still exits.
+- The clock starts again with `--startup`, so Settings stays closed. This also happens when
+  setup fails after closing it. The startup registration is not touched.
+- Changes in Settings that were not applied are lost.
+- A portable copy counts as the running clock. Setup starts that same copy again, not the
+  installed one; the prompt shows its folder. Uninstall closes it and does not restart it.
+- A managed copy is never closed, with or without the flag, except by `/REPLACEOTHER`.
+- Run setup as the user, not elevated. An unelevated setup cannot close an elevated app,
+  and a clock started again by an elevated setup would be elevated too.
+- PowerShell's `Start-Process -Wait` also waits for child processes, so it would wait for
+  the restarted clock. Use `-PassThru` and `WaitForExit()` instead.
+
+| Setup exit code | Meaning here |
+| --- | --- |
+| 0 | Installed |
+| 1 | Refused at the start: a managed copy is present, or the clock runs and a silent setup lacks `/CLOSEAPP` |
+| 7 | Refused at Preparing to Install: the clock or a launcher did not exit in time, the clock could not be asked to, or the user chose No |
+| 20 | Only with `/REPLACEOTHER`: installed, but the other copy was not replaced completely; run setup again |
+| Other | See [Inno exit codes](https://jrsoftware.org/ishelp/topic_setupexitcodes.htm) |
+
+Codes 1 and 7 can have other causes; the log tells them apart. The uninstaller returns 0
+when it is done and [another value](https://jrsoftware.org/ishelp/topic_uninstexitcodes.htm)
+when it refused or failed. Log lines start with:
+
+| Log line | Meaning |
+| --- | --- |
+| `refused: managed copy present`, `refused: managed copy is running` | Nothing was closed or changed |
+| `refused: app still running` | No `/CLOSEAPP`, the user chose No, or the app cannot be asked (elevated) |
+| `closing:`, `closed:` | The app was asked to exit; it has ended |
+| `timed out:` | The app, its helper or another session still uses the executable |
+| `restarted:`, `restart skipped:`, `restart failed:` | What happened to the clock afterwards |
+
+## Replacing a managed or portable copy
+
+`/REPLACEOTHER` moves an account to the installed copy in one run, unattended or not:
+
+```bat
+ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /REPLACEOTHER /LOG="setup.log"
+```
+
+| Situation | Without the flag | With the flag |
+| --- | --- | --- |
+| Managed copy present | Refuses | Converts it to an installed copy |
+| Portable copy running | Installs, starts the same portable copy again | Installs, starts the installed copy |
+| Startup or template links belong to a portable copy | Left alone | Moved to the installed copy |
+| No other copy | Normal install | Normal install |
+
+- The flag does not close a running clock by itself: a silent setup also needs `/CLOSEAPP`.
+- A managed copy is converted only in its own folder, not together with another `/DIR`.
+- From the managed copy it removes only the launcher, its `.old` copy, `source.txt` and
+  staged or temporary copies with the launcher's exact naming. A portable folder is never
+  changed or deleted.
+- Startup is moved only if the `ElevenClockRust` value is exactly the quoted path of the
+  local launcher or of an `elevenclock-rs.exe`, plus `--startup`. Other values stay, no entry
+  is created, and an entry turned off in Windows stays off. Template links follow the same rule.
+- If setup fails before the new files are in place, the old copy stays usable and is started
+  again if setup closed it.
+- Setup waits up to about a minute for a launcher that is running. A clock started by hand
+  or at sign-in while setup is working does not stay open; start it again afterwards.
+- If startup or template links cannot be moved, setup keeps the launcher of a managed copy,
+  so that detection does not report the switch as complete.
+- With exit code 20, setup does not start the clock if the launcher is still there, because
+  it would run as a managed copy, or if the app file is not the one from this setup. The
+  second run does not start it either, because it is no longer running. The user starts it
+  from the Start menu or by signing in.
+
+Limits: a portable copy that is not running and has no startup entry cannot be found, and
+stays usable. Shortcuts to a portable copy or to the central launcher remain. Preferences
+written by a newer portable copy cannot be read by an older installed version. The
+original ElevenClock is a different product and is left alone.
+
+| Log line | Meaning |
+| --- | --- |
+| `startup:`, `template links:` | Moved, nothing to move, or not recognised and left alone |
+| `launcher file removed:` | One known launcher file was removed |
+| `other copy replaced` | The switch is complete |
+| `incomplete:` | Exit code 20; what is still to do |
+| `restart withheld:` | The clock was not started: the launcher is still there, or the app file is not the one from this setup |
 
 ## Runtime and licensing
 
@@ -167,9 +270,16 @@ Only in a disposable account, with neither overlay app running:
 The harness refuses existing app/data/shortcut/startup state. It checks hashes,
 default install, shortcut launch, real Settings/Support journey, reinstall, owned
 startup removal, private/unowned/legacy preservation, quoted Unicode paths, portable
-startup preservation, ZIP launch and quiet marker launch. It preserves sentinel
-files intentionally, so use a fresh account per run. With an earlier installer it
-checks update hashes and restoring/launching that earlier executable. Same-version
+startup preservation, ZIP launch and quiet marker launch. With the clock running it
+covers setup and uninstall with and without `/CLOSEAPP`, both prompts, an unresponsive
+app, a lingering helper, a portable copy and, when the harness itself is elevated, an
+elevated clock that an unelevated setup may not close. These running-clock cases are
+independent: after a failure the rest still run, and the script then fails with all of
+them listed. It preserves sentinel files intentionally, so use a fresh account per run. With an earlier installer it
+checks update hashes, restoring/launching that earlier executable, and updating it with
+`/CLOSEAPP` while it runs, with its preferences and startup; `rust-release.yml` passes the
+published 0.4.0 setup, pinned by SHA-256. That update case writes version 7 preferences,
+so the earlier setup must be 0.4.0. Same-version
 reinstall of the identical executable is never counted as update/rollback evidence.
 The managed ZIP has its own harness, also for a disposable account and run by
 `rust-release.yml` on a separate runner (it shares the install folder with the
@@ -177,7 +287,17 @@ installer test): `./scripts/test-rust-managed.ps1 -DisposableAccount`. It runs t
 launcher from a temporary source folder, checks the deployed copy, the managed note and
 `Managed: yes` in the diagnostics, that enabling Startup registers the local launcher,
 that a changed source replaces the local copy on the next launch, that setup refuses
-while the managed copy is present, and that `--uninstall` removes it.
+while the managed copy is present (also with `/CLOSEAPP`, leaving it running), and that `--uninstall` removes it.
+`/REPLACEOTHER` has a third harness on its own runner. It starts from the published 0.4.0
+managed and portable ZIPs, pinned by SHA-256 in the workflow:
+
+```powershell
+./scripts/test-rust-replace.ps1 -DisposableAccount -PreviousManaged C:/artifacts/managed.zip -PreviousPortable C:/artifacts/portable.zip
+```
+
+It covers startup on, off and disabled in Windows with the clock running and not running,
+the refusals, unrecognised and write-protected registrations, a failed, an interrupted and an incomplete switch
+with a rerun, launchers that run during setup, and uninstalling afterwards.
 Two distinct development builds can verify replacement/rollback mechanics even
 before a supported release exists; record their hashes and distinguish this from
 cross-version preference migration. Hosted results
@@ -187,8 +307,9 @@ clean-runtime, non-admin or actual Windows-logon cases.
 User rollback: Exit through Settings/tray, uninstall in Windows Settings > Apps,
 install the saved earlier supported installer and launch from Start. Check its
 Support version; choose startup again in Settings if wanted. Private data remains;
-if the older version cannot read it, use its native Reset to defaults, not manual
-preference edits. Verify Exit reveals the Windows clock. Development-build
+if the older version cannot read it, it runs on defaults and refuses to save until the
+newer version returns ([Downgrade safety](design/preferences.md#compatibility-and-retained-fixtures)).
+Do not edit the preferences by hand. Verify Exit reveals the Windows clock. Development-build
 A → B → uninstall → A mechanics passed on a standard Windows 11 account; this
 does not establish cross-version release compatibility. See
 [tested configurations](tested-configurations.md) for the validation scope. Returning
@@ -210,6 +331,13 @@ installer. Keep the Inno uninstall key `{97911B67-52D7-4D9B-B833-29303BC540A7}_i
 as both ProductCode and AppsAndFeaturesEntries ProductCode, and the publisher/name
 identical to the installer. This is how downloaded-setup installs are recognised.
 
+From the first release whose setup supports `/CLOSEAPP`, add it to both the `Silent` and
+`SilentWithProgress` switches. Without it `winget upgrade` fails whenever the clock runs,
+which is most of the time; with it the clock is closed and started again. The user asked
+for the upgrade, and only unapplied Settings changes are lost. The 0.2.0 manifests stay as
+they are: that setup ignores the flag. WinGet uninstalls with the registered uninstall
+command, which does not include the flag, so exit the app before a silent `winget uninstall`.
+
 On Windows, validate before submitting:
 
 ```powershell
@@ -221,7 +349,8 @@ winget install --manifest $manifest --scope user
 ```
 
 Use a disposable standard-user Windows 11 x64 account and retain the terminal output
-and installer logs. Verify no UAC, then exit the app before each upgrade/uninstall.
+and installer logs. Verify no UAC. Upgrade with the clock running if the manifest passes
+`/CLOSEAPP`, otherwise exit the app first; exit it before uninstalling.
 Install an older downloaded setup, enable startup and save custom preferences, then
 use the candidate local manifest to upgrade; check the executable version, startup
 and preferences. Uninstall with `winget uninstall --id tjorim.ElevenClock-rs --exact`;
@@ -235,9 +364,9 @@ Setup's `/SUPPRESSMSGBOXES` hides the explanatory refusal dialogs. Do not rely o
 winget displaying the reason: capture the client output on Windows. Inno reports a
 failed initialization (code 1), or a Preparing to Install refusal (code 7); neither
 uniquely identifies a managed copy or a running app. For diagnosis rerun setup with
-`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="setup.log"`. Managed refusal logs
-`refused: managed copy present`; builds after 0.2.0 also log
-`refused: app still running`. Exit via Settings or the tray and retry for the latter;
+`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="setup.log"` and look for the
+[log lines above](#installing-while-the-clock-runs); 0.2.0 logs only the managed refusal.
+For a running app, exit via Settings or the tray and retry;
 for a managed copy, use the organization's launcher instead. Do not map these shared
 Inno codes to a specific WinGet ExpectedReturnCodes response.
 See [Inno exit codes](https://jrsoftware.org/ishelp/topic_setupexitcodes.htm).
@@ -253,6 +382,6 @@ Do not bypass SmartScreen or promise acceptance of unsigned installers.
 
 After acceptance, add `winget install --id tjorim.ElevenClock-rs --exact --scope user`
 to the README install options, with `winget upgrade --id tjorim.ElevenClock-rs --exact`
-and the instruction to exit the app first. Until then the downloaded setup is the
+and, if the manifest lacks `/CLOSEAPP`, the instruction to exit the app first. Until then the downloaded setup is the
 supported install route. Manifest updates are manual; no repository token or release
 workflow permissions are added for this channel.

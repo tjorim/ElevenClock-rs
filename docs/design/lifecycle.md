@@ -148,13 +148,15 @@ create an endless discovery loop.
 
 ## Optional update checks
 
-The runtime supplies managed mode, lock/pause/suspend/exit eligibility, a resume
+The runtime supplies update access (available, managed or turned off by the
+[machine policy](../adr/0003-update-checks.md#machine-policy)),
+lock/pause/suspend/exit eligibility, a resume
 sequence, UTC seconds and monotonic time to the portable `UpdateRuntime` policy.
 The UI-thread update service owns the single worker and uses the Settings session
 for serialized persistence even when no Settings dialog exists. A dedicated one-shot
 host timer wakes at the next opportunity, with at least three minutes of startup or
 resume grace and at least 24 hours between attempts. No timer is armed by default
-or in managed mode; existing clock and shell timers do not initiate requests.
+in managed mode or under the policy; existing clock and shell timers do not initiate requests.
 
 Both manual and automatic requests use the same bounded worker and coordinator.
 Lock, suspend and pause cancel work and remove the automatic timer. Turning consent

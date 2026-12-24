@@ -42,6 +42,10 @@ does not mean using a Windows administrator account. The
 [managed deployment guide](https://tjorim.github.io/ElevenClock-rs/docs/managed-deployment/)
 covers setup. Do not combine it with the installer on one account.
 
+IT teams that package the installer with Intune, Configuration Manager or a similar tool
+find the silent commands, detection and exit codes in the
+[installer deployment guide](https://tjorim.github.io/ElevenClock-rs/docs/installer-deployment/).
+
 ## Use
 
 The first launch opens **Settings**. Closing Settings keeps the clock running.
@@ -149,7 +153,8 @@ default). These checks contact GitHub Releases with your IP address and
 app version ([details and GitHub retention](docs/adr/0003-update-checks.md)). The check
 connects directly and does not use a system proxy, so behind a proxy it reports
 “Couldn't check for updates.” (the **GitHub Releases** button still works in your browser).
-Managed copies never check GitHub. There is no telemetry, upload or crash reporter;
+Managed copies never check GitHub, and an administrator can turn the checks off for every
+user of a PC with a [machine policy](docs/adr/0003-update-checks.md#machine-policy). There is no telemetry, upload or crash reporter;
 Copy diagnostics only copies local text to your clipboard.
 
 ## License

@@ -4,7 +4,8 @@
 //! app's own folder: the local copy the launcher deploys to
 //! `%LOCALAPPDATA%\Programs\ElevenClock-rs`. The only input is that one file name;
 //! no configuration, environment variable or registry value can switch the mode on
-//! or off, and checking it has no side effects.
+//! or off, and checking it has no side effects. The machine policy that only turns
+//! update checks off is separate ([`crate::update_policy`]).
 //!
 //! In managed mode the app shows no update controls and never checks for updates
 //! (updates come from the launcher at launch and sign-in), and the Startup option

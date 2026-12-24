@@ -60,14 +60,16 @@ Taskbars: 2
    Discovery strategy: UI Automation; clock located: yes
 ```
 
-A managed copy ([ADR 0004](../adr/0004-managed-launcher.md)) adds two lines after
+A managed copy ([ADR 0004](../adr/0004-managed-launcher.md)) adds lines after
 `Architecture:` and the Status text shows "(managed by your organization)" after the
-version. The sample above predates them; a current report has `Managed: no` and
-`Startup: off` there:
+version. The sample above predates them; a current report has `Managed: no`,
+`Update checks: manual only`, `Last update check: not checked` and `Startup: off` there:
 
 | Line | Values |
 | --- | --- |
 | `Managed:` | `yes` when `elevenclock-rs-launcher.exe` sits in the app's own folder, otherwise `no`. Checked again each time Settings opens |
+| `Update checks:` | `manual only`, `automatic`, `disabled (managed)` or `disabled (policy)`, the last when the [machine policy](../adr/0003-update-checks.md#machine-policy) turns them off. A managed copy always says `disabled (managed)`. No registry data |
+| `Last update check:` | The last result kind of this run, or `not checked` |
 | `Startup:` | Which program the sign-in entry starts: `app`, `launcher` (the sibling launcher), `off` (no entry, or Windows has it turned off) or `stale` (registered for something else). Never a path |
 
 It is plain text for a person, with no schema: the layout may change between versions
@@ -136,9 +138,10 @@ reason, with the failed call, when it changes.
   There is no telemetry, upload or crash reporter. The app's only network request is
   **Check now** in Settings or automatic checks after explicit opt-in (off by default)
   ([ADR 0003](../adr/0003-update-checks.md));
-  managed copies never check GitHub. The Report a problem button opens a fixed browser URL.
+  managed copies never check GitHub, and neither does a PC with the machine policy that
+  turns update checks off. The Report a problem button opens a fixed browser URL.
   The report is shared only if the user submits it. Diagnostics record manual only, automatic,
-  or disabled (managed), and the last
+  disabled (managed) or disabled (policy), and the last
   result kind only, without
   URLs, response bodies, headers, IPs or raw network errors.
 

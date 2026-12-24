@@ -243,7 +243,17 @@ try {
     Assert ((Hash $localApp) -eq $before) 'Refused installer changed the managed app'
     Assert (Test-Path $localLauncher) 'Refused installer removed the launcher'
     Assert (!(Test-Path (Join-Path $install 'unins000.exe')) -and !(Test-Path $shortcut)) 'Refused installer left installer files'
-    $results.installerRefusal = 'passed'
+    # Not even /CLOSEAPP closes a managed app: this refusal comes first.
+    Invoke-Launcher $localLauncher
+    $app = Wait-App
+    $before = Hash $localApp
+    $setup = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPP', "/LOG=`"$evidence/refused-close.log`"" -PassThru
+    Assert ($setup.WaitForExit(120000)) 'Installer timed out'
+    Assert ($setup.ExitCode -eq 1) "Installer with /CLOSEAPP must refuse a managed copy with code 1, not $($setup.ExitCode)"
+    Assert (Select-String -LiteralPath "$evidence/refused-close.log" -SimpleMatch 'refused: managed copy present' -Quiet) 'The installer stopped, but not because of the managed copy'
+    Assert (!$app.HasExited -and (Hash $localApp) -eq $before) 'Refused installer closed or changed the managed app'
+    Exit-App $app
+    $results.installerRefusal = 'passed, also with /CLOSEAPP and the managed app running'
 
     # 6. Uninstall through the launcher removes the managed files and the Run value.
     Invoke-Launcher $sourceLauncher @('--uninstall')
