@@ -54,7 +54,8 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
 | Appearance | Primary display only or all displays; font size 6–24 pt; theme System, Light or Dark |
-| Interaction | Click action, covering the notification area, extra clock width, horizontal offset, placing the clock on the left of the taskbar, and covering the Windows clock |
+| Interaction | What a left click on the clock does |
+| Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
 | Support | Status, **Copy diagnostics**, the app version and update checks |
 | Templates | Review shared format-and-appearance links, copy your own template link, save/load/delete local presets, and enable `elevenclock://` links for your Windows account |
@@ -99,8 +100,8 @@ to the original ElevenClock, see [Going back](https://tjorim.github.io/ElevenClo
 ## Not supported
 
 Windows 10, ARM64 devices, Windows Insider builds, and taskbar replacements such as
-ExplorerPatcher or StartAllBack. Taskbars on the side or top of the screen, clocks
-off the taskbar, and more than one clock per display are not implemented yet.
+ExplorerPatcher or StartAllBack. Taskbars on the side or top of the screen are
+handled but [not yet checked on Windows](https://tjorim.github.io/ElevenClock-rs/docs/tested-configurations/#not-checked-or-known-limitations).
 Internet time sync, notification counters, custom gestures, format expressions and
 time offsets, extra time zones, translations and settings import from the original
 ElevenClock are not available; the [migration guide](https://tjorim.github.io/ElevenClock-rs/docs/migration/#what-carries-over-and-what-does-not)

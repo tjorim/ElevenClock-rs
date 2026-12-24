@@ -2,17 +2,34 @@
 
 ## What the user gets
 
-One window, six pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
+One window, seven pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 `Ctrl+PageUp/PageDown` also switch pages):
 
 | Page | Contents |
 | --- | --- |
 | Date and time | Preset list (from `clock_core::format::PRESETS`, plus *Custom format*), multi-line format editor, live preview, token help |
 | Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour via the standard Windows colour dialog (ignored under a high-contrast theme) |
-| Interaction | The left-click action: open the Windows calendar (default) or open a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). "Show the clock on the left of the taskbar" places the visible clock at the left edge. Replacement placement always covers the Windows slot. "Cover the Windows clock" is off by default and applies when the clock is on the left: the original clock stays visible unless it is turned on. If that left placement cannot sit off the Windows clock while covering is off, covering stays off and the custom clock uses the remaining taskbar space. Plus "Cover the notification area": grows the overlay right across the tray buttons; a click in the covered strip opens the notification center, and Show Desktop stays visible and clickable. Extra width 0–200 px (96-DPI units, scaled by the taskbar DPI) widens the visible clock; horizontal offset −200–200 px shifts it. The overlay stays on the taskbar and never covers Show Desktop. Invalid width or offset blocks Apply |
+| Interaction | The left-click action: open the Windows calendar (default) or open a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply) |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
 | Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version and the [update controls](#version-and-update-checks) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
+| Position | Where the clock goes ([details](#position-page)) |
+
+### Position page
+
+| Setting | Effect |
+| --- | --- |
+| Show the clock on the left of the taskbar | Places the visible clock at the left edge (the top end of a side taskbar). Disabled while a second clock is on, which already uses both ends |
+| Show a second clock at the other end of the taskbar | One clock stays in the Windows clock's place and another appears at the far end. It is left out when the taskbar has no room for it |
+| Cover the Windows clock | Off by default. Applies, and is enabled, only when the custom clock is not in the Windows clock's place: on the left, at the other edge of the screen or moved by a vertical offset. The original clock stays visible unless it is turned on. If a left placement cannot sit off the Windows clock while covering is off, covering stays off and the custom clock uses the remaining taskbar space |
+| Cover the notification area | Grows the overlay across the tray buttons; a click in the covered strip opens the notification center, and Show Desktop stays visible and clickable |
+| Extra width, Offset | Extra width 0–200 px (96-DPI units, scaled by the taskbar DPI) widens the visible clock; the offset −200–200 px shifts it sideways, or along a side taskbar. Invalid values block Apply |
+| Clock location | On the taskbar (default), top of the screen or bottom of the screen. Choosing the edge that already holds the taskbar is the same as the taskbar |
+| Vertical offset | −200–200 px, scaled like the offset. On a horizontal taskbar a non-zero value moves the clock off the taskbar's row; with a side taskbar it moves the clock along the bar. An invalid value blocks Apply |
+| Pin the clock to the desktop when it is off the taskbar | Keeps a clock that does not overlap the taskbar behind other windows. It has no effect on a clock that is on the taskbar |
+
+A clock never covers Show Desktop, and a clock moved off the taskbar stays on its own
+display.
 
 Below every page are the status line and the buttons that apply to the whole window:
 **Exit ElevenClock-rs**, **Reset to defaults**, **OK**, **Cancel** and **Apply**.
@@ -108,8 +125,9 @@ ISO week belongs to. Two-line formats show `line 1 ↵ line 2`.
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
 | three lines, control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |
 | font `30`, `5`, empty, `abc` | "Font size must be between 6 and 24 pt." | Under the font size |
-| extra width `201`, empty, `abc` | "Extra width must be between 0 and 200 px." | Under the Interaction width and offset fields |
+| extra width `201`, empty, `abc` | "Extra width must be between 0 and 200 px." | Under the Position width and offset fields |
 | offset `201`, `-201`, empty, `abc` | "Horizontal offset must be between -200 and 200 px." | same |
+| vertical offset `201`, `-201`, empty, `abc` | "Vertical offset must be between -200 and 200 px." | same |
 | does not fit | "This does not fit the clock space on the primary taskbar (needs 94 × 40 px, 70 × 48 px available) and a secondary taskbar (…). Use a shorter format or a smaller font size." | Under the format **and** under the font size |
 
 ![Fit message](images/settings/font-does-not-fit.png)

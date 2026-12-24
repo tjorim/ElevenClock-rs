@@ -8,7 +8,8 @@ use crate::{
     render::PixelSize,
 };
 use clock_core::{
-    ClickAction, DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId, TextStyle, Theme,
+    ClickAction, ClockLocation, DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId,
+    TextStyle, Theme,
 };
 use std::collections::{BTreeMap, HashSet};
 use time::format_description::well_known::Rfc3339;
@@ -48,6 +49,10 @@ fn bar(generation: u64, id: u64, clock: bool) -> TaskbarSnapshot {
         visibility: TaskbarVisibility::Visible,
         strategy: DiscoveryStrategy::NativeChildren,
     }
+}
+/// The monitor under a taskbar at the bottom of a 1080p screen.
+fn monitor() -> PhysicalRect {
+    rect(0, 0, 1920, 1080)
 }
 fn shell(pid: u32, started: u64) -> Option<ShellIdentity> {
     Some(ShellIdentity { pid, started })
@@ -92,6 +97,8 @@ struct Fake {
     created_covers: Vec<Option<PhysicalRect>>,
     bounds_changes: Vec<PhysicalRect>,
     cover_changes: Vec<Option<PhysicalRect>>,
+    /// Every whole placement handed over by a move.
+    moves: Vec<OverlayPlacement>,
     create_error: bool,
     bounds_error: bool,
     overlay_failures: Vec<(TaskbarKey, Reason)>,
@@ -129,6 +136,7 @@ impl Fake {
             created_covers: Vec::new(),
             bounds_changes: Vec::new(),
             cover_changes: Vec::new(),
+            moves: Vec::new(),
             create_error: false,
             bounds_error: false,
             overlay_failures: Vec::new(),
@@ -206,6 +214,7 @@ impl Platform for Fake {
     fn set_bounds(&mut self, key: TaskbarKey, placed: OverlayPlacement) -> Result<(), String> {
         self.calls.push(Call::SetBounds(key));
         self.bounds_changes.push(placed.clock.0);
+        self.moves.push(placed);
         self.cover_changes
             .push(placed.native_cover.map(|cover| cover.0));
         if self.bounds_error {
@@ -1842,6 +1851,9 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -1862,6 +1874,9 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -1914,6 +1929,9 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     cover_notifications: false,
                     clock_on_left: false,
                     cover_windows_clock: true,
+                    second_clock: false,
+                    location: ClockLocation::Taskbar,
+                    y_offset_dip: 0,
                 },
                 now
             )
@@ -1934,6 +1952,9 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     cover_notifications: false,
                     clock_on_left: false,
                     cover_windows_clock: true,
+                    second_clock: false,
+                    location: ClockLocation::Taskbar,
+                    y_offset_dip: 0,
                 },
                 now
             )
@@ -1956,6 +1977,9 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     cover_notifications: false,
                     clock_on_left: false,
                     cover_windows_clock: true,
+                    second_clock: false,
+                    location: ClockLocation::Taskbar,
+                    y_offset_dip: 0,
                 },
                 now
             )
@@ -1989,6 +2013,9 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2005,6 +2032,9 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2025,6 +2055,9 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2064,6 +2097,9 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2090,6 +2126,9 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
                     cover_notifications: false,
                     clock_on_left: false,
                     cover_windows_clock: true,
+                    second_clock: false,
+                    location: ClockLocation::Taskbar,
+                    y_offset_dip: 0,
                 },
                 later
             ),
@@ -2112,6 +2151,9 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2130,6 +2172,9 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2154,6 +2199,9 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2184,6 +2232,9 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
                         cover_notifications: false,
                         clock_on_left: false,
                         cover_windows_clock: true,
+                        second_clock: false,
+                        location: ClockLocation::Taskbar,
+                        y_offset_dip: 0,
                     },
                     now
                 )
@@ -2206,6 +2257,9 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
                     cover_notifications: false,
                     clock_on_left: false,
                     cover_windows_clock: true,
+                    second_clock: false,
+                    location: ClockLocation::Taskbar,
+                    y_offset_dip: 0,
                 },
                 now
             )
@@ -2225,6 +2279,9 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -2251,6 +2308,7 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             x_offset_dip: 0,
             clock_on_left: false,
             cover_windows_clock: true,
+            ..Preferences::default()
         }
         .validate()
         .unwrap();
@@ -2743,10 +2801,10 @@ fn text_stays_on_the_clock_when_the_overlay_covers_the_notification_area() {
     let taskbar = rect(0, 1032, 1920, 48);
     let desktop = Some(rect(1900, 1032, 20, 48));
     let plain = overlay_layout(clock, grow_placement(clock, false, desktop, taskbar));
-    assert_eq!((plain.text_area, plain.divider_x), (Some((3, 100)), None));
+    assert_eq!((plain.text_area, plain.divider), (Some((3, 100)), None));
     let covered = overlay_layout(clock, grow_placement(clock, true, desktop, taskbar));
     assert_eq!(
-        (covered.text_area, covered.divider_x),
+        (covered.text_area, covered.divider),
         (Some((3, 100)), Some(103))
     );
 }
@@ -2779,7 +2837,7 @@ fn extra_width_and_offset_keep_the_native_clock_covered() {
     assert_eq!((covered.left(), covered.right()), (1657, 1900));
     assert_eq!(strip, Some((1800, 1900)));
     let covered_layout = overlay_layout(clock, (covered, strip));
-    assert_eq!(covered_layout.divider_x, Some(143));
+    assert_eq!(covered_layout.divider, Some(143));
     assert_eq!(covered_layout.text_area, Some((0, 143)));
 
     // 150% DPI scales the 40 DIP extra width to 60 px.
@@ -2796,6 +2854,7 @@ fn clock_on_the_left_covers_the_windows_clock() {
         clock,
         show_desktop,
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 0,
@@ -2803,6 +2862,7 @@ fn clock_on_the_left_covers_the_windows_clock() {
             cover_notifications: false,
             clock_on_left: true,
             cover_windows_clock: true,
+            ..ClockPlacement::default()
         },
     );
     assert_eq!(placed.clock.0, rect(0, 1032, 100, 48));
@@ -2818,6 +2878,7 @@ fn clock_on_the_left_covers_the_windows_clock() {
         clock,
         show_desktop,
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 40,
@@ -2825,6 +2886,7 @@ fn clock_on_the_left_covers_the_windows_clock() {
             cover_notifications: true,
             clock_on_left: true,
             cover_windows_clock: true,
+            ..ClockPlacement::default()
         },
     );
     assert_eq!(shifted.clock.0, rect(20, 1032, 140, 48));
@@ -2844,6 +2906,7 @@ fn the_normal_position_covers_the_windows_clock_whatever_the_option_says() {
             clock,
             show_desktop,
             taskbar,
+            monitor(),
             ClockPlacement {
                 dpi: 96,
                 cover_windows_clock,
@@ -2867,6 +2930,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
         clock,
         show_desktop,
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 0,
@@ -2874,6 +2938,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
             cover_notifications: false,
             clock_on_left: true,
             cover_windows_clock: false,
+            ..ClockPlacement::default()
         },
     );
     assert_eq!(placed.clock.0, rect(0, 1032, 100, 48));
@@ -2887,6 +2952,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
         mirrored_clock,
         Some(rect(0, 1032, 15, 48)),
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 0,
@@ -2894,6 +2960,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
             cover_notifications: false,
             clock_on_left: true,
             cover_windows_clock: false,
+            ..ClockPlacement::default()
         },
     );
     assert_eq!(mirrored.clock.0, rect(118, 1032, 100, 48));
@@ -2903,6 +2970,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
         mirrored_clock,
         Some(rect(0, 1032, 15, 48)),
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 0,
@@ -2910,6 +2978,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
             cover_notifications: false,
             clock_on_left: true,
             cover_windows_clock: true,
+            ..ClockPlacement::default()
         },
     );
     assert!(
@@ -2921,6 +2990,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
         clock,
         None,
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 0,
@@ -2928,6 +2998,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
             cover_notifications: true,
             clock_on_left: true,
             cover_windows_clock: false,
+            ..ClockPlacement::default()
         },
     );
     assert_eq!(covered_tray.clock.0, rect(0, 1032, 100, 48));
@@ -2948,6 +3019,7 @@ fn replacement_always_covers_the_windows_slot() {
         clock,
         show_desktop,
         taskbar,
+        monitor(),
         ClockPlacement {
             dpi: 96,
             extra_width_dip: 0,
@@ -2955,6 +3027,7 @@ fn replacement_always_covers_the_windows_slot() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: false,
+            ..ClockPlacement::default()
         },
     );
     assert_eq!(
@@ -3069,6 +3142,9 @@ fn extra_width_lets_a_longer_format_fit_the_clock() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -3085,6 +3161,9 @@ fn extra_width_lets_a_longer_format_fit_the_clock() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -3185,6 +3264,9 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
                 cover_notifications: false,
                 clock_on_left: false,
                 cover_windows_clock: true,
+                second_clock: false,
+                location: ClockLocation::Taskbar,
+                y_offset_dip: 0,
             },
             time,
         )
@@ -3221,6 +3303,9 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
             cover_notifications: false,
             clock_on_left: false,
             cover_windows_clock: true,
+            second_clock: false,
+            location: ClockLocation::Taskbar,
+            y_offset_dip: 0,
         },
         now,
     );
@@ -3319,4 +3404,299 @@ fn update_cancellation_survives_lock_and_unlock_in_one_message_batch() {
         updates.complete(&mut session, &CheckResult::UpToDate, context),
         (false, false)
     );
+}
+
+// ---- side taskbars, off the taskbar, and a second clock ---------------------
+
+const PLACED_AT_96: ClockPlacement = ClockPlacement {
+    dpi: 96,
+    extra_width_dip: 0,
+    x_offset_dip: 0,
+    cover_notifications: false,
+    clock_on_left: false,
+    cover_windows_clock: false,
+    second_clock: false,
+    location: ClockLocation::Taskbar,
+    y_offset_dip: 0,
+    pin_to_desktop: false,
+};
+
+/// A 1080p screen with a bottom taskbar: clock, then Show Desktop.
+fn place_bottom(placement: ClockPlacement) -> OverlayPlacement {
+    place_clock(
+        rect(1800, 1032, 100, 48),
+        Some(rect(1900, 1032, 20, 48)),
+        rect(0, 1032, 1920, 48),
+        monitor(),
+        placement,
+    )
+}
+
+/// A taskbar on the right edge: clock above Show Desktop at its lower end.
+const SIDE_CLOCK: (i32, i32, i32, i32) = (1848, 1000, 72, 60);
+fn place_side(placement: ClockPlacement) -> OverlayPlacement {
+    let (x, y, w, h) = SIDE_CLOCK;
+    place_clock(
+        rect(x, y, w, h),
+        Some(rect(1848, 1060, 72, 20)),
+        rect(1848, 0, 72, 1080),
+        monitor(),
+        placement,
+    )
+}
+
+#[test]
+fn a_top_taskbar_places_the_clock_like_a_bottom_one() {
+    let placed = place_clock(
+        rect(1800, 0, 100, 48),
+        Some(rect(1900, 0, 20, 48)),
+        rect(0, 0, 1920, 48),
+        monitor(),
+        PLACED_AT_96,
+    );
+    assert!(!placed.vertical);
+    assert_eq!(placed.layer, Layer::Taskbar);
+    assert_eq!(placed.clock.0, rect(1797, 0, 103, 48));
+    assert_eq!((placed.second, placed.native_cover), (None, None));
+    // The top of the screen is that taskbar's row; the bottom is not.
+    let top = place_clock(
+        rect(1800, 0, 100, 48),
+        None,
+        rect(0, 0, 1920, 48),
+        monitor(),
+        ClockPlacement {
+            location: ClockLocation::ScreenTop,
+            ..PLACED_AT_96
+        },
+    );
+    assert_eq!(top.layer, Layer::Taskbar);
+    let bottom = place_clock(
+        rect(1800, 0, 100, 48),
+        None,
+        rect(0, 0, 1920, 48),
+        monitor(),
+        ClockPlacement {
+            location: ClockLocation::ScreenBottom,
+            ..PLACED_AT_96
+        },
+    );
+    assert_eq!(bottom.layer, Layer::Floating);
+    assert_eq!(bottom.clock.0, rect(1800, 1032, 100, 48));
+}
+
+#[test]
+fn a_side_taskbar_runs_the_same_rules_from_top_to_bottom() {
+    let (x, y, w, h) = SIDE_CLOCK;
+    let native = rect(x, y, w, h);
+    let placed = place_side(PLACED_AT_96);
+    assert!(placed.vertical);
+    // The slivers are above and below, and Show Desktop stays free.
+    assert_eq!(placed.clock, (rect(1848, 997, 72, 63), None));
+    let layout = content_layout(native, &placed, false);
+    assert!(layout.vertical);
+    assert_eq!(layout.text_area, Some((3, 60)));
+
+    let taller = place_side(ClockPlacement {
+        extra_width_dip: 40,
+        ..PLACED_AT_96
+    });
+    assert_eq!(taller.clock.0, rect(1848, 957, 72, 103));
+    assert_eq!(
+        content_layout(native, &taller, false).text_area,
+        Some((0, 103))
+    );
+
+    // "Left of the taskbar" is its top end, with the cover over the clock.
+    let top = place_side(ClockPlacement {
+        clock_on_left: true,
+        cover_windows_clock: true,
+        ..PLACED_AT_96
+    });
+    assert_eq!(top.clock.0, rect(1848, 0, 72, 60));
+    assert_eq!(top.native_cover, Some((rect(1848, 997, 72, 63), None)));
+
+    // A vertical offset slides along the bar; it does not leave it.
+    let slid = place_side(ClockPlacement {
+        clock_on_left: true,
+        y_offset_dip: 30,
+        ..PLACED_AT_96
+    });
+    assert_eq!(slid.layer, Layer::Taskbar);
+    assert_eq!(slid.clock.0, rect(1848, 30, 72, 60));
+}
+
+#[test]
+fn a_floating_clock_beside_a_side_taskbar() {
+    let top = place_side(ClockPlacement {
+        location: ClockLocation::ScreenTop,
+        second_clock: true,
+        ..PLACED_AT_96
+    });
+    assert_eq!(top.layer, Layer::Floating);
+    assert_eq!(top.clock.0, rect(1776, 0, 72, 60));
+    assert_eq!(top.second, Some((rect(0, 0, 72, 60), None)));
+}
+
+#[test]
+fn the_top_of_the_screen_leaves_the_windows_clock_unless_covering_is_on() {
+    let off = ClockPlacement {
+        location: ClockLocation::ScreenTop,
+        ..PLACED_AT_96
+    };
+    let placed = place_bottom(off);
+    assert_eq!(placed.layer, Layer::Floating);
+    assert_eq!(placed.clock, (rect(1800, 0, 100, 48), None));
+    assert_eq!(placed.native_cover, None);
+    let layout = content_layout(rect(1800, 1032, 100, 48), &placed, false);
+    assert_eq!(layout.text_area, Some((0, 100)));
+
+    let covered = place_bottom(ClockPlacement {
+        cover_windows_clock: true,
+        cover_notifications: true,
+        ..off
+    });
+    let (cover, strip) = covered.native_cover.expect("the Windows clock is covered");
+    assert_eq!(
+        (cover.left(), cover.right(), cover.top()),
+        (1797, 1900, 1032)
+    );
+    // Show Desktop starts where the clock ends: there is no strip to add.
+    assert_eq!(strip, None);
+
+    // Offsets and width are free once off the taskbar.
+    let moved = place_bottom(ClockPlacement {
+        x_offset_dip: -200,
+        extra_width_dip: 40,
+        y_offset_dip: 10,
+        ..off
+    });
+    assert_eq!(moved.clock.0, rect(1560, 10, 140, 48));
+    // It stays on the monitor.
+    let clamped = place_bottom(ClockPlacement {
+        x_offset_dip: 200,
+        y_offset_dip: -200,
+        ..off
+    });
+    assert_eq!(clamped.clock.0, rect(1820, 0, 100, 48));
+}
+
+#[test]
+fn a_vertical_offset_leaves_the_taskbar_without_covering_show_desktop() {
+    // The bottom of the screen is where a bottom taskbar already is.
+    let bottom = place_bottom(ClockPlacement {
+        location: ClockLocation::ScreenBottom,
+        ..PLACED_AT_96
+    });
+    assert_eq!(bottom, place_bottom(PLACED_AT_96));
+
+    let raised = place_bottom(ClockPlacement {
+        y_offset_dip: -100,
+        ..PLACED_AT_96
+    });
+    assert_eq!(raised.layer, Layer::Floating);
+    assert_eq!(raised.clock.0, rect(1800, 932, 100, 48));
+
+    let nudged = place_bottom(ClockPlacement {
+        y_offset_dip: -10,
+        x_offset_dip: 60,
+        ..PLACED_AT_96
+    });
+    assert_eq!(nudged.clock.0, rect(1800, 1022, 100, 48));
+}
+
+#[test]
+fn only_a_clock_clear_of_the_taskbar_is_pinned_to_the_desktop() {
+    let pinned = ClockPlacement {
+        pin_to_desktop: true,
+        ..PLACED_AT_96
+    };
+    assert_eq!(place_bottom(pinned).layer, Layer::Taskbar);
+    let overlapping = ClockPlacement {
+        y_offset_dip: -10,
+        ..pinned
+    };
+    assert_eq!(place_bottom(overlapping).layer, Layer::Floating);
+    let clear = ClockPlacement {
+        y_offset_dip: -100,
+        ..pinned
+    };
+    assert_eq!(place_bottom(clear).layer, Layer::Desktop);
+    let top = ClockPlacement {
+        location: ClockLocation::ScreenTop,
+        ..pinned
+    };
+    assert_eq!(place_bottom(top).layer, Layer::Desktop);
+}
+
+#[test]
+fn a_second_clock_takes_the_other_end_of_the_taskbar() {
+    for clock_on_left in [false, true] {
+        let placed = place_bottom(ClockPlacement {
+            second_clock: true,
+            clock_on_left,
+            cover_windows_clock: false,
+            ..PLACED_AT_96
+        });
+        assert_eq!(placed.clock.0, rect(1797, 1032, 103, 48));
+        assert_eq!(placed.second, Some((rect(0, 1032, 100, 48), None)));
+        assert_eq!(placed.native_cover, None);
+        let layout = content_layout(rect(1800, 1032, 100, 48), &placed, true);
+        assert_eq!(layout.text_area, Some((0, 100)));
+    }
+    let top = place_bottom(ClockPlacement {
+        second_clock: true,
+        location: ClockLocation::ScreenTop,
+        ..PLACED_AT_96
+    });
+    assert_eq!(top.clock.0, rect(1800, 0, 100, 48));
+    assert_eq!(top.second, Some((rect(0, 0, 100, 48), None)));
+    // No room for two: one clock.
+    let narrow = place_clock(
+        rect(60, 1032, 100, 48),
+        None,
+        rect(0, 1032, 180, 48),
+        rect(0, 0, 180, 1080),
+        ClockPlacement {
+            second_clock: true,
+            ..PLACED_AT_96
+        },
+    );
+    assert_eq!(narrow.second, None);
+}
+
+#[test]
+fn placement_preferences_move_overlays_without_a_restart() {
+    let mut runtime = runtime(Monitors::Primary);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    let apply = |runtime: &mut Runtime<Fake>, draft: Preferences| {
+        runtime.handle(Input::Preferences(draft.validate().unwrap()));
+        *runtime.platform.moves.last().expect("the overlay moved")
+    };
+    let second = apply(
+        &mut runtime,
+        Preferences {
+            second_clock: true,
+            ..Preferences::default()
+        },
+    );
+    assert_eq!(second.second, Some((rect(0, 1032, 100, 48), None)));
+    let floating = apply(
+        &mut runtime,
+        Preferences {
+            location: ClockLocation::ScreenTop,
+            ..Preferences::default()
+        },
+    );
+    assert_eq!((floating.layer, floating.second), (Layer::Floating, None));
+    // Pinning alone changes no bounds but must still reach the platform.
+    let pinned = apply(
+        &mut runtime,
+        Preferences {
+            location: ClockLocation::ScreenTop,
+            pin_to_desktop: true,
+            ..Preferences::default()
+        },
+    );
+    assert_eq!(pinned.clock, floating.clock);
+    assert_eq!(pinned.layer, Layer::Desktop);
 }

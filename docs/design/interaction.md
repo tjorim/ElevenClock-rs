@@ -35,7 +35,8 @@ invoke, only `Platform::open_calendar` changes.
 
 * One element per visible clock window (`accessibility.rs`, `IRawElementProviderSimple` +
   `IInvokeProvider`, server-side, host provider from the HWND). The Windows-clock
-  cover used with left-of-taskbar placement is not a second clock element.
+  cover used when the custom clock is elsewhere is not a second clock element. A second
+  clock is one.
 * **Name** = displayed text in reading order (`"12:34, 14/10/2026"`, trimmed, at most 256
   characters). **ControlType** = Button. **AutomationId** = `ElevenClock.Clock`. Help text
   "Opens the calendar and notifications, or the program chosen in Settings". Not keyboard focusable.
@@ -86,6 +87,12 @@ restore uses `NIM_MODIFY` and never stacks a second icon.
   failed (the call returns once queued); the failure is visible in diagnostics.
 * Menu strings are fixed English.
 * Pause is deliberately not persisted.
+* A clock moved off the taskbar still follows it: it is hidden on fullscreen, while an auto-hidden taskbar is out of sight, and with an
+  unverified Windows clock. At the top of the screen it can cover the caption buttons of
+  a maximized window.
+* A pinned clock is behind other windows, so it is only seen and clicked where the
+  desktop shows. After **Show desktop** it can stay behind the desktop until it is
+  anchored again.
 * Left-of-taskbar placement occupies the left edge of the bottom taskbar. On a
   left-aligned Windows taskbar that edge can include Start; a click there runs
   the configured clock action. Discovery still fail-closes the Windows clock

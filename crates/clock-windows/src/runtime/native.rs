@@ -9,11 +9,10 @@
 //! (`events::enqueue`); the loop turns them into `Runtime` inputs after the
 //! message returns, so callbacks stay short and cannot re-enter runtime state.
 use super::{
-    Input, Observation, OverlayLayout, OverlayPlacement, PaintContext, PaintResult, Platform,
-    Reason, Runtime, ShellIdentity, UserAction, overlay_layout,
-    overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH},
+    Input, Layer, Observation, OverlayLayout, OverlayPlacement, PaintContext, PaintResult, Placed,
+    Platform, Reason, Runtime, ShellIdentity, UserAction, content_layout,
+    overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH, Strip},
     shell::{covers_monitor, is_click_through},
-    sits_off_native_clock,
 };
 use crate::bindings::*;
 use crate::{
@@ -183,10 +182,54 @@ pub struct NativePlatform {
     placements: HashMap<TaskbarKey, OverlayPlacement>,
 }
 
-/// The visible clock, plus the Windows-clock cover when the clock is on the left.
+/// The visible clock, the one at the other end of the taskbar, and the
+/// Windows-clock cover when no clock is in the Windows clock's place.
 struct OverlayGroup {
     clock: Overlay,
+    second: Option<Overlay>,
     cover: Option<Overlay>,
+}
+impl OverlayGroup {
+    fn windows(&self) -> impl Iterator<Item = &Overlay> {
+        std::iter::once(&self.clock)
+            .chain(&self.second)
+            .chain(&self.cover)
+    }
+    fn windows_mut(&mut self) -> impl Iterator<Item = &mut Overlay> {
+        std::iter::once(&mut self.clock)
+            .chain(&mut self.second)
+            .chain(&mut self.cover)
+    }
+    /// The visible clocks, each with whether it is the second one.
+    fn clocks_mut(&mut self) -> impl Iterator<Item = (bool, &mut Overlay)> {
+        std::iter::once((false, &mut self.clock))
+            .chain(self.second.iter_mut().map(|second| (true, second)))
+    }
+}
+
+fn strip(placed: Placed, vertical: bool) -> Option<Strip> {
+    placed.1.map(|(from, to)| Strip { from, to, vertical })
+}
+
+/// Create the hidden windows of one placement.
+fn create_group(
+    renderer: &Renderer,
+    taskbar: HWND,
+    placed: OverlayPlacement,
+) -> windows_core::Result<OverlayGroup> {
+    let pinned = placed.layer == Layer::Desktop;
+    let clock = |at: Placed| {
+        let strip = strip(at, placed.vertical);
+        Overlay::create(renderer, taskbar, at.0, strip, pinned)
+    };
+    Ok(OverlayGroup {
+        clock: clock(placed.clock)?,
+        second: placed.second.map(clock).transpose()?,
+        cover: placed
+            .native_cover
+            .map(|at| Overlay::create_cover(renderer, taskbar, at.0, strip(at, placed.vertical)))
+            .transpose()?,
+    })
 }
 
 impl NativePlatform {
@@ -210,12 +253,10 @@ impl NativePlatform {
     /// compared by value: a destroyed overlay's id simply matches nothing.
     fn key_for_window(&self, window: u64) -> Option<TaskbarKey> {
         self.overlays.iter().find_map(|(key, group)| {
-            (group.clock.window_id() == window
-                || group
-                    .cover
-                    .as_ref()
-                    .is_some_and(|cover| cover.window_id() == window))
-            .then_some(*key)
+            group
+                .windows()
+                .any(|overlay| overlay.window_id() == window)
+                .then_some(*key)
         })
     }
 
@@ -255,123 +296,133 @@ impl NativePlatform {
         };
         let keys: Vec<_> = self.overlays.keys().copied().collect();
         for key in keys {
-            let layout = self.layout(key);
+            let layouts = [self.layout(key, false), self.layout(key, true)];
+            let vertical = self.placements.get(&key).is_some_and(|p| p.vertical);
             let Some(dpi) = self.info.get(&key).map(|info| info.dpi) else {
                 continue;
             };
-            let Some(group) = self.overlays.get(&key) else {
+            let Some(group) = self.overlays.get_mut(&key) else {
                 continue;
             };
             let Some(text) = group.clock.last_text.clone() else {
                 continue;
             };
-            let cover_minimized = group
-                .cover
-                .as_ref()
-                .is_some_and(|cover| cover.is_shown() && cover.is_minimized());
-            if !group.clock.is_shown()
-                || (minimized_only && !group.clock.is_minimized() && !cover_minimized)
-            {
+            let minimized = group
+                .windows()
+                .any(|overlay| overlay.is_shown() && overlay.is_minimized());
+            if !group.clock.is_shown() || (minimized_only && !minimized) {
                 continue;
             }
             let (palette, edge) =
                 theme::overlay_palette(state.preferences.theme(), state.appearance, self.sampled);
-            let Some(group) = self.overlays.get_mut(&key) else {
-                continue;
-            };
             let mut restored = false;
-            if let Some(cover) = &mut group.cover {
-                match cover.restore_if_minimized() {
+            let mut failure = None;
+            for overlay in group.windows_mut() {
+                match overlay.restore_if_minimized() {
                     Ok(did) => restored |= did,
                     Err(error) => {
-                        cover.hide();
-                        group.clock.hide();
-                        self.overlay_failures
-                            .push((key, Reason::RenderFailed(format!("restore: {error}"))));
-                        continue;
+                        failure = Some(Reason::RenderFailed(format!("restore: {error}")));
+                        break;
                     }
-                }
-                cover.surface.mark_dirty();
-                if let Err(error) = cover.fill(&self.renderer, palette, edge) {
-                    cover.hide();
-                    group.clock.hide();
-                    self.overlay_failures
-                        .push((key, Reason::RenderFailed(error.to_string())));
-                    continue;
                 }
             }
-            match group.clock.restore_if_minimized() {
-                Ok(did) => restored |= did,
-                Err(error) => {
-                    group.clock.hide();
-                    if let Some(cover) = &mut group.cover {
-                        cover.hide();
-                    }
-                    self.overlay_failures
-                        .push((key, Reason::RenderFailed(format!("restore: {error}"))));
-                    continue;
+            if failure.is_none()
+                && let Some(cover) = &mut group.cover
+            {
+                cover.surface.mark_dirty();
+                if let Err(error) = cover.fill(&self.renderer, palette, edge.filter(|_| !vertical))
+                {
+                    failure = Some(Reason::RenderFailed(error.to_string()));
                 }
-            };
-            group.clock.surface.mark_dirty();
-            let request = paint_request(
-                &text,
-                &state.worst_case,
-                &state.preferences,
-                state.appearance,
-                dpi,
-                layout,
-                self.sampled,
-            );
-            let failure = match group.clock.paint(&self.renderer, &request) {
-                Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
-                    if restored || !group_shown(group) {
-                        show_group(group)
-                            .err()
-                            .map(|error| Reason::RenderFailed(format!("placement: {error}")))
-                    } else {
-                        None
+            }
+            if failure.is_none() {
+                for (second, overlay) in group.clocks_mut() {
+                    overlay.surface.mark_dirty();
+                    let request = paint_request(
+                        &text,
+                        &state.worst_case,
+                        &state.preferences,
+                        state.appearance,
+                        dpi,
+                        layouts[usize::from(second)],
+                        self.sampled,
+                    );
+                    failure = match overlay.paint(&self.renderer, &request) {
+                        Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => None,
+                        Ok(PaintOutcome::Overflow(overflow)) => Some(Reason::Overflow(overflow)),
+                        Err(error) => Some(Reason::RenderFailed(error.to_string())),
+                    };
+                    if failure.is_some() {
+                        break;
                     }
                 }
-                Ok(PaintOutcome::Overflow(overflow)) => Some(Reason::Overflow(overflow)),
-                Err(error) => Some(Reason::RenderFailed(error.to_string())),
-            };
+            }
+            if failure.is_none() && (restored || !group_shown(group)) {
+                failure = show_group(group)
+                    .err()
+                    .map(|error| Reason::RenderFailed(format!("placement: {error}")));
+            }
             if let Some(reason) = failure {
-                group.clock.hide();
-                if let Some(cover) = &mut group.cover {
-                    cover.hide();
-                }
+                hide_group(group);
                 self.overlay_failures.push((key, reason));
             }
         }
     }
 }
 
+/// Bottom to top: the cover, the clock, the second clock. Pinned clocks sit on
+/// the desktop, apart from a cover on the taskbar.
 fn show_group(group: &mut OverlayGroup) -> windows_core::Result<()> {
     if let Some(cover) = &mut group.cover {
         cover.show_anchored()?;
-        group.clock.show_above(cover.hwnd())?;
-    } else {
+    }
+    if group.clock.is_pinned() {
         group.clock.show_anchored()?;
+        if let Some(second) = &mut group.second {
+            second.show_anchored()?;
+        }
+        return Ok(());
+    }
+    match &group.cover {
+        Some(cover) => group.clock.show_above(cover.hwnd())?,
+        None => group.clock.show_anchored()?,
+    }
+    if let Some(second) = &mut group.second {
+        second.show_above(group.clock.hwnd())?;
     }
     Ok(())
 }
 
 fn hide_group(group: &mut OverlayGroup) {
-    group.clock.hide();
-    if let Some(cover) = &mut group.cover {
-        cover.hide();
-    }
+    group.windows_mut().for_each(Overlay::hide);
 }
 
 fn group_shown(group: &OverlayGroup) -> bool {
-    group.clock.is_shown() && group.cover.as_ref().is_none_or(Overlay::is_shown)
+    group.windows().all(Overlay::is_shown)
 }
 
 fn group_anchored(group: &OverlayGroup) -> bool {
-    match &group.cover {
-        Some(cover) => cover.is_anchored() && group.clock.is_immediately_above(cover.hwnd()),
-        None => group.clock.is_anchored(),
+    if group
+        .cover
+        .as_ref()
+        .is_some_and(|cover| !cover.is_anchored())
+    {
+        return false;
     }
+    if group.clock.is_pinned() {
+        return group.clock.is_anchored() && group.second.as_ref().is_none_or(Overlay::is_anchored);
+    }
+    // The second clock sits between the clock and whatever was above it.
+    let below = group.cover.as_ref().map(Overlay::hwnd);
+    let clock = match below {
+        Some(cover) => group.clock.is_immediately_above(cover),
+        None => group.clock.is_anchored(),
+    };
+    clock
+        && group
+            .second
+            .as_ref()
+            .is_none_or(|second| second.is_immediately_above(group.clock.hwnd()))
 }
 
 fn paint_request<'a>(
@@ -384,6 +435,8 @@ fn paint_request<'a>(
     sample: Option<(theme::Rgb, theme::Rgb)>,
 ) -> PaintRequest<'a> {
     let (palette, edge) = theme::overlay_palette(preferences.theme(), appearance, sample);
+    // The sampled line is the top of a horizontal taskbar.
+    let edge = edge.filter(|_| !layout.off_taskbar && !layout.vertical);
     PaintRequest {
         text,
         worst_case,
@@ -394,18 +447,16 @@ fn paint_request<'a>(
         palette,
         edge,
         text_area: layout.text_area,
-        divider_x: layout.divider_x,
+        divider: layout.divider,
+        vertical: layout.vertical,
     }
 }
 
 impl NativePlatform {
-    fn layout(&self, key: TaskbarKey) -> OverlayLayout {
+    fn layout(&self, key: TaskbarKey, second: bool) -> OverlayLayout {
         let clock = self.info.get(&key).and_then(|info| info.clock_rect);
         match (clock, self.placements.get(&key)) {
-            (Some(clock), Some(placed)) if sits_off_native_clock(placed.clock.0, clock) => {
-                overlay_layout(placed.clock.0, placed.clock)
-            }
-            (Some(clock), Some(placed)) => overlay_layout(clock, placed.clock),
+            (Some(clock), Some(placed)) => content_layout(clock, placed, second),
             _ => OverlayLayout::default(),
         }
     }
@@ -423,7 +474,10 @@ impl NativePlatform {
             return;
         };
         let clock = self.info.get(&key).and_then(|info| info.clock_rect);
+        // A clock off the taskbar would sample whatever is behind it; the
+        // Windows clock's own place is always taskbar.
         let region = match (clock, placed.native_cover) {
+            (Some(clock), _) if placed.layer != Layer::Taskbar => clock,
             (Some(clock), Some(cover)) if cover.0.left() <= clock.left() => cover.0,
             _ => placed.clock.0,
         };
@@ -552,17 +606,9 @@ impl Platform for NativePlatform {
         let taskbar = self
             .taskbar_window(key)
             .ok_or_else(|| "taskbar window is no longer current".to_string())?;
-        let clock = Overlay::create(&self.renderer, taskbar, placed.clock.0, placed.clock.1)
-            .map_err(|e| e.to_string())?;
-        let cover = match placed.native_cover {
-            Some((bounds, strip)) => Some(
-                Overlay::create_cover(&self.renderer, taskbar, bounds, strip)
-                    .map_err(|e| e.to_string())?,
-            ),
-            None => None,
-        };
+        let group = create_group(&self.renderer, taskbar, placed).map_err(|e| e.to_string())?;
         self.placements.insert(key, placed);
-        self.overlays.insert(key, OverlayGroup { clock, cover });
+        self.overlays.insert(key, group);
         Ok(())
     }
     fn set_bounds(&mut self, key: TaskbarKey, placed: OverlayPlacement) -> Result<(), String> {
@@ -574,24 +620,61 @@ impl Platform for NativePlatform {
             .overlays
             .get_mut(&key)
             .ok_or_else(|| "no overlay window".to_string())?;
+        // Windows may ignore a later promotion to the taskbar's band (#23), so a
+        // change of pinning gets new windows, born where they belong.
+        if group.clock.is_pinned() != (placed.layer == Layer::Desktop) {
+            let text = group.clock.last_text.clone();
+            let mut rebuilt =
+                create_group(&self.renderer, taskbar, placed).map_err(|e| e.to_string())?;
+            if let Some(text) = &text {
+                rebuilt
+                    .clocks_mut()
+                    .for_each(|(_, clock)| clock.remember_text(text));
+            }
+            *group = rebuilt;
+            return Ok(());
+        }
+        let error = |e: windows_core::Error| e.to_string();
         group
             .clock
-            .set_bounds(placed.clock.0, placed.clock.1)
-            .map_err(|e| e.to_string())?;
-        match (placed.native_cover, group.cover.as_mut()) {
-            (Some((bounds, strip)), Some(cover)) => {
-                cover.set_bounds(bounds, strip).map_err(|e| e.to_string())?;
+            .set_bounds(placed.clock.0, strip(placed.clock, placed.vertical))
+            .map_err(error)?;
+        match (placed.second, group.second.as_mut()) {
+            (Some(at), Some(second)) => second
+                .set_bounds(at.0, strip(at, placed.vertical))
+                .map_err(error)?,
+            (Some(at), None) => {
+                let mut second = Overlay::create(
+                    &self.renderer,
+                    taskbar,
+                    at.0,
+                    strip(at, placed.vertical),
+                    group.clock.is_pinned(),
+                )
+                .map_err(error)?;
+                if let Some(text) = &group.clock.last_text {
+                    second.remember_text(text);
+                }
+                group.second = Some(second);
             }
-            (Some((bounds, strip)), None) => {
+            (None, _) => group.second = None,
+        }
+        match (placed.native_cover, group.cover.as_mut()) {
+            (Some(at), Some(cover)) => cover
+                .set_bounds(at.0, strip(at, placed.vertical))
+                .map_err(error)?,
+            (Some(at), None) => {
                 group.cover = Some(
-                    Overlay::create_cover(&self.renderer, taskbar, bounds, strip)
-                        .map_err(|e| e.to_string())?,
+                    Overlay::create_cover(
+                        &self.renderer,
+                        taskbar,
+                        at.0,
+                        strip(at, placed.vertical),
+                    )
+                    .map_err(error)?,
                 );
             }
-            (None, Some(_)) => {
-                group.cover = None;
-            }
-            (None, None) => {}
+            (None, _) => group.cover = None,
         }
         Ok(())
     }
@@ -600,20 +683,18 @@ impl Platform for NativePlatform {
         self.placements.remove(&key);
     }
     fn paint(&mut self, key: TaskbarKey, context: &PaintContext<'_>) -> PaintResult {
-        let layout = self.layout(key);
+        let layouts = [self.layout(key, false), self.layout(key, true)];
         let Some(dpi) = self.info.get(&key).map(|i| i.dpi) else {
             return PaintResult::Failed("taskbar metadata unavailable".into());
         };
+        let vertical = self.placements.get(&key).is_some_and(|p| p.vertical);
         let Some(group) = self.overlays.get_mut(&key) else {
             return PaintResult::Failed("no overlay window".into());
         };
-        if let Err(error) = group.clock.restore_if_minimized() {
-            hide_group(group);
-            return PaintResult::Failed(format!("restore: {error}"));
-        }
-        if let Some(cover) = &mut group.cover
-            && let Err(error) = cover.restore_if_minimized()
-        {
+        let restored = group
+            .windows_mut()
+            .try_for_each(|overlay| overlay.restore_if_minimized().map(drop));
+        if let Err(error) = restored {
             hide_group(group);
             return PaintResult::Failed(format!("restore: {error}"));
         }
@@ -633,7 +714,7 @@ impl Platform for NativePlatform {
             return PaintResult::Failed("no overlay window".into());
         };
         if let Some(cover) = &mut group.cover {
-            match cover.fill(&self.renderer, palette, edge) {
+            match cover.fill(&self.renderer, palette, edge.filter(|_| !vertical)) {
                 Ok(PaintOutcome::Overflow(overflow)) => {
                     hide_group(group);
                     self.remember(context);
@@ -647,36 +728,42 @@ impl Platform for NativePlatform {
                 Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {}
             }
         }
-        let request = paint_request(
-            context.text,
-            context.worst_case,
-            context.preferences,
-            context.appearance,
-            dpi,
-            layout,
-            self.sampled,
-        );
-        let result = match group.clock.paint(&self.renderer, &request) {
-            Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
-                group.clock.remember_text(context.text);
-                // Expose only after correct pixels exist; re-anchor if needed.
-                if !group_shown(group) || !group_anchored(group) {
-                    match show_group(group) {
-                        Ok(()) => PaintResult::Painted,
-                        Err(error) => PaintResult::Failed(format!("placement: {error}")),
-                    }
-                } else {
-                    PaintResult::Painted
+        // Either clock failing hides all of them: the Windows clock must show.
+        let mut failed = None;
+        for (second, overlay) in group.clocks_mut() {
+            let request = paint_request(
+                context.text,
+                context.worst_case,
+                context.preferences,
+                context.appearance,
+                dpi,
+                layouts[usize::from(second)],
+                self.sampled,
+            );
+            match overlay.paint(&self.renderer, &request) {
+                Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
+                    overlay.remember_text(context.text);
                 }
+                Ok(PaintOutcome::Overflow(overflow)) => {
+                    failed = Some(PaintResult::Overflow(overflow));
+                }
+                Err(error) => failed = Some(PaintResult::Failed(error.to_string())),
             }
-            Ok(PaintOutcome::Overflow(overflow)) => {
-                hide_group(group);
-                PaintResult::Overflow(overflow)
+            if failed.is_some() {
+                break;
             }
-            Err(error) => {
-                hide_group(group);
-                PaintResult::Failed(error.to_string())
+        }
+        let result = if let Some(failed) = failed {
+            hide_group(group);
+            failed
+        } else if !group_shown(group) || !group_anchored(group) {
+            // Expose only after correct pixels exist; re-anchor if needed.
+            match show_group(group) {
+                Ok(()) => PaintResult::Painted,
+                Err(error) => PaintResult::Failed(format!("placement: {error}")),
             }
+        } else {
+            PaintResult::Painted
         };
         self.remember(context);
         result
@@ -750,11 +837,9 @@ impl Platform for NativePlatform {
         // Re-anchoring cannot bring back a minimized overlay (SWP_SHOWWINDOW does
         // not restore it), and a date-only clock may not repaint for hours.
         if self.overlays.values().any(|group| {
-            (group.clock.is_shown() && group.clock.is_minimized())
-                || group
-                    .cover
-                    .as_ref()
-                    .is_some_and(|cover| cover.is_shown() && cover.is_minimized())
+            group
+                .windows()
+                .any(|overlay| overlay.is_shown() && overlay.is_minimized())
         }) {
             self.redraw_shown(true);
         }
@@ -767,9 +852,8 @@ impl Platform for NativePlatform {
                 self.overlay_failures
                     .push((key, Reason::RenderFailed(format!("placement: {error}"))));
             }
-            group.clock.confirm_exposure();
-            if let Some(cover) = &mut group.cover {
-                cover.confirm_exposure();
+            for overlay in group.windows_mut() {
+                overlay.confirm_exposure();
             }
         }
     }

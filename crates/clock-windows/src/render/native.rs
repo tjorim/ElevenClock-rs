@@ -450,9 +450,12 @@ pub struct PaintRequest<'a> {
     /// `(left, width)` of the area the text is fitted and centred in; `None` is
     /// the whole window. The background always fills the window.
     pub text_area: Option<(i32, i32)>,
-    /// Client x of a 1px vertical divider marking where the clock ends and the
-    /// covered notification area begins; `None` draws no divider.
-    pub divider_x: Option<i32>,
+    /// Client position, along the taskbar, of a 1px divider marking where the
+    /// clock ends and the covered notification area begins; `None` draws none.
+    pub divider: Option<i32>,
+    /// The taskbar is on the side of the screen: `text_area` is `(top, height)`
+    /// and the divider is a horizontal line.
+    pub vertical: bool,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaintOutcome {
@@ -470,7 +473,8 @@ struct PaintKey {
     lines: Vec<String>,
     palette: Palette,
     edge: Option<Rgb>,
-    divider_x: Option<i32>,
+    divider: Option<i32>,
+    vertical: bool,
     text_area: Option<(i32, i32)>,
     font_bits: u32,
     style: TextStyle,
@@ -683,9 +687,18 @@ impl ClockSurface {
                 available: region,
             }));
         }
-        let slot = request.text_area.map_or(region, |(_, width)| PixelSize {
-            width: width.clamp(1, region.width),
-            height: region.height,
+        let slot = request.text_area.map_or(region, |(_, length)| {
+            if request.vertical {
+                PixelSize {
+                    width: region.width,
+                    height: length.clamp(1, region.height),
+                }
+            } else {
+                PixelSize {
+                    width: length.clamp(1, region.width),
+                    height: region.height,
+                }
+            }
         });
         // Cache the fitted size for future date samples so ordinary ticks do
         // not repeatedly search sizes or change the appearance.
@@ -759,7 +772,8 @@ impl ClockSurface {
             lines: request.text.lines.clone(),
             palette: request.palette,
             edge: request.edge,
-            divider_x: request.divider_x,
+            divider: request.divider,
+            vertical: request.vertical,
             text_area: request.text_area,
             font_bits: font_px.to_bits(),
             style: request.style,
@@ -862,11 +876,16 @@ impl ClockSurface {
         // Where the clock ends and the covered notification area begins: a subtle
         // step off the background, lighter on dark layouts and darker on light
         // ones, so it reads as a seam and not a border.
-        let divider = match request.divider_x {
-            Some(x) => Some((x, solid(subtle_divider(palette.background))?)),
+        let divider = match request.divider {
+            Some(at) => Some((at, solid(subtle_divider(palette.background))?)),
             None => None,
         };
-        let text_left = request.text_area.map_or(0, |(left, _)| left);
+        let text_start = request.text_area.map_or(0, |(start, _)| start);
+        let (text_left, text_top) = if request.vertical {
+            (0, text_start)
+        } else {
+            (text_start, 0)
+        };
         // SAFETY: draw calls are bracketed on the UI thread that owns the target.
         unsafe {
             target.BeginDraw();
@@ -881,18 +900,28 @@ impl ClockSurface {
                 target.FillRectangle(core::ptr::from_ref(&rect), edge_brush);
             }
             if let Some((divider, divider_brush)) = &divider {
-                let rect = D2D_RECT_F {
-                    left: *divider as f32,
-                    top: 0.0,
-                    right: (*divider + 1) as f32,
-                    bottom: region.height as f32,
+                let (at, next) = (*divider as f32, (*divider + 1) as f32);
+                let rect = if request.vertical {
+                    D2D_RECT_F {
+                        left: 0.0,
+                        top: at,
+                        right: region.width as f32,
+                        bottom: next,
+                    }
+                } else {
+                    D2D_RECT_F {
+                        left: at,
+                        top: 0.0,
+                        right: next,
+                        bottom: region.height as f32,
+                    }
                 };
                 target.FillRectangle(core::ptr::from_ref(&rect), divider_brush);
             }
             target.DrawTextLayout(
                 Vector2 {
                     x: (text_left + padding) as f32,
-                    y: 0.0,
+                    y: text_top as f32,
                 },
                 &layout,
                 &brush,
