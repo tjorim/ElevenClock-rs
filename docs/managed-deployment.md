@@ -269,8 +269,10 @@ and details are in [Replacing a managed or portable copy](releasing.md#replacing
   ElevenClock-rs is already installed, so it cannot switch the account back.
 - After exit code 20, run the same command again: the launcher could not be removed.
 - A user who signs in while setup is working may have to start the clock by hand once.
-- Updates no longer come from the share. The installed app checks for updates itself
-  unless you turn that off.
+- Updates no longer come from the share, so deploy new versions with your own tool. The
+  installed app gets the update controls in Settings; automatic checks are off until the
+  user turns them on. A [machine policy](adr/0003-update-checks.md#machine-policy) turns
+  the checks off for everyone.
 
 ## Where things are on a client
 

@@ -13,7 +13,7 @@ Intune, Configuration Manager or a similar tool.
 | Install and upgrade | `ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP` |
 | Uninstall | `"%LOCALAPPDATA%\Programs\ElevenClock-rs\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP` |
 | Detection | The uninstall entry in `HKCU` together with the file version of `elevenclock-rs.exe` ([details](#detection)) |
-| Exit codes | `0` is success. `1` and `7` mean that setup refused. Any other non-zero value is a failure too ([details](#exit-codes-and-logs)) |
+| Exit codes | `0` is success. `1` and `7` mean that setup refused, `20` that `/REPLACEOTHER` did not finish. Any other non-zero value is a failure too ([details](#exit-codes-and-logs)) |
 | Restart | Setup never needs a Windows restart |
 | After the install | The user opens the app from Start once, and turns on startup if they want it |
 | Trust | The files are not code-signed ([details](#trust-and-applocker)) |
@@ -89,7 +89,7 @@ clock does not exit in time, setup stops with code 7 and changes no files. A clo
 was not running is not started.
 
 A running portable copy is closed too, and that same copy is started again unless you use
-`/REPLACEOTHER`. The full rules are in
+`/REPLACEOTHER`, which starts the installed copy instead. The full rules are in
 [Installing while the clock runs](releasing.md#installing-while-the-clock-runs).
 
 If you wrap the command in PowerShell, do not use `Start-Process -Wait`. It also waits for
@@ -168,10 +168,11 @@ beside the installed one.
 | --- | --- | --- |
 | 0 | Installed | |
 | 1 | Setup refused at the start: a managed copy is present, or the clock runs and `/CLOSEAPP` is missing | Fix the command. Trying again does not help |
-| 7 | Setup refused before it changed files: the clock did not exit in time or could not be closed | Try again later |
+| 7 | Setup refused before it changed files: the clock or a managed launcher did not exit in time, the clock could not be closed, or `/REPLACEOTHER` was combined with another `/DIR` | Try again later, without `/DIR` |
+| 20 | Only with `/REPLACEOTHER`: the app is installed, but the other copy was not replaced completely | Run the same command again |
 | Other | See [Setup exit codes](https://jrsoftware.org/ishelp/topic_setupexitcodes.htm) | Read the log |
 
-Do not register 1 or 7 as success codes. The uninstaller returns 0 when it is done and
+Do not register 1, 7 or 20 as success codes. The uninstaller returns 0 when it is done and
 [any other value](https://jrsoftware.org/ishelp/topic_uninstexitcodes.htm) when it refused
 or failed.
 
@@ -179,13 +180,18 @@ Codes 1 and 7 can have more than one cause. These log lines tell them apart:
 
 | Log line starts with | Cause |
 | --- | --- |
-| `refused: managed copy present` | A managed copy is installed for this user (code 1) |
+| `refused: managed copy present` | A managed copy is installed for this user (code 1, or code 7 with `/DIR`) |
 | `refused: managed copy is running` | A managed copy runs from another folder (code 7) |
 | `refused: app still running; exit ElevenClock-rs first, or use /CLOSEAPP` | `/CLOSEAPP` is missing (code 1) |
 | `refused: app still running, and` | The clock cannot be closed. It may run elevated (code 7) |
-| `timed out:` | The clock, its helper process or another session of this user still uses the program file (code 7) |
+| `timed out:` | The clock, its helper process, a managed launcher or another session of this user still uses the program files (code 7) |
 | `closing:`, `closed:` | The clock was asked to exit, and has exited |
 | `restarted:`, `restart skipped:`, `restart failed:` | What happened to the clock afterwards. A failed restart does not change the exit code |
+| `other copy replaced` | `/REPLACEOTHER` finished |
+| `incomplete:` | What `/REPLACEOTHER` could not finish (code 20) |
+| `restart withheld:` | The clock was not started, because the managed launcher is still there (code 20) |
+| `startup:`, `template links:` | Whether the user's entry was moved to the installed copy, or left alone |
+| `launcher file removed:` | One file of the managed launcher was removed |
 
 Setup logs contain file paths, which include the user name. The app's own log is
 `%LOCALAPPDATA%\ElevenClock-rs\logs\elevenclock-rs.log`.
@@ -235,9 +241,9 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
 
 | Situation | With `/REPLACEOTHER` |
 | --- | --- |
-| Managed copy | Becomes an installed copy. Setup removes the local launcher and its own files from the program folder |
-| Portable copy that is running | Is closed. The installed copy starts instead |
-| Startup entry or template links of the old copy | Point to the installed copy. Setup never turns startup on, and an entry switched off in Windows stays off |
+| Managed copy | Becomes an installed copy. Setup removes the local launcher and the launcher's own files from the program folder |
+| Clock that is running, managed or portable | Is closed. The installed copy starts instead |
+| Startup entry or template links of the old copy | Point to the installed copy. Entries that this project did not write stay as they are. Setup never turns startup on, and an entry switched off in Windows stays off |
 | Preferences, presets, logs and managed inventory | Kept. All copies already share them |
 
 Know what stays behind:
@@ -251,8 +257,23 @@ Know what stays behind:
   when every account has moved.
 
 If the portable copy is newer than the installer, the [downgrade limits](#what-is-kept)
-apply. If setup cannot remove the managed launcher, it reports a failure and the app stays
-in managed mode. Run the same command again to finish the switch.
+apply.
+
+What can go wrong:
+
+- **A launcher is busy.** Setup waits up to about a minute for it. If it does not end,
+  setup stops with code 7 and changes no files.
+- **Setup fails before the new files are in place.** The old copy stays usable, and starts
+  again if setup closed it.
+- **The switch is not complete.** Setup ends with code 20. If the launcher is still there,
+  setup does not start the clock, because it would run as a managed copy. Run the same
+  command again to finish. The [detection script](#detection) does not report the app as
+  installed while the launcher is there.
+- **The user starts the clock while setup is working,** by hand or by signing in. That clock
+  does not stay open. The user starts it again afterwards.
+
+The exact rules are in
+[Replacing a managed or portable copy](releasing.md#replacing-a-managed-or-portable-copy).
 
 ## Replace the original ElevenClock
 
@@ -325,12 +346,17 @@ Use AppLocker's audit mode in your pilot to find every program that needs a rule
 The [installer test](https://github.com/tjorim/ElevenClock-rs/blob/main/scripts/test-rust-installer.ps1)
 runs the silent commands on a GitHub-hosted Windows runner with a disposable account. It
 covers install, upgrade from 0.4.0 with the clock running, refusal, timeout and uninstall.
+A [second test](https://github.com/tjorim/ElevenClock-rs/blob/main/scripts/test-rust-replace.ps1)
+runs `/REPLACEOTHER` on the released 0.4.0 managed and portable copies. The runner is
+Windows Server with an administrator account, not a standard user's Windows 11 PC.
 
 These have not been tried:
 
 - Intune, Configuration Manager and every other deployment tool, including their detection
   rules, supersedence, and handling of variables and exit codes.
 - The detection script and the PowerShell wrapper on this page.
+- `/REPLACEOTHER` without `/VERYSILENT`, so with the wizard, and with a launcher on a real
+  network share.
 - AppLocker, Software Restriction Policies and App Control for Business.
 - An install as SYSTEM or with another account's administrator rights.
 - Roaming and non-persistent profiles.
