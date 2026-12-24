@@ -80,6 +80,8 @@ public static class PackageWindow {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint kind);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int max);
@@ -117,8 +119,17 @@ public static class PackageWindow {
   public static bool Press(string caption) {
     IntPtr button = SetupControl(caption, true), ignored;
     if (button == IntPtr.Zero) return false;
+    var kind = new StringBuilder(256); GetClassName(button, kind, 256);
     // Bounded: pressing Install only returns after a prompt it shows is answered.
-    SendMessageTimeout(GetParent(button), 0x111, (IntPtr)GetDlgCtrlID(button), button, 0, 2000, out ignored); // WM_COMMAND, BN_CLICKED
+    if (kind.ToString().Contains("Radio")) {
+      // Selects it as a real click does. BM_CLICK needs an active window.
+      SetForegroundWindow(GetAncestor(button, 2));
+      SendMessageTimeout(button, 0xF5, IntPtr.Zero, IntPtr.Zero, 0, 2000, out ignored);
+    } else {
+      // WM_COMMAND, BN_CLICKED. Setup's buttons have their window handle as ID; only
+      // its low word belongs here, the high word is the notification code (0).
+      SendMessageTimeout(GetParent(button), 0x111, (IntPtr)(GetDlgCtrlID(button) & 0xFFFF), button, 0, 2000, out ignored);
+    }
     return true;
   }
   // What Setup and Uninstall show now, for a failure message.
@@ -217,6 +228,21 @@ public static class Integrity {
   }
 }
 '@
+# A separate program, so it can run at another integrity level than the harness.
+$postCloseSource = @'
+using System;
+using System.Runtime.InteropServices;
+public static class PostClose {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
+  [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+  // 0 if WM_CLOSE was accepted, else the Windows error; -1 without a clock.
+  public static int Main() {
+    IntPtr host = FindWindow("ElevenClock-rs.Runtime.Host", null);
+    if (host == IntPtr.Zero) return -1;
+    return PostMessage(host, 0x10, IntPtr.Zero, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
+  }
+}
+'@
 function Run-Setup([string]$file, [string]$label, [string[]]$extra = @()) {
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$evidence/$label.log`"") + $extra
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
@@ -233,6 +259,9 @@ function Uninstall([string]$directory, [string]$label, [string[]]$extra = @()) {
     Invoke-Setup (Join-Path $directory 'unins000.exe') $label -extra $extra
     Assert (!(Test-Path (Join-Path $directory 'elevenclock-rs.exe'))) 'Uninstall left the executable'
     Assert (!(Test-Path $shortcut)) 'Uninstall left the Start menu shortcut'
+    # The uninstaller deletes itself just after this process returns. A setup started
+    # before that would name its own uninstaller unins001.exe.
+    Wait-Until { !(Test-Path (Join-Path $directory 'unins000.exe')) } 'Uninstall left its own executable'
 }
 function Wait-App {
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -339,6 +368,37 @@ function Start-Wizard([string]$label) {
     Assert ([PackageWindow]::ClockProcess() -ne 0) 'The clock was closed before the last wizard step'
     Step-Setup $PageText.Ready { Press-Setup 'Install' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
 }
+# Path, time and hash of everything in the installation folder.
+function Get-InstalledFiles {
+    @(Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+        "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)"
+    }) -join "`n"
+}
+# Closes a wizard or clock that a failed case left open. Every one is ours: the harness
+# starts without any. A wizard is a loader plus a child process.
+function Close-Leftovers {
+    if ($interactive -and !$interactive.HasExited) { & "$env:SystemRoot/System32/taskkill.exe" /PID $interactive.Id /T /F | Out-Null }
+    Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+}
+# Independent cases: each prepares its own start, so one failure does not hide the
+# next. The run still fails at the end.
+$failures = @()
+function Invoke-Case([string]$caseName, [string]$passed, [scriptblock]$body) {
+    try {
+        & $body
+        $results[$caseName] = "passed: $passed"
+    } catch {
+        $results[$caseName] = "FAILED: $_"
+        $script:failures += "${caseName}: $_`n$($_.ScriptStackTrace)"
+    } finally { Close-Leftovers }
+    Write-Host "Case ${caseName}: $($results[$caseName])"
+}
+# The candidate installed, and no clock running.
+function Reset-Candidate([string]$label) {
+    Invoke-Setup $installer "prepare-$label"
+    Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'Preparation did not install the candidate'
+}
 try {
     # Verify every downloaded artifact before any installation/launch.
     foreach ($line in Get-Content "$packageRoot/SHA256SUMS.txt") {
@@ -430,186 +490,206 @@ try {
     Remove-ItemProperty $run $value
     Remove-ItemProperty $approved $value
     $results.malformedStartupOwnership = 'passed'
-    # Setup and uninstall while the clock runs (/CLOSEAPP and the prompt).
-    Invoke-Setup $installer 'close-not-running' -extra '/CLOSEAPP'
-    Assert-NoClock 'Setup started a clock that was not running'
-    Assert (!(Test-Log 'close-not-running' 'restarted: ')) 'Setup logged a restart without a running clock'
-    $clock = Start-Clock $exe
-    $code = Run-Setup $installer 'running-without-flag'
-    Assert ($code -eq 1) "Silent setup without /CLOSEAPP must refuse with code 1, not $code"
-    Assert (Test-Log 'running-without-flag' 'refused: app still running') 'Refusal without /CLOSEAPP was not logged'
-    Assert-SameClock $clock 'Setup without /CLOSEAPP disturbed the clock'
-    Invoke-Setup $installer 'running-with-flag' -extra '/CLOSEAPP'
-    foreach ($line in 'closing: ', 'closed: ', 'restarted: ') { Assert (Test-Log 'running-with-flag' $line) "Log lacks '$line'" }
-    $clock = Assert-Restarted $clock $exe
-    Assert ($null -eq (Read-Run $value)) 'Closing and restarting registered startup'
-    $results.closeAndRestart = 'passed: refused without /CLOSEAPP; closed and restarted with it; not started when it was not running'
-
-    # An app that does not respond: no file changes, no termination. The request
-    # stays queued, so the clock exits once it responds again.
-    $written = (Get-Item -LiteralPath $exe).LastWriteTimeUtc
-    Assert ([PackageWindow]::NtSuspendProcess($clock.Handle) -eq 0) 'Could not suspend the clock'
-    try {
-        $code = Run-Setup $installer 'close-timeout' '/CLOSEAPP'
-        Assert ($code -eq 7) "Setup must stop with code 7 when the clock does not exit, not $code"
-        Assert (Test-Log 'close-timeout' 'timed out: ') 'Timeout was not logged'
-        Assert (!(Test-Log 'close-timeout' 'restarted: ')) 'Setup started a second clock beside the unresponsive one'
-        Assert (Test-Log 'close-timeout' 'restart skipped: ') 'The skipped restart was not logged'
-        Assert-SameClock $clock 'Setup terminated an unresponsive clock'
-    } finally { [PackageWindow]::NtResumeProcess($clock.Handle) | Out-Null }
-    Assert ($clock.WaitForExit(20000)) 'The resumed clock ignored the close request'
-
+    # Setup and uninstall while the clock runs (/CLOSEAPP and the prompts).
+    Invoke-Case 'closeAndRestart' 'refused without /CLOSEAPP; closed and restarted with it; not started when it was not running' {
+        Reset-Candidate 'close'
+        Invoke-Setup $installer 'close-not-running' -extra '/CLOSEAPP'
+        Assert-NoClock 'Setup started a clock that was not running'
+        Assert (!(Test-Log 'close-not-running' 'restarted: ')) 'Setup logged a restart without a running clock'
+        $clock = Start-Clock $exe
+        $code = Run-Setup $installer 'running-without-flag'
+        Assert ($code -eq 1) "Silent setup without /CLOSEAPP must refuse with code 1, not $code"
+        Assert (Test-Log 'running-without-flag' 'refused: app still running') 'Refusal without /CLOSEAPP was not logged'
+        Assert-SameClock $clock 'Setup without /CLOSEAPP disturbed the clock'
+        Invoke-Setup $installer 'running-with-flag' -extra '/CLOSEAPP'
+        foreach ($line in 'closing: ', 'closed: ', 'restarted: ') { Assert (Test-Log 'running-with-flag' $line) "Log lacks '$line'" }
+        $clock = Assert-Restarted $clock $exe
+        Assert ($null -eq (Read-Run $value)) 'Closing and restarting registered startup'
+    }
+    # No file changes, no termination. The request stays queued, so the clock exits
+    # once it responds again.
+    Invoke-Case 'unresponsiveClock' 'setup refused with code 7 and changed nothing; the clock was not terminated' {
+        Reset-Candidate 'unresponsive'
+        $before = Get-InstalledFiles
+        $clock = Start-Clock $exe
+        Assert ([PackageWindow]::NtSuspendProcess($clock.Handle) -eq 0) 'Could not suspend the clock'
+        try {
+            $code = Run-Setup $installer 'close-timeout' '/CLOSEAPP'
+            Assert ($code -eq 7) "Setup must stop with code 7 when the clock does not exit, not $code"
+            Assert (Test-Log 'close-timeout' 'timed out: ') 'Timeout was not logged'
+            Assert (!(Test-Log 'close-timeout' 'restarted: ')) 'Setup started a second clock beside the unresponsive one'
+            Assert (Test-Log 'close-timeout' 'restart skipped: ') 'The skipped restart was not logged'
+            Assert-SameClock $clock 'Setup terminated an unresponsive clock'
+        } finally { [PackageWindow]::NtResumeProcess($clock.Handle) | Out-Null }
+        Assert ($clock.WaitForExit(20000)) 'The resumed clock ignored the close request'
+        Assert ((Get-InstalledFiles) -eq $before) 'A refused setup changed installed files'
+    }
     # The app exits but its helper does not: the file is still in use, so setup
     # refuses and starts the untouched copy again.
-    $clock = Start-Clock $exe
-    $info = New-Object Diagnostics.ProcessStartInfo $exe, '--elevenclock-rs-discovery-helper 1'
-    $info.UseShellExecute = $false
-    $info.RedirectStandardInput = $true  # It waits here for a handshake.
-    $helper = [Diagnostics.Process]::Start($info)
-    try {
-        $code = Run-Setup $installer 'helper-timeout' '/CLOSEAPP'
-        Assert (!$helper.HasExited) 'Setup terminated the helper, or it never waited'
-        Assert ($code -eq 7) "Setup must stop with code 7 while a helper runs, not $code"
-        Assert (Test-Log 'helper-timeout' 'timed out: ') 'Helper timeout was not logged'
-        $clock = Assert-Restarted $clock $exe
-        Assert (Test-Log 'helper-timeout' 'restarted: ') 'Restart after a failed setup was not logged'
-    } finally {
-        $helper.StandardInput.Close()
-        Assert ($helper.WaitForExit(10000)) 'The test helper did not exit'
+    Invoke-Case 'lingeringHelper' 'setup refused with code 7, changed nothing and started the closed clock again' {
+        Reset-Candidate 'helper'
+        $before = Get-InstalledFiles
+        $clock = Start-Clock $exe
+        $info = New-Object Diagnostics.ProcessStartInfo $exe, '--elevenclock-rs-discovery-helper 1'
+        $info.UseShellExecute = $false
+        $info.RedirectStandardInput = $true  # It waits here for a handshake.
+        $helper = [Diagnostics.Process]::Start($info)
+        try {
+            $code = Run-Setup $installer 'helper-timeout' '/CLOSEAPP'
+            Assert (!$helper.HasExited) 'Setup terminated the helper, or it never waited'
+            Assert ($code -eq 7) "Setup must stop with code 7 while a helper runs, not $code"
+            Assert (Test-Log 'helper-timeout' 'timed out: ') 'Helper timeout was not logged'
+            $clock = Assert-Restarted $clock $exe
+            Assert (Test-Log 'helper-timeout' 'restarted: ') 'Restart after a failed setup was not logged'
+        } finally {
+            $helper.StandardInput.Close()
+            Assert ($helper.WaitForExit(10000)) 'The test helper did not exit'
+        }
+        Assert ((Get-InstalledFiles) -eq $before) 'A refused setup changed installed files'
     }
-    Assert ((Get-Item -LiteralPath $exe).LastWriteTimeUtc -eq $written -and (Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'A refused setup changed the executable'
-    $results.closeTimeout = 'passed: unresponsive app and lingering helper both refuse; the closed app is started again'
-
     # An elevated clock and an unelevated setup of the same user: Windows does not
     # deliver the request to exit, so setup refuses. First show that this is so here.
     if ([Integrity]::Level($PID) -lt 12288) {
         $results.elevatedClock = 'not run: the harness is not elevated, so the clock is not either'
     } else {
-        $lua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA
-        $clockLevel = [Integrity]::Level($clock.Id)
-        # Compiled here: Add-Type cannot start its compiler from a lowered process.
-        $poster = Join-Path $evidence 'post-close.exe'
-        Add-Type -OutputType ConsoleApplication -OutputAssembly $poster -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class PostClose {
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
-  [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
-  // 0 if WM_CLOSE was accepted, else the Windows error; -1 without a clock.
-  public static int Main() {
-    IntPtr host = FindWindow("ElevenClock-rs.Runtime.Host", null);
-    if (host == IntPtr.Zero) return -1;
-    return PostMessage(host, 0x10, IntPtr.Zero, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
-  }
-}
-'@
-        $level = 0
-        $posted = [Integrity]::RunMedium("`"$poster`"", $env:SystemRoot, 30000, [ref]$level)
-        $measured = "EnableLUA $lua; clock integrity $clockLevel; sender integrity $level; PostMessage error $posted"
-        Write-Host "Elevated clock: $measured"
-        Assert ($clockLevel -eq 12288 -and $level -eq 8192 -and $posted -eq 5) "Windows does not separate the two here: $measured"
-        Assert-SameClock $clock 'The blocked request still closed the clock'
-        $files = { @(Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }) -join "`n" }
-        $before = & $files
-        $command = '"{0}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /LOG="{1}/elevated-clock.log"' -f $installer, $evidence
-        $code = [Integrity]::RunMedium($command, $env:SystemRoot, 120000, [ref]$level)
-        Assert ($level -eq 8192) "Setup ran at integrity $level, not medium"
-        Assert ($code -eq 7) "Setup must stop with code 7 when it may not close the clock, not $code"
-        $refusal = (Select-String -LiteralPath "$evidence/elevated-clock.log" -SimpleMatch 'refused: ' | Select-Object -First 1).Line
-        Write-Host "Elevated clock: setup integrity $level, exit code $code, log: $refusal"
-        Assert ($refusal -like '*refused: app still running*elevated*') "The refusal was not logged: $refusal"
-        foreach ($line in 'closing: ', 'restarted: ') { Assert (!(Test-Log 'elevated-clock' $line)) "Setup logged '$line' for a clock it may not close" }
-        Assert-SameClock $clock 'Setup disturbed an elevated clock'
-        Assert ((& $files) -eq $before) 'A refused setup changed installed files'
-        $results.elevatedClock = "passed: medium setup refused with code 7; clock and files untouched ($measured)"
-    }
-
-    # The wizard asks. No changes nothing; Yes closes, installs and restarts.
-    Start-Wizard 'interactive-decline'
-    Step-Setup $PageText.ClosePrompt { Press-Setup 'No' } { [PackageWindow]::Shows($PageText.Refused) }
-    Assert-SameClock $clock 'Declining the prompt disturbed the clock'
-    Step-Setup $PageText.Refused { Press-Setup 'Cancel' } { $interactive.HasExited }
-    Assert-InteractiveExit 7 'interactive-decline'
-    Assert-SameClock $clock 'Cancelling after declining disturbed the clock'
-    Start-Wizard 'interactive-accept'
-    Step-Setup $PageText.ClosePrompt { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.Finished) } 60
-    $clock = Assert-Restarted $clock $exe
-    Step-Setup $PageText.Finished { Press-Setup 'Finish' } { $interactive.HasExited }
-    Assert-InteractiveExit 0 'interactive-accept'
-    $results.interactivePrompt = 'passed: declining keeps the clock running; accepting installs and restarts it'
-
-    # Uninstall: the same rules, without a restart.
-    $uninstaller = Join-Path $install 'unins000.exe'
-    $code = Run-Setup $uninstaller 'uninstall-without-flag'
-    Assert ($code -ne 0) 'Silent uninstall without /CLOSEAPP must refuse'
-    Assert (Test-Log 'uninstall-without-flag' 'refused: app still running') 'Uninstall refusal was not logged'
-    Assert-SameClock $clock 'Refused uninstall disturbed the clock'
-    Start-Interactive $uninstaller 'uninstall-decline'
-    Step-Setup $PageText.ConfirmUninstall { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
-    Step-Setup $PageText.ClosePrompt { Press-Setup 'No' } { $interactive.HasExited }
-    Assert-InteractiveExit 1 'uninstall-decline'
-    Assert-SameClock $clock 'Declining the uninstall prompt disturbed the clock'
-    Assert ((Test-Path $exe) -and (Test-Path $shortcut)) 'Refused uninstall removed files'
-    Uninstall $install 'uninstall-with-flag' '/CLOSEAPP'
-    Assert ($clock.WaitForExit(1000)) 'Uninstall did not close the clock'
-    Assert (Test-Log 'uninstall-with-flag' 'closed: ') 'Uninstall did not log the closed clock'
-    Assert-NoClock 'A clock runs after uninstall'
-    $results.uninstallWhileRunning = 'passed: refused without /CLOSEAPP or when declined; removed with it, no restart'
-
-    # A portable copy is closed too, and that same copy is started again.
-    $clock = Start-Clock $portableExe
-    Invoke-Setup $installer 'running-portable' -extra '/CLOSEAPP'
-    $clock = Assert-Restarted $clock $portableExe
-    Stop-Clock $clock
-    Uninstall $install 'uninstall-after-portable'
-    $results.portableWhileRunning = 'passed: the portable copy, not the installed one, was restarted'
-    if ($PreviousInstaller) {
-        Invoke-Setup (Resolve-Path $PreviousInstaller).Path 'previous-install'
-        $oldHash = (Get-FileHash $exe -Algorithm SHA256).Hash
-        Assert ($oldHash -ne $installedHash) 'Previous installer must contain a different executable'
-        Invoke-Setup $installer 'update-from-previous'
-        Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'Update did not install candidate'
-        Uninstall $install 'remove-before-rollback'
-        Invoke-Setup (Resolve-Path $PreviousInstaller).Path 'rollback'
-        Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $oldHash) 'Rollback did not restore earlier executable'
-        Start-Process -FilePath $shortcut
-        $app = Wait-App
-        Exit-App $app
-        Uninstall $install 'remove-rollback'
-        $results.previousReleaseRollback = 'passed: earlier hash restored and Settings/Exit works'
-
-        # Update while the earlier release runs, with its preferences and startup.
-        Invoke-Setup (Resolve-Path $PreviousInstaller).Path 'previous-install-running'
-        $preferences = Join-Path $private 'preferences.dat'
-        Copy-Item -LiteralPath "$PSScriptRoot/../crates/clock-windows/tests/fixtures/preferences/v7-custom.json" -Destination $preferences -Force
-        $saved = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
-        $startup = '"' + $exe + '" --startup'
-        $enabled = [byte[]](2,0,0,0,0,0,0,0,0,0,0,0)
-        Set-ItemProperty $run $value $startup
-        New-ItemProperty $approved $value -PropertyType Binary -Value $enabled -Force | Out-Null
-        $clock = Start-Clock $exe
-        Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $oldHash) 'The earlier release is not the running copy'
-        Invoke-Setup $installer 'update-while-running' -extra '/CLOSEAPP'
-        $clock = Assert-Restarted $clock $exe
-        Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'Update while running did not install the candidate'
-        Assert ((Read-Run $value) -eq $startup) 'Update while running changed startup'
-        Assert (!(Compare-Object $enabled (Get-ItemProperty -LiteralPath $approved -Name $value).$value)) 'Update while running changed the startup approval'
-        # The new app rewrites the file in its own version once it has read it.
-        Wait-Until { (Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json).version -gt $saved.version } 'The updated app did not migrate the preferences'
-        $migrated = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
-        foreach ($name in 'format', 'monitors', 'font_size_pt', 'theme', 'first_run_completed', 'update_check_enabled') {
-            Assert ($migrated.$name -eq $saved.$name) "Update while running lost the preference '$name'"
+        Invoke-Case 'elevatedClock' 'setup at medium integrity refused with code 7; clock and files untouched' {
+            Reset-Candidate 'elevated'
+            $before = Get-InstalledFiles
+            $clock = Start-Clock $exe
+            $lua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA
+            $clockLevel = [Integrity]::Level($clock.Id)
+            # Compiled here: Add-Type cannot start its compiler from a lowered process.
+            $poster = Join-Path $evidence 'post-close.exe'
+            Add-Type -OutputType ConsoleApplication -OutputAssembly $poster -TypeDefinition $postCloseSource
+            $level = 0
+            $posted = [Integrity]::RunMedium("`"$poster`"", $env:SystemRoot, 30000, [ref]$level)
+            $measured = "EnableLUA $lua; clock integrity $clockLevel; sender integrity $level; PostMessage error $posted"
+            Assert ($clockLevel -eq 12288 -and $level -eq 8192 -and $posted -eq 5) "Windows does not separate the two here: $measured"
+            Assert-SameClock $clock 'The blocked request still closed the clock'
+            $command = '"{0}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /LOG="{1}/elevated-clock.log"' -f $installer, $evidence
+            $code = [Integrity]::RunMedium($command, $env:SystemRoot, 120000, [ref]$level)
+            Assert ($level -eq 8192) "Setup ran at integrity $level, not medium"
+            Assert ($code -eq 7) "Setup must stop with code 7 when it may not close the clock, not $code"
+            $refusal = (Select-String -LiteralPath "$evidence/elevated-clock.log" -SimpleMatch 'refused: ' | Select-Object -First 1).Line
+            Assert ($refusal -like '*refused: app still running*elevated*') "The refusal was not logged: $refusal"
+            foreach ($line in 'closing: ', 'restarted: ') { Assert (!(Test-Log 'elevated-clock' $line)) "Setup logged '$line' for a clock it may not close" }
+            Assert-SameClock $clock 'Setup disturbed an elevated clock'
+            Assert ((Get-InstalledFiles) -eq $before) 'A refused setup changed installed files'
+            Write-Host "Elevated clock: $measured; setup integrity $level, exit code $code, log: $refusal"
         }
-        Uninstall $install 'uninstall-updated' '/CLOSEAPP'
-        Assert-NoClock 'A clock runs after uninstalling the update'
-        $results.updateWhileRunning = 'passed: earlier release closed, replaced and restarted; preferences and startup kept'
+    }
+    # The wizard asks. No changes nothing; Yes closes, installs and restarts.
+    Invoke-Case 'interactiveDecline' 'the clock kept running, no file changed, exit code 7' {
+        Reset-Candidate 'interactive-decline'
+        $before = Get-InstalledFiles
+        $clock = Start-Clock $exe
+        Start-Wizard 'interactive-decline'
+        Step-Setup $PageText.ClosePrompt { Press-Setup 'No' } { [PackageWindow]::Shows($PageText.Refused) }
+        Assert-SameClock $clock 'Declining the prompt disturbed the clock'
+        Step-Setup $PageText.Refused { Press-Setup 'Cancel' } { $interactive.HasExited }
+        Assert-InteractiveExit 7 'interactive-decline'
+        Assert-SameClock $clock 'Cancelling after declining disturbed the clock'
+        Assert ((Get-InstalledFiles) -eq $before) 'A declined setup changed installed files'
+    }
+    Invoke-Case 'interactiveAccept' 'the clock was closed, setup installed and started it again' {
+        Reset-Candidate 'interactive-accept'
+        $clock = Start-Clock $exe
+        Start-Wizard 'interactive-accept'
+        Step-Setup $PageText.ClosePrompt { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.Finished) } 60
+        $clock = Assert-Restarted $clock $exe
+        Step-Setup $PageText.Finished { Press-Setup 'Finish' } { $interactive.HasExited }
+        Assert-InteractiveExit 0 'interactive-accept'
+    }
+    # Uninstall: the same rules, without a restart.
+    Invoke-Case 'uninstallDecline' 'the clock and the installation were kept' {
+        Reset-Candidate 'uninstall-decline'
+        $before = Get-InstalledFiles
+        $clock = Start-Clock $exe
+        Start-Interactive (Join-Path $install 'unins000.exe') 'uninstall-decline'
+        Step-Setup $PageText.ConfirmUninstall { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
+        Step-Setup $PageText.ClosePrompt { Press-Setup 'No' } { $interactive.HasExited }
+        Assert-InteractiveExit 1 'uninstall-decline'
+        Assert-SameClock $clock 'Declining the uninstall prompt disturbed the clock'
+        Assert ((Get-InstalledFiles) -eq $before -and (Test-Path $shortcut)) 'Declined uninstall changed files'
+    }
+    Invoke-Case 'uninstallSilent' 'refused without /CLOSEAPP; closed and removed with it, no restart' {
+        Reset-Candidate 'uninstall-silent'
+        $before = Get-InstalledFiles
+        $clock = Start-Clock $exe
+        $code = Run-Setup (Join-Path $install 'unins000.exe') 'uninstall-without-flag'
+        Assert ($code -ne 0) 'Silent uninstall without /CLOSEAPP must refuse'
+        Assert (Test-Log 'uninstall-without-flag' 'refused: app still running') 'Uninstall refusal was not logged'
+        Assert-SameClock $clock 'Refused uninstall disturbed the clock'
+        Assert ((Get-InstalledFiles) -eq $before -and (Test-Path $shortcut)) 'Refused uninstall changed files'
+        Uninstall $install 'uninstall-with-flag' '/CLOSEAPP'
+        Assert ($clock.WaitForExit(1000)) 'Uninstall did not close the clock'
+        Assert (Test-Log 'uninstall-with-flag' 'closed: ') 'Uninstall did not log the closed clock'
+        Assert-NoClock 'A clock runs after uninstall'
+    }
+    # A portable copy is closed too, and that same copy is started again.
+    Invoke-Case 'portableWhileRunning' 'the portable copy, not the installed one, was restarted' {
+        Reset-Candidate 'portable'
+        $clock = Start-Clock $portableExe
+        Invoke-Setup $installer 'running-portable' -extra '/CLOSEAPP'
+        $clock = Assert-Restarted $clock $portableExe
+        Stop-Clock $clock
+    }
+    if ($PreviousInstaller) {
+        $previous = (Resolve-Path $PreviousInstaller).Path
+        Invoke-Case 'previousReleaseRollback' 'earlier hash restored and Settings/Exit works' {
+            Reset-Candidate 'rollback'
+            Uninstall $install 'remove-before-previous'
+            Invoke-Setup $previous 'previous-install'
+            $oldHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+            Assert ($oldHash -ne $installedHash) 'Previous installer must contain a different executable'
+            Invoke-Setup $installer 'update-from-previous'
+            Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'Update did not install candidate'
+            Uninstall $install 'remove-before-rollback'
+            Invoke-Setup $previous 'rollback'
+            Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $oldHash) 'Rollback did not restore earlier executable'
+            Start-Process -FilePath $shortcut
+            $app = Wait-App
+            Exit-App $app
+            Uninstall $install 'remove-rollback'
+        }
+        # Update while the earlier release runs, with its preferences and startup.
+        Invoke-Case 'updateWhileRunning' 'earlier release closed, replaced and restarted; preferences and startup kept' {
+            Reset-Candidate 'update'
+            Uninstall $install 'remove-before-update'
+            Invoke-Setup $previous 'previous-install-running'
+            $oldHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+            Assert ($oldHash -ne $installedHash) 'Previous installer must contain a different executable'
+            New-Item -ItemType Directory -Path $private -Force | Out-Null
+            $preferences = Join-Path $private 'preferences.dat'
+            Copy-Item -LiteralPath "$PSScriptRoot/../crates/clock-windows/tests/fixtures/preferences/v7-custom.json" -Destination $preferences -Force
+            $saved = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
+            $startup = '"' + $exe + '" --startup'
+            $enabled = [byte[]](2,0,0,0,0,0,0,0,0,0,0,0)
+            Set-ItemProperty $run $value $startup
+            New-ItemProperty $approved $value -PropertyType Binary -Value $enabled -Force | Out-Null
+            $clock = Start-Clock $exe
+            Invoke-Setup $installer 'update-while-running' -extra '/CLOSEAPP'
+            $clock = Assert-Restarted $clock $exe
+            Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'Update while running did not install the candidate'
+            Assert ((Read-Run $value) -eq $startup) 'Update while running changed startup'
+            Assert (!(Compare-Object $enabled (Get-ItemProperty -LiteralPath $approved -Name $value).$value)) 'Update while running changed the startup approval'
+            # The new app rewrites the file in its own version once it has read it.
+            Wait-Until { (Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json).version -gt $saved.version } 'The updated app did not migrate the preferences'
+            $migrated = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
+            foreach ($name in 'format', 'monitors', 'font_size_pt', 'theme', 'first_run_completed', 'update_check_enabled') {
+                Assert ($migrated.$name -eq $saved.$name) "Update while running lost the preference '$name'"
+            }
+            Uninstall $install 'uninstall-updated' '/CLOSEAPP'
+            Assert-NoClock 'A clock runs after uninstalling the update'
+        }
+    }
+    if ($failures) {
+        $results.status = "failed: $($failures.Count) case(s)"
+        throw "$($failures.Count) case(s) failed:`n$($failures -join "`n`n")"
     }
     $results.status = 'passed automated cases; see unverified clean-machine/account/rollback gates'
 } finally {
-    # A failed case may leave its wizard or clock open. Every one here is ours: the
-    # harness started without any. A wizard is a loader plus a child process.
-    if ($interactive -and !$interactive.HasExited) { & "$env:SystemRoot/System32/taskkill.exe" /PID $interactive.Id /T /F | Out-Null }
-    Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Close-Leftovers
     # On failure keep installation and logs for diagnosis; delete only test-owned
     # startup values so this disposable account cannot log into a stale command.
     foreach ($name in @($value, 'elevenClock')) {
