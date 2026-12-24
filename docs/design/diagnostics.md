@@ -10,7 +10,7 @@ Settings → **Support** (reachable by `Ctrl+PageDown` or the tab strip) looks l
 | --- | --- |
 | **Status** (read-only text) | App version, Windows build, a one-word state and a plain explanation. When the native clock is showing, the text says why and what to do (see the table below) |
 | **Refresh status** (`Alt+F`) | Asks for a fresh, bounded discovery. The window stays responsive; the line below the page says "Checking the taskbars...", then "Status refreshed." |
-| **Restart ElevenClock-rs** (`Alt+R`) | Shown next to Refresh status only while taskbar discovery is on hold because a helper program has not stopped. Exits cleanly, releases the single-instance lock and starts a fresh quiet copy |
+| **Restart ElevenClock-rs** (`Alt+E`) | Shown next to Refresh status only while taskbar discovery is on hold because a helper program has not stopped. Exits cleanly, releases the single-instance lock and starts a fresh quiet copy |
 | **Open log folder** (`Alt+L`) | Opens the local log folder in File Explorer. Nothing is copied or sent |
 | **Report text that Copy diagnostics will copy** (read-only, selectable) | Exactly the text that will be copied |
 | **Copy diagnostics** (`Alt+D`) | Writes that text to the clipboard **only on this click**. The line below the page says "Diagnostics copied to the clipboard." or what went wrong |

@@ -65,7 +65,7 @@ function Item([int]$Id) { [PolicyWindow]::GetDlgItem($window, $Id) }
 function Page-Item([int]$Page, [int]$Id) { [PolicyWindow]::GetDlgItem((Item $Page), $Id) }
 function Click([IntPtr]$Button) { [PolicyWindow]::SendMessageW($Button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }  # BM_CLICK
 function Command([int]$Id) { [PolicyWindow]::SendMessageW($window, 0x0111, [IntPtr]$Id, [IntPtr]::Zero) | Out-Null }  # WM_COMMAND
-function Is-Checked { [PolicyWindow]::SendMessageW((Item 1110), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1 }  # BM_GETCHECK
+function Is-Checked { [PolicyWindow]::SendMessageW((Page-Item 114 1110), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1 }  # BM_GETCHECK
 function Report { [PolicyWindow]::Text((Page-Item 114 1503)) }
 function Wait-Until([scriptblock]$Condition, [string]$What) {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -78,25 +78,33 @@ function Wait-Until([scriptblock]$Condition, [string]$What) {
     }
     throw "Timed out waiting for: $What"
 }
+# The update controls are on the Support page (tab 3). TCM_SETCURFOCUS selects a tab and
+# notifies the dialog.
+function Show-Support {
+    [PolicyWindow]::SendMessageW((Item 1100), 0x1330, [IntPtr]3, [IntPtr]::Zero) | Out-Null
+    Wait-Until { [PolicyWindow]::IsWindowVisible((Page-Item 114 1501)) } 'the Support tab to show'
+}
 function Assert-Available([string]$When) {
+    Show-Support
     Wait-Until { (Report).Contains('Update checks: automatic') } "automatic checks in diagnostics ($When)"
     $cycle = [PolicyWindow]::TabCycle($window)
     foreach ($id in $updateControls) {
-        Assert ([PolicyWindow]::IsWindowVisible((Item $id))) "Update control $id must be visible ($When)"
-        Assert ($cycle -contains $id) "Update control $id must be a tab stop ($When): $($cycle -join ',')"
+        Assert ([PolicyWindow]::IsWindowVisible((Page-Item 114 $id))) "Update control $id must be visible ($When)"
     }
-    Assert (![PolicyWindow]::IsWindowVisible((Item $policyNote))) "The policy note must be hidden ($When)"
+    Assert (($cycle -join ',') -like '*,1506,1108,1109,1110,1003,*') "The update controls must be the last Support tab stops ($When): $($cycle -join ',')"
+    Assert (![PolicyWindow]::IsWindowVisible((Page-Item 114 $policyNote))) "The policy note must be hidden ($When)"
 }
 function Assert-Blocked([string]$When) {
+    Show-Support
     Wait-Until { (Report).Contains('Update checks: disabled (policy)') } "the policy in diagnostics ($When)"
     $cycle = [PolicyWindow]::TabCycle($window)
     Assert ($cycle -contains 1003) "The tab cycle must reach Exit ($When): $($cycle -join ',')"
     foreach ($id in $updateControls) {
-        Assert (![PolicyWindow]::IsWindowVisible((Item $id))) "The policy must hide update control $id ($When)"
+        Assert (![PolicyWindow]::IsWindowVisible((Page-Item 114 $id))) "The policy must hide update control $id ($When)"
         Assert ($cycle -notcontains $id) "Hidden update control $id must not be a tab stop ($When)"
     }
-    Assert ([PolicyWindow]::IsWindowVisible((Item $policyNote))) "The policy note must be visible ($When)"
-    Assert ([PolicyWindow]::Text((Item $policyNote)) -eq 'Update checks are turned off by your organization.') 'Unexpected policy note'
+    Assert ([PolicyWindow]::IsWindowVisible((Page-Item 114 $policyNote))) "The policy note must be visible ($When)"
+    Assert ([PolicyWindow]::Text((Page-Item 114 $policyNote)) -eq 'Update checks are turned off by your organization.') 'Unexpected policy note'
 }
 function Open-Settings {
     # A second launch shows Settings in the running process and exits.
@@ -126,8 +134,14 @@ try {
     Wait-Until { [PolicyWindow]::Settings($app.Id) -ne [IntPtr]::Zero } 'the first launch to open Settings'
     $window = [PolicyWindow]::Settings($app.Id)
 
-    # 1. No policy: turn automatic checks on, so there is a saved choice to keep.
-    Click (Item 1110)
+    # 1. No policy: the controls are on the Support page only. Turn automatic checks on, so
+    # there is a saved choice to keep.
+    foreach ($id in $updateControls) {
+        Assert (![PolicyWindow]::IsWindowVisible((Page-Item 114 $id))) "Update control $id must be hidden on other tabs"
+        Assert ([PolicyWindow]::TabCycle($window) -notcontains $id) "Update control $id must not be a tab stop on other tabs"
+    }
+    Show-Support
+    Click (Page-Item 114 1110)
     Click (Item 1105)
     Wait-Until { (Test-Path -LiteralPath $preferences) -and (Get-Content -LiteralPath $preferences -Raw) -match '"update_check_enabled"\s*:\s*true' } 'the automatic choice to be saved'
     Assert-Available 'no policy'
@@ -141,16 +155,16 @@ try {
 
     # 3. Nothing but update checks changes: this is not managed mode.
     Assert ((Report).Contains("`nManaged: no`n")) 'The policy must not report managed mode'
-    Assert ([PolicyWindow]::Text((Item 1107)) -notlike '*managed*') 'The policy must not change the version note'
+    Assert ([PolicyWindow]::Text((Page-Item 114 1107)) -notlike '*managed*') 'The policy must not change the version note'
     Assert ((Report) -notmatch 'Policies|DisableUpdateChecks|HKLM|HKEY') 'Diagnostics must not contain registry data'
 
     # 4. Synthetic commands do nothing.
     $status = [PolicyWindow]::Text((Item 1102))
-    [PolicyWindow]::SendMessageW((Item 1110), 0x00F1, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null  # BM_SETCHECK off
+    [PolicyWindow]::SendMessageW((Page-Item 114 1110), 0x00F1, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null  # BM_SETCHECK off
     foreach ($id in $updateControls) { Command $id }
     Start-Sleep -Milliseconds 500
-    Assert ([PolicyWindow]::IsWindowEnabled((Item 1109))) 'Synthetic Check now must not start a check'
-    Assert ([PolicyWindow]::Text((Item 1109)) -eq 'Check &now') 'Synthetic Check now must not show progress'
+    Assert ([PolicyWindow]::IsWindowEnabled((Page-Item 114 1109))) 'Synthetic Check now must not start a check'
+    Assert ([PolicyWindow]::Text((Page-Item 114 1109)) -eq 'Check &now') 'Synthetic Check now must not show progress'
     Assert ([PolicyWindow]::Text((Item 1102)) -eq $status) "Synthetic commands changed the status: $([PolicyWindow]::Text((Item 1102)))"
     Assert (![PolicyWindow]::IsWindowEnabled((Item 1105))) 'The hidden checkbox must not stage a change'
     Assert ((Report).Contains('Last update check: not checked')) 'Synthetic Check now must not run a check'

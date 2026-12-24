@@ -19,7 +19,7 @@ using System.Text;
 public static class SettingsNative {
     public delegate bool EnumProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int count);
     // The process' visible Settings window, found by title. A visible overlay can be
     // the process' MainWindowHandle, so that property cannot identify Settings.
@@ -152,6 +152,8 @@ function Type-Text([string]$Text) {
     Start-Sleep -Milliseconds 300
 }
 function Click([IntPtr]$Button) { [SettingsNative]::SendMessageW($Button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 500 } # BM_CLICK
+# TCM_SETCURFOCUS selects a tab and notifies the dialog, without moving keyboard focus.
+function Show-Page([IntPtr]$Window, [int]$Index) { [SettingsNative]::SendMessageW((Control $Window 0 1100), 0x1330, [IntPtr]$Index, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 500 }
 function Focused-Id([IntPtr]$Window) { [SettingsNative]::GetDlgCtrlID([SettingsNative]::Focus($Window)) }
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 . (Join-Path $PSScriptRoot 'confirm-prompt.ps1')
@@ -243,7 +245,7 @@ try {
     $steps.firstRun = 'Welcome text shown on the first launch'
 
     # 2. Structure: every page and control the contract names exists.
-    foreach ($id in 1100, 1102, 1107, 1108, 1109, 1110, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
+    foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
     foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
     foreach ($id in 1312, 1313, 1314, 1315, 1317, 1320, 1321, 1322, 1323, 1324) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
@@ -253,35 +255,31 @@ try {
     Assert ([SettingsNative]::Text((Control $window $PAGE.Support 1501)) -like '*version*') 'Support page must show the version'
     Assert (-not [SettingsNative]::IsWindowEnabled((Control $window 0 1105))) 'Apply must be disabled while nothing changed'
     $fileVersion = $app.MainModule.FileVersionInfo.ProductVersion
-    Assert ([SettingsNative]::Text((Control $window 0 1107)) -eq "ElevenClock-rs $fileVersion") 'Settings version must match the executable product version'
-    $updates = Control $window 0 1108
-    Assert ([SettingsNative]::AccessibleName($updates) -eq 'GitHub Releases') 'Update button must have an accessible name'
-    Assert (([SettingsNative]::AccessibleState($updates) -band 0x100000) -ne 0) 'Update button must be keyboard focusable'
-    Assert ([SettingsNative]::AccessibleName((Control $window 0 1109)) -eq 'Check now') 'Check now must have an accessible name'
-    Assert ([SettingsNative]::AccessibleName((Control $window 0 1110)) -eq 'Check for updates automatically') 'Automatic checkbox must have an accessible name'
-    Assert ([SettingsNative]::SendMessageW((Control $window 0 1110), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Automatic checks must default to off'
+    Assert ([SettingsNative]::Text((Control $window $PAGE.Support 1107)) -eq "ElevenClock-rs $fileVersion") 'Settings version must match the executable product version'
+    # The version and update controls belong to the Support page alone.
+    foreach ($id in 1107, 1108, 1109, 1110) {
+        Assert ((Control $window 0 $id) -eq [IntPtr]::Zero) "Control $id must not sit below every tab"
+        Assert ((Control $window $PAGE.Support $id) -ne [IntPtr]::Zero) "Missing Support control $id"
+        Assert (-not [SettingsNative]::IsWindowVisible((Control $window $PAGE.Support $id))) "Control $id must be hidden on other tabs"
+    }
+    Assert ([SettingsNative]::SendMessageW((Control $window $PAGE.Support 1110), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Automatic checks must default to off'
     $steps.structure = 'All pages and controls present; Apply disabled when clean'
 
     # 3. Tab order and mnemonics, through the real input queue.
     Foreground $window
-    $expected = 1100, 1201, 1202, 1204, 1205, 1108, 1109, 1110, 1003, 1104, 1, 2
+    $expected = 1100, 1201, 1202, 1204, 1205, 1003, 1104, 1, 2
     $actual = @(Focused-Id $window)
     1..($expected.Count - 1) | ForEach-Object { Press 9; $actual += Focused-Id $window }
     Assert (($actual -join ',') -eq ($expected -join ',')) "Tab order was $($actual -join ',') but expected $($expected -join ',')"
     Press 9; Assert ((Focused-Id $window) -eq 1100) 'Tab cycle must wrap to the page tabs'
     Press 9 0x10; Assert ((Focused-Id $window) -eq 2) 'Shift+Tab must go back'
     Press 70 18; Assert ((Focused-Id $window) -eq 1202) 'Alt+F must focus the format editor'
-    Press 77 18; Assert ((Focused-Id $window) -eq 1110) 'Alt+M must focus the automatic update checkbox'
-    Press 77 18
-    Assert ([SettingsNative]::SendMessageW((Control $window 0 1110), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Toggling automatic checks twice must restore off without applying'
     $steps.keyboard = "Tab order $($expected -join ' > '), wrap, Shift+Tab and Alt+F passed"
 
     # 4. Live preview: the documented fixture and the ISO year boundary.
     $preview = [SettingsNative]::Text((Control $window $PAGE.Date 1204))
     Assert ($preview -match 'Tue 13 Oct 2026 \(ISO week-year 2026, week 42\): 12:34 . 2642\.2') "Fixture preview missing: $preview"
     Assert ($preview -match 'Fri 1 Jan 2027 \(ISO week-year 2026, week 53\): 12:34 . 2653\.5') "ISO year boundary preview missing: $preview"
-    # The automatic-update mnemonic checks leave focus on their checkbox.
-    Press 70 18; Assert ((Focused-Id $window) -eq 1202) 'Alt+F must return focus to the format editor before typing'
     Press 65 0x11                  # Ctrl+A in the format editor
     Type-Text '%y%V.%u'            # calendar-year preset, typed
     $preview = [SettingsNative]::Text((Control $window $PAGE.Date 1204))
@@ -337,7 +335,9 @@ try {
     # 8-consent. Automatic update checks are opt-in: enabling one is applied, persisted
     #     and shown again after reopening; it is switched back off so the run makes no
     #     further update traffic.
-    $auto = Control $window 0 1110
+    Show-Page $window 3
+    $auto = Control $window $PAGE.Support 1110
+    Assert ([SettingsNative]::IsWindowVisible($auto)) 'The Support page must show the automatic checkbox'
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Automatic checks must still be off after Cancel'
     Click $auto
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1) 'Clicking the automatic checkbox must check it'
@@ -350,11 +350,13 @@ try {
     Wait-Settings $true 'relaunch to show Settings after enabling checks'
     $window = [SettingsNative]::Settings($app.Id)
     Start-Sleep -Milliseconds 500
-    $auto = Control $window 0 1110
+    Show-Page $window 3
+    $auto = Control $window $PAGE.Support 1110
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1) 'Enabled consent must be checked after reopening Settings'
     Click $auto
     Click (Control $window 0 1105)
     Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*false') 'Disabled consent was not persisted'
+    Show-Page $window 0
     $steps.consent = 'Automatic-check consent persisted when enabled, survived a reopen and was switched back off'
 
     # 8a. Startup: the checkbox is the real HKCU Run registration, read back from
@@ -457,7 +459,7 @@ try {
     $pageRect = New-Object SettingsNative+Rect
     [SettingsNative]::GetWindowRect((Control $window 0 $PAGE.Support), [ref]$pageRect) | Out-Null
     $rects = @{}
-    foreach ($id in 1501, 1502, 1503, 1504, 1505, 1506, 1509) {
+    foreach ($id in 1501, 1502, 1503, 1504, 1505, 1506, 1509, 1107, 1108, 1109, 1110) {
         $r = New-Object SettingsNative+Rect
         [SettingsNative]::GetWindowRect((Control $window $PAGE.Support $id), [ref]$r) | Out-Null
         Assert (($r.Left -ge $pageRect.Left) -and ($r.Top -ge $pageRect.Top) -and ($r.Right -le $pageRect.Right) -and ($r.Bottom -le $pageRect.Bottom)) "Support control $id lies outside its page"
@@ -473,7 +475,7 @@ try {
     # What a screen reader is given: a name, a role and keyboard focusability. Edits are
     # named by the label before them; this is the data Narrator speaks, not its speech.
     $names = [ordered]@{}
-    foreach ($entry in @(@(1501, 'status', 'Status*'), @(1502, 'refresh', 'Refresh status'), @(1503, 'report', 'Report text*'), @(1504, 'copy', 'Copy diagnostics'), @(1506, 'fileIssue', 'Report a problem'), @(1509, 'logs', 'Open log folder'))) {
+    foreach ($entry in @(@(1501, 'status', 'Status*'), @(1502, 'refresh', 'Refresh status'), @(1503, 'report', 'Report text*'), @(1504, 'copy', 'Copy diagnostics'), @(1506, 'fileIssue', 'Report a problem'), @(1509, 'logs', 'Open log folder'), @(1108, 'releases', 'GitHub Releases'), @(1109, 'checkNow', 'Check now'), @(1110, 'automatic', 'Check for updates automatically'))) {
         $handle = Control $window $PAGE.Support $entry[0]
         $names[$entry[1]] = [SettingsNative]::AccessibleName($handle)
         Assert ($names[$entry[1]] -like $entry[2]) "Support $($entry[1]) accessible name was '$($names[$entry[1]])', expected '$($entry[2])'"
@@ -482,11 +484,17 @@ try {
     $steps.supportAccessibleNames = ($names.GetEnumerator() | ForEach-Object { "$($_.Key)='$($_.Value)'" }) -join '; '
     # Refresh status answers within the bound and never leaves the dialog busy.
     $feedback = Control $window $PAGE.Support 1505
-    # Keyboard only: Tab walks status, Refresh, Open log folder, report, Copy and Report a problem; Alt+F presses Refresh.
-    $supportOrder = 1501, 1502, 1509, 1503, 1504, 1506
+    # Keyboard only: Tab walks status, Refresh, Open log folder, report, Copy, Report a problem and the
+    # update controls, then leaves the page; Alt+M toggles the checkbox and Alt+F presses Refresh.
+    $supportOrder = 1501, 1502, 1509, 1503, 1504, 1506, 1108, 1109, 1110, 1003
     $actual = @()
     1..$supportOrder.Count | ForEach-Object { Press 9; $actual += Focused-Id $window }
     Assert (($actual -join ',') -eq ($supportOrder -join ',')) "Support tab order was $($actual -join ',') but expected $($supportOrder -join ',')"
+    $auto = Control $window $PAGE.Support 1110
+    Press 77 18; Assert ((Focused-Id $window) -eq 1110) 'Alt+M must focus the automatic update checkbox'
+    Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1) 'Alt+M must check automatic checks'
+    Press 77 18
+    Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Toggling automatic checks twice must restore off without applying'
     [SettingsNative]::WatchAlerts([uint32]$app.Id)
     $alertsBefore = [SettingsNative]::AlertsFrom($feedback)
     Press 70 18

@@ -74,13 +74,6 @@ pub const ID_EXIT: i32 = 1003;
 pub const ID_RESET: i32 = 1104;
 pub const ID_APPLY: i32 = 1105;
 const ID_ANCHOR: i32 = 1106;
-pub const ID_VERSION: i32 = 1107;
-pub const ID_UPDATES: i32 = 1108;
-pub const ID_CHECK_NOW: i32 = 1109;
-pub const ID_AUTO_UPDATE: i32 = 1110;
-/// Stands in for the update controls while the machine policy turns checks off.
-const ID_UPDATE_POLICY: i32 = 1111;
-
 pub const ID_PRESET: i32 = 1201;
 pub const ID_FORMAT: i32 = 1202;
 const ID_FORMAT_ERROR: i32 = 1203;
@@ -128,6 +121,13 @@ const ID_SUPPORT_FILE_ISSUE: i32 = 1506;
 const ID_SUPPORT_CONTACT_IT: i32 = 1507;
 const ID_SUPPORT_RESTART: i32 = 1508;
 const ID_SUPPORT_LOGS: i32 = 1509;
+/// Also on the Support page: the version and the update controls.
+pub const ID_VERSION: i32 = 1107;
+pub const ID_UPDATES: i32 = 1108;
+pub const ID_CHECK_NOW: i32 = 1109;
+pub const ID_AUTO_UPDATE: i32 = 1110;
+/// Stands in for the update controls while the machine policy turns checks off.
+const ID_UPDATE_POLICY: i32 = 1111;
 
 const EN_CHANGE: u32 = 0x0300;
 
@@ -610,7 +610,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             self.support.shown = None;
         }
         set_text(
-            item(dialog, ID_VERSION),
+            control(dialog, PAGE_SUPPORT, ID_VERSION),
             &format!(
                 "ElevenClock-rs {}",
                 managed::version_text(env!("CARGO_PKG_VERSION"), managed)
@@ -634,7 +634,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
         enable(
             dialog,
-            item(dialog, ID_CHECK_NOW),
+            control(dialog, PAGE_SUPPORT, ID_CHECK_NOW),
             self.update_worker.is_none(),
         );
         // Before the Support page is filled: the report names the startup program.
@@ -969,7 +969,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     fn sync_all(&self, dialog: HWND) {
         let draft = self.controller.draft();
         quietly(|| {
-            checked(item(dialog, ID_AUTO_UPDATE), draft.update_check_enabled);
+            checked(
+                control(dialog, PAGE_SUPPORT, ID_AUTO_UPDATE),
+                draft.update_check_enabled,
+            );
             let format = control(dialog, PAGE_DATE, ID_FORMAT);
             set_text(format, &draft.format);
             set_text(control(dialog, PAGE_APPEARANCE, ID_FONT), &draft.font_size);
@@ -1058,7 +1061,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         });
         // A newer app wrote the saved data: nothing here may be edited or saved.
         let editable = !self.controller.saving_blocked();
-        enable(dialog, item(dialog, ID_AUTO_UPDATE), editable);
+        enable(
+            dialog,
+            control(dialog, PAGE_SUPPORT, ID_AUTO_UPDATE),
+            editable,
+        );
         for (page_id, id) in [
             (PAGE_DATE, ID_PRESET),
             (PAGE_DATE, ID_FORMAT),
@@ -1459,16 +1466,20 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     fn show_update_controls(&self, dialog: HWND) {
         let access = self.support.environment.update_access();
         for id in [ID_UPDATES, ID_CHECK_NOW, ID_AUTO_UPDATE] {
-            show(dialog, item(dialog, id), access.is_available());
+            show(
+                dialog,
+                control(dialog, PAGE_SUPPORT, id),
+                access.is_available(),
+            );
         }
         // The draft can change while the checkbox is hidden.
         checked(
-            item(dialog, ID_AUTO_UPDATE),
+            control(dialog, PAGE_SUPPORT, ID_AUTO_UPDATE),
             self.controller.draft().update_check_enabled,
         );
         show(
             dialog,
-            item(dialog, ID_UPDATE_POLICY),
+            control(dialog, PAGE_SUPPORT, ID_UPDATE_POLICY),
             access == UpdateAccess::Policy,
         );
     }
@@ -1500,8 +1511,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             self.finish_update(CheckResult::Failed(Failure::Network), runtime);
             return;
         }
-        enable(dialog, item(dialog, ID_CHECK_NOW), false);
-        set_text(item(dialog, ID_CHECK_NOW), "Checking…");
+        enable(dialog, control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), false);
+        set_text(control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), "Checking…");
         self.status = CHECKING_STATUS.into();
         self.show_status(dialog, runtime);
     }
@@ -1552,7 +1563,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         if let Some(dialog) = open_dialog() {
             enable(
                 dialog,
-                item(dialog, ID_CHECK_NOW),
+                control(dialog, PAGE_SUPPORT, ID_CHECK_NOW),
                 self.update_worker.is_none(),
             );
         }
@@ -1573,8 +1584,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             self.update_worker = None;
             self.finish_update(result, runtime);
             if let Some(dialog) = open_dialog() {
-                enable(dialog, item(dialog, ID_CHECK_NOW), true);
-                set_text(item(dialog, ID_CHECK_NOW), "Check &now");
+                enable(dialog, control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), true);
+                set_text(control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), "Check &now");
             }
         }
     }
@@ -1845,7 +1856,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_AUTO_UPDATE, 0) if self.read_update_access().is_available() => {
                     self.controller.set_update_check_enabled(
-                        send(item(dialog, ID_AUTO_UPDATE), BM_GETCHECK as u32, 0, 0) == 1,
+                        send(
+                            control(dialog, PAGE_SUPPORT, ID_AUTO_UPDATE),
+                            BM_GETCHECK as u32,
+                            0,
+                            0,
+                        ) == 1,
                     );
                     edited(self, runtime);
                 }
