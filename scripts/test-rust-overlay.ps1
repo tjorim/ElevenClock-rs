@@ -188,7 +188,28 @@ try {
     $fixture.Show();[Windows.Forms.Application]::DoEvents();[OverlayEvidence]::SetForegroundWindow($fixture.Handle)|Out-Null
     # Establish foreground with a real title-bar click outside the hosted Start
     # menu's bounds. SetForegroundWindow can be denied by the foreground lock.
-    [OverlayEvidence]::Click(150,115);[Windows.Forms.Application]::DoEvents()
+    # Hosted ARM can also miss the first activation after Explorer recovery, so
+    # retry fixture setup only; never retry a later calendar gesture.
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    $nextActivation=[DateTime]::MinValue
+    $firstActivation=$true
+    do {
+        [Windows.Forms.Application]::DoEvents()
+        if ([DateTime]::UtcNow -ge $nextActivation) {
+            [OverlayEvidence]::SetForegroundWindow($fixture.Handle)|Out-Null
+            if ($firstActivation) {
+                [OverlayEvidence]::Click(150,115)
+                $firstActivation=$false
+            } else {
+                $clientPoint=$fixture.PointToScreen([Drawing.Point]::new(60,80))
+                [OverlayEvidence]::Click($clientPoint.X,$clientPoint.Y)
+            }
+            [Windows.Forms.Application]::DoEvents()
+            $nextActivation=[DateTime]::UtcNow.AddMilliseconds(750)
+        }
+        if ([OverlayEvidence]::GetForegroundWindow() -eq $fixture.Handle) {break}
+        Start-Sleep -Milliseconds 25
+    } while ([DateTime]::UtcNow -lt $deadline)
     if ([OverlayEvidence]::GetForegroundWindow() -ne $fixture.Handle) {throw 'Could not establish foreground fixture before prototype launch'}
     $p=Start-Evidence 'primary' 'primary-win-n'
     $h=Wait-Overlay $true
