@@ -333,4 +333,9 @@ each test removes, so they run with the normal suite. `scripts/test-rust-setting
 saves, clears and restores the current user's real `ElevenClockRust` value around its
 Startup step.
 
+The machine policy for update checks follows the same split: the rules are portable in
+`update_policy.rs`, its Windows tests read a throwaway `HKCU` key through the same read
+function, and only `scripts/test-rust-update-policy.ps1` writes the real `HKLM` value. Run
+that harness on a disposable machine; CI runs it on the hosted runner.
+
 See [startup](design/startup.md) for the owned value and the uninstall contract.

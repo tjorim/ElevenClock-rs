@@ -38,6 +38,41 @@ even if saved preferences enable automatic checks. The code remains in the binar
 Only the launcher obtains updates from the company's central location; this ADR adds
 no GitHub access to the launcher or the discovery-helper role.
 
+### Machine policy
+
+Amended 2026-12-24 for [#214](https://github.com/tjorim/ElevenClock-rs/issues/214).
+An organization that approves versions centrally can turn update checks off for
+installed and portable copies, without the managed launcher. Setup runs per user, so
+anything it wrote could be changed by that user; the policy is a machine value that only
+an administrator can set.
+
+`HKLM\Software\Policies\ElevenClock-rs`, value `DisableUpdateChecks`:
+
+| Registry | Update checks |
+| --- | --- |
+| Key or value missing, or `REG_DWORD` `0` | Work as described above |
+| `REG_DWORD` `1` | Off |
+| Any other number, type or size | Off |
+| Present but unreadable (access denied or any other read error) | Off |
+
+Only a missing or zero policy allows network traffic, so a mistyped value or a wrong
+permission fails closed. The app only reads the value. Neither the app nor setup creates
+it, and the diagnostics report names the result, never registry data.
+
+While the policy is on, the release link, **Check now** and the automatic checkbox are
+hidden and out of keyboard navigation, and Settings says “Update checks are turned off by
+your organization.” No scheduling, worker, request or notification is reachable, even if
+saved preferences enable automatic checks. A request already in flight is cancelled and
+its late result is discarded. The saved automatic choice is kept, also when other settings
+are applied, and applies again when the policy is removed.
+
+The policy is separate from managed mode: it does not change the version note, the
+startup target or the support page. If both apply, managed mode determines what is shown.
+
+The value is never cached. It is read again whenever the app handles an event, when
+Settings opens, before every request and before a result or notification is used. A change therefore needs no restart, and an open Settings window
+follows it.
+
 ### Dependencies and request boundary
 
 Use Windows WinHTTP through generated entries in `clock-windows/bindings.txt`, adding
@@ -132,7 +167,7 @@ raise the quota, retry in a loop or let repeated clicks bypass backoff.
 Turning automatic checks off removes its scheduled wakeup, cancels an automatic
 request and suppresses its late results and notifications. Release worker resources
 when idle; manual Check now remains available. Exit cancels either kind of request.
-Managed mode cancels all update work and suppresses all results. Beyond the private
+Managed mode and the machine policy cancel all update work and suppress all results. Beyond the private
 preferences there is no response cache, downloaded file, service, hook or Run value.
 
 ### Preferences and notifications
@@ -161,12 +196,12 @@ version 2 contract; disabling checks leaves only this bounded preference state.
 ### Diagnostics and verification
 
 Report managed yes/no, update-check mode (manual only or automatic; disabled in
-managed mode), and last result kind, including not checked. Never report URLs, IPs,
+managed mode or by the machine policy), and last result kind, including not checked. Never report URLs, IPs,
 headers, response bodies or raw network errors in diagnostics or logs. Extend the
 golden text and redaction cases in `support/tests.rs` with the implementation.
 
 Portable policy tests must prove zero requests, scheduling and notifications in
-managed mode regardless of preferences; default-off behavior; manual-only dispatch;
+managed mode and under the machine policy regardless of preferences; default-off behavior; manual-only dispatch;
 daily throttling across restart and clock changes; backoff; notification deduplication;
 malformed/oversized responses; numeric version ordering; URL validation; and late-result
 suppression after disable or Exit. Windows tests must cover deadlines, cancellation,

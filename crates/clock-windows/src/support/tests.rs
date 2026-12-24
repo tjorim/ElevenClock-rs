@@ -12,6 +12,7 @@ fn environment() -> Environment {
         os_architecture: "x64".into(),
         app_architecture: "x64".into(),
         managed: false,
+        update_policy: false,
         update_automatic: false,
         update_result: crate::update_check::ResultKind::NotChecked,
         startup: StartupKind::Off,
@@ -596,4 +597,49 @@ fn automatic_mode_and_managed_override_are_bounded_diagnostics() {
     assert!(report(&env, &d, generated()).contains("Update checks: automatic"));
     env.managed = true;
     assert!(report(&env, &d, generated()).contains("Update checks: disabled (managed)"));
+    // Both at once: managed mode is what the person can act on.
+    env.update_policy = true;
+    assert!(report(&env, &d, generated()).contains("Update checks: disabled (managed)"));
+}
+
+#[test]
+fn the_update_policy_is_one_fixed_phrase_and_changes_nothing_else() {
+    let d = diagnostics(vec![visible(1)]);
+    for automatic in [false, true] {
+        let mut env = environment();
+        env.update_automatic = automatic;
+        let before = report(&env, &d, generated());
+        let status = status_text(&env, &d);
+        env.update_policy = true;
+        let text = report(&env, &d, generated());
+        assert!(
+            text.contains(
+                "\nManaged: no\nUpdate checks: disabled (policy)\nLast update check: not checked\nStartup: off\n"
+            ),
+            "{text}"
+        );
+        let mode = if automatic {
+            "automatic"
+        } else {
+            "manual only"
+        };
+        assert_eq!(
+            text,
+            before.replace(
+                &format!("Update checks: {mode}"),
+                "Update checks: disabled (policy)"
+            )
+        );
+        assert_eq!(status_text(&env, &d), status);
+        for secret in [
+            "HKLM",
+            "HKEY",
+            "Software",
+            "Policies",
+            "DisableUpdateChecks",
+            "\\",
+        ] {
+            assert!(!text.contains(secret), "{text}");
+        }
+    }
 }

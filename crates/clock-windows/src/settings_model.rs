@@ -357,6 +357,12 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;
     }
+    /// Put the saved automatic-check choice back in the draft. Used on Apply while
+    /// update checks are unavailable: their checkbox is hidden, so nothing else in the
+    /// dialog (such as Reset to defaults) may change the choice.
+    pub fn keep_saved_update_choice(&mut self) {
+        self.draft.update_check_enabled = self.active().update_check_enabled();
+    }
     pub fn set_theme(&mut self, theme: Theme) {
         self.draft.theme = theme;
     }
@@ -675,11 +681,6 @@ fn fit_message(problems: &[FitProblem]) -> String {
     )
 }
 
-/// Managed deployments obtain updates only through their launcher.
-pub fn update_checks_available(managed: bool) -> bool {
-    !managed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,6 +865,34 @@ mod tests {
         assert!(c.is_dirty());
         c.set_cover_windows_clock(true);
         assert!(!c.is_dirty());
+    }
+
+    #[test]
+    fn the_saved_update_choice_survives_an_apply_while_checks_are_unavailable() {
+        for saved in [true, false] {
+            let (mut c, _) = fresh();
+            c.set_update_check_enabled(saved);
+            c.set_monitors(Monitors::All);
+            assert!(matches!(
+                c.apply(&mut FakeLayout::default(), now(), false),
+                ApplyOutcome::Applied(_)
+            ));
+            // The hidden checkbox changes with the draft, but Apply must not save that.
+            c.reset_to_defaults();
+            c.set_update_check_enabled(!saved);
+            c.keep_saved_update_choice();
+            assert!(c.is_dirty(), "the other edit is still applied");
+            let ApplyOutcome::Applied(applied) = c.apply(&mut FakeLayout::default(), now(), false)
+            else {
+                panic!("not applied");
+            };
+            assert_eq!(applied.monitors(), Monitors::Primary);
+            assert_eq!(applied.update_check_enabled(), saved);
+            // With nothing else changed there is nothing to save.
+            c.set_update_check_enabled(!saved);
+            c.keep_saved_update_choice();
+            assert!(!c.is_dirty());
+        }
     }
 
     #[test]

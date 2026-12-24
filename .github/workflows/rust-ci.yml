@@ -121,6 +121,10 @@ jobs:
       - name: Native dialog launch, focus, capture and close smoke check
         shell: pwsh
         run: ./scripts/test-rust-settings.ps1
+      # Writes the real machine policy on this disposable runner and removes it again.
+      - name: Machine policy that turns update checks off
+        shell: pwsh
+        run: ./scripts/test-rust-update-policy.ps1 -DisposableMachine
       - name: Native harness setup failures preserve saved data
         shell: powershell
         run: ./scripts/test-rust-harness-cleanup.ps1

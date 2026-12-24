@@ -12,6 +12,7 @@ use crate::{
     managed,
     runtime::{Diagnostics, Reason, TaskbarDiagnostic},
     startup::StartupKind,
+    update_check::UpdateAccess,
 };
 use clock_core::{DiscoveryStrategy, HiddenReason, OverlayState, PhysicalRect};
 use std::{sync::OnceLock, time::Duration};
@@ -42,6 +43,8 @@ pub struct Environment {
     pub app_architecture: String,
     /// The company launcher sits beside the app (managed mode, ADR 0004).
     pub managed: bool,
+    /// The machine policy turns update checks off ([`crate::update_policy`]).
+    pub update_policy: bool,
     /// Result vocabulary only; never release data, headers or network errors.
     pub update_automatic: bool,
     pub update_result: crate::update_check::ResultKind,
@@ -59,10 +62,15 @@ impl Environment {
             os_architecture: "unknown".to_owned(),
             app_architecture: std::env::consts::ARCH.to_owned(),
             managed: false,
+            update_policy: false,
             update_automatic: false,
             update_result: crate::update_check::ResultKind::NotChecked,
             startup: StartupKind::Off,
         }
+    }
+
+    pub fn update_access(&self) -> UpdateAccess {
+        UpdateAccess::new(self.managed, self.update_policy)
     }
 }
 
@@ -656,12 +664,11 @@ pub fn report(
     ));
     line(format!(
         "Update checks: {}",
-        if environment.managed {
-            "disabled (managed)"
-        } else if environment.update_automatic {
-            "automatic"
-        } else {
-            "manual only"
+        match environment.update_access() {
+            UpdateAccess::Managed => "disabled (managed)",
+            UpdateAccess::Policy => "disabled (policy)",
+            UpdateAccess::Available if environment.update_automatic => "automatic",
+            UpdateAccess::Available => "manual only",
         }
     ));
     line(format!(
