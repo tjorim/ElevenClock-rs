@@ -143,6 +143,80 @@ public static class PackageWindow {
   }
 }
 '@
+# Runs a command as the same user on the same desktop, but at medium integrity, as an
+# unelevated start would. The harness itself is elevated on a hosted runner.
+Add-Type @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Integrity {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct StartupInfo {
+    public int Size; public string Reserved, Desktop, Title;
+    public int X, Y, XSize, YSize, XChars, YChars, Fill, Flags; public short Show, Reserved2;
+    public IntPtr Reserved3, Input, Output, Error;
+  }
+  [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr Process, Thread; public int Pid, Tid; }
+  [StructLayout(LayoutKind.Sequential)] struct Label { public IntPtr Sid; public int Attributes; }
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+  [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
+  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process, out int code);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attributes, int level, int type, out IntPtr copy);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref Label value, int length);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr value, int length, out int needed);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ConvertStringSidToSid(string text, out IntPtr sid);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logon, string app, StringBuilder command, uint flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInfo info);
+  static void Check(bool ok, string call) {
+    int error = Marshal.GetLastWin32Error();
+    if (!ok) throw new Win32Exception(error, call + ": " + new Win32Exception(error).Message);
+  }
+  // 8192 is medium, 12288 is high.
+  public static int Level(int pid) {
+    IntPtr process = OpenProcess(0x1000, false, pid), token; // PROCESS_QUERY_LIMITED_INFORMATION
+    Check(process != IntPtr.Zero, "OpenProcess");
+    try {
+      Check(OpenProcessToken(process, 8, out token), "OpenProcessToken"); // TOKEN_QUERY
+      IntPtr buffer = Marshal.AllocHGlobal(256);
+      try {
+        int needed;
+        Check(GetTokenInformation(token, 25, buffer, 256, out needed), "GetTokenInformation"); // TokenIntegrityLevel
+        return Marshal.ReadInt32(GetSidSubAuthority(Marshal.ReadIntPtr(buffer), 0));
+      } finally { Marshal.FreeHGlobal(buffer); CloseHandle(token); }
+    } finally { CloseHandle(process); }
+  }
+  // Returns the exit code; level is what the new process really has.
+  public static int RunMedium(string command, string folder, uint milliseconds, out int level) {
+    IntPtr token, copy, sid;
+    Check(OpenProcessToken(GetCurrentProcess(), 0xF01FF, out token), "OpenProcessToken");
+    Check(DuplicateTokenEx(token, 0xF01FF, IntPtr.Zero, 2, 1, out copy), "DuplicateTokenEx");
+    CloseHandle(token);
+    Check(ConvertStringSidToSid("S-1-16-8192", out sid), "ConvertStringSidToSid");
+    try {
+      var label = new Label { Sid = sid, Attributes = 0x20 }; // SE_GROUP_INTEGRITY
+      Check(SetTokenInformation(copy, 25, ref label, Marshal.SizeOf(typeof(Label)) + 12), "SetTokenInformation");
+      var startup = new StartupInfo { Desktop = "winsta0\\default" };
+      startup.Size = Marshal.SizeOf(typeof(StartupInfo));
+      ProcessInfo info;
+      // Suspended, so the level is read before a short process ends.
+      Check(CreateProcessWithTokenW(copy, 0, null, new StringBuilder(command), 4, IntPtr.Zero, folder, ref startup, out info), "CreateProcessWithTokenW");
+      try {
+        level = Level(info.Pid);
+        ResumeThread(info.Thread);
+        if (WaitForSingleObject(info.Process, milliseconds) != 0) throw new TimeoutException("Medium process did not end: " + command);
+        int code;
+        Check(GetExitCodeProcess(info.Process, out code), "GetExitCodeProcess");
+        return code;
+      } finally { CloseHandle(info.Thread); CloseHandle(info.Process); }
+    } finally { LocalFree(sid); CloseHandle(copy); }
+  }
+}
+'@
 function Run-Setup([string]$file, [string]$label, [string[]]$extra = @()) {
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$evidence/$label.log`"") + $extra
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
@@ -405,6 +479,50 @@ try {
     }
     Assert ((Get-Item -LiteralPath $exe).LastWriteTimeUtc -eq $written -and (Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'A refused setup changed the executable'
     $results.closeTimeout = 'passed: unresponsive app and lingering helper both refuse; the closed app is started again'
+
+    # An elevated clock and an unelevated setup of the same user: Windows does not
+    # deliver the request to exit, so setup refuses. First show that this is so here.
+    if ([Integrity]::Level($PID) -lt 12288) {
+        $results.elevatedClock = 'not run: the harness is not elevated, so the clock is not either'
+    } else {
+        $lua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA
+        $clockLevel = [Integrity]::Level($clock.Id)
+        # Compiled here: Add-Type cannot start its compiler from a lowered process.
+        $poster = Join-Path $evidence 'post-close.exe'
+        Add-Type -OutputType ConsoleApplication -OutputAssembly $poster -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PostClose {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
+  [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+  // 0 if WM_CLOSE was accepted, else the Windows error; -1 without a clock.
+  public static int Main() {
+    IntPtr host = FindWindow("ElevenClock-rs.Runtime.Host", null);
+    if (host == IntPtr.Zero) return -1;
+    return PostMessage(host, 0x10, IntPtr.Zero, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
+  }
+}
+'@
+        $level = 0
+        $posted = [Integrity]::RunMedium("`"$poster`"", $env:SystemRoot, 30000, [ref]$level)
+        $measured = "EnableLUA $lua; clock integrity $clockLevel; sender integrity $level; PostMessage error $posted"
+        Write-Host "Elevated clock: $measured"
+        Assert ($clockLevel -eq 12288 -and $level -eq 8192 -and $posted -eq 5) "Windows does not separate the two here: $measured"
+        Assert-SameClock $clock 'The blocked request still closed the clock'
+        $files = { @(Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }) -join "`n" }
+        $before = & $files
+        $command = '"{0}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /LOG="{1}/elevated-clock.log"' -f $installer, $evidence
+        $code = [Integrity]::RunMedium($command, $env:SystemRoot, 120000, [ref]$level)
+        Assert ($level -eq 8192) "Setup ran at integrity $level, not medium"
+        Assert ($code -eq 7) "Setup must stop with code 7 when it may not close the clock, not $code"
+        $refusal = (Select-String -LiteralPath "$evidence/elevated-clock.log" -SimpleMatch 'refused: ' | Select-Object -First 1).Line
+        Write-Host "Elevated clock: setup integrity $level, exit code $code, log: $refusal"
+        Assert ($refusal -like '*refused: app still running*elevated*') "The refusal was not logged: $refusal"
+        foreach ($line in 'closing: ', 'restarted: ') { Assert (!(Test-Log 'elevated-clock' $line)) "Setup logged '$line' for a clock it may not close" }
+        Assert-SameClock $clock 'Setup disturbed an elevated clock'
+        Assert ((& $files) -eq $before) 'A refused setup changed installed files'
+        $results.elevatedClock = "passed: medium setup refused with code 7; clock and files untouched ($measured)"
+    }
 
     # The wizard asks. No changes nothing; Yes closes, installs and restarts.
     Start-Wizard 'interactive-decline'
