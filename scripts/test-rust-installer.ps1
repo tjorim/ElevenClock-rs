@@ -344,6 +344,8 @@ try {
     # The wizard asks. No changes nothing; Yes closes, installs and restarts.
     $wizard = Start-Wizard 'interactive-decline'
     Press-Setup 'No'
+    # Cancel asks "Exit Setup?" until the refusal is on the page.
+    Wait-Until { [PackageWindow]::SetupShows('ElevenClock-rs is still running') } 'Setup did not show the refusal'
     Press-Setup 'Cancel'
     Wait-Interactive $wizard 7 'interactive-decline'
     Assert-SameClock $clock 'Declining the prompt disturbed the clock'
