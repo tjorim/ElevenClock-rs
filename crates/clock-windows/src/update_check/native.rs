@@ -1,8 +1,8 @@
 //! Asynchronous WinHTTP on a detached, bounded-lifetime worker. Handles never
 //! leave that worker. HANDLE_CLOSING releases the callback's context reference;
 //! cancelling does not free a buffer that WinHTTP may still be writing.
-use super::{CheckResult, Failure, RESPONSE_LIMIT, backoff, decode};
-use crate::{bindings::*, managed};
+use super::{CheckResult, Failure, RESPONSE_LIMIT, UpdateAccess, backoff, decode};
+use crate::bindings::*;
 use std::{
     cell::UnsafeCell,
     sync::{
@@ -109,9 +109,9 @@ pub struct Worker {
     pub results: Receiver<CheckResult>,
 }
 impl Worker {
-    /// A second managed check protects the native dispatch boundary itself.
+    /// A second managed-mode and policy check protects the native dispatch boundary itself.
     pub fn start(thread: u32, wake: u32) -> Option<Self> {
-        if managed::detect() {
+        if !UpdateAccess::detect().is_available() {
             return None;
         }
         let (events, receiver) = mpsc::sync_channel(8);

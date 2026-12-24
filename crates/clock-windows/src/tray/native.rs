@@ -4,7 +4,7 @@ use crate::bindings::{
     HICON, HWND, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
-use crate::interaction::tray_tooltip;
+use crate::{interaction::tray_tooltip, update_check::UpdateAccess};
 
 /// Identifies this app's single icon among those owned by the host window.
 const ICON_ID: u32 = 1;
@@ -88,7 +88,7 @@ impl Tray {
     /// Marker has already been committed before this call. Shell owns display
     /// timing (including Do Not Disturb); the app never retries a balloon.
     pub fn notify_update(&mut self, version: &str, url: &str) {
-        if crate::managed::detect() || !crate::update_check::valid_release_url(url) {
+        if !UpdateAccess::detect().is_available() || !crate::update_check::valid_release_url(url) {
             return;
         }
         let mut data = self.data();
@@ -113,7 +113,7 @@ impl Tray {
         }
     }
     pub fn open_update(&self) {
-        if crate::managed::detect() {
+        if !UpdateAccess::detect().is_available() {
             return;
         }
         if let Some(url) = &self.release_url {
