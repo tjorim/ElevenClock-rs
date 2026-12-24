@@ -327,6 +327,7 @@ $PageText = @{
     Finished = 'Completing the ElevenClock-rs Setup Wizard'
     ConfirmUninstall = 'Are you sure you want to completely remove'
     ClosePrompt = 'Close it now?'
+    Uninstalled = 'was successfully removed from your computer'
 }
 $interactive = $null
 function Write-Step([string]$text) { Add-Content -LiteralPath "$evidence/interactive-steps.log" -Value "$([DateTime]::UtcNow.ToString('HH:mm:ss.fff')) $text" }
@@ -611,6 +612,20 @@ try {
         Assert-InteractiveExit 1 'uninstall-decline'
         Assert-SameClock $clock 'Declining the uninstall prompt disturbed the clock'
         Assert ((Get-InstalledFiles) -eq $before -and (Test-Path $shortcut)) 'Declined uninstall changed files'
+    }
+    Invoke-Case 'uninstallAccept' 'the clock was closed and the app removed, no restart' {
+        Reset-Candidate 'uninstall-accept'
+        $clock = Start-Clock $exe
+        Start-Interactive (Join-Path $install 'unins000.exe') 'uninstall-accept'
+        Step-Setup $PageText.ConfirmUninstall { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
+        Step-Setup $PageText.ClosePrompt { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.Uninstalled) } 60
+        Step-Setup $PageText.Uninstalled { Press-Setup 'OK' } { $interactive.HasExited }
+        Assert-InteractiveExit 0 'uninstall-accept'
+        Assert ($clock.WaitForExit(1000)) 'Uninstall did not close the clock'
+        Assert (Test-Log 'uninstall-accept' 'closed: ') 'Uninstall did not log the closed clock'
+        Assert (!(Test-Path $exe) -and !(Test-Path $shortcut)) 'Accepted uninstall left files'
+        Wait-Until { !(Test-Path (Join-Path $install 'unins000.exe')) } 'Uninstall left its own executable'
+        Assert-NoClock 'A clock runs after uninstall'
     }
     Invoke-Case 'uninstallSilent' 'refused without /CLOSEAPP; closed and removed with it, no restart' {
         Reset-Candidate 'uninstall-silent'

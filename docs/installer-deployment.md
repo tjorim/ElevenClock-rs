@@ -114,6 +114,10 @@ start it again. Without it, it refuses while the clock runs.
 
 - If your tool does not expand `%LOCALAPPDATA%`, use a script that reads the program path
   from the `UninstallString` value of the [uninstall entry](#detection).
+- Wait for one uninstall to finish completely before you install again. The uninstaller
+  deletes itself a moment after it returns. A setup that starts before that names its own
+  uninstaller `unins001.exe`, and the command above no longer finds it. The
+  `UninstallString` value is always right.
 - Do not use the `QuietUninstallString` value as it is. Inno Setup writes it without
   `/CLOSEAPP`.
 - The uninstaller of 0.4.0 and older does not know `/CLOSEAPP`. Upgrade first, or let the
