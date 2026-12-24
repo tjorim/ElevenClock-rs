@@ -42,6 +42,10 @@ does not mean using a Windows administrator account. The
 [managed deployment guide](https://tjorim.github.io/ElevenClock-rs/docs/managed-deployment/)
 covers setup. Do not combine it with the installer on one account.
 
+IT teams that package the installer with Intune, Configuration Manager or a similar tool
+find the silent commands, detection and exit codes in the
+[installer deployment guide](https://tjorim.github.io/ElevenClock-rs/docs/installer-deployment/).
+
 ## Use
 
 The first launch opens **Settings**. Closing Settings keeps the clock running.
