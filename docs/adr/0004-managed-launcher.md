@@ -77,7 +77,9 @@ source, refreshes the local copy when that is safe, starts the app and exits.
 
 ### Mixing installs is unsupported, and enforced both ways
 
-The installer and the launcher use the same folder, so they must never both manage it:
+The installer and the launcher use the same folder, so they must never both manage it.
+Refusal is the default on both sides; the installer has one explicit exception,
+[`/REPLACEOTHER`](#replacing-a-managed-copy-2026-12-24):
 
 * **Launcher:** refuses to deploy, with a clear message, when the installer's uninstall
   entry `HKCU\…\Uninstall\{97911B67-52D7-4D9B-B833-29303BC540A7}_is1` exists.
@@ -168,6 +170,35 @@ describe the app as it is now. Each lands in the pull request that makes it true
 * **Admin guide (#99).**
 
 Part of #88. Implemented in #94 and #96.
+
+### Replacing a managed copy (2026-12-24)
+
+Setup started with `/REPLACEOTHER` converts a managed copy into an installed copy
+instead of refusing. Without the flag the refusal above is unchanged, interactive and
+silent. The launcher has no such exception: it still refuses when the uninstall entry
+exists, so it cannot switch an account back.
+
+* **Only the fixed folder is converted.** A launcher in any other folder, for example the
+  central one passed with `/DIR`, still means refusal.
+* **Setup holds the app's per-user instance mutex** from before the first file change
+  until the launcher is gone. Every released launcher claims that mutex before it replaces
+  the app, itself or `source.txt`, and leaves them alone when it is taken, so this needs no launcher
+  change and works with 0.4.0. Setup waits for a launcher that already holds it.
+* **Order:** app files, uninstall entry, startup and template links, launcher files.
+  Failure before the uninstall entry leaves a managed copy. From the entry on, every new
+  launcher refuses; startup moves first so that an interruption does not leave sign-in
+  with a launcher that refuses.
+* A launcher that started before the entry existed can still save a staged update, so
+  setup removes the launcher's files, by exact name, until no launcher runs in the
+  session. It then checks the installed app against the hash it was built with. This also
+  covers the moment in which setup has deleted the old app file but not yet put the new
+  one in place, when a launcher sees no local copy and would deploy one.
+* A launcher file that cannot be removed is a reported failure (exit code 20), and a
+  second run finishes the switch.
+
+Rejected: writing the uninstall entry before the files, because an interrupted setup would
+then leave a managed copy whose launcher refuses; and running `--uninstall`, because it
+removes the startup choice and the app before the new files are in place.
 
 ### Local inventory extension (2026-11-03)
 

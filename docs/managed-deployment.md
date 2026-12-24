@@ -236,10 +236,38 @@ A user must not have the installed app and a managed (or portable) copy at the s
   (`%LOCALAPPDATA%\Programs\ElevenClock-rs`).
 - The launcher refuses to run while the installer's copy exists for the account, and the
   installer refuses to run while a managed copy is there.
-- To switch, uninstall the other one first: **Windows Settings > Apps** for the installed
-  copy, `elevenclock-rs-launcher.exe --uninstall` for the managed one.
+- To switch to a managed copy, uninstall the installed one first in **Windows Settings >
+  Apps**.
+- To switch from a managed copy, use the installer's `/REPLACEOTHER` flag, below. Or run
+  `elevenclock-rs-launcher.exe --uninstall` and then install; that drops the user's
+  startup choice.
 
 The app does no detection of this, so keep to one kind of copy per user.
+
+## Switch users to the installer
+
+Setup refuses while a managed copy is present, unless it is started with `/REPLACEOTHER`.
+Run it as the signed-in user, not elevated and not as SYSTEM:
+
+```bat
+ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /REPLACEOTHER /LOG="setup.log"
+```
+
+It closes a running clock (only with `/CLOSEAPP` when silent), installs the app, removes the
+launcher, its `source.txt` and staged copies, and starts the clock again if it was running.
+Login startup stays as the user had it, but starts the app directly. Preferences, presets,
+logs and the inventory folder stay. The same command replaces a portable copy. Exit codes
+and details are in [Replacing a managed or portable copy](releasing.md#replacing-a-managed-or-portable-copy).
+
+- **Keep the share until every account has moved.** Accounts that have not still update
+  from it. Setup does not touch the share or its reports, and a switched account
+  sends no more reports.
+- Remove shortcuts to the central launcher yourself. After the switch it only shows that
+  ElevenClock-rs is already installed, so it cannot switch the account back.
+- After exit code 20, run the same command again: the launcher could not be removed.
+- A user who signs in while setup is working may have to start the clock by hand once.
+- Updates no longer come from the share. The installed app checks for updates itself
+  unless you turn that off.
 
 ## Where things are on a client
 

@@ -17,7 +17,7 @@ are in [product name](product-name.md).
    ```
 
 3. `rust-release.yml` checks that the tag matches the workspace version, builds in
-   `-Mode Distribution`, runs the installer lifecycle test and the managed ZIP test, then
+   `-Mode Distribution`, runs the installer lifecycle, managed ZIP and replacement tests, then
    creates the GitHub release with the artifacts. A failed build publishes nothing; fix it, delete the
    tag and push it again.
 
@@ -120,7 +120,8 @@ manage it together. Setup refuses (`InitializeSetup`, and `PrepareToInstall` for
 `/DIR` folder) when `elevenclock-rs-launcher.exe` is in the folder: "A copy managed by
 your organization is installed for this account." The uninstaller's file list is an
 explicit allowlist that never includes the launcher or its state file. The launcher
-refuses in turn when the installer's uninstall entry exists.
+refuses in turn when the installer's uninstall entry exists. The one exception is
+[`/REPLACEOTHER`](#replacing-a-managed-or-portable-copy).
 
 Inno uses `PrivilegesRequired=lowest` with no elevation override; packaging verifies
 the executable's `asInvoker` / `uiAccess=false` manifest. Startup stays off unless
@@ -162,7 +163,7 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
 - Changes in Settings that were not applied are lost.
 - A portable copy counts as the running clock. Setup starts that same copy again, not the
   installed one; the prompt shows its folder. Uninstall closes it and does not restart it.
-- A managed copy is never closed, with or without the flag.
+- A managed copy is never closed, with or without the flag, except by `/REPLACEOTHER`.
 - Run setup as the user, not elevated. An unelevated setup cannot close an elevated app,
   and a clock started again by an elevated setup would be elevated too.
 - PowerShell's `Start-Process -Wait` also waits for child processes, so it would wait for
@@ -172,7 +173,8 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
 | --- | --- |
 | 0 | Installed |
 | 1 | Refused at the start: a managed copy is present, or the clock runs and a silent setup lacks `/CLOSEAPP` |
-| 7 | Refused at Preparing to Install: the clock did not exit in time, could not be asked to, or the user chose No |
+| 7 | Refused at Preparing to Install: the clock or a launcher did not exit in time, the clock could not be asked to, or the user chose No |
+| 20 | Only with `/REPLACEOTHER`: installed, but the other copy was not replaced completely; run setup again |
 | Other | See [Inno exit codes](https://jrsoftware.org/ishelp/topic_setupexitcodes.htm) |
 
 Codes 1 and 7 can have other causes; the log tells them apart. The uninstaller returns 0
@@ -186,6 +188,49 @@ when it refused or failed. Log lines start with:
 | `closing:`, `closed:` | The app was asked to exit; it has ended |
 | `timed out:` | The app, its helper or another session still uses the executable |
 | `restarted:`, `restart skipped:`, `restart failed:` | What happened to the clock afterwards |
+
+## Replacing a managed or portable copy
+
+`/REPLACEOTHER` moves an account to the installed copy in one run, unattended or not:
+
+```bat
+ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPP /REPLACEOTHER /LOG="setup.log"
+```
+
+| Situation | Without the flag | With the flag |
+| --- | --- | --- |
+| Managed copy present | Refuses | Converts it to an installed copy |
+| Portable copy running | Installs, starts the same portable copy again | Installs, starts the installed copy |
+| Startup or template links belong to a portable copy | Left alone | Moved to the installed copy |
+| No other copy | Normal install | Normal install |
+
+- The flag does not close a running clock by itself: a silent setup also needs `/CLOSEAPP`.
+- A managed copy is converted only in its own folder, not together with another `/DIR`.
+- From the managed copy it removes only the launcher, its `.old` copy, `source.txt` and
+  staged or temporary copies with the launcher's exact naming. A portable folder is never
+  changed or deleted.
+- Startup is moved only if the `ElevenClockRust` value is exactly the quoted path of the
+  local launcher or of an `elevenclock-rs.exe`, plus `--startup`. Other values stay, no entry
+  is created, and an entry turned off in Windows stays off. Template links follow the same rule.
+- If setup fails before the new files are in place, the old copy stays usable and is started
+  again if setup closed it.
+- Setup waits up to about a minute for a launcher that is running. A clock started by hand
+  or at sign-in while setup is working does not stay open; start it again afterwards.
+- With exit code 20 because the launcher is still there, setup does not start the clock: it
+  would run as a managed copy. Sign-in and the Start menu still start it.
+
+Limits: a portable copy that is not running and has no startup entry cannot be found, and
+stays usable. Shortcuts to a portable copy or to the central launcher remain. Preferences
+written by a newer portable copy cannot be read by an older installed version. The
+original ElevenClock is a different product and is left alone.
+
+| Log line | Meaning |
+| --- | --- |
+| `startup:`, `template links:` | Moved, nothing to move, or not recognised and left alone |
+| `launcher file removed:` | One known launcher file was removed |
+| `other copy replaced` | The switch is complete |
+| `incomplete:` | Exit code 20; what is still to do |
+| `restart withheld:` | The clock was not started because the launcher is still there |
 
 ## Runtime and licensing
 
@@ -237,6 +282,16 @@ launcher from a temporary source folder, checks the deployed copy, the managed n
 `Managed: yes` in the diagnostics, that enabling Startup registers the local launcher,
 that a changed source replaces the local copy on the next launch, that setup refuses
 while the managed copy is present (also with `/CLOSEAPP`, leaving it running), and that `--uninstall` removes it.
+`/REPLACEOTHER` has a third harness on its own runner. It starts from the published 0.4.0
+managed and portable ZIPs, pinned by SHA-256 in the workflow:
+
+```powershell
+./scripts/test-rust-replace.ps1 -DisposableAccount -PreviousManaged C:/artifacts/managed.zip -PreviousPortable C:/artifacts/portable.zip
+```
+
+It covers startup on, off and disabled in Windows with the clock running and not running,
+the refusals, unrecognised registrations, a failed, an interrupted and an incomplete switch
+with a rerun, launchers that run during setup, and uninstalling afterwards.
 Two distinct development builds can verify replacement/rollback mechanics even
 before a supported release exists; record their hashes and distinguish this from
 cross-version preference migration. Hosted results

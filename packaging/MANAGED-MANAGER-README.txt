@@ -35,6 +35,7 @@ Do not mix with the installer
   The installer and the launcher use the same local folder. Setup refuses to run
   while a managed copy is present, and the launcher refuses to run while the
   installer's copy is present. Remove one before using the other.
+  Setup started with /REPLACEOTHER replaces a managed copy instead.
   To remove a managed copy, run elevenclock-rs-launcher.exe --uninstall from the
   central folder. It deletes only the managed files and the startup entry.
   It also removes a template URL handler if that registration still belongs to
