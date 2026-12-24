@@ -26,7 +26,11 @@ so choose your format again in its Settings window.
 | Custom date/time format | Re-enter it in **Settings > Date and time**, or pick a preset. Plain date/time tokens are supported; the token list beside the editor shows which |
 | Clock on every display | **Settings > Appearance > All displays** (or primary display only) |
 | Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt, theme System / Light / Dark |
-| Clock width and horizontal position | **Settings > Interaction**: extra width 0–200 px, offset −200–200 px, **Show the clock on the left of the taskbar**, and **Cover the Windows clock**. The overlay stays on the taskbar. In the normal position the clock always covers the Windows one. With the clock on the left, the Windows clock stays visible unless you turn on **Cover the Windows clock** |
+| Clock width and horizontal position | **Settings > Position**: extra width 0–200 px, offset −200–200 px and **Show the clock on the left of the taskbar** |
+| Second clock on the other end of the taskbar | **Settings > Position > Show a second clock at the other end of the taskbar** |
+| Force the clock to the top or bottom of the screen, vertical offset | **Settings > Position**: **Clock location** and **Vertical offset** (−200–200 px) |
+| Pin the clock to the desktop | **Settings > Position > Pin the clock to the desktop when it is off the taskbar** |
+| Covering the Windows clock | In the normal position the clock always covers the Windows one. When the custom clock is elsewhere, the Windows clock stays visible unless you turn on **Settings > Position > Cover the Windows clock** |
 | Start at sign-in | Off by default. Turn it on in **Settings > Startup** |
 | Click the clock for the calendar | Same: left-click opens the Windows calendar and notifications |
 | Right-click menu | Settings, Pause / Resume clock replacement, Exit |
@@ -49,21 +53,17 @@ Removed, with no replacement planned:
   Managed copies use their launcher and have no GitHub update checks.
 - Importing settings from the original app.
 
-Not implemented yet:
-
-- Clocks placed off the taskbar, pinned to the desktop, or more than one per display.
-- Taskbars on the top or side of the screen.
-
 ## Supported Windows
 
-Stock Windows 11 on x64, with the taskbar at the bottom of the screen. The exact
-builds that were tested are listed in
-[tested configurations](tested-configurations.md).
+Stock Windows 11 on x64. The exact builds that were tested are listed in
+[tested configurations](tested-configurations.md), all with the taskbar at the bottom of
+the screen. A taskbar on the top or side of the screen is handled but not yet checked
+on Windows.
 
 Not supported: Windows 10, ARM64 devices (no ARM64 package is built), Windows Insider
-builds, and taskbar replacements such as ExplorerPatcher or StartAllBack. Taskbars on
-the side or top of the screen are not implemented yet. When the app cannot confirm
-where the Windows clock is, it draws nothing there and the Windows clock stays visible.
+builds, and taskbar replacements such as ExplorerPatcher or StartAllBack. When the app
+cannot confirm where the Windows clock is, it draws nothing there and the Windows clock
+stays visible.
 
 ## Going back
 

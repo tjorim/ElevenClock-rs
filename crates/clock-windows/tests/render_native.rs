@@ -82,7 +82,8 @@ fn request<'a>(case: &'a Case, dpi: u32, font_pt: u8) -> PaintRequest<'a> {
         font_color: None,
         palette: Palette::DARK,
         edge: None,
-        divider_x: None,
+        divider: None,
+        vertical: false,
         text_area: None,
     }
 }
@@ -199,7 +200,7 @@ fn text_is_fitted_to_the_clock_area_inside_a_covering_window() {
     let mut surface = renderer.create_surface(host.0);
     let covering = PaintRequest {
         text_area: Some((3, width)),
-        divider_x: Some(3 + width),
+        divider: Some(3 + width),
         ..request(&case, 96, 9)
     };
     assert!(matches!(
@@ -210,6 +211,33 @@ fn text_is_fitted_to_the_clock_area_inside_a_covering_window() {
         surface.paint(&renderer, &request(&case, 96, 9)).unwrap(),
         PaintOutcome::Painted
     );
+}
+#[test]
+fn a_side_taskbar_fits_text_to_the_area_along_the_bar() {
+    let renderer = Renderer::new().unwrap();
+    let case = case("%H:%M");
+    let (width, height) = region(96);
+    let host = Host::new(width, height * 3);
+    let mut surface = renderer.create_surface(host.0);
+    let beside_tray = PaintRequest {
+        text_area: Some((height, height)),
+        divider: Some(height * 2),
+        vertical: true,
+        ..request(&case, 96, 9)
+    };
+    assert_eq!(
+        surface.paint(&renderer, &beside_tray).unwrap(),
+        PaintOutcome::Painted
+    );
+    // One pixel of height cannot hold a line, however tall the window is.
+    let squeezed = PaintRequest {
+        text_area: Some((0, 1)),
+        ..beside_tray
+    };
+    assert!(matches!(
+        surface.paint(&renderer, &squeezed).unwrap(),
+        PaintOutcome::Overflow(_)
+    ));
 }
 #[test]
 fn long_format_reports_width_overflow_instead_of_truncating() {

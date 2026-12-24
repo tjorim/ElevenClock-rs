@@ -133,7 +133,7 @@ public static class SettingsNative {
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
 # --- control lookup: pages are children of the dialog, controls children of pages ---
-$PAGE = @{ Date = 111; Appearance = 112; Startup = 113; Support = 114; Templates = 115; Interaction = 116 }
+$PAGE = @{ Date = 111; Appearance = 112; Startup = 113; Support = 114; Templates = 115; Interaction = 116; Position = 117 }
 function Control([IntPtr]$Window, [int]$Page, [int]$Id) {
     if ($Page -eq 0) { return [SettingsNative]::GetDlgItem($Window, $Id) }
     return [SettingsNative]::GetDlgItem([SettingsNative]::GetDlgItem($Window, $Page), $Id)
@@ -248,7 +248,8 @@ try {
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
     foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
-    foreach ($id in 1312, 1313, 1314, 1315, 1317, 1320, 1321, 1322, 1323, 1324) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1312, 1313, 1314, 1315, 1316) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
     Assert ((Control $window $PAGE.Support 1501) -ne [IntPtr]::Zero) 'Missing Support page'
     foreach ($id in 1601..1610) { Assert ((Control $window $PAGE.Templates $id) -ne [IntPtr]::Zero) "Missing Templates control $id" }
@@ -611,7 +612,7 @@ try {
     Assert ([SettingsNative]::Text((Control $window $PAGE.Appearance 1303)) -eq '11') 'Review did not stage the font size'
     Assert ([SettingsNative]::SendMessageW((Control $window $PAGE.Appearance 1306), 0x0147, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]2) 'Review did not stage the dark theme'
     Assert ([IO.File]::ReadAllText($preferences) -eq $preferencesBefore) 'Review saved before Apply'
-    Press 0x21 0x11; Press 0x21 0x11 # Date and time -> Templates (wrap backwards past Interaction)
+    1..3 | ForEach-Object { Press 0x21 0x11 } # Date and time -> Templates (wrap backwards past Position and Interaction)
     $templateOrder = @(1602,1604,1605,1601,1603,1606,1609,1610,1607,1608)
     [SettingsNative]::SendMessageW($window, 0x0028, (Control $window 0 1100), [IntPtr]1) | Out-Null
     foreach ($id in $templateOrder) { Press 9; Assert ((Focused-Id $window) -eq $id) "Templates Tab must reach $id" }
@@ -628,7 +629,7 @@ try {
     Click (Control $window 0 1104)
     Click (Control $window $PAGE.Templates 1604)
     Assert ([SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%H:%M') 'Saved preset did not load into the draft'
-    Press 0x21 0x11; Press 0x21 0x11           # Load left us on Date and time: back to Templates
+    1..3 | ForEach-Object { Press 0x21 0x11 }   # Load left us on Date and time: back to Templates
     Click-Confirm (Control $window $PAGE.Templates 1605) $window $false
     Assert (@((Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json).presets).Count -eq 1) 'Declining the delete confirmation must keep the preset'
     Click-Confirm (Control $window $PAGE.Templates 1605) $window $true
