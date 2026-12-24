@@ -74,6 +74,7 @@ enum Call {
 }
 
 struct Fake {
+    health: Health,
     calls: Vec<Call>,
     mono: Duration,
     now: OffsetDateTime,
@@ -109,6 +110,7 @@ struct Fake {
 impl Fake {
     fn new() -> Self {
         Self {
+            health: Health::default(),
             calls: Vec::new(),
             mono: Duration::from_secs(100),
             now: wall("2026-10-14T12:00:30+00:00"),
@@ -159,6 +161,9 @@ impl Platform for Fake {
     }
     fn shell_changed(&mut self, shell: Option<ShellIdentity>) {
         self.calls.push(Call::ShellChanged(shell));
+    }
+    fn discovery_health(&self) -> Health {
+        self.health.clone()
     }
     fn request_discovery(&mut self, generation: ShellGeneration) {
         self.calls.push(Call::RequestDiscovery(generation.0));
@@ -308,7 +313,7 @@ fn runtime(monitors: Monitors) -> Runtime<Fake> {
 }
 fn report(runtime: &Runtime<Fake>, generation: u64, snapshots: Vec<TaskbarSnapshot>) -> Input {
     Input::Discovery(DiscoveryReport {
-        refusals: BTreeMap::new(),
+        inspections: BTreeMap::new(),
         generation: ShellGeneration(generation),
         shell: runtime.shell,
         outcome: Ok(snapshots),
@@ -525,7 +530,7 @@ fn a_result_for_a_replaced_shell_is_rejected_even_if_the_generation_matches() {
     take(&mut runtime);
     runtime.platform.shell = shell(10, 1);
     let input = Input::Discovery(DiscoveryReport {
-        refusals: BTreeMap::new(),
+        inspections: BTreeMap::new(),
         generation: ShellGeneration(0),
         shell: shell(4, 4), // helper saw some other Explorer
         outcome: Ok(vec![bar(0, 1, true)]),
@@ -549,7 +554,7 @@ fn failed_discovery_fails_closed_then_retries_with_bounded_backoff() {
     let fail = |runtime: &mut Runtime<Fake>, failure| {
         let generation = runtime.state().generation().0;
         runtime.handle(Input::Discovery(DiscoveryReport {
-            refusals: BTreeMap::new(),
+            inspections: BTreeMap::new(),
             generation: ShellGeneration(generation),
             shell: runtime.shell,
             outcome: Err(failure),
@@ -596,7 +601,7 @@ fn failed_discovery_fails_closed_then_retries_with_bounded_backoff() {
 }
 
 #[test]
-fn a_failed_helper_teardown_disables_discovery_without_further_requests() {
+fn a_failed_helper_teardown_holds_discovery_without_further_requests() {
     let mut runtime = runtime(Monitors::All);
     discover(&mut runtime, 0, vec![bar(0, 1, true)]);
     take(&mut runtime);
@@ -604,7 +609,7 @@ fn a_failed_helper_teardown_disables_discovery_without_further_requests() {
     advance(&mut runtime, TOPOLOGY_SETTLE);
     take(&mut runtime);
     runtime.handle(Input::Discovery(DiscoveryReport {
-        refusals: BTreeMap::new(),
+        inspections: BTreeMap::new(),
         generation: ShellGeneration(0),
         shell: runtime.shell,
         outcome: Err(DiscoveryFailure::TeardownFailed),
@@ -627,15 +632,50 @@ fn a_failed_helper_teardown_disables_discovery_without_further_requests() {
 }
 
 #[test]
+fn discovery_resumes_with_backoff_once_a_slow_helper_has_stopped() {
+    let mut runtime = runtime(Monitors::All);
+    // Explorer is replaced while on hold, so the reports carry an old generation.
+    fail_discovery(&mut runtime, DiscoveryFailure::TeardownFailed);
+    take(&mut runtime);
+    runtime.platform.shell = shell(5, 5);
+    runtime.handle(Input::Signal(Signal::TaskbarCreated));
+    advance(&mut runtime, RETRY_CAP);
+    assert!(requests(&take(&mut runtime)).is_empty());
+    let delayed = || {
+        Input::Discovery(DiscoveryReport {
+            inspections: BTreeMap::new(),
+            generation: ShellGeneration(0),
+            shell: None,
+            outcome: Err(DiscoveryFailure::TeardownDelayed),
+        })
+    };
+    runtime.handle(delayed());
+    assert!(!runtime.diagnostics().discovery_disabled);
+    assert!(requests(&take(&mut runtime)).is_empty(), "not at once");
+    advance(&mut runtime, RECOVERY_POLL);
+    assert_eq!(requests(&take(&mut runtime)), vec![1]);
+    // Slow again: the wait doubles.
+    fail_discovery(&mut runtime, DiscoveryFailure::TeardownFailed);
+    runtime.handle(delayed());
+    advance(&mut runtime, RECOVERY_POLL);
+    assert!(requests(&take(&mut runtime)).is_empty());
+    advance(&mut runtime, RECOVERY_POLL);
+    assert_eq!(requests(&take(&mut runtime)), vec![1]);
+    discover(&mut runtime, 1, vec![bar(1, 1, true)]);
+    assert_eq!(runtime.platform.overlays.len(), 1);
+    assert_eq!(runtime.diagnostics().last_discovery_failure, None);
+}
+
+#[test]
 fn teardown_failure_for_a_superseded_generation_still_releases_the_reducer() {
     let mut runtime = runtime(Monitors::All);
     discover(&mut runtime, 0, vec![bar(0, 1, true)]);
     runtime.platform.shell = shell(5, 5);
     runtime.handle(Input::Signal(Signal::TaskbarCreated)); // generation 1 requested
     take(&mut runtime);
-    // The worker died while reaping generation 0's helper.
+    // The worker could not reap generation 0's helper in time.
     runtime.handle(Input::Discovery(DiscoveryReport {
-        refusals: BTreeMap::new(),
+        inspections: BTreeMap::new(),
         generation: ShellGeneration(0),
         shell: None,
         outcome: Err(DiscoveryFailure::TeardownFailed),
@@ -850,7 +890,7 @@ fn fatal_worker_shutdown_cancels_a_pending_unverified_retry() {
     runtime.topology_changed();
     advance(&mut runtime, TOPOLOGY_SETTLE);
     runtime.handle(Input::Discovery(DiscoveryReport {
-        refusals: BTreeMap::new(),
+        inspections: BTreeMap::new(),
         generation: ShellGeneration(0),
         shell: runtime.shell,
         outcome: Err(DiscoveryFailure::TeardownFailed),
@@ -904,7 +944,7 @@ fn inventory_mismatch_after_failed_discovery_respects_backoff() {
     runtime.platform.inventory_changed = true;
     for attempt in 0..3 {
         runtime.handle(Input::Discovery(DiscoveryReport {
-            refusals: BTreeMap::new(),
+            inspections: BTreeMap::new(),
             generation: ShellGeneration(0),
             shell: runtime.shell,
             outcome: Err(DiscoveryFailure::Deadline),
@@ -2100,7 +2140,7 @@ use crate::support::{Progress, REFRESH_LIMIT, RefreshWatch, Replacement};
 fn fail_discovery(runtime: &mut Runtime<Fake>, failure: DiscoveryFailure) {
     let generation = runtime.state().generation().0;
     runtime.handle(Input::Discovery(DiscoveryReport {
-        refusals: BTreeMap::new(),
+        inspections: BTreeMap::new(),
         generation: ShellGeneration(generation),
         shell: runtime.shell,
         outcome: Err(failure),
@@ -2120,7 +2160,7 @@ fn diagnostics_carry_monitor_bounds_dpi_and_strategy_for_the_report() {
     assert_eq!(primary.monitor_rect, rect(0, 0, 1920, 1080));
     assert_eq!((primary.dpi, secondary.dpi), (96, 144));
     assert_eq!(primary.strategy, DiscoveryStrategy::NativeChildren);
-    assert!(primary.clock_located && !secondary.clock_located);
+    assert!(primary.clock_rect.is_some() && secondary.clock_rect.is_none());
     assert_eq!(secondary.monitor_rect, rect(-1920, 0, 1920, 1080));
 }
 
@@ -2300,6 +2340,51 @@ fn only_state_transitions_are_logged_never_repaints_or_ticks() {
     );
     assert!(lines.contains(&"taskbar 1: gone".to_owned()), "{lines:?}");
     assert!(runtime.transition_lines().is_empty());
+}
+
+#[test]
+fn a_failure_keeps_what_was_last_seen_for_the_report() {
+    let mut runtime = runtime(Monitors::All);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    assert!(runtime.diagnostics().last_seen.is_empty());
+    runtime.refresh_status();
+    advance(&mut runtime, TOPOLOGY_SETTLE);
+    fail_discovery(&mut runtime, DiscoveryFailure::Deadline);
+    let d = runtime.diagnostics();
+    assert!(d.taskbars.is_empty());
+    assert_eq!(d.last_seen.len(), 1);
+    assert!(d.last_seen[0].clock_rect.is_some());
+    assert_eq!(d.last_seen[0].state, OverlayState::Visible);
+}
+
+#[test]
+fn a_stopped_helper_is_logged_when_stopped_and_again_when_it_exits() {
+    use crate::taskbar::health::{Stage, StopReason};
+    let mut runtime = runtime(Monitors::All);
+    runtime.transition_lines();
+    runtime.platform.health.record_stop(Stop {
+        at: OffsetDateTime::UNIX_EPOCH,
+        reason: StopReason::Deadline,
+        stage: Stage::Starting,
+        ran: Duration::from_secs(5),
+        terminate_error: None,
+        exited_after: None,
+    });
+    let line =
+        "taskbar discovery helper timed out after 5.00 s while starting; termination accepted;";
+    assert_eq!(
+        runtime.transition_lines(),
+        [format!("{line} has not exited")]
+    );
+    assert!(runtime.transition_lines().is_empty());
+    runtime
+        .platform
+        .health
+        .record_late_exit(Duration::from_secs(3));
+    assert_eq!(
+        runtime.transition_lines(),
+        [format!("{line} exited 3.00 s later")]
+    );
 }
 
 #[test]

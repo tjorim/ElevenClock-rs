@@ -122,6 +122,7 @@ const ID_SUPPORT_FEEDBACK: i32 = 1505;
 const ID_SUPPORT_FILE_ISSUE: i32 = 1506;
 const ID_SUPPORT_CONTACT_IT: i32 = 1507;
 const ID_SUPPORT_RESTART: i32 = 1508;
+const ID_SUPPORT_LOGS: i32 = 1509;
 
 const EN_CHANGE: u32 = 0x0300;
 
@@ -1160,7 +1161,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             );
             set_text(
                 page(ID_SUPPORT_REPORT),
-                &support::report(&self.support.environment, &diagnostics, support::now_utc()),
+                &(support::report(&self.support.environment, &diagnostics, support::now_utc())
+                    + &support::log_section(&logging::recent())),
             );
             // SAFETY: `ID_SUPPORT_RESTART` is a child control on the Support page.
             unsafe {
@@ -1303,6 +1305,35 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             )),
         }
         self.support_feedback(dialog, &copy_message(result));
+    }
+
+    fn open_log_folder(&self, dialog: HWND) {
+        let opened = logging::directory()
+            .filter(|folder| folder.is_dir())
+            .is_some_and(|folder| {
+                let path = wide(&folder.to_string_lossy());
+                // SAFETY: our own log folder as a live NUL-terminated path, checked to
+                // be a folder just above; nothing in it is run.
+                let result = unsafe {
+                    ShellExecuteW(
+                        Some(dialog),
+                        w!("open"),
+                        PCWSTR(path.as_ptr()),
+                        None,
+                        None,
+                        SW_SHOWNORMAL,
+                    )
+                };
+                result as isize > 32
+            });
+        self.support_feedback(
+            dialog,
+            if opened {
+                "Opened the log folder."
+            } else {
+                "Could not open the log folder. The newest log lines are in the report text."
+            },
+        );
     }
 
     fn open_problem_form(&self, dialog: HWND) {
@@ -1765,6 +1796,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.finish(dialog);
                 }
                 (ID_SUPPORT_COPY, _) => self.copy_report(dialog),
+                (ID_SUPPORT_LOGS, 0) => self.open_log_folder(dialog),
                 (ID_SUPPORT_FILE_ISSUE, 0) => self.open_problem_form(dialog),
                 (ID_PRESET, code) if code == CBN_SELCHANGE as u32 => {
                     let selected = send(

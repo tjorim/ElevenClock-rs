@@ -12,7 +12,7 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: In ElevenClock-rs, open Settings → Support → Copy diagnostics. Review the report and paste it here. GitHub issues are public.
+      description: In ElevenClock-rs, open Settings → Support → Copy diagnostics. The report ends with recent log lines. Review it and paste it here. GitHub issues are public.
       render: text
     validations:
       required: true

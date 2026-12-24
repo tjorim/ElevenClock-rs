@@ -10,7 +10,8 @@ Settings → **Support** (reachable by `Ctrl+PageDown` or the tab strip) looks l
 | --- | --- |
 | **Status** (read-only text) | App version, Windows build, a one-word state and a plain explanation. When the native clock is showing, the text says why and what to do (see the table below) |
 | **Refresh status** (`Alt+F`) | Asks for a fresh, bounded discovery. The window stays responsive; the line below the page says "Checking the taskbars...", then "Status refreshed." |
-| **Restart ElevenClock-rs** (`Alt+R`) | Shown next to Refresh status only when taskbar discovery is turned off for the session (after a helper program could not be stopped safely). Exits cleanly, releases the single-instance lock and starts a fresh quiet copy |
+| **Restart ElevenClock-rs** (`Alt+R`) | Shown next to Refresh status only while taskbar discovery is on hold because a helper program has not stopped. Exits cleanly, releases the single-instance lock and starts a fresh quiet copy |
+| **Open log folder** (`Alt+L`) | Opens the local log folder in File Explorer. Nothing is copied or sent |
 | **Report text that Copy diagnostics will copy** (read-only, selectable) | Exactly the text that will be copied |
 | **Copy diagnostics** (`Alt+D`) | Writes that text to the clipboard **only on this click**. The line below the page says "Diagnostics copied to the clipboard." or what went wrong |
 | **Report a problem** (`Alt+P`) | Opens the public GitHub taskbar clock issue form in the default browser. Use Copy diagnostics and paste the report into the form yourself. Managed installs show a reminder to share diagnostics with the IT administrator in this space |
@@ -27,7 +28,7 @@ Settings' main status line does.
 | Active on some taskbars | At least one but not all selected taskbars | Names each remaining taskbar and why |
 | Active, clock hidden for now | Hidden by design (full screen, locked, taskbar auto-hidden) | It returns by itself |
 | Paused | The user paused from the clock/tray menu | Choose Resume |
-| Windows clock in use | Position unverified, unusable geometry, text does not fit, draw/placement failure, calendar action failed, discovery failed, Explorer not running, discovery turned off | One actionable sentence per cause: shorter format or smaller font, Pause then Resume, restart Explorer, Restart ElevenClock-rs (or exit and start again), Check taskbars again from the clock or tray menu, then open Settings → Support → Copy diagnostics if it persists |
+| Windows clock in use | Position unverified, unusable geometry, text does not fit, draw/placement failure, calendar action failed, discovery failed, Explorer not running, discovery on hold | One actionable sentence per cause: shorter format or smaller font, Pause then Resume, restart Explorer, Restart ElevenClock-rs (or exit and start again), Check taskbars again from the clock or tray menu, then open Settings → Support → Copy diagnostics if it persists |
 | Looking for the taskbar | Discovery has not answered yet | Wait |
 
 ## The report
@@ -73,19 +74,59 @@ It is plain text for a person, with no schema: the layout may change between ver
 and nothing parses it. The commit is recorded by `clock-windows/build.rs` (`+modified`
 marks a build from uncommitted changes; `unknown` means no git checkout).
 
-A refused taskbar includes the reason from clock selection or geometry validation.
-Its tray layout lists allowlisted elements with their class, automation ID, parent
-row, physical rectangle and offscreen flag when available. Parent rows are numbered
-from zero. A dash means the property was unavailable or omitted. The local log
-records the refusal reason when it changes.
+`Discovery helpers:` counts the helper processes of this run, with the last and
+slowest successful time. Below it are the last four helpers the app had to terminate,
+which stay listed after discovery recovers:
+
+```text
+Taskbar discovery: last attempt succeeded
+Discovery helpers: 2 started, 1 finished (last 0.81 s, slowest 0.81 s)
+   2026-12-24 07:21:40 UTC: helper timed out after 5.00 s while starting; termination accepted; exited 3.40 s later
+```
+
+| Part | Meaning |
+| --- | --- |
+| Reason | Timed out, replaced by a newer request or shutdown (listed only if it was slow to exit), could not be isolated in its job, or could not be watched |
+| Stage | `while starting`: no work begun, so process start itself was slow (a busy sign-in or security software). `while reading taskbar windows`, `during UI Automation`: Explorer did not answer. `while writing its result or exiting`: the work was done |
+| Termination | Accepted by Windows, or the OS error number |
+| Exit | How long the process took to disappear, or `has not exited` while discovery is on hold |
+
+The same lines go to the local log. The stage comes from newlines the helper writes
+ahead of its JSON result (`taskbar::health`).
+
+Every taskbar lists what discovery saw, whether or not its clock was accepted, so an
+unknown layout or a wrong match can be recognized from the report:
+
+- its bounds and, when located, the clock's bounds;
+- the refusal reason from clock selection or geometry validation, if refused;
+- `Tray inventory:` how many UI Automation elements were read, listed, not listed and
+  owned by other processes, and why the inventory was incomplete (the failed call with
+  its HRESULT, or a limit);
+- the tray layout: class, automation ID, control type, parent row (from zero), physical
+  rectangle and offscreen flag. A dash means there is no value; `(unlisted)` means there
+  is one that is not shared. At most 64 rows; the clock's own rows always come first in
+  line for that room, ahead of tray icons.
+
+The report ends with `Recent log:` the newest 30 lines (at most 16 KiB) of the local log,
+read when the page is written. Helper history and last seen taskbars live in memory, so
+after a restart these lines are what still shows an earlier problem.
+
+While no taskbar is known, for example after a failed discovery, the last batch that
+had taskbars follows under `Last seen before this`. A helper that times out returns
+nothing, so what it had read is not in the report. The local log records the refusal
+reason, with the failed call, when it changes.
 
 ### Privacy
 
 - **By construction** the report has no field for a user name, a path or a window title:
   it is built only from the runtime's `Diagnostics` value plus version/OS facts.
-- **Tray layout** is limited to known Windows shell classes and automation IDs.
-  Unlisted elements are omitted, and unlisted IDs on included elements are blank.
-  UI Automation Name is never included.
+- **Tray layout** shares only known Windows shell classes and automation IDs, plus
+  classes in the shell's own `SystemTray.` namespace made of letters and digits (code
+  identifiers, so a new Windows control can be recognized). An element that holds the
+  time or date, or sits inside the clock button, is listed with `(unlisted)` in place of
+  any other text. Other elements are only counted. The app checks this again on what the
+  helper returns. UI Automation Name is never read.
+- **Recent log** lines were redacted when written and are redacted again when quoted.
 - **Free text** (failure reasons from the platform) goes through `support::redact`
   before it is written: the signed-in user's profile folder and everything after it, any
   other `C:\...`, `C:/...`, `\\server\...` or `\\?\...` path becomes `<path>`, and the
@@ -114,7 +155,7 @@ in `support`) turns that into Waiting / Done / TimedOut:
 | Answer arrives | "Status refreshed." and the page shows the new state |
 | Helper fails or hits its deadline | Still an answer: a failure report, shown with its reason ("Taskbar discovery did not finish in time.") |
 | Nothing arrives within 10 s (`REFRESH_LIMIT`) | "Checking the taskbars took too long. Showing the last known status. Choose Refresh status to try again." |
-| Discovery is turned off for the session | Done at once; the status explains it |
+| Discovery is on hold until a helper stops | Done at once; the status explains it |
 | Refresh clicked again while one is running | "Still checking the taskbars."; no second request |
 
 The Refresh button is never disabled, so the keyboard cannot be stranded on a disabled
@@ -140,9 +181,9 @@ can happen before the old contents are replaced leaves them alone:
 `%LOCALAPPDATA%\ElevenClock-rs\logs`: at most three files of 1 MiB (`MAX_FILE_BYTES`,
 `MAX_FILES`), a line is cut at 1 KiB, and rotation happens before a write could exceed
 the limit. It logs **transitions**, not repaints: a taskbar's outcome changing, a
-discovery failure or recovery, pause/resume, discovery turned off, a refresh request,
-a copy, a failed save, start and stop, and a panic message with its repository-relative
-`file:line` (the build machine's directories are removed). `Runtime::transition_lines`
+discovery failure or recovery, a helper that had to be terminated and its late exit,
+pause/resume, discovery put on hold or available again, a refresh request, a copy, a
+failed save, start and stop, and a panic message with its repository-relative `file:line` (the build machine's directories are removed). `Runtime::transition_lines`
 compares against what it last logged, so a minute of ticks writes nothing.
 
 The managed launcher ([ADR 0004](../adr/0004-managed-launcher.md)) writes the same

@@ -39,9 +39,9 @@ assigns the helper to an unnamed, non-inherited Windows job with kill-on-close a
 one-process limit. A stdin handshake permits native/COM work only after job
 assignment; losing the parent beforehand yields EOF. A result deadline includes
 discovery, release, serialization and helper exit. After expiry the parent discards
-output, terminates the helper and polls for exit for a bounded time. It stops on
-failed teardown or failed job assignment, and never starts a replacement while an
-earlier helper may remain active. These are polling deadlines, not real-time
+output, terminates the helper and polls for exit for a bounded time. It fails
+closed on failed teardown or failed job assignment, and never starts a replacement
+while an earlier helper may remain active. These are polling deadlines, not real-time
 guarantees or evidence that COM itself was cancelled.
 
 There is one active generation and at most one pending request. New requests

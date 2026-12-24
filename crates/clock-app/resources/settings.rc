@@ -178,6 +178,7 @@ BEGIN
     EDITTEXT 1501, 4, 15, 316, 52, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Re&fresh status", 1502, 4, 70, 70, 14, WS_TABSTOP
     PUSHBUTTON "&Restart ElevenClock-rs", 1508, 80, 70, 95, 14, WS_TABSTOP | NOT WS_VISIBLE
+    PUSHBUTTON "Open &log folder", 1509, 236, 70, 84, 14, WS_TABSTOP
     LTEXT "Report &text that Copy diagnostics will copy:", -1, 4, 90, 316, 10
     EDITTEXT 1503, 4, 101, 316, 70, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Copy &diagnostics", 1504, 4, 175, 80, 14, WS_TABSTOP
