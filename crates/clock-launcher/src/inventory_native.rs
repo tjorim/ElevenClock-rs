@@ -25,7 +25,9 @@ struct Request {
 }
 
 pub const HELPER_MARKER: &str = "--elevenclock-rs-inventory-v1";
-const DEADLINE: Duration = Duration::from_secs(3);
+/// Collection plus drop-box publication. Longer than the launch probe: the helper
+/// runs after the app start attempt, so a slow share delays reporting, not the clock.
+const DEADLINE: Duration = Duration::from_secs(15);
 const TEARDOWN: Duration = Duration::from_secs(1);
 
 fn helper_program(ctx: &Context, observation: Observation) -> Option<std::path::PathBuf> {
@@ -162,6 +164,23 @@ pub fn collect() -> io::Result<()> {
     else {
         return Ok(());
     };
+    // A previous helper may have saved locally and then been killed before the
+    // drop-box write finished. Republish that snapshot first, while the current
+    // configuration is readable, without treating a cached enablement flag as
+    // permission. A later new observation still replaces it when collection succeeds.
+    if let Some(root) = &config.report_directory {
+        let local_dir = directory.join("inventory");
+        let format_ok = inventory::read_latest(&local_dir.join("latest.json"))
+            .ok()
+            .is_none_or(|local| {
+                inventory::pending_matches_format_setting(&local, config.include_clock_format)
+            });
+        if format_ok {
+            let _ = crate::inventory_publish::republish_pending(root, &local_dir, || {
+                inventory_config::read(&source, &local_app).as_ref() == Some(&config)
+            });
+        }
+    }
     snapshot.observed_utc = facts::observed_utc();
     (snapshot.sid, snapshot.account_name) = facts::account();
     snapshot.app_version = facts::file_version(&Layout::new(&local_app).app());

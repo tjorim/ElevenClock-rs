@@ -193,13 +193,18 @@ administration rights are required.
 
 After the app start attempt, a job-owned local launcher helper checks the central
 configuration before collecting and again before saving one local snapshot. The
-three-second deadline covers blocking configuration reads as well as account lookup
-and local I/O, with bounded teardown and kill-on-parent-loss. The app owns no inventory
+fifteen-second deadline covers blocking configuration reads as well as account lookup,
+local I/O and drop-box publication, with bounded teardown and kill-on-parent-loss.
+The launch probe stays at three seconds; the helper runs after the app start attempt,
+so the longer limit delays reporting rather than the clock. The app owns no inventory
 timers or resources. Existing snapshots survive revocation/uninstall until explicitly
 removed. When `report_directory` is configured, the local snapshot is committed
 first and then published as `<root>/<SID>.<installation-ID>.json` inside the same
-bounded helper. One file per installation bounds growth across timeouts. Revocation
-or a destination change aborts publication on the next configuration check; in-flight
+bounded helper. One file per installation bounds growth across timeouts. A later
+launch whose configuration is readable republishes a local snapshot that is still
+pending or failed before taking a new observation; unreachable configuration still
+publishes nothing and caches no enablement. Revocation or a destination change
+aborts publication on the next configuration check; in-flight
 server operations are not guaranteed cancellable. See
 [local inventory](../managed-deployment.md#local-inventory-administrator-opt-in) for
 schema, disclosure, folder setup, offline behavior, rewrite rights and retention.
@@ -223,7 +228,9 @@ app runtime monitoring, crash collection, event history or new worker is introdu
 The executing local launcher can invoke itself as the inventory helper even when
 refresh fails or is skipped: its own code implements that helper role. Share/staging
 launches require evidence that the local launcher matches the refresh source
-(matching hash, local-file source, or successful replacement), and otherwise skip
+(matching hash, local-file source, or successful replacement). When the app is
+already running, refresh is skipped, so that evidence is a hash match between the
+launcher that was started and the local launcher. Otherwise they skip
 helper invocation, preserving the app start result and previous snapshot.
 This freshness evidence does not negotiate helper-protocol support or define a
 minimum compatible release. Keep compatible managed app/launcher artifacts together.

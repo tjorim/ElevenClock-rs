@@ -225,6 +225,7 @@ try {
     $summary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
     Assert ($summary.counts.users -eq 1 -and $summary.counts.installations -eq 1) 'Summary did not deduplicate launcher observations'
     Assert ($summary.support_issues.code -contains 'source_unreachable') 'Summary lacks latest failure'
+    Assert ($summary.source_unreachable_installations -eq 1) 'Summary lacks unreachable-source count'
     $previous = [IO.File]::ReadAllText($inventory)
     [IO.File]::WriteAllText($configPath, '{"schema_version":1,"local_inventory_enabled":false}')
     Invoke-Launcher $localLauncher
