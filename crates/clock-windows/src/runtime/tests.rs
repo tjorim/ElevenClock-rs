@@ -2856,6 +2856,43 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
     assert_eq!(placed.native_cover, None);
     assert!(placed.clock.0.right() <= clock.left());
 
+    // Mirrored: Show Desktop sits immediately before the clock, so left
+    // placement has no interval. Covering off must not fall back to replacement.
+    let mirrored_clock = rect(15, 1032, 100, 48);
+    let mirrored = place_clock(
+        mirrored_clock,
+        Some(rect(0, 1032, 15, 48)),
+        taskbar,
+        ClockPlacement {
+            dpi: 96,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+            clock_on_left: true,
+            cover_windows_clock: false,
+        },
+    );
+    assert_eq!(mirrored.clock.0, rect(118, 1032, 100, 48));
+    assert!(sits_off_native_clock(mirrored.clock.0, mirrored_clock));
+    assert_eq!(mirrored.native_cover, None);
+    let mirrored_covered = place_clock(
+        mirrored_clock,
+        Some(rect(0, 1032, 15, 48)),
+        taskbar,
+        ClockPlacement {
+            dpi: 96,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+            clock_on_left: true,
+            cover_windows_clock: true,
+        },
+    );
+    assert!(
+        mirrored_covered.clock.0.left() <= mirrored_clock.left()
+            && mirrored_covered.clock.0.right() >= mirrored_clock.right()
+    );
+
     let covered_tray = place_clock(
         clock,
         None,

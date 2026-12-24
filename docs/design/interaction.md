@@ -86,3 +86,7 @@ restore uses `NIM_MODIFY` and never stacks a second icon.
   failed (the call returns once queued); the failure is visible in diagnostics.
 * Menu strings are fixed English.
 * Pause is deliberately not persisted.
+* Left-of-taskbar placement occupies the left edge of the bottom taskbar. On a
+  left-aligned Windows taskbar that edge can include Start; a click there runs
+  the configured clock action. Discovery still fail-closes the Windows clock
+  candidate.

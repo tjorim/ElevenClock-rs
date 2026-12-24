@@ -304,22 +304,37 @@ pub fn place_clock(
                 native_cover: None,
             };
         }
-        left = left_limit.max(taskbar.left());
-        right = right_limit;
+        // Covering is off: keep the Windows clock exposed even when the left
+        // interval cannot hold the overlay (mirrored taskbars put the clock
+        // immediately after Show Desktop).
+        let (_, far_right, _) = desktop_limits(clock, show_desktop, taskbar);
+        left = clock_cover
+            .0
+            .right()
+            .max(clock.right())
+            .saturating_add(offset)
+            .max(clock.right());
+        right = left
+            .saturating_add(width)
+            .min(far_right)
+            .min(taskbar.right());
         if right <= left {
-            return OverlayPlacement {
-                clock: replacement,
-                native_cover: None,
-            };
+            left = clock.right();
+            right = far_right.min(taskbar.right()).max(left.saturating_add(1));
         }
     }
+    let fallback = if placement.cover_windows_clock {
+        replacement.0
+    } else {
+        PhysicalRect::new(clock.right(), clock.top(), 1, clock.height()).unwrap_or(clock)
+    };
     let bounds = PhysicalRect::new(
         left,
         clock.top(),
         right - left,
         clock.bottom() - clock.top(),
     )
-    .unwrap_or(replacement.0);
+    .unwrap_or(fallback);
     OverlayPlacement {
         clock: (bounds, None),
         native_cover,

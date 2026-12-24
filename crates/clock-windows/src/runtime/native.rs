@@ -279,13 +279,17 @@ impl NativePlatform {
             let Some(group) = self.overlays.get_mut(&key) else {
                 continue;
             };
+            let mut restored = false;
             if let Some(cover) = &mut group.cover {
-                if let Err(error) = cover.restore_if_minimized() {
-                    cover.hide();
-                    group.clock.hide();
-                    self.overlay_failures
-                        .push((key, Reason::RenderFailed(format!("restore: {error}"))));
-                    continue;
+                match cover.restore_if_minimized() {
+                    Ok(did) => restored |= did,
+                    Err(error) => {
+                        cover.hide();
+                        group.clock.hide();
+                        self.overlay_failures
+                            .push((key, Reason::RenderFailed(format!("restore: {error}"))));
+                        continue;
+                    }
                 }
                 cover.surface.mark_dirty();
                 if let Err(error) = cover.fill(&self.renderer, palette, edge) {
@@ -296,8 +300,8 @@ impl NativePlatform {
                     continue;
                 }
             }
-            let restored = match group.clock.restore_if_minimized() {
-                Ok(restored) => restored,
+            match group.clock.restore_if_minimized() {
+                Ok(did) => restored |= did,
                 Err(error) => {
                     group.clock.hide();
                     if let Some(cover) = &mut group.cover {
@@ -320,7 +324,7 @@ impl NativePlatform {
             );
             let failure = match group.clock.paint(&self.renderer, &request) {
                 Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
-                    if restored {
+                    if restored || !group_shown(group) {
                         show_group(group)
                             .err()
                             .map(|error| Reason::RenderFailed(format!("placement: {error}")))
