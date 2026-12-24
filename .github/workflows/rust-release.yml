@@ -77,9 +77,19 @@ jobs:
             $mode = 'Distribution'
           }
           ./scripts/package-rust-release.ps1 -Iscc "$env:RUNNER_TEMP/InnoSetup6/ISCC.exe" -Mode $mode
+      # A published setup, so the update and rollback cases start from a real release.
+      - name: Download the pinned 0.4.0 installer
+        shell: pwsh
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'ElevenClock-rs-0.4.0-x64-setup.exe'
+          Invoke-WebRequest 'https://github.com/tjorim/ElevenClock-rs/releases/download/v0.4.0/ElevenClock-rs-0.4.0-x64-setup.exe' -OutFile $download
+          $expected = '188c827db7e489122039028d87e10f87152066e6670bed20fe4e64ee9a67380c'
+          if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'ElevenClock-rs 0.4.0 installer download checksum mismatch'
+          }
       - name: Installer and portable lifecycle (disposable hosted account)
         shell: powershell
-        run: ./scripts/test-rust-installer.ps1 -DisposableAccount
+        run: ./scripts/test-rust-installer.ps1 -DisposableAccount -PreviousInstaller "$env:RUNNER_TEMP/ElevenClock-rs-0.4.0-x64-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: elevenclock-rs-unsigned-x64-candidate

@@ -57,17 +57,74 @@ public static class PackageWindow {
     }, IntPtr.Zero);
     return result;
   }
+
+  // The hidden host window of a running clock (HOST_CLASS in instance.rs).
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+  public static int ClockProcess() {
+    uint pid = 0;
+    IntPtr host = FindWindow("ElevenClock-rs.Runtime.Host", null);
+    if (host != IntPtr.Zero) GetWindowThreadProcessId(host, out pid);
+    return (int)pid;
+  }
+  public static bool CloseClock() {
+    return PostMessage(FindWindow("ElevenClock-rs.Runtime.Host", null), 0x10, IntPtr.Zero, IntPtr.Zero);
+  }
+
+  // A suspended process stands in for an app that does not respond.
+  [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+  [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+
+  // Drives the visible windows of Setup and Uninstall: finds a control by its text.
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint msg, IntPtr w, StringBuilder l, uint flags, uint milliseconds, out IntPtr result);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint msg, IntPtr w, IntPtr l, uint flags, uint milliseconds, out IntPtr result);
+  static IntPtr SetupControl(string text, bool exact) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((window, data) => {
+      var title = new StringBuilder(256); GetWindowText(window, title, 256);
+      var name = title.ToString();
+      if (!IsWindowVisible(window) || !IsWindowEnabled(window) || !(name.Contains("Setup") || name.Contains("Uninstall"))) return true;
+      EnumChildWindows(window, (child, more) => {
+        IntPtr ignored;
+        var buffer = new StringBuilder(4096);
+        SendMessageTimeout(child, 0x0D, (IntPtr)4096, buffer, 2, 1000, out ignored); // WM_GETTEXT
+        var caption = buffer.ToString().Replace("&", "");
+        if (IsWindowVisible(child) && IsWindowEnabled(child) && (exact ? caption == text : caption.Contains(text))) found = child;
+        return found == IntPtr.Zero;
+      }, IntPtr.Zero);
+      return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static bool SetupShows(string text) { return SetupControl(text, false) != IntPtr.Zero; }
+  public static bool Press(string caption) {
+    IntPtr button = SetupControl(caption, true), ignored;
+    if (button == IntPtr.Zero) return false;
+    // Bounded: pressing Install only returns after a prompt it shows is answered.
+    SendMessageTimeout(GetParent(button), 0x111, (IntPtr)GetDlgCtrlID(button), button, 0, 2000, out ignored); // WM_COMMAND, BN_CLICKED
+    return true;
+  }
 }
 '@
-function Invoke-Setup([string]$file, [string]$label, [string]$directory = '') {
-    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$evidence/$label.log`"")
-    if ($directory) { $arguments += "/DIR=`"$directory`"" }
+function Run-Setup([string]$file, [string]$label, [string[]]$extra = @()) {
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$evidence/$label.log`"") + $extra
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+    # Not Start-Process -Wait: that also waits for the clock setup starts again.
     Assert ($p.WaitForExit(120000)) "Installer timed out: $label"
-    Assert ($p.ExitCode -eq 0) "Installer failed: $label ($($p.ExitCode))"
+    $p.ExitCode
 }
-function Uninstall([string]$directory, [string]$label) {
-    Invoke-Setup (Join-Path $directory 'unins000.exe') $label
+function Invoke-Setup([string]$file, [string]$label, [string]$directory = '', [string[]]$extra = @()) {
+    if ($directory) { $extra += "/DIR=`"$directory`"" }
+    $code = Run-Setup $file $label $extra
+    Assert ($code -eq 0) "Installer failed: $label ($code)"
+}
+function Uninstall([string]$directory, [string]$label, [string[]]$extra = @()) {
+    Invoke-Setup (Join-Path $directory 'unins000.exe') $label -extra $extra
     Assert (!(Test-Path (Join-Path $directory 'elevenclock-rs.exe'))) 'Uninstall left the executable'
     Assert (!(Test-Path $shortcut)) 'Uninstall left the Start menu shortcut'
 }
@@ -85,6 +142,63 @@ function Exit-App($app) {
     Assert ($window -ne [IntPtr]::Zero) 'No Settings window for Exit'
     [PackageWindow]::SendMessage($window, 0x111, [IntPtr]1003, [IntPtr]::Zero) | Out-Null
     Assert ($app.WaitForExit(20000)) 'App did not exit through Settings'
+}
+function Test-Log([string]$label, [string]$text) { [bool](Select-String -LiteralPath "$evidence/$label.log" -SimpleMatch $text -Quiet) }
+function Wait-Until([scriptblock]$condition, [string]$message, [int]$seconds = 20) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+    while (!(& $condition)) {
+        Assert ([DateTime]::UtcNow -lt $deadline) $message
+        Start-Sleep -Milliseconds 100
+    }
+}
+function Wait-Clock([string]$path) {
+    Wait-Until { [PackageWindow]::ClockProcess() -ne 0 } 'The clock is not running'
+    $clock = Get-Process -Id ([PackageWindow]::ClockProcess())
+    Assert ($clock.Path -eq (Get-Item -LiteralPath $path).FullName) "The wrong copy is running: $($clock.Path)"
+    $clock
+}
+function Start-Clock([string]$path) {
+    Start-Process -FilePath $path -ArgumentList '--startup'
+    Wait-Clock $path
+}
+function Assert-SameClock($clock, [string]$message) {
+    Assert (!$clock.HasExited -and [PackageWindow]::ClockProcess() -eq $clock.Id) $message
+}
+function Assert-Restarted($clock, [string]$path) {
+    Assert ($clock.WaitForExit(1000)) 'Setup did not close the clock'
+    $new = Wait-Clock $path
+    Assert ($new.Id -ne $clock.Id) 'The clock was not started again'
+    Start-Sleep -Seconds 2
+    Assert (!$new.HasExited -and [PackageWindow]::Settings($new.Id) -eq [IntPtr]::Zero) 'The restarted clock opened Settings or ended'
+    $new
+}
+function Assert-NoClock([string]$message) {
+    Start-Sleep -Seconds 2
+    Assert (!(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue)) $message
+}
+function Stop-Clock($clock) {
+    Assert ([PackageWindow]::CloseClock()) 'No clock to close'
+    Assert ($clock.WaitForExit(20000)) 'The clock did not exit on WM_CLOSE'
+    Wait-Until { !(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue) } 'The discovery helper outlived the clock'
+}
+function Press-Setup([string]$caption) {
+    Wait-Until { [PackageWindow]::Press($caption) } "Setup never showed an enabled '$caption' button"
+}
+function Start-Interactive([string]$file, [string]$label) {
+    Start-Process -FilePath $file -ArgumentList '/SP-', '/NORESTART', "/LOG=`"$evidence/$label.log`"" -PassThru
+}
+function Wait-Interactive($process, [int]$expected, [string]$label) {
+    Assert ($process.WaitForExit(60000)) "Interactive run did not end: $label"
+    Assert ($process.ExitCode -eq $expected) "Unexpected exit code for ${label}: $($process.ExitCode)"
+}
+# Clicks through the wizard up to the question about the running clock.
+function Start-Wizard([string]$label) {
+    $wizard = Start-Interactive $installer $label
+    foreach ($caption in 'I accept the agreement', 'Next >', 'Next >') { Press-Setup $caption }
+    Assert ([PackageWindow]::ClockProcess() -ne 0) 'The clock was closed before the last wizard step'
+    Press-Setup 'Install'
+    Wait-Until { [PackageWindow]::SetupShows('Close it now?') } 'Setup did not ask to close the clock'
+    $wizard
 }
 try {
     # Verify every downloaded artifact before any installation/launch.
@@ -177,6 +291,98 @@ try {
     Remove-ItemProperty $run $value
     Remove-ItemProperty $approved $value
     $results.malformedStartupOwnership = 'passed'
+    # Setup and uninstall while the clock runs (/CLOSEAPP and the prompt).
+    Invoke-Setup $installer 'close-not-running' -extra '/CLOSEAPP'
+    Assert-NoClock 'Setup started a clock that was not running'
+    Assert (!(Test-Log 'close-not-running' 'restarted: ')) 'Setup logged a restart without a running clock'
+    $clock = Start-Clock $exe
+    $code = Run-Setup $installer 'running-without-flag'
+    Assert ($code -eq 1) "Silent setup without /CLOSEAPP must refuse with code 1, not $code"
+    Assert (Test-Log 'running-without-flag' 'refused: app still running') 'Refusal without /CLOSEAPP was not logged'
+    Assert-SameClock $clock 'Setup without /CLOSEAPP disturbed the clock'
+    Invoke-Setup $installer 'running-with-flag' -extra '/CLOSEAPP'
+    foreach ($line in 'closing: ', 'closed: ', 'restarted: ') { Assert (Test-Log 'running-with-flag' $line) "Log lacks '$line'" }
+    $clock = Assert-Restarted $clock $exe
+    Assert ($null -eq (Read-Run $value)) 'Closing and restarting registered startup'
+    $results.closeAndRestart = 'passed: refused without /CLOSEAPP; closed and restarted with it; not started when it was not running'
+
+    # An app that does not respond: no file changes, no termination. The request
+    # stays queued, so the clock exits once it responds again.
+    $written = (Get-Item -LiteralPath $exe).LastWriteTimeUtc
+    Assert ([PackageWindow]::NtSuspendProcess($clock.Handle) -eq 0) 'Could not suspend the clock'
+    try {
+        $code = Run-Setup $installer 'close-timeout' '/CLOSEAPP'
+        Assert ($code -eq 7) "Setup must stop with code 7 when the clock does not exit, not $code"
+        Assert (Test-Log 'close-timeout' 'timed out: ') 'Timeout was not logged'
+        Assert (!(Test-Log 'close-timeout' 'restarted: ')) 'Setup started a second clock beside the unresponsive one'
+        Assert (Test-Log 'close-timeout' 'restart skipped: ') 'The skipped restart was not logged'
+        Assert-SameClock $clock 'Setup terminated an unresponsive clock'
+    } finally { [PackageWindow]::NtResumeProcess($clock.Handle) | Out-Null }
+    Assert ($clock.WaitForExit(20000)) 'The resumed clock ignored the close request'
+
+    # The app exits but its helper does not: the file is still in use, so setup
+    # refuses and starts the untouched copy again.
+    $clock = Start-Clock $exe
+    $info = New-Object Diagnostics.ProcessStartInfo $exe, '--elevenclock-rs-discovery-helper 1'
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true  # It waits here for a handshake.
+    $helper = [Diagnostics.Process]::Start($info)
+    try {
+        $code = Run-Setup $installer 'helper-timeout' '/CLOSEAPP'
+        Assert (!$helper.HasExited) 'Setup terminated the helper, or it never waited'
+        Assert ($code -eq 7) "Setup must stop with code 7 while a helper runs, not $code"
+        Assert (Test-Log 'helper-timeout' 'timed out: ') 'Helper timeout was not logged'
+        $clock = Assert-Restarted $clock $exe
+        Assert (Test-Log 'helper-timeout' 'restarted: ') 'Restart after a failed setup was not logged'
+    } finally {
+        $helper.StandardInput.Close()
+        Assert ($helper.WaitForExit(10000)) 'The test helper did not exit'
+    }
+    Assert ((Get-Item -LiteralPath $exe).LastWriteTimeUtc -eq $written -and (Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'A refused setup changed the executable'
+    $results.closeTimeout = 'passed: unresponsive app and lingering helper both refuse; the closed app is started again'
+
+    # The wizard asks. No changes nothing; Yes closes, installs and restarts.
+    $wizard = Start-Wizard 'interactive-decline'
+    Press-Setup 'No'
+    # Cancel asks "Exit Setup?" until the refusal is on the page.
+    Wait-Until { [PackageWindow]::SetupShows('ElevenClock-rs is still running') } 'Setup did not show the refusal'
+    Press-Setup 'Cancel'
+    Wait-Interactive $wizard 7 'interactive-decline'
+    Assert-SameClock $clock 'Declining the prompt disturbed the clock'
+    $wizard = Start-Wizard 'interactive-accept'
+    Press-Setup 'Yes'
+    Wait-Until { [PackageWindow]::SetupShows('Finish') } 'The wizard did not finish' 60
+    $clock = Assert-Restarted $clock $exe
+    Press-Setup 'Finish'
+    Wait-Interactive $wizard 0 'interactive-accept'
+    $results.interactivePrompt = 'passed: declining keeps the clock running; accepting installs and restarts it'
+
+    # Uninstall: the same rules, without a restart.
+    $uninstaller = Join-Path $install 'unins000.exe'
+    $code = Run-Setup $uninstaller 'uninstall-without-flag'
+    Assert ($code -ne 0) 'Silent uninstall without /CLOSEAPP must refuse'
+    Assert (Test-Log 'uninstall-without-flag' 'refused: app still running') 'Uninstall refusal was not logged'
+    Assert-SameClock $clock 'Refused uninstall disturbed the clock'
+    $removal = Start-Interactive $uninstaller 'uninstall-decline'
+    Press-Setup 'Yes'  # Remove ElevenClock-rs?
+    Wait-Until { [PackageWindow]::SetupShows('Close it now?') } 'Uninstall did not ask to close the clock'
+    Press-Setup 'No'
+    Wait-Interactive $removal 1 'uninstall-decline'
+    Assert-SameClock $clock 'Declining the uninstall prompt disturbed the clock'
+    Assert ((Test-Path $exe) -and (Test-Path $shortcut)) 'Refused uninstall removed files'
+    Uninstall $install 'uninstall-with-flag' '/CLOSEAPP'
+    Assert ($clock.WaitForExit(1000)) 'Uninstall did not close the clock'
+    Assert (Test-Log 'uninstall-with-flag' 'closed: ') 'Uninstall did not log the closed clock'
+    Assert-NoClock 'A clock runs after uninstall'
+    $results.uninstallWhileRunning = 'passed: refused without /CLOSEAPP or when declined; removed with it, no restart'
+
+    # A portable copy is closed too, and that same copy is started again.
+    $clock = Start-Clock $portableExe
+    Invoke-Setup $installer 'running-portable' -extra '/CLOSEAPP'
+    $clock = Assert-Restarted $clock $portableExe
+    Stop-Clock $clock
+    Uninstall $install 'uninstall-after-portable'
+    $results.portableWhileRunning = 'passed: the portable copy, not the installed one, was restarted'
     if ($PreviousInstaller) {
         Invoke-Setup (Resolve-Path $PreviousInstaller).Path 'previous-install'
         $oldHash = (Get-FileHash $exe -Algorithm SHA256).Hash
@@ -191,6 +397,32 @@ try {
         Exit-App $app
         Uninstall $install 'remove-rollback'
         $results.previousReleaseRollback = 'passed: earlier hash restored and Settings/Exit works'
+
+        # Update while the earlier release runs, with its preferences and startup.
+        Invoke-Setup (Resolve-Path $PreviousInstaller).Path 'previous-install-running'
+        $preferences = Join-Path $private 'preferences.dat'
+        Copy-Item -LiteralPath "$PSScriptRoot/../crates/clock-windows/tests/fixtures/preferences/v7-custom.json" -Destination $preferences -Force
+        $saved = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
+        $startup = '"' + $exe + '" --startup'
+        $enabled = [byte[]](2,0,0,0,0,0,0,0,0,0,0,0)
+        Set-ItemProperty $run $value $startup
+        New-ItemProperty $approved $value -PropertyType Binary -Value $enabled -Force | Out-Null
+        $clock = Start-Clock $exe
+        Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $oldHash) 'The earlier release is not the running copy'
+        Invoke-Setup $installer 'update-while-running' -extra '/CLOSEAPP'
+        $clock = Assert-Restarted $clock $exe
+        Assert ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $installedHash) 'Update while running did not install the candidate'
+        Assert ((Read-Run $value) -eq $startup) 'Update while running changed startup'
+        Assert (!(Compare-Object $enabled (Get-ItemProperty -LiteralPath $approved -Name $value).$value)) 'Update while running changed the startup approval'
+        # The new app rewrites the file in its own version once it has read it.
+        Wait-Until { (Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json).version -gt $saved.version } 'The updated app did not migrate the preferences'
+        $migrated = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
+        foreach ($name in 'format', 'monitors', 'font_size_pt', 'theme', 'first_run_completed', 'update_check_enabled') {
+            Assert ($migrated.$name -eq $saved.$name) "Update while running lost the preference '$name'"
+        }
+        Uninstall $install 'uninstall-updated' '/CLOSEAPP'
+        Assert-NoClock 'A clock runs after uninstalling the update'
+        $results.updateWhileRunning = 'passed: earlier release closed, replaced and restarted; preferences and startup kept'
     }
     $results.status = 'passed automated cases; see unverified clean-machine/account/rollback gates'
 } finally {
