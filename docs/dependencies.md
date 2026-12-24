@@ -70,7 +70,7 @@ not approve standalone BSD-2-Clause, the LLVM exception, new exceptions, or
 arbitrary expressions containing MIT. Unrecognized terms still fail review.
 
 The version-specific [supplemental notice manifest](dependency-notices/README.md)
-restores anes 0.1.6's omitted original license files and recognizes r-efi 6.0.0's
+restores anes 0.1.6's omitted original license files and recognizes r-efi 7.2.0's
 bundled AUTHORS license/copyright text. Source commits and digests are retained;
 missing, changed, unreadable or empty notices fail the check. These are retained
 original notices, not missing-notice exemptions. The checker uses no network.
