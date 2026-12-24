@@ -21,7 +21,7 @@ Intune, Configuration Manager or a similar tool.
 No deployment tool has been tried with this installer yet. Read [what has not been
 tested](#what-has-not-been-tested) and run a pilot first.
 
-`/CLOSEAPP`, `/REPLACEOTHER` and the update-check policy need a release newer than 0.4.0.
+`/CLOSEAPP`, `/REPLACEOTHER` and the update-check policy need 0.5.0 or later.
 Older versions ignore them.
 
 ## Choose a package

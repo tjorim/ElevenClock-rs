@@ -317,10 +317,10 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
     let preferences = (|| {
         Preferences {
             format: doc.format,
-            monitors: Monitors::try_from(doc.monitors.as_str())?,
+            monitors: doc.monitors.parse::<Monitors>()?,
             font_size_pt: u8::try_from(doc.font_size_pt)
                 .map_err(|_| PreferencesError::FontSizeOutOfRange(doc.font_size_pt))?,
-            theme: Theme::try_from(doc.theme.as_str())?,
+            theme: doc.theme.parse::<Theme>()?,
             update_check_enabled: doc.update_check_enabled.unwrap_or(false),
             cover_notifications: doc.cover_notifications.unwrap_or(false),
             font_color: doc.font_color.map(|[r, g, b]| FontColor::new(r, g, b)),
@@ -330,7 +330,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 alignment: doc
                     .text_alignment
                     .as_deref()
-                    .map(TextAlignment::try_from)
+                    .map(str::parse::<TextAlignment>)
                     .transpose()?
                     .unwrap_or_default(),
             },

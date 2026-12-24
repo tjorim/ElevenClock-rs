@@ -146,7 +146,9 @@ impl ClockTemplate {
             .ok_or(TemplateError::Invalid)?
             .parse::<u8>()
             .map_err(|_| TemplateError::Invalid)?;
-        let theme = Theme::try_from(theme.ok_or(TemplateError::Invalid)?.as_str())
+        let theme = theme
+            .ok_or(TemplateError::Invalid)?
+            .parse::<Theme>()
             .map_err(|_| TemplateError::Invalid)?;
         Self::new(&format.ok_or(TemplateError::Invalid)?, font, theme)
     }
