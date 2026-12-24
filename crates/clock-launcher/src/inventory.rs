@@ -37,6 +37,9 @@ pub struct Snapshot {
     pub refresh: RefreshOutcome,
     pub launch: LaunchOutcome,
     pub fallback: bool,
+    /// True when a verified staged update is waiting for the next start. Absent in
+    /// reports written before this field existed.
+    pub update_staged: Option<bool>,
 }
 
 fn invalid() -> io::Error {
@@ -59,6 +62,7 @@ impl Snapshot {
             refresh: observation.refresh,
             launch: observation.launch,
             fallback: observation.fallback,
+            update_staged: Some(observation.update_staged),
         }
     }
 

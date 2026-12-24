@@ -8,6 +8,7 @@ fn sample() -> Snapshot {
         refresh: RefreshOutcome::Unchanged,
         launch: LaunchOutcome::ProcessCreated,
         fallback: false,
+        update_staged: false,
     });
     snapshot.sid = Some("S-1-5-21-123".into());
     snapshot.installation_id = Some("12345678-1234-4234-8234-123456789abc".into());
@@ -46,6 +47,7 @@ fn unavailable_facts_are_explicit_and_not_grouped() {
         refresh: RefreshOutcome::SourceUnreachable,
         launch: LaunchOutcome::NotAttempted,
         fallback: false,
+        update_staged: false,
     });
     let bytes = snapshot.encode().unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains("\"sid\":null"));
@@ -172,6 +174,7 @@ fn retained_v1_fixture_and_unknown_outcomes() {
         snapshot.account_name.as_deref(),
         Some("EXAMPLE\\clock-user")
     );
+    assert_eq!(snapshot.update_staged, None);
     let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     json["refresh"] = "future_outcome".into();
     assert!(Snapshot::decode(&serde_json::to_vec(&json).unwrap()).is_err());

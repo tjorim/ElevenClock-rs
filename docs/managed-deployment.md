@@ -81,9 +81,11 @@ Extract the ZIP's files to a folder on the share, for example:
 - **`SHA256SUMS.txt`:** shipped in the ZIP and checked by the launcher. It checks the app
   against the line that names the file (`elevenclock-rs.data` as shipped, or
   `elevenclock-rs.exe`) and refuses a copy that does not match. Lines for other files are
-  ignored, and without the file (or a line for the app) nothing is checked. Replace the
-  list together with the app: a stale list stops the update, and users keep their current
-  copy. Extracting the whole ZIP always gives a matching pair.
+  ignored, and without the file (or a line for the app) nothing is checked. When the
+  listed hash already matches the local copy, the launcher does not read the central
+  executable. When it differs, the launcher reads the executable and copies it. Replace
+  the list together with the app: a stale list stops the update, and users keep their
+  current copy. Extracting the whole ZIP always gives a matching pair.
 - **The launcher checks the app before copying it:** it must be an x64 program whose
   version information names ElevenClock-rs. Anything else is refused.
 - **These checks are not a security boundary.** `SHA256SUMS.txt` sits on the same share as
@@ -149,8 +151,10 @@ Any other argument is passed on to the app unchanged.
 ## How updates reach users
 
 - **When:** every time the launcher runs, which is a start from the shortcut or a sign-in
-  start (see [Login startup](#login-startup)). The launcher compares the central app
-  with the local one by SHA-256 and copies the central one if they differ.
+  start (see [Login startup](#login-startup)). If `SHA256SUMS.txt` lists the app, the
+  launcher compares that hash with the local copy first and reads the central executable
+  only when they differ. Without a list, it reads the executable and compares by SHA-256.
+  It copies the central one if they differ.
 - **Always the central version:** there are no user options and no "newer than" test. To
   roll back, put the older build on the share; users follow at their next launch.
   **Rolling back can cost users their settings.** If the newer build raised the
@@ -200,8 +204,10 @@ The details are in [Startup](design/startup.md#managed-mode-the-launcher-is-the-
 
 ## Offline behavior
 
-The launcher probes the central folder for about 3 seconds, and each file it then reads
-from the share gets the same limit.
+The launcher probes the central folder for about 3 seconds. The checksum list and, when
+no list names a different hash, the executable itself get the same limit. When the list
+shows that the local copy must change, or there is no local copy yet and a list is
+present, reading the executable may take about 30 seconds, so a slow link still updates.
 
 | Situation | Result |
 | --- | --- |
@@ -685,6 +691,7 @@ cannot understand.
 | `refresh` | `not_attempted`, `updated`, `unchanged`, `skipped_running`, `skipped_check_failed`, `source_unreachable`, `source_invalid`, `copy_failed` |
 | `launch` | `not_attempted`, `process_created`, `start_failed` |
 | `fallback` | True when refresh failed and the launcher attempted the existing local copy |
+| `update_staged` | Optional. True when a verified staged update is waiting for the next start. Missing or null means unavailable (an older launcher) |
 
 `process_created` proves only successful process creation, not a healthy clock or live
 presence. Refresh describes the app executable, not launcher self-update or source
@@ -785,6 +792,9 @@ reports. "Newest" therefore means newest observed, not newest deployed: while no
 updated, the percentage reads 100% on the old version. Compare it with the version you
 deployed, and remember that a copy appears only when it is launched (see last seen
 above), so a PC that was off since the release is still counted at its older version.
+A report with `refresh` `skipped_running` and `update_staged` true is waiting for the
+next start; `skipped_running` with `update_staged` false was not reached, or already
+matched the share.
 
 ### Generate an inventory summary
 

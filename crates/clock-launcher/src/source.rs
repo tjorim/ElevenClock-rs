@@ -151,12 +151,21 @@ pub enum Listed {
     Differs,
 }
 
-/// Checks `digest` against a `sha256sum` style list. A line counts for the file when
-/// its last path component is `name` (the file as found) or [`APP_EXE`], because a
-/// list made for the release names the exe even when an administrator renamed it to
-/// `.data`.
-pub fn check_sums(list: &str, name: &str, digest: &Digest) -> Listed {
-    let mut listed = Listed::NotListed;
+/// The hash a `SHA256SUMS.txt` claims for the central app, before the executable is read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ListedDigest {
+    /// The list has no line for this file, so it says nothing about it.
+    NotListed,
+    Hash(Digest),
+    /// A line for the file is malformed, or two lines disagree.
+    Conflict,
+}
+
+/// Reads the listed hash for the app. A line counts for the file when its last path
+/// component is `name` (the file as found) or [`APP_EXE`], because a list made for the
+/// release names the exe even when an administrator renamed it to `.data`.
+pub fn listed_digest(list: &str, name: &str) -> ListedDigest {
+    let mut listed = ListedDigest::NotListed;
     for line in list.lines() {
         let Some((hash, file)) = line.trim().split_once(char::is_whitespace) else {
             continue;
@@ -167,15 +176,28 @@ pub fn check_sums(list: &str, name: &str, digest: &Digest) -> Listed {
             continue;
         }
         match sha256::from_hex(hash) {
-            Some(expected) if expected == *digest => {
-                if listed == Listed::NotListed {
-                    listed = Listed::Matches;
-                }
-            }
-            _ => return Listed::Differs,
+            Some(expected) => match listed {
+                ListedDigest::NotListed => listed = ListedDigest::Hash(expected),
+                ListedDigest::Hash(previous) if previous == expected => {}
+                _ => return ListedDigest::Conflict,
+            },
+            None => return ListedDigest::Conflict,
         }
     }
     listed
+}
+
+/// Checks `digest` against a `sha256sum` style list. A line counts for the file when
+/// its last path component is `name` (the file as found) or [`APP_EXE`], because a
+/// list made for the release names the exe even when an administrator renamed it to
+/// `.data`.
+pub fn check_sums(list: &str, name: &str, digest: &Digest) -> Listed {
+    match listed_digest(list, name) {
+        ListedDigest::NotListed => Listed::NotListed,
+        ListedDigest::Conflict => Listed::Differs,
+        ListedDigest::Hash(expected) if expected == *digest => Listed::Matches,
+        ListedDigest::Hash(_) => Listed::Differs,
+    }
 }
 
 #[cfg(test)]
@@ -345,5 +367,27 @@ mod tests {
         // One bad line among good ones is still a mismatch.
         let mixed = format!("{hex}  elevenclock-rs.exe\n{wrong}  elevenclock-rs.exe\n");
         assert_eq!(check_sums(&mixed, APP_EXE, &digest), Listed::Differs);
+    }
+
+    #[test]
+    fn a_listed_hash_is_read_without_the_executable() {
+        let digest = sha256::digest(b"program");
+        let hex = sha256::to_hex(&digest);
+        assert_eq!(listed_digest("", APP_EXE), ListedDigest::NotListed);
+        assert_eq!(
+            listed_digest(&format!("{hex}  payload/elevenclock-rs.exe\n"), APP_DATA),
+            ListedDigest::Hash(digest)
+        );
+        assert_eq!(
+            listed_digest(&format!("{hex}  elevenclock-rs.exe\n"), APP_EXE),
+            ListedDigest::Hash(digest)
+        );
+        assert_eq!(
+            listed_digest("zz  elevenclock-rs.exe\n", APP_EXE),
+            ListedDigest::Conflict
+        );
+        let other = sha256::to_hex(&sha256::digest(b"another"));
+        let mixed = format!("{hex}  elevenclock-rs.exe\n{other}  elevenclock-rs.exe\n");
+        assert_eq!(listed_digest(&mixed, APP_EXE), ListedDigest::Conflict);
     }
 }

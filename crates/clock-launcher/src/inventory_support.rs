@@ -99,6 +99,7 @@ mod tests {
             refresh: RefreshOutcome::SourceUnreachable,
             launch: LaunchOutcome::ProcessCreated,
             fallback: true,
+            update_staged: false,
         };
         let recovered = for_observation(observation);
         assert!(recovered.contains(&Code::SourceUnreachable.into()));

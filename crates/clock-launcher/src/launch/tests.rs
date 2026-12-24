@@ -177,6 +177,14 @@ impl World {
     fn publish(&self, build: &str) {
         fs::write(self.share.join(source::APP_EXE), app(build)).unwrap();
     }
+    fn publish_sums(&self, build: &str) {
+        let digest = sha256::to_hex(&sha256::digest(&app(build)));
+        fs::write(
+            self.share.join(source::SUMS),
+            format!("{digest}  elevenclock-rs.exe\n"),
+        )
+        .unwrap();
+    }
     fn publish_launcher(&self, build: &str) {
         fs::write(self.share.join(source::LAUNCHER_EXE), launcher(build)).unwrap();
     }
@@ -197,6 +205,7 @@ impl World {
             destination: self.destination.clone(),
             own_exe,
             probe_timeout: Duration::from_secs(10),
+            copy_timeout: Duration::from_secs(30),
         }
     }
     fn local_app(&self) -> Option<Vec<u8>> {
@@ -554,14 +563,26 @@ fn a_checksum_list_next_to_the_central_copy_is_honoured() {
     );
     assert_eq!(world.local_app().unwrap(), app(OLD));
 
-    // The list no longer matches the file: refused, local copy kept.
+    // The list still names the local copy, so the executable is not read even if the
+    // file on the share changed. A stale list keeps the local copy, as before.
     world.publish(NEW);
     let mut host = FakeHost::new();
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    assert_eq!(world.local_app().unwrap(), app(OLD));
+    assert!(host.logged("unchanged"), "{:?}", host.logs);
+    assert!(!host.logged_starting("source invalid"));
+
+    // The list names a different hash than the local copy, so the file is read and
+    // refused when it does not match.
+    world.publish_sums(NEW);
+    let mut host = FakeHost::new();
+    fs::write(world.share.join(source::APP_EXE), app(OLD)).unwrap();
     assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
     assert_eq!(world.local_app().unwrap(), app(OLD));
     assert!(host.logged("source invalid: does not match its checksum list"));
 
     // A list that says nothing about the app does not block it.
+    world.publish(NEW);
     fs::write(
         world.share.join(source::SUMS),
         format!("{good}  something-else.zip\n"),
@@ -1035,6 +1056,7 @@ fn structured_outcomes_cover_refresh_launch_and_fallback_independently() {
                 refresh: expected,
                 launch: started,
                 fallback,
+                update_staged: scenario == "running",
             },
             "{scenario}"
         );
@@ -1050,6 +1072,7 @@ fn reporting_failure_or_panic_preserves_launch_exit_and_refusal_collects_nothing
             refresh: RefreshOutcome::SourceUnreachable,
             launch: LaunchOutcome::NotAttempted,
             fallback: false,
+            update_staged: false,
         };
         assert_eq!(
             report_after(observation, |_| Err(io::Error::other("report failed"))),
@@ -1066,6 +1089,7 @@ fn reporting_failure_or_panic_preserves_launch_exit_and_refusal_collects_nothing
         refresh: RefreshOutcome::NotAttempted,
         launch: LaunchOutcome::NotAttempted,
         fallback: false,
+        update_staged: false,
     };
     let mut collected = false;
     assert_eq!(
@@ -1098,6 +1122,7 @@ fn reporting_adapter_can_select_the_executing_local_launcher_without_refresh() {
         refresh: RefreshOutcome::SkippedRunning,
         launch: LaunchOutcome::ProcessCreated,
         fallback: false,
+        update_staged: false,
     };
     let mut reported = false;
     assert_eq!(
@@ -1344,4 +1369,52 @@ fn uninstall_removes_a_staged_update_too() {
     let mut host = FakeHost::new();
     assert_eq!(uninstall(&mut host, &ctx), Exit::Done);
     assert!(world.files().is_empty(), "{:?}", world.files());
+}
+
+#[test]
+fn a_matching_checksum_list_skips_reading_the_central_executable() {
+    let world = World::with_app(OLD);
+    world.publish_sums(OLD);
+    let ctx = world.launched_from_share();
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+
+    // If the executable were read, this garbage would be refused as invalid.
+    fs::write(world.share.join(source::APP_EXE), b"not the app").unwrap();
+    let mut host = FakeHost::new();
+    let observation = observe_launch(&mut host, &ctx, &interactive());
+    assert_eq!(observation.refresh, RefreshOutcome::Unchanged);
+    assert!(!observation.update_staged);
+    assert_eq!(world.local_app().unwrap(), app(OLD));
+    assert!(host.logged("unchanged"), "{:?}", host.logs);
+    assert!(!host.logged_starting("source invalid"));
+}
+
+#[test]
+fn a_checksum_list_that_differs_from_the_local_copy_still_reads_and_updates() {
+    let world = World::with_app(OLD);
+    world.publish_sums(OLD);
+    let ctx = world.launched_from_share();
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+
+    world.publish(NEW);
+    world.publish_sums(NEW);
+    let mut host = FakeHost::new();
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    assert_eq!(world.local_app().unwrap(), app(NEW));
+    assert!(host.logged("updated"));
+}
+
+#[test]
+fn a_running_app_reports_a_staged_update_for_inventory() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+    world.publish(NEW);
+
+    let mut host = FakeHost::new();
+    host.instance = Instance::Running;
+    let observation = observe_launch(&mut host, &ctx, &interactive());
+    assert_eq!(observation.refresh, RefreshOutcome::SkippedRunning);
+    assert!(observation.update_staged);
+    assert_eq!(world.local_app().unwrap(), app(OLD));
 }
