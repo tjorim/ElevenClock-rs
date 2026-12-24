@@ -13,9 +13,9 @@ mismatches fail the check. The checker never downloads fallback text in CI.
   LICENSE-MIT and LICENSE-APACHE from that commit are copied here, together with
   `anes/README.md`, which carries the contributor copyright declaration. Files
   are unmodified. Per-file source URLs and digests are in the manifest.
-- **r-efi 6.0.0**: its published `AUTHORS` contains the original license grant,
+- **r-efi 7.2.0**: its published `AUTHORS` contains the original license grant,
   copyright notices and author list. The crate's recorded commit is
-  `7e1b0322d31d625f81a5656096330934f9cd835d` (tag `v6.0.0`). The manifest
+  `c0371abfefa6e779867c378f62f750747e320ca9` (tag `v7.2.0`). The manifest
   explicitly recognizes and checks that bundled file; no substitute license
   text is generated or fetched. Generic AUTHORS or README files are not
   accepted as notices for other packages.
