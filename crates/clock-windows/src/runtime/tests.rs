@@ -1841,6 +1841,7 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -1860,6 +1861,7 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -1911,6 +1913,7 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     x_offset_dip: 0,
                     cover_notifications: false,
                     clock_on_left: false,
+                    cover_windows_clock: true,
                 },
                 now
             )
@@ -1930,6 +1933,7 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     x_offset_dip: 0,
                     cover_notifications: false,
                     clock_on_left: false,
+                    cover_windows_clock: true,
                 },
                 now
             )
@@ -1951,6 +1955,7 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     x_offset_dip: 0,
                     cover_notifications: false,
                     clock_on_left: false,
+                    cover_windows_clock: true,
                 },
                 now
             )
@@ -1983,6 +1988,7 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -1998,6 +2004,7 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2017,6 +2024,7 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2055,6 +2063,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2080,6 +2089,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
                     x_offset_dip: 0,
                     cover_notifications: false,
                     clock_on_left: false,
+                    cover_windows_clock: true,
                 },
                 later
             ),
@@ -2101,6 +2111,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2118,6 +2129,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2141,6 +2153,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2170,6 +2183,7 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
                         x_offset_dip: 0,
                         cover_notifications: false,
                         clock_on_left: false,
+                        cover_windows_clock: true,
                     },
                     now
                 )
@@ -2191,6 +2205,7 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
                     x_offset_dip: 0,
                     cover_notifications: false,
                     clock_on_left: false,
+                    cover_windows_clock: true,
                 },
                 now
             )
@@ -2209,6 +2224,7 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2234,6 +2250,7 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
             extra_width_dip: 0,
             x_offset_dip: 0,
             clock_on_left: false,
+            cover_windows_clock: true,
         }
         .validate()
         .unwrap();
@@ -2785,6 +2802,7 @@ fn clock_on_the_left_covers_the_windows_clock() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: true,
+            cover_windows_clock: true,
         },
     );
     assert_eq!(placed.clock.0, rect(0, 1032, 100, 48));
@@ -2806,6 +2824,7 @@ fn clock_on_the_left_covers_the_windows_clock() {
             x_offset_dip: 20,
             cover_notifications: true,
             clock_on_left: true,
+            cover_windows_clock: true,
         },
     );
     assert_eq!(shifted.clock.0, rect(20, 1032, 140, 48));
@@ -2813,6 +2832,50 @@ fn clock_on_the_left_covers_the_windows_clock() {
         shifted.native_cover,
         Some(grow_placement(clock, true, show_desktop, taskbar))
     );
+}
+
+#[test]
+fn clock_on_the_left_can_leave_the_windows_clock_visible() {
+    let taskbar = rect(0, 1032, 1920, 48);
+    let clock = rect(1800, 1032, 100, 48);
+    let show_desktop = Some(rect(1900, 1032, 20, 48));
+    let placed = place_clock(
+        clock,
+        show_desktop,
+        taskbar,
+        ClockPlacement {
+            dpi: 96,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+            clock_on_left: true,
+            cover_windows_clock: false,
+        },
+    );
+    assert_eq!(placed.clock.0, rect(0, 1032, 100, 48));
+    assert_eq!(placed.native_cover, None);
+    assert!(placed.clock.0.right() <= clock.left());
+
+    let covered_tray = place_clock(
+        clock,
+        None,
+        taskbar,
+        ClockPlacement {
+            dpi: 96,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: true,
+            clock_on_left: true,
+            cover_windows_clock: false,
+        },
+    );
+    assert_eq!(covered_tray.clock.0, rect(0, 1032, 100, 48));
+    let strip = covered_tray
+        .native_cover
+        .expect("notification area can still be covered");
+    assert!(strip.0.left() >= clock.right());
+    assert!(strip.0.left() > clock.left());
+    assert_eq!(strip.0.right(), taskbar.right());
 }
 
 #[test]
@@ -2842,6 +2905,23 @@ fn clock_on_the_left_replaces_overlay_bounds_without_a_restart() {
             )
             .0
         )
+    );
+    runtime.handle(Input::Preferences(
+        Preferences {
+            clock_on_left: true,
+            cover_windows_clock: false,
+            ..Preferences::default()
+        }
+        .validate()
+        .unwrap(),
+    ));
+    assert_eq!(
+        runtime.platform.bounds_changes.last(),
+        Some(&rect(0, 1032, 100, 48))
+    );
+    assert_eq!(
+        runtime.platform.cover_changes.last().copied().flatten(),
+        None
     );
 }
 
@@ -2880,6 +2960,7 @@ fn extra_width_lets_a_longer_format_fit_the_clock() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2895,6 +2976,7 @@ fn extra_width_lets_a_longer_format_fit_the_clock() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );
@@ -2994,6 +3076,7 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
                 x_offset_dip: 0,
                 cover_notifications: false,
                 clock_on_left: false,
+                cover_windows_clock: true,
             },
             time,
         )
@@ -3029,6 +3112,7 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
             x_offset_dip: 0,
             cover_notifications: false,
             clock_on_left: false,
+            cover_windows_clock: true,
         },
         now,
     );

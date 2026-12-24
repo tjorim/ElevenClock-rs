@@ -78,9 +78,11 @@ pub struct Preferences {
     /// Horizontal shift in 96-DPI pixels. Negative moves left. The overlay still
     /// covers the native clock and stays on the taskbar.
     pub x_offset_dip: i16,
-    /// Place the visible clock on the left of the taskbar. A second overlay
-    /// still covers the Windows clock.
+    /// Place the visible clock on the left of the taskbar.
     pub clock_on_left: bool,
+    /// Cover the Windows clock. Default true. Used when the custom clock is on
+    /// the left of the taskbar; replacement placement always covers that slot.
+    pub cover_windows_clock: bool,
 }
 
 /// Inclusive bounds for extra clock width, in 96-DPI pixels.
@@ -103,6 +105,7 @@ impl Default for Preferences {
             extra_width_dip: 0,
             x_offset_dip: 0,
             clock_on_left: false,
+            cover_windows_clock: true,
         }
     }
 }
@@ -248,6 +251,9 @@ impl ValidatedPreferences {
     pub fn clock_on_left(&self) -> bool {
         self.draft.clock_on_left
     }
+    pub fn cover_windows_clock(&self) -> bool {
+        self.draft.cover_windows_clock
+    }
 }
 impl TryFrom<&str> for Monitors {
     type Error = PreferencesError;
@@ -329,6 +335,7 @@ mod tests {
         assert_eq!(p.extra_width_dip(), 0);
         assert_eq!(p.x_offset_dip(), 0);
         assert!(!p.clock_on_left());
+        assert!(p.cover_windows_clock());
         assert!(
             Preferences {
                 extra_width_dip: EXTRA_WIDTH_MAX,

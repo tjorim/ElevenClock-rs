@@ -57,17 +57,31 @@ pub const EDGE_SLIVER: i32 = 3;
 pub type Placed = (PhysicalRect, Option<(i32, i32)>);
 
 /// Extra width, offset and left-of-taskbar placement, in 96-DPI pixels.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClockPlacement {
     pub dpi: u32,
     pub extra_width_dip: u16,
     pub x_offset_dip: i16,
     pub cover_notifications: bool,
     pub clock_on_left: bool,
+    pub cover_windows_clock: bool,
+}
+impl Default for ClockPlacement {
+    fn default() -> Self {
+        Self {
+            dpi: 0,
+            extra_width_dip: 0,
+            x_offset_dip: 0,
+            cover_notifications: false,
+            clock_on_left: false,
+            cover_windows_clock: true,
+        }
+    }
 }
 
-/// Where the visible clock goes, and the Windows-clock cover when it sits on
-/// the left of the taskbar.
+/// Where the visible clock goes, and the extra overlay when it sits on the
+/// left of the taskbar: a Windows-clock cover, a notification-area strip, or
+/// both.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OverlayPlacement {
     pub clock: Placed,
@@ -198,8 +212,35 @@ pub fn place_overlay(
     (bounds, strip)
 }
 
-/// Placement of the visible clock. On the left of the taskbar the Windows clock
-/// is covered by a second overlay; otherwise this is [`place_overlay`].
+/// The notification-area strip alone, leaving the Windows clock uncovered.
+fn notification_cover(
+    clock: PhysicalRect,
+    cover: bool,
+    show_desktop: Option<PhysicalRect>,
+    taskbar: PhysicalRect,
+) -> Option<Placed> {
+    if !cover {
+        return None;
+    }
+    let (grown, strip) = grow_placement(clock, true, show_desktop, taskbar);
+    let left = clock.right();
+    let right = grown.right();
+    if right <= left {
+        return None;
+    }
+    let bounds = PhysicalRect::new(
+        left,
+        clock.top(),
+        right - left,
+        clock.bottom() - clock.top(),
+    )
+    .ok()?;
+    Some((bounds, strip.or(Some((left, right)))))
+}
+
+/// Placement of the visible clock. On the left of the taskbar a second overlay
+/// covers the Windows clock unless covering is turned off; otherwise this is
+/// [`place_overlay`].
 pub fn place_clock(
     clock: PhysicalRect,
     show_desktop: Option<PhysicalRect>,
@@ -221,7 +262,17 @@ pub fn place_clock(
             native_cover: None,
         };
     }
-    let native_cover = grow_placement(clock, placement.cover_notifications, show_desktop, taskbar);
+    let clock_cover = grow_placement(clock, false, show_desktop, taskbar);
+    let native_cover = if placement.cover_windows_clock {
+        Some(grow_placement(
+            clock,
+            placement.cover_notifications,
+            show_desktop,
+            taskbar,
+        ))
+    } else {
+        notification_cover(clock, placement.cover_notifications, show_desktop, taskbar)
+    };
     let dpi = if placement.dpi == 0 {
         96
     } else {
@@ -231,7 +282,7 @@ pub fn place_clock(
     let offset = scale_dip(i32::from(placement.x_offset_dip), dpi);
     let width = clock.width().saturating_add(extra).max(1);
     let (left_limit, _, _) = desktop_limits(clock, show_desktop, taskbar);
-    let right_limit = native_cover.0.left().min(taskbar.right());
+    let right_limit = clock_cover.0.left().min(taskbar.right());
     let mut left = taskbar.left().saturating_add(offset).max(left_limit);
     let mut right = left.saturating_add(width).min(right_limit);
     if right.saturating_sub(left) < clock.width() {
@@ -241,11 +292,21 @@ pub fn place_clock(
             .max(taskbar.left());
         right = left.saturating_add(width).min(right_limit);
     }
-    if right <= left || right > native_cover.0.left() {
-        return OverlayPlacement {
-            clock: replacement,
-            native_cover: None,
-        };
+    if right <= left || right > right_limit {
+        if placement.cover_windows_clock {
+            return OverlayPlacement {
+                clock: replacement,
+                native_cover: None,
+            };
+        }
+        left = left_limit.max(taskbar.left());
+        right = right_limit;
+        if right <= left {
+            return OverlayPlacement {
+                clock: replacement,
+                native_cover: None,
+            };
+        }
     }
     let bounds = PhysicalRect::new(
         left,
@@ -256,7 +317,7 @@ pub fn place_clock(
     .unwrap_or(replacement.0);
     OverlayPlacement {
         clock: (bounds, None),
-        native_cover: Some(native_cover),
+        native_cover,
     }
 }
 
@@ -711,6 +772,7 @@ impl<P: Platform> Runtime<P> {
                 x_offset_dip: preferences.x_offset_dip(),
                 cover_notifications: preferences.cover_notifications(),
                 clock_on_left: preferences.clock_on_left(),
+                cover_windows_clock: preferences.cover_windows_clock(),
             },
         )
     }
@@ -981,9 +1043,10 @@ impl<P: Platform> Runtime<P> {
                         x_offset_dip: query.x_offset_dip,
                         cover_notifications: query.cover_notifications,
                         clock_on_left: query.clock_on_left,
+                        cover_windows_clock: query.cover_windows_clock,
                     },
                 );
-                let layout_clock = if placed.native_cover.is_some() {
+                let layout_clock = if placed.clock.0.right() <= clock.left() {
                     placed.clock.0
                 } else {
                     clock

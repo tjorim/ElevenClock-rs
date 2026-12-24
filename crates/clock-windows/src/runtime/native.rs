@@ -397,7 +397,7 @@ impl NativePlatform {
     fn layout(&self, key: TaskbarKey) -> OverlayLayout {
         let clock = self.info.get(&key).and_then(|info| info.clock_rect);
         match (clock, self.placements.get(&key)) {
-            (Some(_), Some(placed)) if placed.native_cover.is_some() => {
+            (Some(clock), Some(placed)) if placed.clock.0.right() <= clock.left() => {
                 overlay_layout(placed.clock.0, placed.clock)
             }
             (Some(clock), Some(placed)) => overlay_layout(clock, placed.clock),
@@ -417,10 +417,11 @@ impl NativePlatform {
         let Some(placed) = self.placements.get(&key).copied() else {
             return;
         };
-        let region = placed
-            .native_cover
-            .map(|cover| cover.0)
-            .unwrap_or(placed.clock.0);
+        let clock = self.info.get(&key).and_then(|info| info.clock_rect);
+        let region = match (clock, placed.native_cover) {
+            (Some(clock), Some(cover)) if cover.0.left() <= clock.left() => cover.0,
+            _ => placed.clock.0,
+        };
         let Some(group) = self.overlays.get_mut(&key) else {
             return;
         };

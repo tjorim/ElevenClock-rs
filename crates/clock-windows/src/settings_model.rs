@@ -74,6 +74,8 @@ pub struct Draft {
     pub x_offset: String,
     /// Place the visible clock on the left of the taskbar.
     pub clock_on_left: bool,
+    /// Cover the Windows clock. Default true.
+    pub cover_windows_clock: bool,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -95,6 +97,7 @@ impl Draft {
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
             clock_on_left: preferences.clock_on_left,
+            cover_windows_clock: preferences.cover_windows_clock,
         }
     }
     fn font(&self) -> Result<u8, String> {
@@ -144,6 +147,7 @@ impl Draft {
             extra_width_dip: self.extra_width().ok()?,
             x_offset_dip: self.x_offset().ok()?,
             clock_on_left: self.clock_on_left,
+            cover_windows_clock: self.cover_windows_clock,
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -171,6 +175,7 @@ impl Draft {
                 _ => self.x_offset == other.x_offset,
             }
             && self.clock_on_left == other.clock_on_left
+            && self.cover_windows_clock == other.cover_windows_clock
     }
 }
 
@@ -188,6 +193,7 @@ pub struct FitQuery {
     pub x_offset_dip: i16,
     pub cover_notifications: bool,
     pub clock_on_left: bool,
+    pub cover_windows_clock: bool,
 }
 /// Measures a candidate against the clock slots of the displays that would show
 /// it. An empty answer means it fits (or there is nothing to measure yet).
@@ -345,6 +351,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_clock_on_left(&mut self, enabled: bool) {
         self.draft.clock_on_left = enabled;
     }
+    pub fn set_cover_windows_clock(&mut self, enabled: bool) {
+        self.draft.cover_windows_clock = enabled;
+    }
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;
     }
@@ -465,6 +474,7 @@ impl<S: PreferencesStore> SettingsController<S> {
                     x_offset_dip: *x_offset,
                     cover_notifications: self.draft.cover_notifications,
                     clock_on_left: self.draft.clock_on_left,
+                    cover_windows_clock: self.draft.cover_windows_clock,
                 },
                 now,
             );
@@ -848,6 +858,11 @@ mod tests {
         c.set_clock_on_left(true);
         assert!(c.is_dirty());
         c.set_clock_on_left(false);
+        assert!(!c.is_dirty());
+        assert!(c.draft().cover_windows_clock);
+        c.set_cover_windows_clock(false);
+        assert!(c.is_dirty());
+        c.set_cover_windows_clock(true);
         assert!(!c.is_dirty());
     }
 

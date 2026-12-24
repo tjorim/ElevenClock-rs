@@ -26,7 +26,7 @@ so choose your format again in its Settings window.
 | Custom date/time format | Re-enter it in **Settings > Date and time**, or pick a preset. Plain date/time tokens are supported; the token list beside the editor shows which |
 | Clock on every display | **Settings > Appearance > All displays** (or primary display only) |
 | Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt, theme System / Light / Dark |
-| Clock width and horizontal position | **Settings > Interaction**: extra width 0–200 px, offset −200–200 px, and **Show the clock on the left of the taskbar**. The overlay stays on the taskbar and still covers the Windows clock |
+| Clock width and horizontal position | **Settings > Interaction**: extra width 0–200 px, offset −200–200 px, **Show the clock on the left of the taskbar**, and **Cover the Windows clock**. The overlay stays on the taskbar. Covering the Windows clock is on by default; with left placement it can be turned off |
 | Start at sign-in | Off by default. Turn it on in **Settings > Startup** |
 | Click the clock for the calendar | Same: left-click opens the Windows calendar and notifications |
 | Right-click menu | Settings, Pause / Resume clock replacement, Exit |
@@ -53,7 +53,6 @@ Not implemented yet:
 
 - Clocks placed off the taskbar, pinned to the desktop, or more than one per display.
 - Taskbars on the top or side of the screen.
-- Leaving the Windows clock visible while the custom clock sits somewhere else.
 
 ## Supported Windows
 
