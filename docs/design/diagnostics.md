@@ -16,7 +16,10 @@ Settings → **Support** (reachable by `Ctrl+PageDown` or the tab strip) looks l
 | **Copy diagnostics** (`Alt+D`) | Writes that text to the clipboard **only on this click**. The line below the page says "Diagnostics copied to the clipboard." or what went wrong |
 | **Report a problem** (`Alt+P`) | Opens the public GitHub taskbar clock issue form in the default browser. Use Copy diagnostics and paste the report into the form yourself. Managed installs show a reminder to share diagnostics with the IT administrator in this space |
 
-Tab order on the page is status, Refresh status, report, Copy diagnostics, then Report a problem when available. The result line
+Below these are the app version and the [update controls](settings.md#version-and-update-checks).
+
+Tab order on the page is status, Refresh status, Open log folder, report, Copy diagnostics, Report a
+problem when available, then the update controls. The result line
 raises a screen-reader alert (`EVENT_SYSTEM_ALERT`) whenever it changes, the same way
 Settings' main status line does.
 
@@ -33,7 +36,7 @@ Settings' main status line does.
 
 ## The report
 
-[A real sample](images/diagnostics/sample-report.txt), produced by the harness on the machine above:
+[A real sample](images/diagnostics/sample-report.txt), produced by the harness on a two-display Windows 11 25H2 machine:
 
 ```text
 ElevenClock-rs diagnostics
