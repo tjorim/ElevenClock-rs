@@ -72,6 +72,8 @@ pub struct Draft {
     pub extra_width: String,
     /// Horizontal clock offset in 96-DPI pixels, as typed.
     pub x_offset: String,
+    /// Place the visible clock on the left of the taskbar.
+    pub clock_on_left: bool,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -92,6 +94,7 @@ impl Draft {
             },
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
+            clock_on_left: preferences.clock_on_left,
         }
     }
     fn font(&self) -> Result<u8, String> {
@@ -140,6 +143,7 @@ impl Draft {
             },
             extra_width_dip: self.extra_width().ok()?,
             x_offset_dip: self.x_offset().ok()?,
+            clock_on_left: self.clock_on_left,
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
@@ -166,6 +170,7 @@ impl Draft {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.x_offset == other.x_offset,
             }
+            && self.clock_on_left == other.clock_on_left
     }
 }
 
@@ -182,6 +187,7 @@ pub struct FitQuery {
     pub extra_width_dip: u16,
     pub x_offset_dip: i16,
     pub cover_notifications: bool,
+    pub clock_on_left: bool,
 }
 /// Measures a candidate against the clock slots of the displays that would show
 /// it. An empty answer means it fits (or there is nothing to measure yet).
@@ -336,6 +342,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_cover_notifications(&mut self, enabled: bool) {
         self.draft.cover_notifications = enabled;
     }
+    pub fn set_clock_on_left(&mut self, enabled: bool) {
+        self.draft.clock_on_left = enabled;
+    }
     pub fn set_update_check_enabled(&mut self, enabled: bool) {
         self.draft.update_check_enabled = enabled;
     }
@@ -455,6 +464,7 @@ impl<S: PreferencesStore> SettingsController<S> {
                     extra_width_dip: *extra_width,
                     x_offset_dip: *x_offset,
                     cover_notifications: self.draft.cover_notifications,
+                    clock_on_left: self.draft.clock_on_left,
                 },
                 now,
             );
@@ -834,6 +844,10 @@ mod tests {
         assert!(c.evaluate(&mut layout, now()).problems.is_empty());
         c.set_extra_width("0");
         c.set_x_offset("0");
+        assert!(!c.is_dirty());
+        c.set_clock_on_left(true);
+        assert!(c.is_dirty());
+        c.set_clock_on_left(false);
         assert!(!c.is_dirty());
     }
 

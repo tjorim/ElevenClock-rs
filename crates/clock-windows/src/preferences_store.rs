@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 8;
+const VERSION: u64 = 9;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -276,6 +276,10 @@ struct Document {
     extra_width_dip: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     x_offset_dip: Option<i16>,
+    // Version 9: place the visible clock on the left of the taskbar. Absent
+    // means the overlay stays over the Windows clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clock_on_left: Option<bool>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -333,6 +337,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .unwrap_or_default(),
             extra_width_dip: doc.extra_width_dip.unwrap_or(0),
             x_offset_dip: doc.x_offset_dip.unwrap_or(0),
+            clock_on_left: doc.clock_on_left.unwrap_or(false),
         }
         .validate()
     })()
@@ -381,6 +386,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         },
         extra_width_dip: (p.extra_width_dip() != 0).then_some(p.extra_width_dip()),
         x_offset_dip: (p.x_offset_dip() != 0).then_some(p.x_offset_dip()),
+        clock_on_left: p.clock_on_left().then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -638,8 +644,8 @@ mod tests {
         let custom = StoreError::Io(io::Error::new(io::ErrorKind::NotFound, r"C:\Users\x\a"));
         assert_eq!(custom.log_text(), "storage error NotFound");
         assert_eq!(
-            StoreError::UnsupportedVersion(9).log_text(),
-            "saved preferences use unsupported version 9"
+            StoreError::UnsupportedVersion(10).log_text(),
+            "saved preferences use unsupported version 10"
         );
     }
 
@@ -722,7 +728,7 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 8.into();
+            expected["version"] = 9.into();
             expected["cover_notifications"] = false.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
@@ -736,11 +742,11 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v8-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v9-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v8-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v9-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -855,7 +861,7 @@ mod tests {
         );
         // Saving a v2 file upgrades it to the current version.
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 8.into();
+        expected["version"] = 9.into();
         expected["cover_notifications"] = false.into();
         expected["bold"] = false.into();
         expected["italic"] = false.into();
@@ -965,7 +971,7 @@ mod tests {
         assert_eq!(stored.preferences.extra_width_dip(), 0);
         assert_eq!(stored.preferences.x_offset_dip(), 0);
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(encoded["version"], serde_json::json!(8));
+        assert_eq!(encoded["version"], serde_json::json!(9));
         assert!(encoded.get("extra_width_dip").is_none());
         assert!(encoded.get("x_offset_dip").is_none());
 
@@ -973,7 +979,7 @@ mod tests {
             "../tests/fixtures/preferences/v8-layout.json"
         ))
         .unwrap();
-        assert!(!custom.needs_migration);
+        assert!(custom.needs_migration);
         assert_eq!(custom.preferences.extra_width_dip(), 24);
         assert_eq!(custom.preferences.x_offset_dip(), -12);
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&custom).unwrap()).unwrap();
@@ -996,6 +1002,25 @@ mod tests {
                 PreferencesError::OffsetOutOfRange(201)
             ))
         ));
+    }
+
+    #[test]
+    fn clock_on_left_round_trips_and_v8_files_default_it() {
+        let stored = decode(include_bytes!(
+            "../tests/fixtures/preferences/v8-defaults.json"
+        ))
+        .unwrap();
+        assert!(stored.needs_migration);
+        assert!(!stored.preferences.clock_on_left());
+        let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        assert_eq!(encoded["version"], serde_json::json!(9));
+        assert!(encoded.get("clock_on_left").is_none());
+
+        let custom = decode(include_bytes!("../tests/fixtures/preferences/v9-left.json")).unwrap();
+        assert!(!custom.needs_migration);
+        assert!(custom.preferences.clock_on_left());
+        let encoded: serde_json::Value = serde_json::from_slice(&encode(&custom).unwrap()).unwrap();
+        assert_eq!(encoded["clock_on_left"], serde_json::json!(true));
     }
 
     #[test]
@@ -1029,7 +1054,7 @@ mod tests {
             ClickAction::Launch("C:\\Tools\\clock.bat".into())
         );
         let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(again["version"], serde_json::json!(8));
+        assert_eq!(again["version"], serde_json::json!(9));
         assert_eq!(
             again["click_action"],
             serde_json::json!("C:\\Tools\\clock.bat")
@@ -1118,7 +1143,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 9, u64::MAX] {
+        for version in [0, 10, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -1156,29 +1181,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":9,\"new_shape\":true}";
+        let bytes = b"{\"version\":10,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(9))
+            Err(StoreError::UnsupportedVersion(10))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(9))
+            Err(StoreError::UnsupportedVersion(10))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(9))
+            Err(StoreError::UnsupportedVersion(10))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(9))
+            Err(StoreError::UnsupportedVersion(10))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(9))
+            Err(StoreError::UnsupportedVersion(10))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }

@@ -50,7 +50,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
 | Appearance | Primary display only or all displays; font size 6–24 pt; theme System, Light or Dark |
-| Interaction | Click action, covering the notification area, extra clock width and horizontal offset |
+| Interaction | Click action, covering the notification area, extra clock width, horizontal offset, and placing the clock on the left of the taskbar |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
 | Support | Version and status, and **Copy diagnostics** |
 | Templates | Review shared format-and-appearance links, copy your own template link, save/load/delete local presets, and enable `elevenclock://` links for your Windows account |

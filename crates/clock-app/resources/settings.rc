@@ -122,8 +122,9 @@ BEGIN
     EDITTEXT 1314, 4, 80, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
     PUSHBUTTON "&Browse…", 1315, 276, 79, 44, 16, WS_TABSTOP
     LTEXT "", 1316, 4, 98, 316, 10
-    LTEXT "The action applies to every overlay; the tray menu and screen-reader Invoke do the same thing. A launch that fails keeps the overlay and says so in the tray.", -1, 4, 116, 316, 30
-    AUTOCHECKBOX "Co&ver the notification area (a click in the covered strip opens the notification center)", 1317, 4, 152, 316, 12, WS_TABSTOP
+    LTEXT "The action applies to every overlay; the tray menu and screen-reader Invoke do the same thing. A launch that fails keeps the overlay and says so in the tray.", -1, 4, 116, 316, 22
+    AUTOCHECKBOX "Show the clock on the &left of the taskbar", 1323, 4, 140, 316, 12, WS_TABSTOP
+    AUTOCHECKBOX "Co&ver the notification area (a click in the covered strip opens the notification center)", 1317, 4, 154, 316, 12, WS_TABSTOP
     LTEXT "E&xtra width (px):", -1, 4, 172, 84, 10
     EDITTEXT 1320, 90, 170, 36, 14, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "0 to 200", -1, 130, 172, 52, 10

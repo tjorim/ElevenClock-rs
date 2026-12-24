@@ -26,7 +26,7 @@ so choose your format again in its Settings window.
 | Custom date/time format | Re-enter it in **Settings > Date and time**, or pick a preset. Plain date/time tokens are supported; the token list beside the editor shows which |
 | Clock on every display | **Settings > Appearance > All displays** (or primary display only) |
 | Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt, theme System / Light / Dark |
-| Clock width and horizontal position | **Settings > Interaction**: extra width 0–200 px and offset −200–200 px. The overlay stays on the taskbar and still covers the Windows clock |
+| Clock width and horizontal position | **Settings > Interaction**: extra width 0–200 px, offset −200–200 px, and **Show the clock on the left of the taskbar**. The overlay stays on the taskbar and still covers the Windows clock |
 | Start at sign-in | Off by default. Turn it on in **Settings > Startup** |
 | Click the clock for the calendar | Same: left-click opens the Windows calendar and notifications |
 | Right-click menu | Settings, Pause / Resume clock replacement, Exit |
@@ -39,7 +39,7 @@ Removed, with no replacement planned:
   status.
 - Custom gestures, double/middle-click actions and running commands or scripts.
 - Format expressions: arithmetic, time offsets, extra time zones and HTML styling.
-- Clocks placed off the taskbar, on the left of the screen, pinned to the desktop, or more than one per display.
+- Clocks placed off the taskbar, pinned to the desktop, or more than one per display. The left-of-taskbar option stays on the bottom taskbar.
 - Choosing a font, custom colours, background tints and opacity. The clock uses the
   Windows UI font and follows the taskbar's colours.
 - Translations: the app is in English only.

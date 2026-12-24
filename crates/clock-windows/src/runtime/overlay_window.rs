@@ -92,7 +92,7 @@ pub struct Overlay {
     taskbar: HWND,
     bounds: PhysicalRect,
     pub last_text: Option<clock_core::ClockText>,
-    accessible: ClockAccessible,
+    accessible: Option<ClockAccessible>,
     shown: bool,
     /// When the overlay was last exposed, until its confirming redraw.
     exposed_at: Option<Instant>,
@@ -109,7 +109,9 @@ impl Drop for Overlay {
         });
         // Detach from UI Automation first, so a client that still holds the
         // element gets "not available" rather than a dangling window.
-        self.accessible.disconnect();
+        if let Some(accessible) = &self.accessible {
+            accessible.disconnect();
+        }
         // SAFETY: destroying a window created and owned by this thread.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -196,6 +198,27 @@ impl Overlay {
         bounds: PhysicalRect,
         strip: Option<(i32, i32)>,
     ) -> Result<Self> {
+        Self::create_window(renderer, taskbar, bounds, strip, true)
+    }
+
+    /// Opaque cover over the Windows clock. It takes clicks like the clock
+    /// overlay and is not a second UI Automation clock.
+    pub fn create_cover(
+        renderer: &Renderer,
+        taskbar: HWND,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+    ) -> Result<Self> {
+        Self::create_window(renderer, taskbar, bounds, strip, false)
+    }
+
+    fn create_window(
+        renderer: &Renderer,
+        taskbar: HWND,
+        bounds: PhysicalRect,
+        strip: Option<(i32, i32)>,
+        accessible: bool,
+    ) -> Result<Self> {
         // Born in the taskbar's band: Windows ignores a later HWND_TOPMOST from
         // this background process while the desktop is foreground (#23).
         let band = if topmost(taskbar) { WS_EX_TOPMOST } else { 0 };
@@ -219,11 +242,14 @@ impl Overlay {
             )
             .ok()?
         };
-        let accessible = ClockAccessible::new(hwnd);
-        PROVIDERS.with(|providers| {
-            providers
-                .borrow_mut()
-                .insert(window_id(hwnd), accessible.provider())
+        let accessible = accessible.then(|| {
+            let accessible = ClockAccessible::new(hwnd);
+            PROVIDERS.with(|providers| {
+                providers
+                    .borrow_mut()
+                    .insert(window_id(hwnd), accessible.provider())
+            });
+            accessible
         });
         set_cover_strip(hwnd, strip);
         Ok(Self {
@@ -238,6 +264,10 @@ impl Overlay {
         })
     }
 
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
     pub fn window_id(&self) -> u64 {
         window_id(self.hwnd)
     }
@@ -245,7 +275,9 @@ impl Overlay {
     /// Remember what is displayed, for repaints and for the accessible name. No
     /// UIA event is raised: see `accessibility` for why.
     pub fn remember_text(&mut self, text: &clock_core::ClockText) {
-        self.accessible.set_text(&text.lines);
+        if let Some(accessible) = &self.accessible {
+            accessible.set_text(&text.lines);
+        }
         self.last_text = Some(text.clone());
     }
 
@@ -274,6 +306,15 @@ impl Overlay {
         request: &PaintRequest<'_>,
     ) -> std::result::Result<PaintOutcome, RenderError> {
         self.surface.paint(renderer, request)
+    }
+
+    pub fn fill(
+        &mut self,
+        renderer: &Renderer,
+        palette: crate::theme::Palette,
+        edge: Option<crate::theme::Rgb>,
+    ) -> std::result::Result<PaintOutcome, RenderError> {
+        self.surface.fill(renderer, palette, edge)
     }
 
     fn invalidate(&self) {
@@ -331,12 +372,17 @@ impl Overlay {
 
     /// True when the overlay already sits immediately above its taskbar.
     pub fn is_anchored(&self) -> bool {
+        self.shown && self.is_immediately_above(self.taskbar)
+    }
+
+    /// True when this window already sits immediately above `below`.
+    pub fn is_immediately_above(&self, below: HWND) -> bool {
         if !self.shown {
             return false;
         }
         let root_topmost = topmost(self.taskbar);
         topmost(self.hwnd) == root_topmost
-            && matches!(relative_predecessor(self.taskbar, root_topmost), Ok(Some(p)) if p == self.hwnd)
+            && matches!(relative_predecessor(below, root_topmost), Ok(Some(p)) if p == self.hwnd)
     }
 
     /// Show (or re-anchor) the overlay directly above its taskbar in the
@@ -410,6 +456,76 @@ impl Overlay {
                     self.invalidate();
                     // A redraw straight after showing was observed not to reach
                     // the screen on 26300.9711; confirm it once a little later.
+                    self.exposed_at = Some(Instant::now());
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.hide();
+                Err(error)
+            }
+        }
+    }
+
+    /// Show this overlay immediately above `below`, after both are in the
+    /// taskbar band. Used to stack the left clock above the Windows-clock cover.
+    pub fn show_above(&mut self, below: HWND) -> Result<()> {
+        let root_topmost = topmost(self.taskbar);
+        let band = band_action(true, root_topmost, topmost(self.hwnd));
+        let exposing = !self.shown || band != BandAction::Preserve;
+        if band != BandAction::Preserve {
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+                let target = if band == BandAction::PromoteToTaskbar {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                };
+                SetWindowPos(
+                    self.hwnd,
+                    Some(target),
+                    0,
+                    0,
+                    0,
+                    0,
+                    (SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) as u32,
+                )
+                .ok()?;
+            }
+            if topmost(self.hwnd) != root_topmost {
+                self.hide();
+                return Err(windows_core::Error::new(
+                    windows_core::HRESULT(0x80004005u32 as i32),
+                    "Taskbar-band change ignored",
+                ));
+            }
+        }
+        let preceding = relative_predecessor(below, root_topmost)?.unwrap_or(HWND_TOP);
+        let adjacent = preceding == self.hwnd;
+        let insert = if preceding.is_invalid() || adjacent {
+            HWND_TOP
+        } else {
+            preceding
+        };
+        let keep_order = if adjacent { SWP_NOZORDER } else { 0 };
+        let b = self.bounds;
+        let positioned = unsafe {
+            SetWindowPos(
+                self.hwnd,
+                Some(insert),
+                b.left(),
+                b.top(),
+                b.width(),
+                b.height(),
+                (SWP_NOACTIVATE | SWP_SHOWWINDOW | keep_order) as u32,
+            )
+            .ok()
+        };
+        match positioned {
+            Ok(()) => {
+                self.shown = true;
+                if exposing {
+                    self.invalidate();
                     self.exposed_at = Some(Instant::now());
                 }
                 Ok(())

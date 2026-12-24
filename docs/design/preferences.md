@@ -3,8 +3,8 @@
 ## Contracts and encoding
 
 `clock-core::Preferences` is an editable Settings draft. `validate` checks 6–24
-integer pt, extra width 0–200, horizontal offset −200–200 and the format string,
-normalizing CRLF. `ValidatedPreferences` has
+integer pt, extra width 0–200, horizontal offset −200–200, the left-of-taskbar
+flag and the format string, normalizing CRLF. `ValidatedPreferences` has
 private fields and carries the compiled format. Runtime consumers borrow it;
 `draft()` returns a separate editable copy. Initial preferences are primary,
 9 pt, system theme, automatic update checks off and `%H:%M\n%g%V.%u`.
@@ -29,17 +29,19 @@ manual-edit interface.
 
 Maintained Serde + serde_json provide a compact internal UTF-8 encoding with a
 version envelope. Reads are capped at 64 KiB; typed payload validation rejects
-unknown fields, missing fields, invalid enums, bounds and formats. Version 8
-is the current writer; versions 1 through 7 remain readable. Version 3 added
+unknown fields, missing fields, invalid enums, bounds and formats. Version 9
+is the current writer; versions 1 through 8 remain readable. Version 3 added
 `bold`, `italic` and `font_color`, version 4 the optional `font_family` override,
 version 5 the optional left-click `click_action` launch path, version 6 the optional
 `cover_notifications` opt-in, version 7
-the optional `text_alignment` (`left` or `right`; absent means centred) and version 8
-the optional `extra_width_dip` (0–200) and `x_offset_dip` (−200–200); absent means 0.
+the optional `text_alignment` (`left` or `right`; absent means centred), version 8
+the optional `extra_width_dip` (0–200) and `x_offset_dip` (−200–200); absent means 0,
+and version 9 the optional `clock_on_left` flag; absent means the overlay stays over
+the Windows clock.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
 
 Opening an older file copies and flushes the original before atomically committing
-version 8. A version 1 file retains format, monitors, font, theme and onboarding;
+version 9. A version 1 file retains format, monitors, font, theme and onboarding;
 `update_check_enabled` is false and the update history starts empty. A version 2
 file also retains its update consent and history. A failed preservation or commit
 leaves the original intact, keeps its values in use and blocks background writes

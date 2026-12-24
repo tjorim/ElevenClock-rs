@@ -517,6 +517,59 @@ impl ClockSurface {
     pub fn mark_dirty(&mut self) {
         self.painted = None;
     }
+
+    /// Fill the window with the overlay background. Used for the opaque cover
+    /// over the Windows clock when the visible clock sits on the left.
+    pub fn fill(
+        &mut self,
+        renderer: &Renderer,
+        palette: Palette,
+        edge: Option<Rgb>,
+    ) -> Result<PaintOutcome, RenderError> {
+        let region = self.client_size()?;
+        if region.width == 0 || region.height == 0 {
+            return Ok(PaintOutcome::Overflow(Overflow {
+                required: PixelSize {
+                    width: 1,
+                    height: 1,
+                },
+                available: region,
+            }));
+        }
+        self.ensure_target(renderer, region)?;
+        let target = self.target.clone().expect("ensured above");
+        let background = color(palette.background);
+        let edge_brush = match edge {
+            Some(rgb) => {
+                let value = color(rgb);
+                // SAFETY: `value` outlives the call.
+                Some(
+                    unsafe { target.CreateSolidColorBrush(&value, None) }
+                        .map_err(native("CreateSolidColorBrush"))?,
+                )
+            }
+            None => None,
+        };
+        // SAFETY: draw calls are bracketed on the UI thread that owns the target.
+        unsafe {
+            target.BeginDraw();
+            target.Clear(Some(&background));
+            if let Some(edge_brush) = &edge_brush {
+                let rect = D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: region.width as f32,
+                    bottom: 1.0,
+                };
+                target.FillRectangle(core::ptr::from_ref(&rect), edge_brush);
+            }
+            target.EndDraw(None, None)
+        }
+        .ok()
+        .map_err(native("EndDraw"))?;
+        self.painted = None;
+        Ok(PaintOutcome::Painted)
+    }
     fn client_size(&self) -> Result<PixelSize, RenderError> {
         let mut rect = RECT::default();
         // SAFETY: `rect` is writable and the HWND is owned by this UI thread.

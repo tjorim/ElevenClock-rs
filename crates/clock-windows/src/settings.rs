@@ -108,6 +108,7 @@ const ID_CLICK_ERROR: i32 = 1316;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
+const ID_CLOCK_LEFT: i32 = 1323;
 
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
@@ -1032,6 +1033,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 draft.cover_notifications,
             );
             checked(
+                control(dialog, PAGE_INTERACTION, ID_CLOCK_LEFT),
+                draft.clock_on_left,
+            );
+            checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
                 draft.click_launch,
             );
@@ -1068,6 +1073,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_COVER),
+            (PAGE_INTERACTION, ID_CLOCK_LEFT),
             (PAGE_INTERACTION, ID_EXTRA_WIDTH),
             (PAGE_INTERACTION, ID_X_OFFSET),
         ] {
@@ -1705,6 +1711,16 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                     ) == 1;
                     self.controller.set_cover_notifications(on);
+                    edited(self, runtime);
+                }
+                (ID_CLOCK_LEFT, 0) => {
+                    let on = send(
+                        control(dialog, PAGE_INTERACTION, ID_CLOCK_LEFT),
+                        BM_GETCHECK as u32,
+                        0,
+                        0,
+                    ) == 1;
+                    self.controller.set_clock_on_left(on);
                     edited(self, runtime);
                 }
                 (ID_BOLD, 0) => {
