@@ -56,7 +56,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | Appearance | Primary display only or all displays; font size 6–24 pt; theme System, Light or Dark |
 | Interaction | Click action, covering the notification area, extra clock width, horizontal offset, placing the clock on the left of the taskbar, and covering the Windows clock |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
-| Support | Version and status, and **Copy diagnostics** |
+| Support | Status, **Copy diagnostics**, the app version and update checks |
 | Templates | Review shared format-and-appearance links, copy your own template link, save/load/delete local presets, and enable `elevenclock://` links for your Windows account |
 
 Click **Apply** or **OK** to use your changes; **Cancel** discards them, and
@@ -148,8 +148,8 @@ repository's GitHub Actions workflow, and each release is approved by hand.
 - Approvers: [tjorim](https://github.com/tjorim)
 
 **Privacy policy:** The app makes no network requests except when you click
-**Check now** in Settings or enable **Check for updates automatically** (off by
-default). These checks contact GitHub Releases with your IP address and
+**Check now** on the Support tab in Settings or enable **Check for updates
+automatically** (off by default). These checks contact GitHub Releases with your IP address and
 app version ([details and GitHub retention](docs/adr/0003-update-checks.md)). The check
 connects directly and does not use a system proxy, so behind a proxy it reports
 “Couldn't check for updates.” (the **GitHub Releases** button still works in your browser).

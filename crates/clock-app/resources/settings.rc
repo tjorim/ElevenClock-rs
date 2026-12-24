@@ -42,7 +42,7 @@ END
 // with the display (the manifest declares per-monitor DPI v2). The tab strip is only
 // as tall as its tabs; the four page dialogs below are placed over the hidden 1106
 // anchor, so no control overlaps another and tab order is simply document order.
-101 DIALOGEX 0, 0, 340, 382
+101 DIALOGEX 0, 0, 340, 350
 STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "ElevenClock-rs Settings"
@@ -50,19 +50,13 @@ FONT 9, "Segoe UI Variable Text"
 BEGIN
     LTEXT "", 1101, 8, 8, 324, 24
     CONTROL "", 1100, "SysTabControl32", WS_TABSTOP | TCS_TABS, 8, 34, 324, 16
-    LTEXT "", 1106, 8, 52, 324, 222, NOT WS_VISIBLE
-    LTEXT "", 1107, 8, 280, 324, 12
-    PUSHBUTTON "GitH&ub Releases", 1108, 8, 296, 90, 14, WS_TABSTOP
-    PUSHBUTTON "Check &now", 1109, 104, 296, 66, 14, WS_TABSTOP
-    AUTOCHECKBOX "Check for updates auto&matically", 1110, 8, 314, 324, 12, WS_TABSTOP
-    // Shown instead of the three controls above when the update policy is set.
-    LTEXT "Update checks are turned off by your organization.", 1111, 8, 298, 324, 12, NOT WS_VISIBLE
-    LTEXT "", 1102, 8, 330, 324, 24
-    PUSHBUTTON "E&xit ElevenClock-rs", 1003, 8, 360, 84, 14, WS_TABSTOP
-    PUSHBUTTON "&Reset to defaults", 1104, 98, 360, 72, 14, WS_TABSTOP
-    DEFPUSHBUTTON "OK", IDOK, 176, 360, 50, 14, WS_TABSTOP
-    PUSHBUTTON "&Cancel", IDCANCEL, 230, 360, 50, 14, WS_TABSTOP
-    PUSHBUTTON "&Apply", 1105, 284, 360, 48, 14, WS_TABSTOP
+    LTEXT "", 1106, 8, 52, 324, 242, NOT WS_VISIBLE
+    LTEXT "", 1102, 8, 298, 324, 24
+    PUSHBUTTON "E&xit ElevenClock-rs", 1003, 8, 328, 84, 14, WS_TABSTOP
+    PUSHBUTTON "&Reset to defaults", 1104, 98, 328, 72, 14, WS_TABSTOP
+    DEFPUSHBUTTON "OK", IDOK, 176, 328, 50, 14, WS_TABSTOP
+    PUSHBUTTON "&Cancel", IDCANCEL, 230, 328, 50, 14, WS_TABSTOP
+    PUSHBUTTON "&Apply", 1105, 284, 328, 48, 14, WS_TABSTOP
 END
 
 // Page 1: Date and time.
@@ -178,8 +172,10 @@ END
 
 // Page 4: Support. Status, an explicit Refresh, the exact report that Copy
 // diagnostics puts on the clipboard (selectable), and the result of the last
-// refresh or copy in a line that is announced to screen readers.
-114 DIALOGEX 0, 0, 324, 208
+// refresh or copy in a line that is announced to screen readers. The version and
+// update controls sit last, right above the window's status line, which shows the
+// result of a check.
+114 DIALOGEX 0, 0, 324, 242
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI Variable Text"
@@ -187,7 +183,7 @@ BEGIN
     LTEXT "&Status:", -1, 4, 4, 60, 10
     EDITTEXT 1501, 4, 15, 316, 52, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Re&fresh status", 1502, 4, 70, 70, 14, WS_TABSTOP
-    PUSHBUTTON "&Restart ElevenClock-rs", 1508, 80, 70, 95, 14, WS_TABSTOP | NOT WS_VISIBLE
+    PUSHBUTTON "R&estart ElevenClock-rs", 1508, 80, 70, 95, 14, WS_TABSTOP | NOT WS_VISIBLE
     PUSHBUTTON "Open &log folder", 1509, 236, 70, 84, 14, WS_TABSTOP
     LTEXT "Report &text that Copy diagnostics will copy:", -1, 4, 90, 316, 10
     EDITTEXT 1503, 4, 101, 316, 70, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
@@ -195,4 +191,10 @@ BEGIN
     PUSHBUTTON "Re&port a problem", 1506, 90, 175, 85, 14, WS_TABSTOP
     LTEXT "Share diagnostics with your IT administrator.", 1507, 90, 176, 230, 12, NOT WS_VISIBLE
     LTEXT "", 1505, 4, 192, 316, 14
+    LTEXT "", 1107, 4, 212, 316, 10
+    PUSHBUTTON "GitH&ub Releases", 1108, 4, 226, 90, 14, WS_TABSTOP
+    PUSHBUTTON "Check &now", 1109, 98, 226, 66, 14, WS_TABSTOP
+    AUTOCHECKBOX "Check for updates auto&matically", 1110, 170, 227, 150, 12, WS_TABSTOP
+    // Shown instead of the three controls above when the update policy is set.
+    LTEXT "Update checks are turned off by your organization.", 1111, 4, 228, 316, 12, NOT WS_VISIBLE
 END

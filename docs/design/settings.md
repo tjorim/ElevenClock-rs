@@ -11,10 +11,39 @@ One window, six pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 | Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour via the standard Windows colour dialog (ignored under a high-contrast theme) |
 | Interaction | The left-click action: open the Windows calendar (default) or open a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). "Show the clock on the left of the taskbar" places the visible clock at the left edge. Replacement placement always covers the Windows slot. "Cover the Windows clock" is on by default and applies when the clock is on the left: turning it off leaves the original clock visible. If that left placement cannot sit off the Windows clock, covering stays off and the custom clock uses the remaining taskbar space. Plus "Cover the notification area": grows the overlay right across the tray buttons; a click in the covered strip opens the notification center, and Show Desktop stays visible and clickable. Extra width 0–200 px (96-DPI units, scaled by the taskbar DPI) widens the visible clock; horizontal offset −200–200 px shifts it. The overlay stays on the taskbar and never covers Show Desktop. Invalid width or offset blocks Apply |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
-| Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)) |
+| Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version and the [update controls](#version-and-update-checks) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
 
-Below every page, Settings shows the running app version, taken from the same
+Below every page are the status line and the buttons that apply to the whole window:
+**Exit ElevenClock-rs**, **Reset to defaults**, **OK**, **Cancel** and **Apply**.
+
+The window uses the Windows 11 text font (Segoe UI Variable) and the Mica material
+behind its title bar, through the documented `DWMWA_SYSTEMBACKDROP_TYPE`. The client
+area keeps standard themed controls, so it follows high contrast and screen readers
+unchanged; Windows builds without Mica simply show the plain title bar.
+
+![First launch](images/settings/first-run.png)
+
+### Flow
+
+| Action | Result |
+| --- | --- |
+| Edit anything | Draft only. Messages and the preview update as you type; nothing is live or saved. **Apply** enables once the draft differs from what is live |
+| **Apply** | Validate, check fit, **save**, and only then tell the running clock (`Input::Preferences`). The clock changes without a restart; the window stays open and says "Settings applied." |
+| **OK** | Apply, then close. With no changes it simply closes |
+| **Cancel**, Esc, the close button, `Alt+C` | Discard the draft and close. The clock keeps running |
+| **Reset to defaults** | Stage the defaults in the controls. Nothing is saved until Apply; Cancel drops them |
+| Save fails | "Settings were not saved. … Your previous settings are preserved." The live clock is unchanged, the draft stays editable, the window stays open and Apply can simply be retried ([capture](images/settings/save-failed.png)) |
+| Invalid draft | Apply refuses, says so, moves the keyboard to the first problem and selects the offending token ([capture](images/settings/invalid-format.png)) |
+| Damaged saved data | A notice at the bottom; defaults are shown. Apply asks for confirmation, keeps a copy of the damaged data, then saves ([notice](images/settings/damaged-notice.png), [confirmation](images/settings/recover-damaged.png)). Declining changes nothing |
+| Saved data from a newer version | Everything is disabled and the notice says saving is turned off; the data is never overwritten |
+| First launch | Welcome text; first-run completion is stored internally when the window is dismissed. Later launches show the normal text. A login-style start never opens Settings |
+| Launch while running / tray or clock menu **Settings** | The running instance shows or focuses the one window. An already-open window keeps its unsaved edits |
+| **Exit** | Explicit: removes the overlay, tray icon and helper. Closing never exits |
+
+## Version and update checks
+
+At the bottom of the Support page, Settings shows the running app version, taken from the same
 Cargo workspace version as the executable's file properties. **GitHub Releases** opens
 [GitHub Releases](https://github.com/tjorim/ElevenClock-rs/releases/latest) in your
 default browser. **Check now** makes one bounded GitHub request on a worker, only
@@ -50,32 +79,6 @@ hides the same three controls, takes them out of the tab order and shows “Upda
 are turned off by your organization.” in their place. Nothing else in Settings changes.
 An open window follows a policy change. The saved automatic choice stays as it was on
 Apply, OK and Reset to defaults, and returns with the checkbox when the policy is removed.
-
-Buttons: **Exit ElevenClock-rs**, **Reset to defaults**, **OK**, **Cancel**, **Apply**.
-
-The window uses the Windows 11 text font (Segoe UI Variable) and the Mica material
-behind its title bar, through the documented `DWMWA_SYSTEMBACKDROP_TYPE`. The client
-area keeps standard themed controls, so it follows high contrast and screen readers
-unchanged; Windows builds without Mica simply show the plain title bar.
-
-![First launch](images/settings/first-run.png)
-
-### Flow
-
-| Action | Result |
-| --- | --- |
-| Edit anything | Draft only. Messages and the preview update as you type; nothing is live or saved. **Apply** enables once the draft differs from what is live |
-| **Apply** | Validate, check fit, **save**, and only then tell the running clock (`Input::Preferences`). The clock changes without a restart; the window stays open and says "Settings applied." |
-| **OK** | Apply, then close. With no changes it simply closes |
-| **Cancel**, Esc, the close button, `Alt+C` | Discard the draft and close. The clock keeps running |
-| **Reset to defaults** | Stage the defaults in the controls. Nothing is saved until Apply; Cancel drops them |
-| Save fails | "Settings were not saved. … Your previous settings are preserved." The live clock is unchanged, the draft stays editable, the window stays open and Apply can simply be retried ([capture](images/settings/save-failed.png)) |
-| Invalid draft | Apply refuses, says so, moves the keyboard to the first problem and selects the offending token ([capture](images/settings/invalid-format.png)) |
-| Damaged saved data | A notice at the bottom; defaults are shown. Apply asks for confirmation, keeps a copy of the damaged data, then saves ([notice](images/settings/damaged-notice.png), [confirmation](images/settings/recover-damaged.png)). Declining changes nothing |
-| Saved data from a newer version | Everything is disabled and the notice says saving is turned off; the data is never overwritten |
-| First launch | Welcome text; first-run completion is stored internally when the window is dismissed. Later launches show the normal text. A login-style start never opens Settings |
-| Launch while running / tray or clock menu **Settings** | The running instance shows or focuses the one window. An already-open window keeps its unsaved edits |
-| **Exit** | Explicit: removes the overlay, tray icon and helper. Closing never exits |
 
 ## Preview and year-boundary semantics
 

@@ -23,8 +23,8 @@ code is always built in; there is no separate build or feature flag.
 
 | Level | Self-managed behavior | Network performed by the app | Default |
 | --- | --- | --- | --- |
-| 0 | Version and releases link in Settings (#90) | None; a click opens the browser | Always shown |
-| 1 | Check now in Settings (#92) | One request per click, subject to an in-flight check or rate-limit backoff | Always available |
+| 0 | Version and releases link on the Support tab of Settings (#90) | None; a click opens the browser | Always shown |
+| 1 | Check now on the same tab (#92) | One request per click, subject to an in-flight check or rate-limit backoff | Always available |
 | 2 | Automatic checks and one tray notification per new version (#93) | At most once per 24 hours | Off; explicit Settings opt-in |
 
 The level 2 checkbox is the consent mechanism. It starts unchecked, with no first-run
@@ -60,7 +60,7 @@ permission fails closed. The app only reads the value. Neither the app nor setup
 it, and the diagnostics report names the result, never registry data.
 
 While the policy is on, the release link, **Check now** and the automatic checkbox are
-hidden and out of keyboard navigation, and Settings says “Update checks are turned off by
+hidden and out of keyboard navigation, and the Support tab says “Update checks are turned off by
 your organization.” No scheduling, worker, request or notification is reachable, even if
 saved preferences enable automatic checks. A request already in flight is cancelled and
 its late result is discarded. The saved automatic choice is kept, also when other settings
