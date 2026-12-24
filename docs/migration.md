@@ -39,7 +39,6 @@ Removed, with no replacement planned:
   status.
 - Custom gestures, double/middle-click actions and running commands or scripts.
 - Format expressions: arithmetic, time offsets, extra time zones and HTML styling.
-- Clocks placed off the taskbar, pinned to the desktop, or more than one per display. The left-of-taskbar option stays on the bottom taskbar.
 - Choosing a font, custom colours, background tints and opacity. The clock uses the
   Windows UI font and follows the taskbar's colours.
 - Translations: the app is in English only.
@@ -50,6 +49,12 @@ Removed, with no replacement planned:
   Managed copies use their launcher and have no GitHub update checks.
 - Importing settings from the original app.
 
+Not implemented yet:
+
+- Clocks placed off the taskbar, pinned to the desktop, or more than one per display.
+- Taskbars on the top or side of the screen.
+- Leaving the Windows clock visible while the custom clock sits somewhere else.
+
 ## Supported Windows
 
 Stock Windows 11 on x64, with the taskbar at the bottom of the screen. The exact
@@ -57,9 +62,9 @@ builds that were tested are listed in
 [tested configurations](tested-configurations.md).
 
 Not supported: Windows 10, ARM64 devices (no ARM64 package is built), Windows Insider
-builds, taskbar replacements such as ExplorerPatcher or StartAllBack, and taskbars on
-the side or top of the screen. When the app cannot confirm where the Windows clock
-is, it draws nothing there and the Windows clock stays visible.
+builds, and taskbar replacements such as ExplorerPatcher or StartAllBack. Taskbars on
+the side or top of the screen are not implemented yet. When the app cannot confirm
+where the Windows clock is, it draws nothing there and the Windows clock stays visible.
 
 ## Going back
 

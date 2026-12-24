@@ -94,8 +94,9 @@ to the original ElevenClock, see [Going back](https://tjorim.github.io/ElevenClo
 
 ## Not supported
 
-Windows 10, ARM64 devices, Windows Insider builds, taskbar replacements such as
-ExplorerPatcher or StartAllBack, and taskbars on the side or top of the screen.
+Windows 10, ARM64 devices, Windows Insider builds, and taskbar replacements such as
+ExplorerPatcher or StartAllBack. Taskbars on the side or top of the screen, clocks
+off the taskbar, and more than one clock per display are not implemented yet.
 Internet time sync, notification counters, custom gestures, format expressions and
 time offsets, extra time zones, translations and settings import from the original
 ElevenClock are not available; the [migration guide](https://tjorim.github.io/ElevenClock-rs/docs/migration/#what-carries-over-and-what-does-not)
