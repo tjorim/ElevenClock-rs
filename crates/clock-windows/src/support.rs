@@ -13,7 +13,7 @@ use crate::{
     runtime::{Diagnostics, Reason, TaskbarDiagnostic},
     startup::StartupKind,
 };
-use clock_core::{DiscoveryStrategy, HiddenReason, OverlayState};
+use clock_core::{DiscoveryStrategy, HiddenReason, OverlayState, PhysicalRect};
 use std::{sync::OnceLock, time::Duration};
 use time::OffsetDateTime;
 
@@ -366,9 +366,10 @@ pub fn status(diagnostics: &Diagnostics) -> Status {
     if diagnostics.discovery_disabled {
         return make(
             Replacement::NativeClock,
-            "ElevenClock-rs stopped looking for the taskbar after a helper program could \
-             not be stopped safely. The Windows clock is showing and was not changed. \
-             Choose Restart ElevenClock-rs below, or exit and start ElevenClock-rs again to retry."
+            "ElevenClock-rs is waiting for a helper program to stop before it looks for the \
+             taskbar again. The Windows clock is showing and was not changed. ElevenClock-rs \
+             continues automatically when the helper stops. If this message stays, choose \
+             Restart ElevenClock-rs below."
                 .to_owned(),
         );
     }
@@ -535,6 +536,92 @@ fn dpi_text(dpi: u32) -> String {
     }
 }
 
+/// The end of the report: the newest log lines, already redacted.
+pub fn log_section(lines: &[String]) -> String {
+    if lines.is_empty() {
+        return "\nRecent log: none\n".to_owned();
+    }
+    let mut out = format!("\nRecent log (UTC, newest last): {} lines\n", lines.len());
+    for line in lines {
+        out.push_str("   ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn rect_text(rect: PhysicalRect) -> String {
+    format!(
+        "{}x{} px at ({}, {})",
+        rect.width(),
+        rect.height(),
+        rect.left(),
+        rect.top()
+    )
+}
+
+fn taskbar_lines(index: usize, bar: &TaskbarDiagnostic, line: &mut dyn FnMut(String)) {
+    line(format!(
+        "{}. {} taskbar: {}",
+        index + 1,
+        if bar.primary { "Primary" } else { "Secondary" },
+        taskbar_summary(bar)
+    ));
+    line(format!(
+        "   Monitor: {}, DPI {}",
+        rect_text(bar.monitor_rect),
+        dpi_text(bar.dpi)
+    ));
+    line(format!("   Taskbar: {}", rect_text(bar.taskbar_rect)));
+    line(format!(
+        "   Discovery strategy: {}; clock located: {}",
+        strategy_name(bar.strategy),
+        bar.clock_rect.map_or("no".to_owned(), rect_text)
+    ));
+    let Some(inspection) = &bar.inspection else {
+        return;
+    };
+    if let Some(refusal) = inspection.refusal {
+        line(format!(
+            "   Clock verification refused: {}",
+            refusal.description()
+        ));
+    }
+    let layout = &inspection.layout;
+    line(format!("   Tray inventory: {}", layout.summary()));
+    if layout.elements.is_empty() {
+        line("   Tray layout: unavailable".to_owned());
+        return;
+    }
+    line("   Tray layout (rect: left, top, width, height in physical pixels):".to_owned());
+    for (index, element) in layout.elements.iter().enumerate() {
+        let parent = element.parent.map_or("-".to_owned(), |i| i.to_string());
+        let rectangle = element
+            .rect
+            .map_or("-".to_owned(), |rect| format!("{rect:?}"));
+        line(format!(
+            "     {index}: class={}, automation id={}, type={}, parent={parent}, rect={rectangle}, offscreen={}",
+            element.class,
+            element.automation_id.as_deref().unwrap_or("-"),
+            element.control_type,
+            if element.offscreen { "yes" } else { "no" },
+        ));
+    }
+}
+
+fn utc_text(at: OffsetDateTime) -> String {
+    let at = at.to_offset(time::UtcOffset::UTC);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        at.year(),
+        at.month() as u8,
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
+}
+
 /// The human-readable report. Contains no user name, file path or window title;
 /// free-text reasons are redacted again as they are written.
 pub fn report(
@@ -549,16 +636,7 @@ pub fn report(
         out.push('\n');
     };
     line("ElevenClock-rs diagnostics".to_owned());
-    let generated = generated.to_offset(time::UtcOffset::UTC);
-    line(format!(
-        "Generated (UTC): {:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        generated.year(),
-        generated.month() as u8,
-        generated.day(),
-        generated.hour(),
-        generated.minute(),
-        generated.second()
-    ));
+    line(format!("Generated (UTC): {}", utc_text(generated)));
     line(
         "Contains no user name, file paths or window titles. Nothing is sent anywhere; \
          this text is only copied if you choose Copy diagnostics."
@@ -607,7 +685,7 @@ pub fn report(
         }
     ));
     let discovery = if diagnostics.discovery_disabled {
-        "turned off for this session".to_owned()
+        "on hold until a helper program stops".to_owned()
     } else if let Some(failure) = discovery_failure_text(diagnostics) {
         format!(
             "last attempt failed: {failure} ({} in a row)",
@@ -617,54 +695,23 @@ pub fn report(
         "last attempt succeeded".to_owned()
     };
     line(format!("Taskbar discovery: {discovery}"));
+    let health = &diagnostics.discovery_health;
+    line(format!("Discovery helpers: {}", health.summary()));
+    for stop in &health.stops {
+        line(format!("   {} UTC: {stop}", utc_text(stop.at)));
+    }
     line(String::new());
     line(format!("Taskbars: {}", diagnostics.taskbars.len()));
     for (index, bar) in diagnostics.taskbars.iter().enumerate() {
-        let result = taskbar_summary(bar);
+        taskbar_lines(index, bar, &mut line);
+    }
+    if !diagnostics.last_seen.is_empty() {
         line(format!(
-            "{}. {} taskbar: {result}",
-            index + 1,
-            if bar.primary { "Primary" } else { "Secondary" }
+            "Last seen before this (no longer current): {}",
+            diagnostics.last_seen.len()
         ));
-        let monitor = bar.monitor_rect;
-        line(format!(
-            "   Monitor: {}x{} px at ({}, {}), DPI {}",
-            monitor.width(),
-            monitor.height(),
-            monitor.left(),
-            monitor.top(),
-            dpi_text(bar.dpi),
-        ));
-        line(format!(
-            "   Discovery strategy: {}; clock located: {}",
-            strategy_name(bar.strategy),
-            if bar.clock_located { "yes" } else { "no" }
-        ));
-        if let Some(refusal) = &bar.refusal {
-            line(format!(
-                "   Clock verification refused: {}",
-                refusal.reason.description()
-            ));
-            if refusal.layout.is_empty() {
-                line("   Tray layout: unavailable".to_owned());
-            } else {
-                line(
-                    "   Tray layout (rect: left, top, width, height in physical pixels):"
-                        .to_owned(),
-                );
-                for (index, element) in refusal.layout.iter().enumerate() {
-                    let parent = element.parent.map_or("-".to_owned(), |i| i.to_string());
-                    let rectangle = element
-                        .rect
-                        .map_or("-".to_owned(), |rect| format!("{rect:?}"));
-                    line(format!(
-                        "     {index}: class={}, automation id={}, parent={parent}, rect={rectangle}, offscreen={}",
-                        element.class.as_str(),
-                        element.automation_id.map_or("-", |id| id.as_str()),
-                        if element.offscreen { "yes" } else { "no" },
-                    ));
-                }
-            }
+        for (index, bar) in diagnostics.last_seen.iter().enumerate() {
+            taskbar_lines(index, bar, &mut line);
         }
     }
     out

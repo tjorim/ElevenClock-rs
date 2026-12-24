@@ -35,7 +35,7 @@ mod imp {
     };
     use clock_windows::taskbar::{
         probe, uia,
-        worker::{HelperSpec, RunError, Stats, run_helper},
+        worker::{HelperSpec, RunError, Stats, TEARDOWN_LIMIT, run_helper},
     };
     use serde_json::{Value, json};
     use std::{
@@ -369,12 +369,13 @@ mod imp {
         };
         let stats = Stats::default();
         let started = Instant::now();
-        let result = run_helper(&spec, deadline, &|| false, &stats);
+        let result = run_helper(&spec, deadline, TEARDOWN_LIMIT, &|| false, &stats);
         let elapsed = started.elapsed();
         let outcome = match result {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("unparsable: {e}")),
             Err(RunError::Failure(failure)) => Err(format!("{failure:?}")),
             Err(RunError::Cancelled) => Err("cancelled".into()),
+            Err(RunError::Unreaped(_)) => Err("helper exit not observed".into()),
         };
         (outcome, elapsed, stats)
     }

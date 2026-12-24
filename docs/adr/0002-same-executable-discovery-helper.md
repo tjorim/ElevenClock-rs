@@ -26,9 +26,10 @@ in the process list and cannot be inherited by accident into unrelated children.
    hand (it is not a user command, is not documented for users and prints nothing)
    therefore reads no handshake and exits with code 2.
 3. The helper re-checks per-monitor-v2 awareness and exits otherwise (code 3).
-4. Output is one JSON report on a stdout redirected to a parent-created
-   `create_new` temporary file, read only after observed exit, capped at 256 KiB and
-   removed on every path. No HWND, `HMONITOR` or COM pointer crosses the boundary as a
+4. Output is one JSON report, preceded by a newline per stage reached (JSON ignores
+   them), on a stdout redirected to a parent-created `create_new` temporary file. The
+   report is read only after observed exit, capped at 256 KiB and removed on every
+   path; diagnostics alone peek at the first bytes of a helper about to be stopped. No HWND, `HMONITOR` or COM pointer crosses the boundary as a
    capability; the report's `hwnd` field is a hint the UI thread revalidates (class,
    owning process) before every use.
 
@@ -37,8 +38,10 @@ in the process list and cannot be inherited by accident into unrelated children.
 * One persistent worker thread, one helper at a time, one coalesced pending request.
 * Deadline 5 s including serialization and exit. Expiry, a superseding generation or
   shutdown terminates the helper; the replacement starts only after exit is observed.
-* Exit not observed within 1 s is fatal: the worker stops permanently, the runtime
-  records `TeardownFailed`, removes every overlay and starts no further helper.
+* Exit not observed within 1 s puts discovery on hold: the worker reports
+  `TeardownFailed`, keeps the helper and its job, and the runtime removes every
+  overlay. No helper starts until that exit is observed, however long it takes. The
+  worker then reports `TeardownDelayed` and the runtime retries with its usual backoff.
 * Generation and shell identity (PID + process creation time) must still match when a
   report is delivered; stale, malformed, oversized or foreign-schema output is
   rejected as a whole.
@@ -54,7 +57,7 @@ fixture process cannot run UIA. There is no build flag or runtime gate.
 ## Residual risks and review points
 
 * The marker is discoverable. Its only effect without the parent's handshake is exit.
-* A helper that ignores termination would be a kernel/AV problem; the design stops
+* A helper that ignores termination would be a kernel/AV problem; the design waits
   rather than accumulate, and kill-on-close bounds it by the parent's lifetime.
 * Temporary files live in the per-user temp directory under a PID-prefixed name; a
   crash can leave one file (not data of value). A startup sweep is not implemented.

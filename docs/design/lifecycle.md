@@ -78,8 +78,8 @@ Settings or the tray/clock menu, a polite `WM_CLOSE` to the host, or session end
   negative coordinates; clock/time/DST-style jumps use
   fresh snapshots; topology bursts and in-flight refresh; `TaskbarCreated`, PID reuse
   and missing Explorer; stale-generation and wrong-shell rejection; failure →
-  fail-closed → bounded backoff → recovery; fatal teardown disables discovery;
-  auto-hide, relocation (no loops), DPI/unplug, primary swap, per-monitor fullscreen,
+  fail-closed → bounded backoff → recovery; a helper that is slow to
+  stop holds discovery until it exits, then backoff applies; auto-hide, relocation (no loops), DPI/unplug, primary swap, per-monitor fullscreen,
   lock/unlock, appearance/font, live preference changes, overflow/render/placement
   reasons, quit idempotence, 50 consecutive Explorer replacements without overlay
   accumulation.
@@ -87,9 +87,9 @@ Settings or the tray/clock menu, a polite `WM_CLOSE` to the host, or session end
   object and a parent-loss test): current-generation publish, foreign generation,
   malformed/oversized/crashing helpers, **deadline discards a complete-looking partial
   report and the helper is dead before the result is published**, superseding
-  generation kills the running helper and only the newest publishes, request bursts
-  coalesce, shutdown kills and joins, and **60 mixed failures neither grow threads,
-  handles (±2) or memory (+16 MiB) nor leave helpers or temporary files**.
+  generation kills the running helper and only the newest publishes, a helper slow
+  to exit holds discovery until its exit is observed, request bursts coalesce,
+  shutdown kills and joins, and **60 mixed failures neither grow threads, handles (±2) or memory (+16 MiB) nor leave helpers or temporary files**.
   The helper is a *fixture process* (this test executable): it exercises supervision,
   not a UI Automation provider.
 * `tests/uia_lifetime.rs` adds real UIA/provider lifetime and opt-in Explorer

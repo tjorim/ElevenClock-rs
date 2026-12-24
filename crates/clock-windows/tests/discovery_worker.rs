@@ -15,6 +15,7 @@
 use clock_core::ShellGeneration;
 use clock_windows::{
     runtime::{DiscoveryFailure, DiscoveryReport},
+    taskbar::health::{Stage, StopReason},
     taskbar::worker::{DiscoveryWorker, HelperSpec, SpecFactory, Stats},
 };
 use std::{
@@ -36,7 +37,7 @@ fn report(generation: u64, taskbars: u64) -> String {
         .map(|id| {
             let left = (id as i64 - 1) * -1920;
             format!(
-                r#"{{"id":{id},"hwnd":{hwnd},"taskbar":[{left},1032,1920,48],"monitor_id":{id},"monitor":[{left},0,1920,1080],"dpi":96,"primary":{primary},"visible":true,"layout":[],"clock":{{"rect":[{clock},1032,100,48],"adjacent":[[{edge},1032,20,48]],"exclusions_complete":true}}}}"#,
+                r#"{{"id":{id},"hwnd":{hwnd},"taskbar":[{left},1032,1920,48],"monitor_id":{id},"monitor":[{left},0,1920,1080],"dpi":96,"primary":{primary},"visible":true,"layout":{{"elements":[],"total":0,"omitted":0,"foreign":0,"truncated":false,"native_incomplete":false,"failed":null}},"clock":{{"rect":[{clock},1032,100,48],"adjacent":[[{edge},1032,20,48]],"exclusions_complete":true}}}}"#,
                 hwnd = 0x10000 + id,
                 primary = id == 1,
                 clock = left + 1800,
@@ -45,7 +46,7 @@ fn report(generation: u64, taskbars: u64) -> String {
         })
         .collect();
     format!(
-        r#"{{"schema":3,"generation":{generation},"shell":{{"pid":4242,"started":133000000000000000}},"taskbars":[{}]}}"#,
+        r#"{{"schema":4,"generation":{generation},"shell":{{"pid":4242,"started":133000000000000000}},"taskbars":[{}]}}"#,
         taskbars.join(",")
     )
 }
@@ -66,7 +67,8 @@ fn run_fixture(args: &[String]) -> ! {
         let _ = stdout.flush();
     };
     match mode {
-        "report" => out(&report(generation, extra.max(1))),
+        // Leading stage marks, as the real helper writes them.
+        "report" => out(&format!("\n\n{}", report(generation, extra.max(1)))),
         "wrong-generation" => out(&report(generation + 1, 1)),
         "slow" => {
             std::thread::sleep(Duration::from_millis(extra));
@@ -354,7 +356,62 @@ fn a_deadline_discards_even_a_complete_looking_partial_report_and_reaps_the_help
     // Exit was observed before the result was published.
     assert!(!process_alive(pid), "helper {pid} survived its deadline");
     assert_eq!(h.stat(|s| &s.deadlines), 1);
+    let health = h.worker.stats().health();
+    assert_eq!((health.started, health.finished), (1, 0));
+    assert_eq!(health.stops.len(), 1);
+    assert_eq!(health.stops[0].reason, StopReason::Deadline);
+    assert_eq!(health.stops[0].stage, Stage::Reporting);
+    assert!(health.stops[0].ran >= Duration::from_millis(400));
+    assert!(health.stops[0].exited_after.is_some());
     assert_eq!(h.stat(|s| &s.spawned), h.stat(|s| &s.exited_observed));
+}
+
+fn a_helper_that_is_slow_to_exit_holds_discovery_until_its_exit_is_observed() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    // A zero teardown limit reports every terminated helper as not yet stopped.
+    let worker = DiscoveryWorker::spawn_with_teardown(
+        factory(
+            |g| if g == 1 { ("stall", 0) } else { ("report", 1) },
+            Some(pid_file.clone()),
+        ),
+        Duration::from_secs(2),
+        Duration::ZERO,
+        Box::new(|| {}),
+    )
+    .unwrap();
+    let h = Harness {
+        worker,
+        notified: Arc::default(),
+    };
+    h.worker.request(ShellGeneration(1));
+    let pid = wait_for_file(&pid_file);
+    let reports = h.wait_for_reports(2);
+    let failures: Vec<_> = reports
+        .iter()
+        .map(|r| r.outcome.as_ref().unwrap_err())
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            &DiscoveryFailure::TeardownFailed,
+            &DiscoveryFailure::TeardownDelayed
+        ]
+    );
+    assert!(!process_alive(pid), "resumed while helper {pid} was alive");
+    assert_eq!(h.stat(|s| &s.spawned), 1);
+    assert_eq!(h.stat(|s| &s.exited_observed), 1);
+    let stops = h.worker.stats().health().stops;
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0].stage, Stage::Starting);
+    assert_eq!(stops[0].terminate_error, None);
+    assert!(stops[0].exited_after.is_some(), "late exit recorded");
+    // The same worker serves the next request.
+    h.worker.request(ShellGeneration(2));
+    let reports = h.wait_for_reports(1);
+    assert_eq!(reports[0].generation, ShellGeneration(2));
+    assert!(reports[0].outcome.is_ok());
+    assert_eq!(leftover_outputs(), 0);
 }
 
 fn a_new_generation_terminates_the_running_helper_and_only_the_newest_publishes() {
@@ -378,6 +435,9 @@ fn a_new_generation_terminates_the_running_helper_and_only_the_newest_publishes(
         "stale helper must be gone before the replacement result"
     );
     assert_eq!(h.stat(|s| &s.cancelled), 1);
+    let health = h.worker.stats().health();
+    assert_eq!(health.finished, 1);
+    assert!(health.stops.is_empty(), "a prompt cancellation is routine");
     assert_eq!(h.stat(|s| &s.spawned), 2);
     assert_eq!(h.stat(|s| &s.exited_observed), 2);
     // Nothing from generation 1 appears later.
@@ -516,6 +576,10 @@ fn main() {
         (
             "a_deadline_discards_even_a_complete_looking_partial_report_and_reaps_the_helper",
             a_deadline_discards_even_a_complete_looking_partial_report_and_reaps_the_helper,
+        ),
+        (
+            "a_helper_that_is_slow_to_exit_holds_discovery_until_its_exit_is_observed",
+            a_helper_that_is_slow_to_exit_holds_discovery_until_its_exit_is_observed,
         ),
         (
             "a_new_generation_terminates_the_running_helper_and_only_the_newest_publishes",
