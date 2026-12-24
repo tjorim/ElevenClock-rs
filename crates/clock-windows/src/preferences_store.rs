@@ -280,7 +280,8 @@ struct Document {
     // means the overlay stays over the Windows clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock_on_left: Option<bool>,
-    // Version 10: cover the Windows clock. Absent means covered.
+    // Version 10: cover the Windows clock. Absent means covered. Used when the
+    // custom clock is on the left of the taskbar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cover_windows_clock: Option<bool>,
 }

@@ -1079,7 +1079,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_COVER),
             (PAGE_INTERACTION, ID_CLOCK_LEFT),
-            (PAGE_INTERACTION, ID_COVER_CLOCK),
             (PAGE_INTERACTION, ID_EXTRA_WIDTH),
             (PAGE_INTERACTION, ID_X_OFFSET),
         ] {
@@ -1096,6 +1095,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             dialog,
             control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
             launch_on,
+        );
+        // Replacement always covers the Windows slot; the cover option is for
+        // left-of-taskbar placement.
+        enable(
+            dialog,
+            control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+            editable && self.controller.draft().clock_on_left,
         );
     }
 
@@ -1148,6 +1154,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let blocked = self.controller.saving_blocked();
         enable(dialog, item(dialog, ID_APPLY), evaluation.dirty && !blocked);
         enable(dialog, item(dialog, ID_RESET), !blocked);
+        enable(
+            dialog,
+            control(dialog, PAGE_INTERACTION, ID_COVER_CLOCK),
+            !blocked && self.controller.draft().clock_on_left,
+        );
         self.show_status(dialog, runtime);
     }
 

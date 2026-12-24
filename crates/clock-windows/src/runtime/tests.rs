@@ -2879,7 +2879,7 @@ fn clock_on_the_left_can_leave_the_windows_clock_visible() {
 }
 
 #[test]
-fn turning_covering_off_leaves_the_windows_clock_visible() {
+fn replacement_always_covers_the_windows_slot() {
     let taskbar = rect(0, 1032, 1920, 48);
     let clock = rect(1800, 1032, 100, 48);
     let show_desktop = Some(rect(1900, 1032, 20, 48));
@@ -2896,13 +2896,12 @@ fn turning_covering_off_leaves_the_windows_clock_visible() {
             cover_windows_clock: false,
         },
     );
-    assert!(sits_off_native_clock(placed.clock.0, clock));
-    assert_eq!(placed.native_cover, None);
     assert_eq!(
-        placed.clock.0.right(),
-        grow_placement(clock, false, show_desktop, taskbar).0.left()
+        placed.clock.0,
+        grow_placement(clock, false, show_desktop, taskbar).0
     );
-    assert_eq!(placed.clock.0.width(), clock.width());
+    assert_eq!(placed.native_cover, None);
+    assert!(placed.clock.0.left() <= clock.left() && placed.clock.0.right() >= clock.right());
 }
 
 #[test]
@@ -2958,11 +2957,17 @@ fn clock_on_the_left_replaces_overlay_bounds_without_a_restart() {
         .validate()
         .unwrap(),
     ));
-    let beside = runtime.platform.bounds_changes.last().copied().unwrap();
-    assert!(sits_off_native_clock(beside, rect(1800, 1032, 100, 48)));
     assert_eq!(
-        runtime.platform.cover_changes.last().copied().flatten(),
-        None
+        runtime.platform.bounds_changes.last(),
+        Some(
+            &grow_placement(
+                rect(1800, 1032, 100, 48),
+                false,
+                None,
+                rect(0, 1032, 1920, 48)
+            )
+            .0
+        )
     );
 }
 
