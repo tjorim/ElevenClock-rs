@@ -57,7 +57,7 @@ pub const EDGE_SLIVER: i32 = 3;
 pub type Placed = (PhysicalRect, Option<(i32, i32)>);
 
 /// Extra width, offset and left-of-taskbar placement, in 96-DPI pixels.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ClockPlacement {
     pub dpi: u32,
     pub extra_width_dip: u16,
@@ -65,18 +65,6 @@ pub struct ClockPlacement {
     pub cover_notifications: bool,
     pub clock_on_left: bool,
     pub cover_windows_clock: bool,
-}
-impl Default for ClockPlacement {
-    fn default() -> Self {
-        Self {
-            dpi: 0,
-            extra_width_dip: 0,
-            x_offset_dip: 0,
-            cover_notifications: false,
-            clock_on_left: false,
-            cover_windows_clock: true,
-        }
-    }
 }
 
 /// Where the visible clock goes, and the extra overlay when it sits on the

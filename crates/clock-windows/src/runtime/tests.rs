@@ -2835,6 +2835,30 @@ fn clock_on_the_left_covers_the_windows_clock() {
 }
 
 #[test]
+fn the_normal_position_covers_the_windows_clock_whatever_the_option_says() {
+    let taskbar = rect(0, 1032, 1920, 48);
+    let clock = rect(1800, 1032, 100, 48);
+    let show_desktop = Some(rect(1900, 1032, 20, 48));
+    for cover_windows_clock in [false, true] {
+        let placed = place_clock(
+            clock,
+            show_desktop,
+            taskbar,
+            ClockPlacement {
+                dpi: 96,
+                cover_windows_clock,
+                ..ClockPlacement::default()
+            },
+        );
+        assert_eq!(
+            placed.clock,
+            grow_placement(clock, false, show_desktop, taskbar)
+        );
+        assert_eq!(placed.native_cover, None);
+    }
+}
+
+#[test]
 fn clock_on_the_left_can_leave_the_windows_clock_visible() {
     let taskbar = rect(0, 1032, 1920, 48);
     let clock = rect(1800, 1032, 100, 48);
@@ -2948,6 +2972,7 @@ fn clock_on_the_left_replaces_overlay_bounds_without_a_restart() {
     runtime.handle(Input::Preferences(
         Preferences {
             clock_on_left: true,
+            cover_windows_clock: true,
             ..Preferences::default()
         }
         .validate()
