@@ -17,6 +17,9 @@ copy follows at their next launch or sign-in.
 If users look after their own machines, point them to the installer or the portable ZIP
 instead (see the [README](../README.md#install)). Neither needs a share.
 
+If you have a deployment tool that can deliver and upgrade the normal installer for each
+user, see the [installer deployment guide](installer-deployment.md).
+
 Know the limits before you roll out:
 
 - The running app is never replaced. A newer version is applied at the user's next start
@@ -318,7 +321,8 @@ If policy only allows programs from approved folders, these locations need a rul
   `%OSDRIVE%\Users\*\AppData\Local\Programs\ElevenClock-rs\*`.
 
 The files are unsigned, so a publisher rule cannot match them. Use path rules, or a file
-hash rule for each release (the hashes are in `SHA256SUMS.txt`), which then needs
+hash rule for each release (created from the files themselves: AppLocker uses the
+Authenticode hash, not the file hashes in `SHA256SUMS.txt`), which then needs
 updating with every update. If a policy blocks the app, the launcher still copies it, but
 starting it fails (typically exit code 5 and the "could not be started" message).
 
