@@ -18,6 +18,7 @@ on:
       - 'scripts/test-rust-license-check.py'
       - 'scripts/test-rust-installer.ps1'
       - 'scripts/test-rust-managed.ps1'
+      - 'scripts/test-rust-replace.ps1'
       - '.github/workflows/rust-release.yml'
       - '.python-version'
       - '.gitattributes'
@@ -136,8 +137,48 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
           path: native-evidence/managed/
+  # Setup's /REPLACEOTHER, again on its own disposable runner for the same reason. The
+  # copies it replaces are the published ones.
+  replace:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: elevenclock-rs-unsigned-x64-candidate
+          path: dist/candidate
+      - name: Download the pinned 0.4.0 managed and portable ZIPs
+        shell: pwsh
+        run: |
+          $pinned = @{
+            managed = '91de791cab60f0c85d1e8234d4c0dc0c94a5aeed2dc7329e475e9cfb7cc7d6b6'
+            portable = '9e6650613338359c3ca8f19d91011dd3d523d55cb885c0754f91b44393a191a0'
+          }
+          foreach ($kind in $pinned.Keys) {
+            $name = "ElevenClock-rs-0.4.0-x64-$kind.zip"
+            $download = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest "https://github.com/tjorim/ElevenClock-rs/releases/download/v0.4.0/$name" -OutFile $download
+            if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pinned[$kind]) {
+              throw "ElevenClock-rs 0.4.0 $kind ZIP download checksum mismatch"
+            }
+          }
+      - name: Replace managed and portable copies (disposable hosted account)
+        shell: powershell
+        run: >-
+          ./scripts/test-rust-replace.ps1 -DisposableAccount
+          -PreviousManaged "$env:RUNNER_TEMP/ElevenClock-rs-0.4.0-x64-managed.zip"
+          -PreviousPortable "$env:RUNNER_TEMP/ElevenClock-rs-0.4.0-x64-portable.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-replace-evidence
+          retention-days: 30
+          if-no-files-found: warn
+          path: native-evidence/replace/
   publish:
-    needs: [package, managed]
+    needs: [package, managed, replace]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
