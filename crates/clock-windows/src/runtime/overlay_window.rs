@@ -68,7 +68,7 @@ impl OverlayClass {
                 lpfnWndProc: Some(window_proc),
                 hInstance: module,
                 lpszClassName: CLASS_NAME,
-                hCursor: LoadCursorW(None, windows_core::PCWSTR(IDC_ARROW.0.cast())).ok()?,
+                hCursor: LoadCursorW(None, IDC_ARROW).ok()?,
                 ..Default::default()
             };
             if RegisterClassW(&class) == 0 {
