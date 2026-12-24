@@ -80,34 +80,74 @@ public static class PackageWindow {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint kind);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int max);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint msg, IntPtr w, StringBuilder l, uint flags, uint milliseconds, out IntPtr result);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint msg, IntPtr w, IntPtr l, uint flags, uint milliseconds, out IntPtr result);
+  static string Title(IntPtr window) {
+    var title = new StringBuilder(256); GetWindowText(window, title, 256);
+    return title.ToString();
+  }
+  static bool IsSetup(IntPtr window) {
+    return IsWindowVisible(window) && (Title(window).Contains("Setup") || Title(window).Contains("Uninstall"));
+  }
+  static string Caption(IntPtr control) {
+    IntPtr ignored;
+    var buffer = new StringBuilder(4096);
+    SendMessageTimeout(control, 0x0D, (IntPtr)4096, buffer, 2, 1000, out ignored); // WM_GETTEXT
+    return buffer.ToString().Replace("&", "");
+  }
   static IntPtr SetupControl(string text, bool exact) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((window, data) => {
-      var title = new StringBuilder(256); GetWindowText(window, title, 256);
-      var name = title.ToString();
-      if (!IsWindowVisible(window) || !IsWindowEnabled(window) || !(name.Contains("Setup") || name.Contains("Uninstall"))) return true;
+      if (!IsSetup(window) || !IsWindowEnabled(window)) return true;
       EnumChildWindows(window, (child, more) => {
-        IntPtr ignored;
-        var buffer = new StringBuilder(4096);
-        SendMessageTimeout(child, 0x0D, (IntPtr)4096, buffer, 2, 1000, out ignored); // WM_GETTEXT
-        var caption = buffer.ToString().Replace("&", "");
-        if (IsWindowVisible(child) && IsWindowEnabled(child) && (exact ? caption == text : caption.Contains(text))) found = child;
+        if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+        var caption = Caption(child);
+        if (exact ? caption == text : caption.Contains(text)) found = child;
         return found == IntPtr.Zero;
       }, IntPtr.Zero);
       return found == IntPtr.Zero;
     }, IntPtr.Zero);
     return found;
   }
-  public static bool SetupShows(string text) { return SetupControl(text, false) != IntPtr.Zero; }
-  public static bool Press(string caption) {
+  public static bool Shows(string text) { return SetupControl(text, false) != IntPtr.Zero; }
+  public static bool CanPress(string caption) { return SetupControl(caption, true) != IntPtr.Zero; }
+  // Either tells the parent that the button was clicked, or clicks the button itself.
+  public static bool Press(string caption, bool click) {
     IntPtr button = SetupControl(caption, true), ignored;
     if (button == IntPtr.Zero) return false;
     // Bounded: pressing Install only returns after a prompt it shows is answered.
-    SendMessageTimeout(GetParent(button), 0x111, (IntPtr)GetDlgCtrlID(button), button, 0, 2000, out ignored); // WM_COMMAND, BN_CLICKED
+    if (click) {
+      SetForegroundWindow(GetAncestor(button, 2)); // BM_CLICK needs an active window
+      SendMessageTimeout(button, 0xF5, IntPtr.Zero, IntPtr.Zero, 0, 2000, out ignored);
+    } else {
+      SendMessageTimeout(GetParent(button), 0x111, (IntPtr)GetDlgCtrlID(button), button, 0, 2000, out ignored); // WM_COMMAND, BN_CLICKED
+    }
     return true;
+  }
+  // What Setup and Uninstall show now, for a failure message.
+  public static string Describe() {
+    var text = new StringBuilder("foreground: '" + Title(GetForegroundWindow()) + "'");
+    EnumWindows((window, data) => {
+      if (!IsSetup(window)) return true;
+      text.Append("\nwindow '" + Title(window) + "'" + (IsWindowEnabled(window) ? "" : " (disabled)"));
+      EnumChildWindows(window, (child, more) => {
+        if (!IsWindowVisible(child)) return true;
+        var name = new StringBuilder(256); GetClassName(child, name, 256);
+        var caption = Caption(child).Replace("\r", " ").Replace("\n", " ");
+        if (caption.Length > 120) caption = caption.Substring(0, 120) + "...";
+        IntPtr state = IntPtr.Zero;
+        if (name.ToString().Contains("Radio")) SendMessageTimeout(child, 0xF0, IntPtr.Zero, IntPtr.Zero, 2, 1000, out state); // BM_GETCHECK
+        if (caption != "") text.Append("\n  " + name + " '" + caption + "'" + (IsWindowEnabled(child) ? "" : " (disabled)") + (state != IntPtr.Zero ? " (selected)" : ""));
+        return true;
+      }, IntPtr.Zero);
+      return true;
+    }, IntPtr.Zero);
+    return text.ToString();
   }
 }
 '@
@@ -181,24 +221,57 @@ function Stop-Clock($clock) {
     Assert ($clock.WaitForExit(20000)) 'The clock did not exit on WM_CLOSE'
     Wait-Until { !(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue) } 'The discovery helper outlived the clock'
 }
-function Press-Setup([string]$caption) {
-    Wait-Until { [PackageWindow]::Press($caption) } "Setup never showed an enabled '$caption' button"
+# Interactive runs. The pages are recognised by a text only they show (Default.isl
+# and the prompts in ElevenClock-rs.iss).
+$PageText = @{
+    License = 'You must accept the terms of this agreement'
+    Information = 'When you are ready to continue with Setup, click Next.'
+    Ready = 'Setup is now ready to begin installing'
+    Refused = 'ElevenClock-rs is still running'
+    Finished = 'Completing the ElevenClock-rs Setup Wizard'
+    ConfirmUninstall = 'Are you sure you want to completely remove'
+    ClosePrompt = 'Close it now?'
+}
+$interactive = $null
+function Write-Step([string]$text) { Add-Content -LiteralPath "$evidence/interactive-steps.log" -Value "$([DateTime]::UtcNow.ToString('HH:mm:ss.fff')) $text" }
+function Press-Setup([string]$caption, [bool]$click = $false) {
+    Write-Step "press '$caption' (click: $click): $([PackageWindow]::Press($caption, $click))"
+}
+# Acts only while $onPage shows and repeats until $done holds, so a lost press is
+# tried again and none can land on another page.
+function Step-Setup([string]$onPage, [scriptblock]$act, [scriptblock]$done, [int]$seconds = 20) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+    while (!(& $done)) {
+        if ([DateTime]::UtcNow -ge $deadline) {
+            $shown = [PackageWindow]::Describe()
+            Write-Step "gave up on '$onPage'`n$shown"
+            throw "Interactive step did not finish on page '$onPage': {$done}`n$shown"
+        }
+        if ([PackageWindow]::Shows($onPage)) { & $act }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Step "done with '$onPage'"
 }
 function Start-Interactive([string]$file, [string]$label) {
-    Start-Process -FilePath $file -ArgumentList '/SP-', '/NORESTART', "/LOG=`"$evidence/$label.log`"" -PassThru
+    Write-Step "start $label"
+    $script:interactive = Start-Process -FilePath $file -ArgumentList '/SP-', '/NORESTART', "/LOG=`"$evidence/$label.log`"" -PassThru
 }
-function Wait-Interactive($process, [int]$expected, [string]$label) {
-    Assert ($process.WaitForExit(60000)) "Interactive run did not end: $label"
-    Assert ($process.ExitCode -eq $expected) "Unexpected exit code for ${label}: $($process.ExitCode)"
+function Assert-InteractiveExit([int]$expected, [string]$label) {
+    Assert ($interactive.WaitForExit(1000)) "Interactive run did not end: $label"
+    Assert ($interactive.ExitCode -eq $expected) "Unexpected exit code for ${label}: $($interactive.ExitCode)"
 }
-# Clicks through the wizard up to the question about the running clock.
+# Goes through the wizard up to the question about the running clock.
 function Start-Wizard([string]$label) {
-    $wizard = Start-Interactive $installer $label
-    foreach ($caption in 'I accept the agreement', 'Next >', 'Next >') { Press-Setup $caption }
+    Start-Interactive $installer $label
+    # "I do not accept" is the default, and selecting it again disables Next.
+    $script:attempt = 0
+    Step-Setup $PageText.License {
+        if ([PackageWindow]::CanPress('Next >')) { Press-Setup 'Next >' }
+        else { Press-Setup 'I accept the agreement' ($script:attempt++ % 2 -eq 1) }
+    } { [PackageWindow]::Shows($PageText.Information) }
+    Step-Setup $PageText.Information { Press-Setup 'Next >' } { [PackageWindow]::Shows($PageText.Ready) }
     Assert ([PackageWindow]::ClockProcess() -ne 0) 'The clock was closed before the last wizard step'
-    Press-Setup 'Install'
-    Wait-Until { [PackageWindow]::SetupShows('Close it now?') } 'Setup did not ask to close the clock'
-    $wizard
+    Step-Setup $PageText.Ready { Press-Setup 'Install' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
 }
 try {
     # Verify every downloaded artifact before any installation/launch.
@@ -342,19 +415,17 @@ try {
     $results.closeTimeout = 'passed: unresponsive app and lingering helper both refuse; the closed app is started again'
 
     # The wizard asks. No changes nothing; Yes closes, installs and restarts.
-    $wizard = Start-Wizard 'interactive-decline'
-    Press-Setup 'No'
-    # Cancel asks "Exit Setup?" until the refusal is on the page.
-    Wait-Until { [PackageWindow]::SetupShows('ElevenClock-rs is still running') } 'Setup did not show the refusal'
-    Press-Setup 'Cancel'
-    Wait-Interactive $wizard 7 'interactive-decline'
+    Start-Wizard 'interactive-decline'
+    Step-Setup $PageText.ClosePrompt { Press-Setup 'No' } { [PackageWindow]::Shows($PageText.Refused) }
     Assert-SameClock $clock 'Declining the prompt disturbed the clock'
-    $wizard = Start-Wizard 'interactive-accept'
-    Press-Setup 'Yes'
-    Wait-Until { [PackageWindow]::SetupShows('Finish') } 'The wizard did not finish' 60
+    Step-Setup $PageText.Refused { Press-Setup 'Cancel' } { $interactive.HasExited }
+    Assert-InteractiveExit 7 'interactive-decline'
+    Assert-SameClock $clock 'Cancelling after declining disturbed the clock'
+    Start-Wizard 'interactive-accept'
+    Step-Setup $PageText.ClosePrompt { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.Finished) } 60
     $clock = Assert-Restarted $clock $exe
-    Press-Setup 'Finish'
-    Wait-Interactive $wizard 0 'interactive-accept'
+    Step-Setup $PageText.Finished { Press-Setup 'Finish' } { $interactive.HasExited }
+    Assert-InteractiveExit 0 'interactive-accept'
     $results.interactivePrompt = 'passed: declining keeps the clock running; accepting installs and restarts it'
 
     # Uninstall: the same rules, without a restart.
@@ -363,11 +434,10 @@ try {
     Assert ($code -ne 0) 'Silent uninstall without /CLOSEAPP must refuse'
     Assert (Test-Log 'uninstall-without-flag' 'refused: app still running') 'Uninstall refusal was not logged'
     Assert-SameClock $clock 'Refused uninstall disturbed the clock'
-    $removal = Start-Interactive $uninstaller 'uninstall-decline'
-    Press-Setup 'Yes'  # Remove ElevenClock-rs?
-    Wait-Until { [PackageWindow]::SetupShows('Close it now?') } 'Uninstall did not ask to close the clock'
-    Press-Setup 'No'
-    Wait-Interactive $removal 1 'uninstall-decline'
+    Start-Interactive $uninstaller 'uninstall-decline'
+    Step-Setup $PageText.ConfirmUninstall { Press-Setup 'Yes' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
+    Step-Setup $PageText.ClosePrompt { Press-Setup 'No' } { $interactive.HasExited }
+    Assert-InteractiveExit 1 'uninstall-decline'
     Assert-SameClock $clock 'Declining the uninstall prompt disturbed the clock'
     Assert ((Test-Path $exe) -and (Test-Path $shortcut)) 'Refused uninstall removed files'
     Uninstall $install 'uninstall-with-flag' '/CLOSEAPP'
@@ -426,6 +496,10 @@ try {
     }
     $results.status = 'passed automated cases; see unverified clean-machine/account/rollback gates'
 } finally {
+    # A failed case may leave its wizard or clock open. Every one here is ours: the
+    # harness started without any. A wizard is a loader plus a child process.
+    if ($interactive -and !$interactive.HasExited) { & "$env:SystemRoot/System32/taskkill.exe" /PID $interactive.Id /T /F | Out-Null }
+    Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     # On failure keep installation and logs for diagnosis; delete only test-owned
     # startup values so this disposable account cannot log into a stale command.
     foreach ($name in @($value, 'elevenClock')) {
