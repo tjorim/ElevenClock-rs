@@ -5,17 +5,20 @@
 //! show a message. Files are real files, so the whole flow runs against a temporary
 //! folder on any host, with a scripted `Host`, and on Windows against the real one.
 //!
-//! In order: refuse a mixed install; leave an app that is running alone; find, probe
-//! and validate the central copy; copy it when its hash differs; refresh the local
-//! launcher and remember the source; start the local app. Anything that goes wrong on
-//! the way to a fresh copy falls back to the local copy that is already there.
+//! In order: refuse a mixed install; if the app is running, start it and stage a
+//! reachable central copy for the next start; otherwise find, probe and validate the
+//! central copy; copy it when its hash differs; refresh the local launcher and remember
+//! the source; start the local app. Anything that goes wrong on the way to a fresh copy
+//! falls back to the local copy that is already there, applying a staged update when
+//! the share cannot be reached.
 use crate::{
     args::Launch,
     fsops::{self, install, install_running},
     inventory_support::Code,
     pe, sha256,
     source::{
-        self, APP_EXE, LAUNCHER_EXE, LAUNCHER_OLD, Listed, Probe, STATE_FILE, SUMS, check_sums,
+        self, APP_EXE, LAUNCHER_EXE, LAUNCHER_OLD, Listed, ListedDigest, Probe, STATE_FILE, SUMS,
+        check_sums, listed_digest,
     },
 };
 use clock_windows::startup::RunKey;
@@ -29,6 +32,9 @@ use std::{
 
 /// How long an unreachable central copy may hold the launch up.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a known update may take to read once the share has answered. Longer than
+/// [`PROBE_TIMEOUT`], so a slow link copies instead of falling back as unreachable.
+pub const COPY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub const INSTALLED_COPY: &str = "ElevenClock-rs is already installed for this account; \
     uninstall it first. The managed copy and the installed copy cannot share a folder.";
@@ -104,6 +110,8 @@ pub struct Observation {
     pub launch: LaunchOutcome,
     /// A refresh failed and an existing local executable was used instead.
     pub fallback: bool,
+    /// A verified staged update is waiting for the next start with the app not running.
+    pub update_staged: bool,
 }
 
 /// Whether the app is running for this user and session.
@@ -150,6 +158,9 @@ pub struct Context {
     /// This launcher's own file.
     pub own_exe: PathBuf,
     pub probe_timeout: Duration,
+    /// Used only when a checksum list already shows that the local copy must change,
+    /// or when there is no local copy yet and a list is present.
+    pub copy_timeout: Duration,
 }
 
 /// The files the launcher manages in the destination folder, and no others.
@@ -228,6 +239,12 @@ pub fn report_after(
 /// Returns structured decisions without collecting identity, writing inventory or
 /// invoking a reporting callback. The shipping entry point uses only the exit code.
 pub fn observe_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> Observation {
+    let mut observation = decide_launch(host, ctx, request);
+    observation.update_staged = pending_staged_update(ctx);
+    observation
+}
+
+fn decide_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> Observation {
     let layout = Layout::new(&ctx.destination);
     if host.installer_entry_present() {
         host.log("refused: installed copy");
@@ -241,6 +258,7 @@ pub fn observe_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> O
             refresh: RefreshOutcome::NotAttempted,
             launch: LaunchOutcome::NotAttempted,
             fallback: false,
+            update_staged: false,
         };
     }
     // A launcher parked by an earlier self-update (`install_running`) can only be
@@ -250,8 +268,8 @@ pub fn observe_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> O
     // Staged copies of an earlier, interrupted run (a kill or power loss skips the
     // cleanup that normally removes them).
     fsops::sweep_stale_staged(&ctx.destination);
-    // Checked before the central copy is touched: a running app means no update, so
-    // there is no reason to wait for a share that may be down.
+    // A running app is never replaced. The share is consulted after the start, to
+    // stage an update for the next run.
     let claim = host.claim_instance();
     let local_copy = layout.app().is_file();
     if local_copy && !matches!(claim, Claim::Free(_)) {
@@ -296,6 +314,7 @@ pub fn observe_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> O
                 refresh: problem.outcome(),
                 launch: LaunchOutcome::NotAttempted,
                 fallback: false,
+                update_staged: false,
             };
         }
     };
@@ -329,7 +348,19 @@ fn started(
         } else {
             LaunchOutcome::StartFailed
         },
+        update_staged: false,
     }
+}
+
+/// True when a staged file's content matches the hash in its name and that hash is
+/// not the local app. Inventory uses this to tell "pending next start" from a
+/// running app that was not reached.
+fn pending_staged_update(ctx: &Context) -> bool {
+    let layout = Layout::new(&ctx.destination);
+    let local = fsops::hash_of(&layout.app());
+    fsops::staged_updates(&ctx.destination)
+        .into_iter()
+        .any(|(path, digest)| local != Some(digest) && fsops::hash_of(&path) == Some(digest))
 }
 
 fn start(host: &mut dyn Host, request: &Launch, layout: &Layout) -> Exit {
@@ -348,14 +379,31 @@ fn start(host: &mut dyn Host, request: &Launch, layout: &Layout) -> Exit {
     }
 }
 
-/// The central copy of the app, read and checked.
-struct Central {
-    folder: PathBuf,
-    bytes: Vec<u8>,
-    digest: sha256::Digest,
+/// The central copy of the app, or the fact that a checksum list already matches
+/// the local copy so the executable was not read.
+enum Central {
+    Current {
+        folder: PathBuf,
+    },
+    Copy {
+        folder: PathBuf,
+        bytes: Vec<u8>,
+        digest: sha256::Digest,
+    },
+}
+impl Central {
+    fn folder(&self) -> &Path {
+        match self {
+            Self::Current { folder } | Self::Copy { folder, .. } => folder,
+        }
+    }
 }
 
 /// Finds, reads and validates the central copy of the app. Logs what it decides.
+/// When `SHA256SUMS.txt` lists a hash equal to the local app, the executable is not
+/// read. When that listed hash differs, or there is no local copy and a list is
+/// present, the read uses [`Context::copy_timeout`]. Without a usable list, today's
+/// probe timeout still covers the executable read.
 fn fetch_central(
     host: &mut dyn Host,
     ctx: &Context,
@@ -393,7 +441,25 @@ fn fetch_central(
             return Err(Problem::Unreachable);
         }
     };
-    let bytes = match source::read_bounded(&found.path, ctx.probe_timeout) {
+    let sums = source::read_bounded(&folder.join(SUMS), ctx.probe_timeout)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    let listed = sums
+        .as_deref()
+        .map(|list| listed_digest(list, found.name))
+        .unwrap_or(ListedDigest::NotListed);
+    let local = fsops::hash_of(&layout.app());
+    if let (ListedDigest::Hash(expected), Some(local)) = (listed, local)
+        && expected == local
+    {
+        return Ok(Central::Current { folder });
+    }
+    let timeout = if matches!(listed, ListedDigest::Hash(_)) {
+        ctx.copy_timeout
+    } else {
+        ctx.probe_timeout
+    };
+    let bytes = match source::read_bounded(&found.path, timeout) {
         Ok(bytes) => bytes,
         Err(error) => {
             host.log(&format!("source unreachable: {}", describe(&error)));
@@ -405,14 +471,11 @@ fn fetch_central(
         host.log(&format!("source invalid: {}", rejection.describe()));
         return Err(Problem::Invalid);
     }
-    let sums = source::read_bounded(&folder.join(SUMS), ctx.probe_timeout)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
     if sums.is_some_and(|list| check_sums(&list, found.name, &digest) == Listed::Differs) {
         host.log("source invalid: does not match its checksum list");
         return Err(Problem::Invalid);
     }
-    Ok(Central {
+    Ok(Central::Copy {
         folder,
         bytes,
         digest,
@@ -427,24 +490,29 @@ fn refresh(
     request: &Launch,
     layout: &Layout,
 ) -> Result<(RefreshOutcome, bool), Problem> {
-    let Central {
-        folder,
-        bytes,
-        digest,
-    } = fetch_central(host, ctx, request, layout)?;
-    let app = layout.app();
-    let outcome = if fsops::hash_of(&app) == Some(digest) {
-        host.log("unchanged");
-        RefreshOutcome::Unchanged
-    } else {
-        match install(&app, &bytes, || host.before_replace(&app)) {
-            Ok(()) => {
-                host.log("updated");
-                RefreshOutcome::Updated
-            }
-            Err(error) => {
-                host.log(&format!("update failed: {}", describe(&error)));
-                return Err(Problem::NotCopied);
+    let central = fetch_central(host, ctx, request, layout)?;
+    let folder = central.folder().to_path_buf();
+    let outcome = match central {
+        Central::Current { .. } => {
+            host.log("unchanged");
+            RefreshOutcome::Unchanged
+        }
+        Central::Copy { bytes, digest, .. } => {
+            let app = layout.app();
+            if fsops::hash_of(&app) == Some(digest) {
+                host.log("unchanged");
+                RefreshOutcome::Unchanged
+            } else {
+                match install(&app, &bytes, || host.before_replace(&app)) {
+                    Ok(()) => {
+                        host.log("updated");
+                        RefreshOutcome::Updated
+                    }
+                    Err(error) => {
+                        host.log(&format!("update failed: {}", describe(&error)));
+                        return Err(Problem::NotCopied);
+                    }
+                }
             }
         }
     };
@@ -466,21 +534,27 @@ fn stage_update(host: &mut dyn Host, ctx: &Context, request: &Launch, layout: &L
         return;
     };
     let folder = &ctx.destination;
-    if fsops::hash_of(&layout.app()) == Some(central.digest) {
+    let Central::Copy { bytes, digest, .. } = central else {
+        // The checksum list already matches what is installed.
+        fsops::discard_staged_updates(folder, None);
+        host.log("staging: the local copy is current");
+        return;
+    };
+    if fsops::hash_of(&layout.app()) == Some(digest) {
         // Back to what is installed (a rollback on the share): nothing to apply.
         fsops::discard_staged_updates(folder, None);
         host.log("staging: the local copy is current");
         return;
     }
-    let staged = fsops::staged_update_path(folder, &central.digest);
-    if fsops::hash_of(&staged) == Some(central.digest) {
-        fsops::discard_staged_updates(folder, Some(&central.digest));
+    let staged = fsops::staged_update_path(folder, &digest);
+    if fsops::hash_of(&staged) == Some(digest) {
+        fsops::discard_staged_updates(folder, Some(&digest));
         host.log("staging: already staged");
         return;
     }
-    match install(&staged, &central.bytes, || host.before_replace(&staged)) {
+    match install(&staged, &bytes, || host.before_replace(&staged)) {
         Ok(()) => {
-            fsops::discard_staged_updates(folder, Some(&central.digest));
+            fsops::discard_staged_updates(folder, Some(&digest));
             host.log("update staged");
         }
         Err(error) => host.log(&format!("staging failed: {}", describe(&error))),

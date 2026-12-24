@@ -98,10 +98,14 @@ The installer and the launcher use the same folder, so they must never both mana
   store). Clean up temporary files on failure.
 * **Validate the source** before copying: an x64 PE file whose version info names
   ElevenClock-rs. Refuse anything else. Optionally check a `SHA256SUMS.txt` next to the
-  source.
+  source. When that list names the app, compare its hash with the local copy first and
+  read the executable only when they differ. Without a usable list, keep reading the
+  executable as before.
 * **Reachability:** probe the source on a worker thread with a timeout of about 3 s. An
   unreachable UNC path can hang for 20 s or more. If it is unreachable, start the
-  existing local copy quietly. If there is no local copy, show one clear error.
+  existing local copy quietly. If there is no local copy, show one clear error. When a
+  checksum list already shows that a copy is needed, reading the executable may take
+  about 30 s, so a slow link updates instead of being treated as unreachable.
 * **Self-update:** the launcher refreshes its own local copy too. It never starts itself
   again, so rename-and-replace is acceptable here.
 

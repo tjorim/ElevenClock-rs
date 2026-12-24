@@ -150,7 +150,8 @@ try {
     $stream = [IO.File]::Open($sourceApp, 'Append')
     try { $stream.WriteByte(0) } finally { $stream.Dispose() }  # still a valid PE; a different hash
     Assert ((Hash $sourceApp) -ne $oldHash) 'The test did not change the source'
-    # The shipped list now names the old app: the next launch must refuse the copy.
+    # The shipped list still names the local copy, so the launcher does not read the
+    # changed central file and must leave the local copy alone.
     Invoke-Launcher $sourceLauncher
     Assert ((Hash $localApp) -eq $oldHash) 'Launcher replaced the local copy although the checksum list did not match'
     Exit-App (Wait-App)
@@ -185,15 +186,23 @@ try {
     Exit-App $app
 
     $sourceBytes = [IO.File]::ReadAllBytes($sourceApp)
+    $sumsPath = Join-Path $source 'SHA256SUMS.txt'
+    $sumsBytes = [IO.File]::ReadAllBytes($sumsPath)
     try {
+        # A matching list skips the executable read, so this case needs a list that
+        # differs from the local copy; the launcher then reads the invalid payload.
         [IO.File]::WriteAllText($sourceApp, 'invalid executable')
+        Set-Content -LiteralPath $sumsPath -Value ('0' * 64 + '  elevenclock-rs.data') -Encoding ascii
         Invoke-Launcher $localLauncher
         $app = Wait-App
         $failed = Get-Content -LiteralPath $inventory -Raw | ConvertFrom-Json
         Assert ($failed.refresh -eq 'source_invalid' -and $failed.fallback) 'Invalid payload fallback was not reported'
         Assert ($failed.support_issues.code -contains 'source_invalid') 'Invalid source support code missing'
         Exit-App $app
-    } finally { [IO.File]::WriteAllBytes($sourceApp, $sourceBytes) }
+    } finally {
+        [IO.File]::WriteAllBytes($sourceApp, $sourceBytes)
+        [IO.File]::WriteAllBytes($sumsPath, $sumsBytes)
+    }
 
     Move-Item -LiteralPath $sourceApp -Destination ($sourceApp + '.offline')
     try {

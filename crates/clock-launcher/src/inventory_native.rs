@@ -222,6 +222,7 @@ mod tests {
             destination: dir.path().to_path_buf(),
             own_exe: dir.path().join("staging").join(LAUNCHER_EXE),
             probe_timeout: Duration::from_secs(1),
+            copy_timeout: Duration::from_secs(1),
         };
         let observation = Observation {
             exit: Exit::Done,
@@ -229,6 +230,7 @@ mod tests {
             refresh: crate::launch::RefreshOutcome::SkippedRunning,
             launch: crate::launch::LaunchOutcome::ProcessCreated,
             fallback: false,
+            update_staged: false,
         };
         // Without the gate this would try to execute the old file and fail.
         assert!(report(&ctx, &Launch::default(), observation, &[]).is_ok());
@@ -241,6 +243,7 @@ mod tests {
             destination: dir.path().to_path_buf(),
             own_exe: dir.path().join(LAUNCHER_EXE),
             probe_timeout: Duration::from_secs(1),
+            copy_timeout: Duration::from_secs(1),
         };
         for refresh in [
             crate::launch::RefreshOutcome::SkippedRunning,
@@ -255,6 +258,7 @@ mod tests {
                 refresh,
                 launch: crate::launch::LaunchOutcome::ProcessCreated,
                 fallback: false,
+                update_staged: false,
             };
             assert_eq!(helper_program(&ctx, observation), Some(ctx.own_exe.clone()));
             assert_eq!(

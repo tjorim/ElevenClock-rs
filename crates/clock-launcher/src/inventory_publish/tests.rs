@@ -14,6 +14,7 @@ fn snapshot() -> Snapshot {
         refresh: RefreshOutcome::Updated,
         launch: LaunchOutcome::ProcessCreated,
         fallback: false,
+        update_staged: false,
     });
     value.sid = Some("S-1-5-21-123".into());
     value.installation_id = Some("12345678-1234-4234-8234-123456789abc".into());
