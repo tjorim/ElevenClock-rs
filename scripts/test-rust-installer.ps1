@@ -80,9 +80,7 @@ public static class PackageWindow {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
-  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint kind);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int max);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint msg, IntPtr w, StringBuilder l, uint flags, uint milliseconds, out IntPtr result);
@@ -116,17 +114,11 @@ public static class PackageWindow {
   }
   public static bool Shows(string text) { return SetupControl(text, false) != IntPtr.Zero; }
   public static bool CanPress(string caption) { return SetupControl(caption, true) != IntPtr.Zero; }
-  // Either tells the parent that the button was clicked, or clicks the button itself.
-  public static bool Press(string caption, bool click) {
+  public static bool Press(string caption) {
     IntPtr button = SetupControl(caption, true), ignored;
     if (button == IntPtr.Zero) return false;
     // Bounded: pressing Install only returns after a prompt it shows is answered.
-    if (click) {
-      SetForegroundWindow(GetAncestor(button, 2)); // BM_CLICK needs an active window
-      SendMessageTimeout(button, 0xF5, IntPtr.Zero, IntPtr.Zero, 0, 2000, out ignored);
-    } else {
-      SendMessageTimeout(GetParent(button), 0x111, (IntPtr)GetDlgCtrlID(button), button, 0, 2000, out ignored); // WM_COMMAND, BN_CLICKED
-    }
+    SendMessageTimeout(GetParent(button), 0x111, (IntPtr)GetDlgCtrlID(button), button, 0, 2000, out ignored); // WM_COMMAND, BN_CLICKED
     return true;
   }
   // What Setup and Uninstall show now, for a failure message.
@@ -222,7 +214,8 @@ function Stop-Clock($clock) {
     Wait-Until { !(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue) } 'The discovery helper outlived the clock'
 }
 # Interactive runs. The pages are recognised by a text only they show (Default.isl
-# and the prompts in ElevenClock-rs.iss).
+# and the prompts in ElevenClock-rs.iss). Setup removes the arrow that Default.isl
+# has in "Next >".
 $PageText = @{
     License = 'You must accept the terms of this agreement'
     Information = 'When you are ready to continue with Setup, click Next.'
@@ -234,8 +227,8 @@ $PageText = @{
 }
 $interactive = $null
 function Write-Step([string]$text) { Add-Content -LiteralPath "$evidence/interactive-steps.log" -Value "$([DateTime]::UtcNow.ToString('HH:mm:ss.fff')) $text" }
-function Press-Setup([string]$caption, [bool]$click = $false) {
-    Write-Step "press '$caption' (click: $click): $([PackageWindow]::Press($caption, $click))"
+function Press-Setup([string]$caption) {
+    Write-Step "press '$caption': $([PackageWindow]::Press($caption))"
 }
 # Acts only while $onPage shows and repeats until $done holds, so a lost press is
 # tried again and none can land on another page.
@@ -263,13 +256,12 @@ function Assert-InteractiveExit([int]$expected, [string]$label) {
 # Goes through the wizard up to the question about the running clock.
 function Start-Wizard([string]$label) {
     Start-Interactive $installer $label
-    # "I do not accept" is the default, and selecting it again disables Next.
-    $script:attempt = 0
+    # "I do not accept" is the default, and Next stays disabled until that changes.
     Step-Setup $PageText.License {
-        if ([PackageWindow]::CanPress('Next >')) { Press-Setup 'Next >' }
-        else { Press-Setup 'I accept the agreement' ($script:attempt++ % 2 -eq 1) }
+        if ([PackageWindow]::CanPress('Next')) { Press-Setup 'Next' }
+        else { Press-Setup 'I accept the agreement' }
     } { [PackageWindow]::Shows($PageText.Information) }
-    Step-Setup $PageText.Information { Press-Setup 'Next >' } { [PackageWindow]::Shows($PageText.Ready) }
+    Step-Setup $PageText.Information { Press-Setup 'Next' } { [PackageWindow]::Shows($PageText.Ready) }
     Assert ([PackageWindow]::ClockProcess() -ne 0) 'The clock was closed before the last wizard step'
     Step-Setup $PageText.Ready { Press-Setup 'Install' } { [PackageWindow]::Shows($PageText.ClosePrompt) }
 }
