@@ -1,6 +1,8 @@
 # Resource sampler for the Settings UI experiment.
 # Accepts any process name. Reports private working set, private commit, CPU and
-# start-to-ready time. Does not start the shipping elevenclock-rs app.
+# time from launch to the first visible top-level window, observed from outside so
+# every candidate is timed the same way. A visible window may not have painted yet.
+# Does not start the shipping elevenclock-rs app.
 param(
     [int]$Runs = 5,
     [int]$IdleSeconds = 60,
@@ -35,15 +37,15 @@ function Measure-Start([string]$Exe, [string[]]$Extra) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $proc = Start-Process -FilePath $Exe -ArgumentList $args -PassThru
     $deadline = [datetime]::UtcNow.AddSeconds(30)
-    while (-not (Test-Path $ready) -and [datetime]::UtcNow -lt $deadline -and -not $proc.HasExited) {
-        Start-Sleep -Milliseconds 20
+    while ($proc.MainWindowHandle -eq 0 -and [datetime]::UtcNow -lt $deadline -and -not $proc.HasExited) {
+        Start-Sleep -Milliseconds 5
         $proc.Refresh()
     }
     $sw.Stop()
     return [pscustomobject]@{
         Process = $proc
         Milliseconds = $sw.Elapsed.TotalMilliseconds
-        Ready = (Test-Path $ready)
+        Ready = (-not $proc.HasExited -and $proc.MainWindowHandle -ne 0)
         ReadyFile = $ready
         Exited = $proc.HasExited
     }

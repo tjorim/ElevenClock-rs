@@ -11,7 +11,6 @@ use windows_reactor::*;
 
 pub fn run() {
     let options = LaunchOptions::from_env();
-    options.mark_ready();
     App::run_component::<SettingsPage>(options).expect("WinUI settings window");
 }
 

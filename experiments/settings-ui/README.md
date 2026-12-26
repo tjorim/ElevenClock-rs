@@ -14,7 +14,7 @@ reads or writes real preferences:
 | `settings-winui-sc` | Same page, self-contained runtime staged beside the exe |
 | `settings-gpui` | `gpui-kit` 1.1.0 |
 
-WinUI and GPUI also open a month grid with ISO week numbers. Limits used to
+WinUI and GPUI also draw a month grid with ISO week numbers inside the page. Limits used to
 judge the numbers are in [`LIMITS.md`](LIMITS.md). The recorded run is in
 [`RESULTS.md`](RESULTS.md).
 
@@ -26,7 +26,8 @@ From this directory, with the MSVC toolchain:
 cargo build --release --locked
 ```
 
-Useful flags (every binary):
+Flags. `--keep-alive` and `--cycles` work in `settings-win32` only, `--ready-file` in
+`settings-win32` and `settings-gpui`, and `high-contrast` has no palette of its own:
 
 ```text
 --theme system|light|dark|high-contrast
@@ -43,5 +44,5 @@ Useful flags (every binary):
 ```
 
 The sampler accepts an arbitrary process name, reports private working set and
-private commit, and records start-to-ready time. See issue #249 for the full
-checklist.
+private commit, and times launch to the first visible window. It measures Win32 and
+GPUI by default; pass `-Only settings-winui,settings-winui-sc` on Windows 11.

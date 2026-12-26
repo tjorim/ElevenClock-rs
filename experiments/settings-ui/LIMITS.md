@@ -1,8 +1,8 @@
-# Limits agreed before measuring
+# Limits written before measuring
 
 Issue #249 asks that limits be agreed **before** the numbers are collected, so the
-result decides. These are the suggested starting points from the issue, adopted
-here as the working limits for this experiment.
+result decides. The agent wrote these from the issue's suggestions before measuring.
+The maintainer has not agreed to them yet.
 
 | Limit | Rule |
 | --- | --- |
