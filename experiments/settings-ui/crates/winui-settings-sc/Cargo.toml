@@ -1,0 +1,17 @@
+[package]
+name = "winui-settings-sc"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "settings-winui-sc"
+path = "src/main.rs"
+
+[dependencies]
+winui-ui = { path = "../winui-ui" }
+
+[build-dependencies]
+windows-reactor-setup.workspace = true

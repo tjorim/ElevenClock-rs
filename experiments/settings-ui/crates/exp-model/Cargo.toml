@@ -1,0 +1,11 @@
+[package]
+name = "exp-model"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+clock-core.workspace = true
+time.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "winui-ui"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+exp-model.workspace = true
+time.workspace = true
+windows-reactor.workspace = true

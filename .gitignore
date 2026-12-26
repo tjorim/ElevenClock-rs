@@ -3,6 +3,11 @@
 dist/
 native-evidence/
 
+# Isolated Settings UI experiment (issue #249); own workspace and lock file.
+/experiments/settings-ui/target/
+/experiments/settings-ui/results/
+/experiments/settings-ui/dist/
+
 # Development scripts (Python helpers under scripts/)
 __pycache__/
 

@@ -1,0 +1,30 @@
+[workspace]
+members = [
+    "crates/exp-model",
+    "crates/win32-settings",
+    "crates/winui-ui",
+    "crates/winui-settings",
+    "crates/winui-settings-sc",
+    "crates/gpui-settings",
+]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "Apache-2.0"
+
+[workspace.dependencies]
+exp-model = { path = "crates/exp-model" }
+clock-core = { path = "../../crates/clock-core" }
+time = { version = "0.3.55", default-features = false, features = ["std", "local-offset"] }
+windows-reactor = "0.101.0"
+windows-reactor-setup = "0.101.0"
+windows-sys = "0.61.2"
+gpui-kit = "1.1.0"
+
+[profile.release]
+debug = "line-tables-only"
+strip = "none"
+lto = false
