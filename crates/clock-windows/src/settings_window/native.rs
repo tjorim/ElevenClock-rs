@@ -2243,51 +2243,6 @@ fn create_edit(parent: HWND, field: &'static Field) -> Result<HWND, RenderError>
     )
 }
 
-/// What the app holds while Settings is closed: its renderer and a window that
-/// has been drawn with it. The measurements of the development example start
-/// from here, so that they count what opening Settings adds.
-pub struct Idle {
-    hwnd: HWND,
-    _surface: ClockSurface,
-    _renderer: Renderer,
-}
-impl Drop for Idle {
-    fn drop(&mut self) {
-        // SAFETY: our own window.
-        let _ = unsafe { DestroyWindow(self.hwnd) };
-    }
-}
-pub fn idle_like_the_app() -> Result<Idle, RenderError> {
-    // SAFETY: a hidden window of a system class.
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW as u32,
-            w!("STATIC"),
-            w!(""),
-            WS_POPUP,
-            0,
-            0,
-            80,
-            48,
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-    .ok()
-    .map_err(native("CreateWindowExW"))?;
-    let renderer = Renderer::new()?;
-    let mut surface = renderer.create_surface(hwnd);
-    let (palette, edge) = clock_palette(theme::system_appearance(), None, None);
-    surface.fill(&renderer, palette, edge)?;
-    Ok(Idle {
-        hwnd,
-        _surface: surface,
-        _renderer: renderer,
-    })
-}
-
 /// A screen reader's request, as the acts a click would make.
 fn automate(surface: &mut Surface, request: Request) -> Vec<Act> {
     match request {

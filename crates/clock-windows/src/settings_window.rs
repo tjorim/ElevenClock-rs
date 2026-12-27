@@ -20,8 +20,7 @@ pub mod view;
 pub(crate) use native::window_monitor;
 #[cfg(windows)]
 pub use native::{
-    Idle, SettingsWindow, copy_to_clipboard, idle_like_the_app, open_in_windows, preview_taskbar,
-    system_appearance,
+    SettingsWindow, copy_to_clipboard, open_in_windows, preview_taskbar, system_appearance,
 };
 
 #[cfg(test)]

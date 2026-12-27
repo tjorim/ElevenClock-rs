@@ -22,9 +22,6 @@
 //! --status-problem     Act as if taskbar discovery is on hold
 //! --result-file PATH   Append what was applied, and how the window ended, here
 //!                      instead of stdout
-//! --wait               Behave like the app before Settings is asked for: open
-//!                      on a line from stdin, and after the window has closed
-//!                      stay until a second line
 //! ```
 //!
 //! What the window asks of the app is written to the result file and nothing is
@@ -54,7 +51,6 @@ struct Options {
     startup: Option<String>,
     status_problem: bool,
     result_file: Option<PathBuf>,
-    wait: bool,
 }
 
 const PAGES: [&str; 5] = ["clock", "position", "calendar", "general", "support"];
@@ -95,7 +91,6 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--startup" => options.startup = Some(one_of(&value()?, &STARTUP)?),
             "--status-problem" => options.status_problem = true,
             "--result-file" => options.result_file = Some(PathBuf::from(value()?)),
-            "--wait" => options.wait = true,
             other => return Err(format!("Unknown argument '{other}'")),
         }
     }
@@ -132,7 +127,7 @@ mod app {
         runtime::Diagnostics,
         settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction},
         settings_window::{
-            Page, SettingsWindow, idle_like_the_app, preview_taskbar,
+            Page, SettingsWindow, preview_taskbar,
             session::{Host, Open, PreviewTaskbar},
         },
         startup::{Stale, StartupError, StartupState},
@@ -434,18 +429,6 @@ mod app {
             status_problem: options.status_problem,
             report: Report(options.result_file.clone()),
         };
-        let wait = || {
-            let mut line = String::new();
-            let _ = std::io::stdin().read_line(&mut line);
-        };
-        let _baseline = if options.wait {
-            let baseline = idle_like_the_app().map_err(|error| error.to_string())?;
-            host.report.line("ready");
-            wait();
-            Some(baseline)
-        } else {
-            None
-        };
         let mut window =
             SettingsWindow::open(controller, &mut host).map_err(|(error, _)| error.to_string())?;
         if let Some(wanted) = &options.page
@@ -460,9 +443,6 @@ mod app {
             .map_err(|error| error.to_string())?;
         drop(window);
         Report(options.result_file).line("closed");
-        if options.wait {
-            wait();
-        }
         Ok(())
     }
 }
@@ -477,18 +457,11 @@ mod tests {
 
     #[test]
     fn options_are_read_and_mistakes_are_named() {
-        let options = parsed(&[
-            "--format",
-            "%H\\n%d",
-            "--saved",
-            "Work=%A %d",
-            "--damaged",
-            "--wait",
-        ])
-        .unwrap();
+        let options =
+            parsed(&["--format", "%H\\n%d", "--saved", "Work=%A %d", "--damaged"]).unwrap();
         assert_eq!(options.format.as_deref(), Some("%H\n%d"));
         assert_eq!(options.saved, [("Work".to_owned(), "%A %d".to_owned())]);
-        assert!(options.damaged && options.wait);
+        assert!(options.damaged);
         assert!(parsed(&["--size"]).is_err());
         assert!(parsed(&["--saved", "Work"]).is_err());
         assert!(parsed(&["--what"]).is_err());
