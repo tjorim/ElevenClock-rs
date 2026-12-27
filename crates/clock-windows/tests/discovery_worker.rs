@@ -511,7 +511,13 @@ fn repeated_failures_timeouts_and_recoveries_do_not_accumulate_resources() {
         h.stat(|s| &s.exited_observed),
         "every helper's exit was observed"
     );
-    assert_eq!(after.threads, before.threads, "{before:?} -> {after:?}");
+    // Windows starts and ends pool threads in this process by itself. A leak in only one
+    // of the five kinds of request would still add 12.
+    let system_threads = if cfg!(windows) { 4 } else { 0 };
+    assert!(
+        after.threads <= before.threads + system_threads,
+        "threads grew: {before:?} -> {after:?}"
+    );
     assert!(
         after.handles <= before.handles + 2,
         "handles grew: {before:?} -> {after:?}"
