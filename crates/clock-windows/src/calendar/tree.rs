@@ -8,7 +8,7 @@
 //! ├─ Previous month, Next month
 //! ├─ "December 2026"          the grid: 6 rows, 7 columns
 //! │  ├─ Monday .. Sunday      column headers
-//! │  └─ per row: "Week 49", then 7 days
+//! │  └─ per row: "Week 49" (unless hidden), then 7 days
 //! ├─ Today                    unless hidden
 //! ├─ "2652.7"                 the selected day in the clock format, unless hidden
 //! ├─ Copy                     hidden with it
@@ -72,17 +72,20 @@ pub enum Kind {
     DataItem,
 }
 
-/// The day's full date and ISO week, for example
-/// `"Tuesday 13 October 2026, week 42"`.
-pub fn day_name(state: &CalendarState, date: Date) -> String {
-    format!(
-        "{} {} {} {}, week {}",
+/// The day's full date and, where week numbers are shown, its ISO week, for
+/// example `"Tuesday 13 October 2026, week 42"`.
+pub fn day_name(state: &CalendarState, date: Date, options: CalendarOptions) -> String {
+    let mut name = format!(
+        "{} {} {} {}",
         weekday_name(date.weekday()),
         date.day(),
         month_name(date.month()),
         date.year(),
-        state.rule().week_number(date).week
-    )
+    );
+    if !options.hide_week_numbers {
+        name = format!("{name}, week {}", state.rule().week_number(date).week);
+    }
+    name
 }
 
 /// The grid cell that shows `date`: row, column and the day.
@@ -112,9 +115,10 @@ fn row_of_week(state: &CalendarState, first: Date) -> Option<usize> {
 
 fn grid_rect(layout: &CalendarLayout) -> ClientRect {
     let last = layout.day_cells[GRID_WEEKS - 1][DAYS_PER_WEEK - 1];
+    let first = layout.week_header.unwrap_or(layout.weekday_headers[0]);
     ClientRect {
-        left: layout.week_header.left,
-        top: layout.week_header.top,
+        left: first.left,
+        top: first.top,
         right: last.right,
         bottom: last.bottom,
     }
@@ -125,7 +129,10 @@ impl Element {
     pub fn exists(self, snapshot: &Snapshot) -> bool {
         match self {
             Self::ColumnHeader(col) => usize::from(col) < DAYS_PER_WEEK,
-            Self::WeekHeader(first) => row_of_week(&snapshot.state, first).is_some(),
+            Self::WeekHeader(first) => {
+                !snapshot.layout.options.hide_week_numbers
+                    && row_of_week(&snapshot.state, first).is_some()
+            }
             Self::Day(date) => cell(&snapshot.state, date).is_some(),
             Self::Today => !snapshot.layout.options.hide_today,
             Self::SelectedDay | Self::Copy => !snapshot.layout.options.hide_selected_day,
@@ -160,7 +167,10 @@ impl Element {
                 let mut children: Vec<_> =
                     (0..DAYS_PER_WEEK as u8).map(Self::ColumnHeader).collect();
                 for week in &snapshot.state.grid().weeks {
-                    children.push(Self::WeekHeader(week.days[0].date));
+                    children.extend(
+                        Some(Self::WeekHeader(week.days[0].date))
+                            .filter(|header| header.exists(snapshot)),
+                    );
                     children.extend(week.days.iter().map(|day| Self::Day(day.date)));
                 }
                 children
@@ -211,10 +221,14 @@ impl Element {
                 .map_or_else(String::new, |day| weekday_name(*day).into()),
             Self::WeekHeader(first) => format!("Week {}", state.rule().week_number(first).week),
             // Today is only marked visually otherwise.
-            Self::Day(date) if date == state.today() => {
-                format!("{}, today", day_name(state, date))
+            Self::Day(date) => {
+                let name = day_name(state, date, snapshot.layout.options);
+                if date == state.today() {
+                    format!("{name}, today")
+                } else {
+                    name
+                }
             }
-            Self::Day(date) => day_name(state, date),
         }
     }
 
@@ -270,9 +284,9 @@ impl Element {
             Self::NextMonth => Some(layout.next_button),
             Self::Grid => Some(grid_rect(layout)),
             Self::ColumnHeader(col) => layout.weekday_headers.get(usize::from(col)).copied(),
-            Self::WeekHeader(first) => {
-                row_of_week(&snapshot.state, first).map(|row| layout.week_cells[row])
-            }
+            Self::WeekHeader(first) => layout
+                .week_cells
+                .and_then(|cells| row_of_week(&snapshot.state, first).map(|row| cells[row])),
             Self::Day(date) => {
                 cell(&snapshot.state, date).map(|(row, col, _)| layout.day_cells[row][col])
             }
@@ -476,12 +490,16 @@ pub enum Notice {
 pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
     let mut notices = Vec::new();
     let (before, after) = (old.layout.options, new.layout.options);
-    if (before.hide_today, before.hide_selected_day) != (after.hide_today, after.hide_selected_day)
+    let weeks = before.hide_week_numbers != after.hide_week_numbers;
+    if weeks
+        || (before.hide_today, before.hide_selected_day)
+            != (after.hide_today, after.hide_selected_day)
     {
         notices.push(Notice::PartsChanged);
     }
     let month = old.state.shown() != new.state.shown();
-    if month {
+    // The week headers are children of the grid, and the days are renamed.
+    if month || weeks {
         notices.push(Notice::GridRebuilt);
     }
     let focused = Element::focus_target(new);
@@ -550,7 +568,16 @@ mod tests {
             // 29 December 2025 already belongs to week 1 of 2026.
             (d(2025, 12, 29), "Monday 29 December 2025, week 1"),
         ] {
-            assert_eq!(day_name(&state, date), name);
+            let options = CalendarOptions::default();
+            assert_eq!(day_name(&state, date, options), name);
+            let hidden = CalendarOptions {
+                hide_week_numbers: true,
+                ..options
+            };
+            assert_eq!(
+                day_name(&state, date, hidden),
+                name.split_once(", week").unwrap().0
+            );
         }
     }
 
@@ -632,11 +659,12 @@ mod tests {
 
     #[test]
     fn the_tree_holds_only_what_is_shown() {
-        for bits in 0..12u8 {
+        for bits in 0..24u8 {
             let options = CalendarOptions {
-                spacing: CalendarSpacing::ALL[usize::from(bits / 4)],
+                spacing: CalendarSpacing::ALL[usize::from(bits / 8)],
                 hide_today: bits & 1 != 0,
                 hide_selected_day: bits & 2 != 0,
+                hide_week_numbers: bits & 4 != 0,
             };
             let mut snapshot = snapshot(d(2026, 12, 27));
             snapshot.layout = CalendarLayout::new(144, options);
@@ -673,6 +701,49 @@ mod tests {
                     assert_eq!(Element::at(&snapshot, rect.left + 1, rect.top + 1), *child);
                 }
             }
+
+            // The grid: weekday headers, then per row its week, if shown, and days.
+            let grid = Element::Grid.children(&snapshot);
+            let week = Element::WeekHeader(d(2026, 11, 30));
+            let day = Element::Day(d(2026, 11, 30));
+            let per_row = if options.hide_week_numbers { 7 } else { 8 };
+            assert_eq!(grid.len(), 7 + 6 * per_row, "{options:?}");
+            assert_eq!(week.exists(&snapshot), !options.hide_week_numbers);
+            assert_eq!(
+                week.rect(&snapshot),
+                snapshot.layout.week_cells.map(|c| c[0])
+            );
+            assert_eq!(
+                day.name(&snapshot),
+                if options.hide_week_numbers {
+                    "Monday 30 November 2026"
+                } else {
+                    "Monday 30 November 2026, week 49"
+                }
+            );
+            assert_eq!(
+                day.sibling(&snapshot, false),
+                Some(if options.hide_week_numbers {
+                    Element::ColumnHeader(6)
+                } else {
+                    week
+                })
+            );
+            for (at, child) in grid.iter().enumerate() {
+                assert!(child.exists(&snapshot));
+                assert_eq!(child.sibling(&snapshot, true), grid.get(at + 1).copied());
+                let rect = child.rect(&snapshot).unwrap();
+                assert_eq!(Element::at(&snapshot, rect.left + 1, rect.top + 1), *child);
+            }
+            // The grid's place starts at its first child.
+            let bounds = Element::Grid.rect(&snapshot).unwrap();
+            let first = grid[0].rect(&snapshot).unwrap();
+            let left = snapshot
+                .layout
+                .week_header
+                .map_or(first.left, |header| header.left);
+            assert_eq!((bounds.left, bounds.top), (left, first.top));
+            assert_eq!(left, snapshot.layout.header_title.left);
 
             // A request posted before its part was hidden does nothing.
             let mut state = snapshot.state;
@@ -751,6 +822,32 @@ mod tests {
             );
             assert_eq!(notices(&new, &new), []);
         }
+        // Hiding the week numbers changes the grid too, and only once.
+        let old = snapshot(d(2026, 12, 27));
+        let mut new = old.clone();
+        new.layout = CalendarLayout::new(
+            144,
+            CalendarOptions {
+                hide_week_numbers: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            notices(&old, &new),
+            [Notice::PartsChanged, Notice::GridRebuilt]
+        );
+        assert_eq!(
+            notices(&new, &old),
+            [Notice::PartsChanged, Notice::GridRebuilt]
+        );
+        assert_eq!(notices(&new, &new), []);
+        let mut month = new.clone();
+        month.state.select(d(2027, 1, 27));
+        let rebuilt = notices(&old, &month)
+            .into_iter()
+            .filter(|notice| *notice == Notice::GridRebuilt)
+            .count();
+        assert_eq!(rebuilt, 1);
         // Spacing alone leaves the same elements.
         let old = snapshot(d(2026, 12, 27));
         for spacing in CalendarSpacing::ALL {

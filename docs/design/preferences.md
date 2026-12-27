@@ -51,8 +51,8 @@ clock*. A value that is unknown or not an allowed file name is read as *Follow t
 clock*, and the rest of the preferences is kept. Version 14 also added the optional
 `background_color`, the clock's custom background as red, green and blue (absent means
 off), and for the calendar's [layout](interaction.md#layout) `calendar_spacing` (`compact`
-or `large`; absent means comfortable) and the `calendar_hide_today` and
-`calendar_hide_selected_day` flags; they are stored only when chosen. A spacing that is
+or `large`; absent means comfortable) and the `calendar_hide_today`,
+`calendar_hide_selected_day` and `calendar_hide_week_numbers` flags; they are stored only when chosen. A spacing that is
 unknown is read as comfortable, and the rest of the preferences is kept.
 Version 14 also added `template_links_declined`, stored only after the user answers **No**
 to [turning template links on](templates.md#windows-link-registration). It is not part of

@@ -1382,25 +1382,38 @@ mod tests {
     fn the_calendar_layout_is_applied_with_the_other_settings() {
         let (mut c, _) = fresh();
         let mut layout = FakeLayout::default();
+        // Every spacing and choice of parts, each a change from the one before.
         for spacing in [
             CalendarSpacing::Large,
             CalendarSpacing::Compact,
             CalendarSpacing::Comfortable,
         ] {
-            let options = CalendarOptions {
-                spacing,
-                hide_today: true,
-                hide_selected_day: true,
-            };
-            c.set_calendar_options(options);
-            assert!(c.is_dirty(), "{spacing:?}");
-            let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
-                panic!("not applied");
-            };
-            assert_eq!(applied.calendar_options(), options);
-            assert_eq!(c.draft().calendar_options, options);
-            assert!(!c.is_dirty());
+            for bits in (0..8u8).rev() {
+                let options = CalendarOptions {
+                    spacing,
+                    hide_today: bits & 1 != 0,
+                    hide_selected_day: bits & 2 != 0,
+                    hide_week_numbers: bits & 4 != 0,
+                };
+                c.set_calendar_options(options);
+                assert!(c.is_dirty(), "{options:?}");
+                let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+                    panic!("not applied");
+                };
+                assert_eq!(applied.calendar_options(), options);
+                assert_eq!(c.draft().calendar_options, options);
+                assert!(!c.is_dirty());
+            }
         }
+        // The last one was the default; reset from another.
+        c.set_calendar_options(CalendarOptions {
+            hide_week_numbers: true,
+            ..Default::default()
+        });
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(_)
+        ));
         c.reset_to_defaults();
         assert_eq!(c.draft().calendar_options, CalendarOptions::default());
         assert!(c.is_dirty());

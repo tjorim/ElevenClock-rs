@@ -57,8 +57,8 @@ does a click on the covered notification area. It has keyboard and screen-reader
 
 ### Layout
 
-Settings → Interaction has three choices for the pop-up: its spacing, the Today button,
-and the selected day with Copy. The default is comfortable spacing with every part shown.
+Settings → Interaction has four choices for the pop-up: its spacing, the week numbers, the
+Today button, and the selected day with Copy. The default is comfortable spacing with every part shown.
 
 | Spacing | Window and days at 100% scaling | Text (title, buttons, days, week numbers) |
 | --- | --- | --- |
@@ -72,12 +72,18 @@ clock's display with the 8 pixel gap (at 100%) beside the clock, without coverin
 is decided at opening and when Settings are applied to an open pop-up; the saved choice
 does not change.
 
+Sizes are with week numbers. Without them the window is 240, 262 and 340 pixels wide, as
+high as before.
+
 | Choice | Effect |
 | --- | --- |
+| Show week numbers off | The `Wk` header, the numbers and the line beside them are left out, and the window is narrower by that column. The week still starts on Monday |
 | Show Today button off | The button is left out. **T** still goes to today |
 | Show selected day and Copy off | Both are left out. **Ctrl+C** still copies the selected day |
 
-The window ends below the last part shown; without both there is no footer or divider.
+The window ends below the last part shown; without both the Today button and the selected
+day there is no footer or divider. Hiding week numbers changes only the pop-up: a selected
+day whose format has an ISO week still shows it.
 A hidden part is not drawn, cannot be clicked, is passed over by Tab and is not in the UI
 Automation tree. If it had the keyboard when the choice was applied, the keyboard moves to
 the selected day.
@@ -139,15 +145,17 @@ The pop-up has its own UI Automation provider (`calendar/tree.rs` says what ther
 | ├─ Copy status (Text, polite live region) | `Copied to the clipboard.` or why not; empty and out of the control view before a copy | |
 | └─ Grid (Calendar), 6 rows by 7 columns | `December 2026` | Grid, Table, Selection (one day, required) |
 | &nbsp;&nbsp;&nbsp;├─ Column headers (HeaderItem) | `Monday` to `Sunday` | |
-| &nbsp;&nbsp;&nbsp;├─ Row headers (HeaderItem) | `Week 49` | |
-| &nbsp;&nbsp;&nbsp;└─ 42 days (DataItem) | `Tuesday 13 October 2026, week 42` (today adds `, today`) | GridItem, TableItem, SelectionItem |
+| &nbsp;&nbsp;&nbsp;├─ Row headers (HeaderItem), unless hidden | `Week 49` | |
+| &nbsp;&nbsp;&nbsp;└─ 42 days (DataItem) | `Tuesday 13 October 2026, week 42` (today adds `, today`; without week numbers, no `, week 42`) | GridItem, TableItem, SelectionItem |
 
 The window, the month title and both month buttons come before the grid. After it come
 **Today**, the selected day, **Copy** and the copy status, so the buttons are in the order
 of Tab. [Hidden parts](#layout) are not listed; the copy status stays, because it says how
 Ctrl+C went. Keyboard focus is reported on the focused button or, for the grid, on
 the selected day. A day or week header is identified by its date, so another month is made
-of other elements; days past the supported range are disabled.
+of other elements; days past the supported range are disabled. With week numbers hidden,
+the table has no row headers, and a week header that a client still holds is no longer
+available.
 
 One change raises one announcement:
 
@@ -158,7 +166,7 @@ One change raises one announcement:
 | Another month while a button has the keyboard | LiveRegionChanged on the month title |
 | Another day of the same month while a button has the keyboard | ElementSelected |
 | A copy, successful or not, each time | LiveRegionChanged on the copy status |
-| Parts hidden or shown while open | StructureChanged on the window, and focus changed if the focused part went |
+| Parts hidden or shown while open | StructureChanged on the window, also on the grid for week numbers, and focus changed if the focused part went |
 
 Another month also raises StructureChanged on the grid, and a client's Invoke raises
 Invoked. Events are raised only while `UiaClientsAreListening`, and the provider is

@@ -4123,13 +4123,18 @@ fn an_open_popup_follows_a_newly_applied_clock_background() {
 fn an_open_popup_follows_newly_applied_layout_options() {
     let mut runtime = popup_open();
     use clock_core::CalendarSpacing::{Comfortable, Compact, Large};
-    // Through every spacing and back to the default.
-    for (spacing, hide_today) in [(Compact, true), (Large, true), (Comfortable, false)] {
-        let options = clock_core::CalendarOptions {
-            spacing,
-            hide_today,
-            hide_selected_day: false,
-        };
+    // Through every spacing and choice of parts, and back to the default.
+    let every = [Compact, Large, Comfortable]
+        .into_iter()
+        .flat_map(|spacing| {
+            (0..8u8).rev().map(move |bits| clock_core::CalendarOptions {
+                spacing,
+                hide_today: bits & 1 != 0,
+                hide_selected_day: bits & 2 != 0,
+                hide_week_numbers: bits & 4 != 0,
+            })
+        });
+    for options in every {
         apply(
             &mut runtime,
             Preferences {

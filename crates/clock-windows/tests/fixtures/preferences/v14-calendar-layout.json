@@ -18,5 +18,6 @@
   "app_calendar": true,
   "calendar_spacing": "compact",
   "calendar_hide_today": true,
-  "calendar_hide_selected_day": true
+  "calendar_hide_selected_day": true,
+  "calendar_hide_week_numbers": true
 }

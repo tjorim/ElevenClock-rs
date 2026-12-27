@@ -431,9 +431,11 @@ impl IGridProvider_Impl for ElementProvider_Impl {
 impl ITableProvider_Impl for ElementProvider_Impl {
     fn GetRowHeaders(&self) -> Result<*mut SAFEARRAY> {
         let snapshot = self.grid()?;
+        // None while the week numbers are hidden.
         let weeks: Vec<_> = (0..GRID_WEEKS)
             .filter_map(|row| row_start(&snapshot.state, row))
             .map(Element::WeekHeader)
+            .filter(|header| header.exists(&snapshot))
             .collect();
         provider_array(&self.shared, &weeks)
     }
@@ -491,7 +493,8 @@ impl ITableItemProvider_Impl for ElementProvider_Impl {
         let (snapshot, _, row, _) = self.day()?;
         let first =
             row_start(&snapshot.state, row).ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))?;
-        provider_array(&self.shared, &[Element::WeekHeader(first)])
+        let header = Some(Element::WeekHeader(first)).filter(|header| header.exists(&snapshot));
+        provider_array(&self.shared, header.as_slice())
     }
     fn GetColumnHeaderItems(&self) -> Result<*mut SAFEARRAY> {
         let (.., col) = self.day()?;
@@ -824,6 +827,43 @@ mod tests {
                 .ElementProviderFromPoint(at.left + 1.0, at.top + 1.0)
                 .unwrap();
             assert_eq!(name(&hit).unwrap(), "Monday 30 November 2026, week 49");
+        }
+    }
+
+    #[test]
+    fn hidden_week_numbers_leave_no_row_headers_and_a_held_one_is_gone() {
+        let accessible = accessible(std::ptr::null_mut());
+        let grid = children(&root(&accessible)).swap_remove(3);
+        let header = children(&grid).swap_remove(7);
+        assert_eq!(name(&header).unwrap(), "Week 49");
+
+        let mut hidden = snapshot(d(2026, 12, 27));
+        hidden.layout = CalendarLayout::new(
+            96,
+            clock_core::CalendarOptions {
+                hide_week_numbers: true,
+                ..Default::default()
+            },
+        );
+        accessible.set(hidden);
+        assert_eq!(
+            name(&header).err().map(|error| error.code()),
+            Some(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32))
+        );
+        assert_eq!(children(&grid).len(), 7 + 6 * 7);
+
+        let table: ITableProvider = pattern(&grid, UIA_TablePatternId).unwrap();
+        let cells: IGridProvider = pattern(&grid, UIA_GridPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            assert!(names(table.GetRowHeaders().unwrap()).is_empty());
+            assert_eq!(names(table.GetColumnHeaders().unwrap()).len(), 7);
+            assert_eq!(cells.ColumnCount().unwrap(), 7);
+            let first: IRawElementProviderFragment = cells.GetItem(0, 0).unwrap().cast().unwrap();
+            assert_eq!(name(&first).unwrap(), "Monday 30 November 2026");
+            let headers: ITableItemProvider = pattern(&first, UIA_TableItemPatternId).unwrap();
+            assert!(names(headers.GetRowHeaderItems().unwrap()).is_empty());
+            assert_eq!(names(headers.GetColumnHeaderItems().unwrap()), ["Monday"]);
         }
     }
 

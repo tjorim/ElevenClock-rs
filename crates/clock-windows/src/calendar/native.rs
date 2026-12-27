@@ -428,12 +428,6 @@ impl CalendarSurface {
             layout.next_button.width() as f32,
             layout.next_button.height() as f32,
         )?;
-        let wk_header_layout = renderer.text_layout(
-            &formats.caption,
-            "Wk",
-            layout.week_header.width() as f32,
-            layout.week_header.height() as f32,
-        )?;
         // Hidden parts have no place, and so nothing to lay out or draw.
         let button = |rect: ClientRect, label: &str| {
             renderer
@@ -448,6 +442,19 @@ impl CalendarSurface {
         let today_button = layout
             .today_button
             .map(|rect| button(rect, "Today"))
+            .transpose()?;
+        let wk_header = layout
+            .week_header
+            .map(|rect| {
+                renderer
+                    .text_layout(
+                        &formats.caption,
+                        "Wk",
+                        rect.width() as f32,
+                        rect.height() as f32,
+                    )
+                    .map(|text| (rect, text))
+            })
             .transpose()?;
         let copy_button = layout
             .copy_button
@@ -482,17 +489,19 @@ impl CalendarSurface {
 
         let mut week_layouts = Vec::with_capacity(GRID_WEEKS);
         let mut day_layouts = Vec::with_capacity(GRID_WEEKS * DAYS_PER_WEEK);
-        for (row, (week, week_rect)) in grid.weeks.iter().zip(layout.week_cells).enumerate() {
-            let label = format!("{:02}", week.iso_week.week);
-            week_layouts.push((
-                week_rect,
-                renderer.text_layout(
-                    &formats.caption,
-                    &label,
-                    week_rect.width() as f32,
-                    week_rect.height() as f32,
-                )?,
-            ));
+        for (row, week) in grid.weeks.iter().enumerate() {
+            if let Some(week_rect) = layout.week_cells.map(|cells| cells[row]) {
+                let label = format!("{:02}", week.iso_week.week);
+                week_layouts.push((
+                    week_rect,
+                    renderer.text_layout(
+                        &formats.caption,
+                        &label,
+                        week_rect.width() as f32,
+                        week_rect.height() as f32,
+                    )?,
+                ));
+            }
             for (col, (day, cell_rect)) in week.days.iter().zip(layout.day_cells[row]).enumerate() {
                 let is_today = day.date == state.today();
                 let format = if is_today {
@@ -577,14 +586,9 @@ impl CalendarSurface {
             ClientRect::new(0, 0, layout.size.width, layout.size.height),
             border_w,
         );
-        let week_div = D2D_RECT_F {
-            left: layout.week_divider_x as f32,
-            top: layout.week_divider_top as f32,
-            right: (layout.week_divider_x + layout.border_px) as f32,
-            bottom: layout.week_divider_bottom as f32,
-        };
+        let week_div = layout.week_divider.map(to_d2d_rect);
         let footer_div = layout.footer_divider_y.map(|y| D2D_RECT_F {
-            left: layout.week_header.left as f32,
+            left: layout.header_title.left as f32,
             top: y as f32,
             right: layout.next_button.right as f32,
             bottom: (y + layout.border_px) as f32,
@@ -598,7 +602,9 @@ impl CalendarSurface {
             // Window border and structural dividers.
             set_brush(colors.border);
             target.DrawRectangle(&outer, &brush, border_w, None);
-            target.FillRectangle(&week_div, &brush);
+            if let Some(week_div) = &week_div {
+                target.FillRectangle(week_div, &brush);
+            }
             if let Some(footer_div) = &footer_div {
                 target.FillRectangle(footer_div, &brush);
             }
@@ -619,7 +625,9 @@ impl CalendarSurface {
             draw_button(layout.next_button, HitTarget::NextMonth, &next_layout);
 
             // Column headers: Wk | Mo Tu We Th Fr Sa Su.
-            draw_text(layout.week_header, &wk_header_layout, colors.week_numbers);
+            if let Some((rect, text_layout)) = &wk_header {
+                draw_text(*rect, text_layout, colors.week_numbers);
+            }
             for (rect, text_layout) in &weekday_layouts {
                 draw_text(*rect, text_layout, colors.muted_text);
             }
@@ -1680,9 +1688,12 @@ mod tests {
     #[test]
     fn a_long_day_stays_inside_its_box() {
         let renderer = Renderer::new().unwrap();
-        for (dpi, spacing) in scales() {
+        for ((dpi, spacing), hide_week_numbers) in
+            scales().flat_map(|scale| [false, true].map(|hide| (scale, hide)))
+        {
             let options = CalendarOptions {
                 spacing,
+                hide_week_numbers,
                 ..Default::default()
             };
             let rect = CalendarLayout::new(dpi, options).day_text.unwrap();
@@ -1717,9 +1728,12 @@ mod tests {
     #[test]
     fn every_label_fits_its_box_at_every_scale_and_spacing() {
         let renderer = Renderer::new().unwrap();
-        for (dpi, spacing) in scales() {
+        for ((dpi, spacing), hide_week_numbers) in
+            scales().flat_map(|scale| [false, true].map(|hide| (scale, hide)))
+        {
             let options = CalendarOptions {
                 spacing,
+                hide_week_numbers,
                 ..Default::default()
             };
             let layout = CalendarLayout::new(dpi, options);
@@ -1748,11 +1762,14 @@ mod tests {
                     day_text,
                 ),
                 (&formats.value, "Wednesday 30 September\n2026", day_text),
-                (&formats.caption, "Wk", layout.week_header),
-                (&formats.caption, "53", layout.week_cells[0]),
                 (&formats.day, "30", layout.day_cells[0][0]),
                 (&formats.day_bold, "30", layout.day_cells[0][0]),
             ];
+            assert_eq!(layout.week_header.is_none(), hide_week_numbers);
+            if let (Some(header), Some(cells)) = (layout.week_header, layout.week_cells) {
+                labels.push((&formats.caption, "Wk", header));
+                labels.push((&formats.caption, "53", cells[0]));
+            }
             // Without the selected day, a failed copy is said in the title.
             for message in [
                 "The clipboard is in use.\nNothing was copied.",
@@ -1783,7 +1800,7 @@ mod tests {
                 assert!(
                     metrics.widthIncludingTrailingWhitespace <= rect.width() as f32
                         && metrics.height <= rect.height() as f32,
-                    "dpi={dpi} {spacing:?} {text}: {}x{} in {}x{}",
+                    "dpi={dpi} {spacing:?} hidden weeks={hide_week_numbers} {text}: {}x{} in {}x{}",
                     metrics.widthIncludingTrailingWhitespace,
                     metrics.height,
                     rect.width(),
