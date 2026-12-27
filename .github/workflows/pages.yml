@@ -12,7 +12,9 @@ on:
       - 'CODE_OF_CONDUCT.md'
       - 'crates/clock-core/FORMAT.md'
       - 'scripts/prepare-site.mjs'
+      - 'scripts/build-versions.mjs'
       - 'scripts/site-links.test.mjs'
+      - 'scripts/site-versions.test.mjs'
       - 'scripts/template-editor*.test.mjs'
       - 'scripts/theme-editor*.test.mjs'
       - 'scripts/design-page*.test.mjs'
@@ -38,7 +40,9 @@ on:
       - 'CODE_OF_CONDUCT.md'
       - 'crates/clock-core/FORMAT.md'
       - 'scripts/prepare-site.mjs'
+      - 'scripts/build-versions.mjs'
       - 'scripts/site-links.test.mjs'
+      - 'scripts/site-versions.test.mjs'
       - 'scripts/template-editor*.test.mjs'
       - 'scripts/theme-editor*.test.mjs'
       - 'scripts/design-page*.test.mjs'
@@ -54,27 +58,50 @@ on:
       - '.nvmrc'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+  # A published release changes which version is at the main address. Releases are made
+  # with the workflow token, which starts no `release` events, so follow that workflow.
+  workflow_run:
+    workflows: ['Rust x64 packaging and release']
+    types: [completed]
 
 permissions:
   contents: read
 
+# The packaging workflow also completes for pull requests and failures. Those runs do
+# nothing here, and get a group of their own so they cannot replace a waiting publish.
 concurrency:
-  group: pages-${{ github.ref }}
+  group: >-
+    pages-${{ github.event_name == 'workflow_run' &&
+    (github.event.workflow_run.event != 'push' || github.event.workflow_run.conclusion != 'success') &&
+    github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
+    # After a release: only a successful run for a pushed tag has published one. This
+    # run is on the default branch, main.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Releases are built from their tags.
+          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build Astro site
-        run: pnpm run build
+      - name: List the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
+      - name: Build every version of the site
+        run: node scripts/build-versions.mjs --releases-json "$RUNNER_TEMP/releases.json"
       - name: Check routes, links, anchors and assets
         run: |
           pnpm test

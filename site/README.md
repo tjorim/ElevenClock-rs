@@ -4,7 +4,7 @@ The website at <https://tjorim.github.io/ElevenClock-rs/> is an Astro static bui
 custom landing page, with its interactive format preview, and the project's Markdown
 documentation rendered in the same shell (header, footer and documentation
 navigation). It needs no server runtime and loads no remote fonts, analytics or
-framework on the client.
+framework on the client. Each release has its own [version of the site](#versions).
 
 ## Local development
 
@@ -33,13 +33,68 @@ pnpm run preview
 Preview serves the same URL and repository prefix. `pnpm test` runs the routing,
 link-rewriting, template and theme tests, including headless browser checks of initial
 template hashes, hash navigation and draft confirmation, of the theme editor's files and
-download, and of the calendar preview, the tabs and the forwarding of template links. Install Chromium, Chrome
+download, of the calendar preview, the tabs and the forwarding of template links, and of the
+version menu. Install Chromium, Chrome
 or Edge first. The tests detect Edge/Chrome on Windows or a browser on `PATH` on
 Linux; `CLOCK_TEST_BROWSER` can specify its executable. It uses a disposable browser
 profile and local fixture without adding a JavaScript DOM dependency.
 After `pnpm run build`,
 `pnpm run check:site` validates every output page: internal links, fragments, local
 assets and redirect targets must resolve under `/ElevenClock-rs/`.
+
+## Versions
+
+| Address | Shows |
+| --- | --- |
+| `/ElevenClock-rs/` | The latest published release |
+| `/ElevenClock-rs/X.Y.Z/` | Older releases, from 0.5.0 on |
+| `/ElevenClock-rs/next/` | `main`, marked as not released yet |
+| `/ElevenClock-rs/versions/` | The list of versions |
+
+The latest release also answers at its own `/X.Y.Z/` address, with a small page at each
+of its routes that forwards to the main address, so such a link keeps working when that
+release becomes an older one. The app's links and shared template links always use the
+main address.
+
+A page that only Next has forwards there from the main address in the same way, so links
+to it work before the release.
+
+`scripts/build-versions.mjs` builds all of it into `_site/`. It needs the release tags
+in the local clone and replaces `_site/`:
+
+```sh
+git fetch --tags
+pnpm install --frozen-lockfile
+node scripts/build-versions.mjs --releases v0.5.0
+pnpm run check:site
+pnpm run preview
+```
+
+`v0.6.0=HEAD` builds a release that has no tag yet from that commit, to try the state
+after it. The workflow passes `--releases-json` with the list from the GitHub API
+instead; drafts, prereleases, tags other than `vX.Y.Z` and versions before 0.5.0 are
+left out. The highest version number is the latest release.
+
+- Each release is built from a temporary copy of its tag, with the `pnpm-lock.yaml`,
+  pnpm version and Astro of that tag, on the current Node. Next is built from the
+  current checkout, with its uncommitted changes.
+- A release whose `site/lib/paths.mjs` has a fixed base (0.5.0) gets that one line
+  replaced to read `SITE_BASE`. The build fails if the line is not there.
+- Old tags know nothing of other versions, so the selector, the notice on older versions
+  and Next, and `noindex` there are added to the built HTML, the same way for every
+  version ([`site/lib/versions.mjs`](lib/versions.mjs), with `selector.css` and
+  `selector.js` in `site/versions/`). Which pages each version has is known at build
+  time, so the menu links to the same page where there is one, else to the home page.
+  The selector goes after the header's `brand` link; the build fails on a page without it.
+- A full `https://tjorim.github.io/ElevenClock-rs/…` link in an older version or Next
+  goes to that version's page. Template links, and links whose text is the address
+  itself, keep the main address.
+- If any version fails to build, `_site/` is removed and nothing is published.
+
+`pnpm run build` alone builds only the current checkout, without a selector.
+`check:site` handles both: with several versions it also checks that each version's
+links stay inside it, that each page has the selector, and that older versions and Next
+have the notice and `noindex`.
 
 ## Project structure
 
@@ -120,17 +175,25 @@ Markdown path (for example `docs/migration.md`) that leads to the published page
 
 `site/lib/paths.mjs` defines the origin, the `/ElevenClock-rs/` base and the GitHub
 repository once; the layouts, landing page, Markdown transform and redirects all use
-them. Astro prefixes its own generated assets. Do not add a second prefix by hand.
+them. The versioned build sets another base with the `SITE_BASE` environment variable.
+Astro prefixes its own generated assets. Do not add a second prefix by hand.
 
 ## CI and deployment
 
 In GitHub **Settings > Pages**, choose **GitHub Actions** as the source. The Website
 workflow (`.github/workflows/pages.yml`) installs the pinned toolchain, runs `pnpm install --frozen-lockfile`,
-builds the site and checks the output for pull requests and for pushes to `main`. Only
-pushes to `main` (and manual runs on `main`) upload the result with
-`upload-pages-artifact` and deploy it. Its path filters include the site sources,
-Markdown, assets, build scripts, dependency manifests, the Node pin and the shared theme
-examples.
+[builds every version](#versions) and checks the output. It runs:
+
+- for pull requests and pushes to `main` that touch the site sources, Markdown, assets,
+  build scripts, dependency manifests, the Node pin or the shared theme examples;
+- after the release workflow (`rust-release.yml`) succeeds for a pushed tag, so that a
+  new release takes over the main address. It follows that workflow because a release
+  made with the workflow token starts no `release` event;
+- by hand.
+
+Only runs on `main`, other than pull requests, upload the result with
+`upload-pages-artifact` and deploy it. A release published or changed by hand shows up
+with the next run; start the workflow to publish it at once.
 
 Search is deferred: about two dozen pages are reachable through the sidebar and the
 per-page contents list.

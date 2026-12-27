@@ -3,7 +3,10 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const base = '/ElevenClock-rs/';
+// The main address. The versioned build (scripts/build-versions.mjs) publishes other
+// versions under it and gives each its own base in SITE_BASE.
+export const mainBase = '/ElevenClock-rs/';
+export const base = process.env.SITE_BASE || mainBase;
 export const origin = 'https://tjorim.github.io';
 export const repository = 'https://github.com/tjorim/ElevenClock-rs';
 export const siteUrl = (route = '') => base + route.replace(/^\/+/, '');
