@@ -647,26 +647,41 @@ impl LocalPreferencesStore {
     }
 }
 /// Replace `target` with `source` (same volume) without ever leaving `target` missing
-/// or half written: `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` on Windows.
+/// or half written: `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` on Windows. While
+/// another program, such as a virus scanner, has a file open it tries again for about
+/// 200 ms, then reports the failure.
 #[cfg(windows)]
 pub fn replace(source: &Path, target: &Path) -> io::Result<()> {
     use crate::bindings::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
     use std::os::windows::ffi::OsStrExt;
     use windows_core::PCWSTR;
+    const RETRIES: u32 = 10;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+    // HRESULTs of ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+    const IN_USE: [u32; 3] = [0x8007_0005, 0x8007_0020, 0x8007_0021];
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: owned NUL-terminated buffers live for the synchronous API call.
-    // Same directory/volume. MoveFileExW supports both first create and replacement;
-    // locked/denied destinations fail without truncating the previous file.
-    unsafe {
-        MoveFileExW(
-            PCWSTR(source.as_ptr()),
-            PCWSTR(target.as_ptr()),
-            (MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) as u32,
-        )
+    let mut retries = 0;
+    loop {
+        // SAFETY: owned NUL-terminated buffers live for the synchronous API call.
+        // Same directory/volume. MoveFileExW supports both first create and replacement;
+        // locked/denied destinations fail without truncating the previous file.
+        let moved = unsafe {
+            MoveFileExW(
+                PCWSTR(source.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                (MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) as u32,
+            )
+        }
+        .ok();
+        match moved {
+            Err(error) if retries < RETRIES && IN_USE.contains(&(error.code().0 as u32)) => {
+                retries += 1;
+                std::thread::sleep(PAUSE);
+            }
+            other => return other.map_err(io::Error::other),
+        }
     }
-    .ok()
-    .map_err(io::Error::other)
 }
 #[cfg(not(windows))]
 pub fn replace(source: &Path, target: &Path) -> io::Result<()> {
@@ -1384,6 +1399,46 @@ mod tests {
             fs::read_dir(store.path.parent().unwrap()).unwrap().count(),
             1
         );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_only_briefly_is_still_replaced() {
+        use std::{
+            os::windows::fs::OpenOptionsExt,
+            time::{Duration, Instant},
+        };
+        const FILE_SHARE_READ: u32 = 1;
+        let hold = |path: &Path| {
+            // Readers may join, but nobody may replace the file.
+            File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(path)
+                .unwrap()
+        };
+        let (_dir, mut store) = temporary();
+        store.save(&StoredPreferences::default()).unwrap();
+        let next = StoredPreferences {
+            preferences: changed().validate().unwrap(),
+            ..StoredPreferences::default()
+        };
+
+        let held = hold(&store.path);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(held);
+        });
+        store.save(&next).unwrap();
+        reader.join().unwrap();
+        assert_eq!(store.load().unwrap().preferences.draft(), changed());
+
+        // Held for good: it gives up soon and keeps the old file.
+        let held = hold(&store.path);
+        let started = Instant::now();
+        assert!(store.save(&StoredPreferences::default()).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(held);
+        assert_eq!(store.load().unwrap().preferences.draft(), changed());
     }
     struct FailingStore(MemoryPreferencesStore);
     impl PreferencesStore for FailingStore {

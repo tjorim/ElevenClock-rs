@@ -72,7 +72,9 @@ pub fn supervise(child: &mut Child, deadline: Duration) -> io::Result<Completion
     {
         return Err(error);
     }
-    while teardown.elapsed() < Duration::from_secs(1) {
+    // Ending a helper can take over a second on a loaded machine whose Explorer is being
+    // restarted at the same moment.
+    while teardown.elapsed() < Duration::from_secs(5) {
         if child.try_wait()?.is_some() {
             return Ok(Completion::Deadline {
                 teardown_micros: teardown.elapsed().as_micros(),
