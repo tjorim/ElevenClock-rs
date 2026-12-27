@@ -60,9 +60,9 @@ Amsterdam tests supply explicit +01:00/+02:00 snapshots on both sides of the
 
 `CompiledFormat::render_day(date)` is the text for a day picked in the calendar. It
 drops every line that holds a time token (`%H`, `%I`, `%M`, `%S`, `%p`), even one that
-also shows the date; the other lines, text without tokens included, stay in order. `%%H`
-is a literal `%H`, not a time token. If no line is left, the result is the ISO week date
-`%g%V.%u`. The 512-scalar output bound of the clock does not apply.
+also shows the date. The other lines stay in order, with text beside
+a date included. `%%H` is a literal `%H`, not a time token. If no line with a date is left,
+the result is the ISO week date `%g%V.%u`. The 512-scalar output bound of the clock does not apply.
 
 ## Development dependencies
 

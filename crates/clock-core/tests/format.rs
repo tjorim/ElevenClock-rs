@@ -313,14 +313,17 @@ fn a_day_leaves_out_every_line_with_a_time() {
         day_lines("%A\n%H:%M\n%d %B\nweek %V\n%S\n%Y"),
         ["Tuesday", "13 October", "week 42", "2026"]
     );
-    // Text without any token is kept like a date.
-    assert_eq!(day_lines("Today:\n%H:%M"), ["Today:"]);
+    // Text is kept beside a date, but alone it says nothing about the day.
+    assert_eq!(day_lines("Date:\n%H:%M\n%Y"), ["Date:", "2026"]);
+    for format in ["Today:\n%H:%M", "Today"] {
+        assert_eq!(day_lines(format), ["2642.2"], "{format}");
+    }
 }
 
 #[test]
 fn an_escaped_percent_is_not_a_time_token() {
     assert_eq!(day_lines("%%H %%M %d"), ["%H %M 13"]);
-    assert_eq!(day_lines("100%%S\n%H:%M"), ["100%S"]);
+    assert_eq!(day_lines("%d 100%%S\n%H:%M"), ["13 100%S"]);
     // An escaped percent followed by a real time token.
     assert_eq!(day_lines("%%%H\n%V"), ["42"]);
 }

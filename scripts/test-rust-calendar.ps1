@@ -556,14 +556,18 @@ try {
         Set-Clipboard -Value $untouched
         $copy.Invoke()
         Assert-Clipboard 'Invoke on Copy copies what is read' $day
-        $status = (Find-Id 'CopyStatus').Current.Name
+        # The status follows the clipboard a moment later, and is not listed before that.
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        while (!($confirmation = Find-Id 'CopyStatus') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        if (!$confirmation) { throw 'No copy status after a copy' }
+        $status = $confirmation.Current.Name
         Assert-Check 'the copy is confirmed' ($status -eq 'Copied to the clipboard.') $status
         # Held by this script, the clipboard cannot be opened by the calendar.
         Set-Clipboard -Value $untouched
         if (![CalendarEvidence]::OpenClipboard([IntPtr]::Zero)) { throw 'The harness could not hold the clipboard' }
         try {
             $copy.Invoke()
-            $status = Wait-Name (Find-Id 'CopyStatus') 'The clipboard is in use. Nothing was copied.'
+            $status = Wait-Name $confirmation 'The clipboard is in use. Nothing was copied.'
             Assert-Check 'a busy clipboard is reported' ($status -eq 'The clipboard is in use. Nothing was copied.') $status
             Capture-Desktop 'copy-busy'
         } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }

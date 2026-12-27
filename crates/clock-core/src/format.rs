@@ -278,44 +278,51 @@ impl CompiledFormat {
     }
 
     /// The lines for a whole day, such as one picked in a calendar: those
-    /// without a time token, because a time says nothing about another day. If
-    /// every line has one, the ISO week date (the first preset).
+    /// without a time token, because a time says nothing about another day.
+    /// If none of them has a date, the ISO week date (the first preset).
     ///
     /// The clock's output bound does not apply: it is there for the taskbar, and
     /// the input bound already limits the result.
     pub fn render_day(&self, date: Date) -> ClockText {
         let at = date.midnight().assume_utc();
-        let mut lines = Vec::new();
-        let (mut line, mut timed) = (String::new(), false);
+        #[derive(Default)]
+        struct Line {
+            text: String,
+            timed: bool,
+            dated: bool,
+        }
+        let mut lines = vec![Line::default()];
         for piece in &self.pieces {
             match piece {
                 Piece::Literal(text) => {
-                    let mut parts = text.split('\n');
-                    line.push_str(parts.next().unwrap_or_default());
-                    for part in parts {
-                        let done = std::mem::take(&mut line);
-                        if !std::mem::take(&mut timed) {
-                            lines.push(done);
+                    for (index, part) in text.split('\n').enumerate() {
+                        if index > 0 {
+                            lines.push(Line::default());
                         }
-                        line.push_str(part);
+                        if let Some(line) = lines.last_mut() {
+                            line.text.push_str(part);
+                        }
                     }
                 }
-                Piece::Directive(directive) if directive.is_time() => timed = true,
-                // Writing to a String cannot fail.
                 Piece::Directive(directive) => {
-                    let _ = directive.write(&mut line, &at);
+                    if let Some(line) = lines.last_mut() {
+                        line.timed |= directive.is_time();
+                        line.dated |= !directive.is_time();
+                        // Writing to a String cannot fail.
+                        let _ = directive.write(&mut line.text, &at);
+                    }
                 }
             }
         }
-        if !timed {
-            lines.push(line);
-        }
-        if lines.is_empty() {
+        lines.retain(|line| !line.timed);
+        if !lines.iter().any(|line| line.dated) {
             return Self::parse(PRESETS[0].format)
                 .expect("the preset is valid and has no time token")
                 .render_day(date);
         }
-        ClockText { lines }
+        ClockText {
+            lines: lines.into_iter().map(|line| line.text).collect(),
+        }
     }
 
     /// Preview user-supplied samples without reading system time or zone rules.

@@ -1775,8 +1775,8 @@ impl<P: Platform> Runtime<P> {
 
     /// Close the pop-up once it is no longer the chosen action or its clock is no
     /// longer where it was opened, and redraw it when the date, appearance or
-    /// clock format changed. The clock timer already wakes at midnight, so the pop-up needs no
-    /// timer of its own.
+    /// clock format changed. The clock timer already wakes at midnight, so the
+    /// pop-up needs no timer of its own.
     fn sync_popup(&mut self) {
         let Some(popup) = self.popup.clone() else {
             return;
