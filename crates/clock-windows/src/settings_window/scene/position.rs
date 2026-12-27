@@ -40,7 +40,11 @@ pub(super) fn page(
         b,
         (x, &mut y, width),
         Id::OnLeft,
-        ("Clock on the left", "", 'l'),
+        (
+            "Clock on the left",
+            "On a taskbar at the side of the screen: at its top end.",
+            'l',
+        ),
         (data.on_left, editable && data.left_applies),
     );
     switch_row(
@@ -107,7 +111,7 @@ pub(super) fn page(
             Id::Offset,
             Id::OffsetMessage,
             "Offset",
-            "Left or right, \u{2212}200 to 200 pixels.",
+            "Left or right, \u{2212}200 to 200 pixels. On a side taskbar, along it.",
             'f',
             &data.x_offset,
         ),
@@ -115,7 +119,7 @@ pub(super) fn page(
             Id::VerticalOffset,
             Id::VerticalOffsetMessage,
             "Vertical offset",
-            "Up or down, \u{2212}200 to 200 pixels.",
+            "Up or down, \u{2212}200 to 200 pixels. On a side taskbar, along it.",
             't',
             &data.y_offset,
         ),
