@@ -1632,6 +1632,14 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Held by a test for as long as it has a pop-up open. An open pop-up owns its
+    /// window class, so a process has one at a time, and tests run in parallel.
+    fn only_popup() -> MutexGuard<'static, ()> {
+        static OPEN: Mutex<()> = Mutex::new(());
+        OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// Dispatch what is queued for this thread.
     fn pump() {
@@ -1649,6 +1657,7 @@ mod tests {
     #[test]
     fn a_client_invoke_reaches_the_open_window_and_nothing_outlives_it() {
         use windows_core::Interface;
+        let _only = only_popup();
         let renderer = Renderer::new().unwrap();
         let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
         let mut popup = CalendarPopup::open_with_dismiss(
@@ -1705,6 +1714,7 @@ mod tests {
     /// switched off while the pop-up is open.
     #[test]
     fn three_months_open_and_become_one_when_applied() {
+        let _only = only_popup();
         let renderer = Renderer::new().unwrap();
         let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
         let anchor = default_anchor().unwrap();
