@@ -42,6 +42,27 @@ pub fn interaction_for_message(wparam: usize, lparam: isize) -> Option<Interacti
     })
 }
 
+/// What a notification in the tray is about. Windows shows one at a time, so a
+/// click belongs to the one shown last.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Balloon {
+    /// Nothing to open: none yet, or a problem report.
+    #[default]
+    Nothing,
+    /// An available update, with its release page.
+    Update(String),
+    /// The app was updated: the page of changes.
+    WhatsNew,
+}
+impl Balloon {
+    /// Record `next`, if Windows accepted it.
+    pub fn shown(&mut self, next: Self, accepted: bool) {
+        if accepted {
+            *self = next;
+        }
+    }
+}
+
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
@@ -50,6 +71,25 @@ pub use native::Tray;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_belongs_to_the_notification_shown_last() {
+        let mut last = Balloon::default();
+        assert_eq!(last, Balloon::Nothing);
+        for shown in [
+            Balloon::Update("https://example.invalid/a".into()),
+            Balloon::WhatsNew,
+            Balloon::Update("https://example.invalid/b".into()),
+            Balloon::Nothing,
+            Balloon::WhatsNew,
+        ] {
+            last.shown(shown.clone(), true);
+            assert_eq!(last, shown);
+            // One that Windows did not take replaces nothing.
+            last.shown(Balloon::Nothing, false);
+            assert_eq!(last, shown);
+        }
+    }
 
     fn pack(x: i16, y: i16) -> usize {
         (x as u16 as usize) | ((y as u16 as usize) << 16)

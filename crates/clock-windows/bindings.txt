@@ -289,6 +289,11 @@ Windows.Win32.NIF_MESSAGE
 Windows.Win32.NIF_SHOWTIP
 Windows.Win32.NIF_TIP
 Windows.Win32.NIIF_INFO
+Windows.Win32.NIIF_RESPECT_QUIET_TIME
+Windows.Win32.SHQueryUserNotificationState
+Windows.Win32.QUNS_NOT_PRESENT
+Windows.Win32.COLOR_INFOBK
+Windows.Win32.COLOR_INFOTEXT
 Windows.Win32.NIM_ADD
 Windows.Win32.NIM_DELETE
 Windows.Win32.NIM_MODIFY
@@ -591,3 +596,9 @@ Windows.Win32.GetDriveTypeW
 Windows.Win32.GetFileAttributesW
 Windows.Win32.MB_DEFBUTTON2
 Windows.Win32.IDNO
+Windows.Win32.GetSysColorBrush
+Windows.Win32.SetTextColor
+Windows.Win32.SetBkColor
+Windows.Win32.WM_CTLCOLORDLG
+Windows.Win32.WM_CTLCOLORSTATIC
+Windows.Win32.WM_CTLCOLORBTN

@@ -1,8 +1,9 @@
 //! `Shell_NotifyIconW` registration (Windows, UI thread only).
-use super::WM_TRAYICON;
+use super::{Balloon, WM_TRAYICON};
 use crate::bindings::{
-    HICON, HWND, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    HICON, HWND, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO,
+    NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use crate::{interaction::tray_tooltip, update_check::UpdateAccess};
 
@@ -16,7 +17,8 @@ pub struct Tray {
     icon: HICON,
     paused: bool,
     registered: bool,
-    release_url: Option<String>,
+    /// What a click on a notification opens.
+    balloon: Balloon,
     /// A launch failed while there was no icon to say so.
     launch_failure_pending: bool,
 }
@@ -29,7 +31,7 @@ impl Tray {
             icon,
             paused: false,
             registered: false,
-            release_url: None,
+            balloon: Balloon::Nothing,
             launch_failure_pending: false,
         }
     }
@@ -91,46 +93,78 @@ impl Tray {
         if !UpdateAccess::detect().is_available() || !crate::update_check::valid_release_url(url) {
             return;
         }
+        self.show_balloon(
+            "ElevenClock-rs update",
+            &format!("ElevenClock-rs {version} is available"),
+            NIIF_INFO as u32,
+            Balloon::Update(url.to_owned()),
+        );
+    }
+
+    /// The app was updated. Not subject to the update check or its policy. Windows
+    /// keeps it back during quiet time. True when Windows accepted it.
+    pub fn notify_whats_new(&mut self, version: &str) -> bool {
+        self.registered
+            && self.show_balloon(
+                &format!("ElevenClock-rs was updated to {version}"),
+                "Click to see what's new.",
+                (NIIF_INFO | NIIF_RESPECT_QUIET_TIME) as u32,
+                Balloon::WhatsNew,
+            )
+    }
+
+    /// A notification was clicked. An update's release page is opened here; true
+    /// when the app is to show what's new instead.
+    pub fn notification_clicked(&self) -> bool {
+        match &self.balloon {
+            Balloon::Nothing => false,
+            Balloon::Update(url) => {
+                self.open_update(url);
+                false
+            }
+            Balloon::WhatsNew => true,
+        }
+    }
+
+    fn open_update(&self, url: &str) {
+        if !UpdateAccess::detect().is_available() {
+            return;
+        }
+        let url: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: only a validated HTTPS release URL is retained. The owned
+        // NUL-terminated buffer lives through the synchronous shell call.
+        unsafe {
+            crate::bindings::ShellExecuteW(
+                Some(self.host),
+                windows_core::w!("open"),
+                windows_core::PCWSTR(url.as_ptr()),
+                None,
+                None,
+                crate::bindings::SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    fn show_balloon(&mut self, title: &str, message: &str, flags: u32, about: Balloon) -> bool {
         let mut data = self.data();
         data.uFlags = crate::bindings::NIF_INFO as u32;
-        let message = format!("ElevenClock-rs {version} is available");
         for (slot, unit) in data.szInfo.iter_mut().take(255).zip(message.encode_utf16()) {
             *slot = unit;
         }
         for (slot, unit) in data
             .szInfoTitle
             .iter_mut()
-            .zip("ElevenClock-rs update".encode_utf16())
+            .take(63)
+            .zip(title.encode_utf16())
         {
             *slot = unit;
         }
-        data.dwInfoFlags = crate::bindings::NIIF_INFO as u32;
-        self.release_url = Some(url.to_owned());
+        data.dwInfoFlags = flags;
         // SAFETY: initialized structure and bounded NUL-terminated inline buffers;
         // this call runs on the tray's owning UI thread.
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_MODIFY as u32, &mut data);
-        }
-    }
-    pub fn open_update(&self) {
-        if !UpdateAccess::detect().is_available() {
-            return;
-        }
-        if let Some(url) = &self.release_url {
-            let url: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
-            // SAFETY: only a validated HTTPS release URL is retained. The owned
-            // NUL-terminated buffer lives through the synchronous shell call.
-            unsafe {
-                crate::bindings::ShellExecuteW(
-                    Some(self.host),
-                    windows_core::w!("open"),
-                    windows_core::PCWSTR(url.as_ptr()),
-                    None,
-                    None,
-                    crate::bindings::SW_SHOWNORMAL,
-                );
-            }
-        }
+        let accepted = unsafe { Shell_NotifyIconW(NIM_MODIFY as u32, &mut data) }.as_bool();
+        self.balloon.shown(about, accepted);
+        accepted
     }
 
     /// Update the tooltip for the replacement mode.
@@ -152,7 +186,7 @@ impl Tray {
         }
         self.notify_problem(
             "ElevenClock-rs could not open the program or document. Check its path in Settings.",
-            crate::bindings::NIIF_ERROR as u32,
+            NIIF_ERROR as u32,
         );
     }
 
@@ -160,32 +194,14 @@ impl Tray {
         if self.registered {
             self.notify_problem(
                 "ElevenClock-rs still could not verify the Windows clock on a taskbar. Open Settings → Support for details.",
-                crate::bindings::NIIF_INFO as u32,
+                NIIF_INFO as u32,
             );
         }
     }
 
     fn notify_problem(&mut self, message: &str, flags: u32) {
-        // A click on this balloon must not open an earlier update's release page.
-        self.release_url = None;
-        let mut data = self.data();
-        data.uFlags = crate::bindings::NIF_INFO as u32;
-        for (slot, unit) in data.szInfo.iter_mut().take(255).zip(message.encode_utf16()) {
-            *slot = unit;
-        }
-        for (slot, unit) in data
-            .szInfoTitle
-            .iter_mut()
-            .zip("ElevenClock-rs".encode_utf16())
-        {
-            *slot = unit;
-        }
-        data.dwInfoFlags = flags;
-        // SAFETY: initialized structure and bounded NUL-terminated inline buffers;
-        // this call runs on the tray's owning UI thread.
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_MODIFY as u32, &mut data);
-        }
+        // A click on this balloon must open nothing earlier.
+        self.show_balloon("ElevenClock-rs", message, flags, Balloon::Nothing);
     }
 }
 

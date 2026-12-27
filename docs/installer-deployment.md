@@ -314,6 +314,28 @@ organization." It needs no restart. Setup neither creates nor removes the value,
 it separately. All values and their effect are in
 [Machine policy](adr/0003-update-checks.md#machine-policy).
 
+## What users see after an update
+
+Also after a silent update with update checks turned off, users are told what changed in
+releases that have something to tell: a banner in Settings and an item in the clock's
+menu, until they open or dismiss it, and for some releases one Windows notification.
+Nothing opens by itself. No request is made until a user clicks; then their default browser
+opens `https://tjorim.github.io/ElevenClock-rs/docs/whats-new/`, a page of the changes
+without downloads. If your web filter blocks that address, the browser shows its own
+error. Someone who has never opened Settings hears nothing of the update from 0.5.0, which
+left no trace of its use, but does hear of later ones.
+
+To turn off the notification for every user of a PC, set this machine policy as an
+administrator or SYSTEM:
+
+```bat
+reg add "HKLM\Software\Policies\ElevenClock-rs" /v DisableWhatsNewNotification /t REG_DWORD /d 1 /f
+```
+
+It takes the same values as `DisableUpdateChecks`, which does not affect it. The banner,
+the menu item and the **What's new** button stay. The rules are in
+[Notification after an update](design/interaction.md#notification-after-an-update).
+
 ## Trust and AppLocker
 
 The installer, the app and the uninstaller are not code-signed, so Windows may warn about

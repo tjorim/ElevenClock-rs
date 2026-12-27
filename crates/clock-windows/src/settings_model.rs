@@ -18,6 +18,7 @@ use crate::{
     preferences_store::{PreferenceSession, PreferencesStore, StoreError},
     render::Overflow,
     theme::contrast_ratio,
+    whats_new,
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
@@ -527,6 +528,29 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
         self.session.decline_template_links()
     }
+    /// Whether to show the banner and the menu item of an update.
+    pub fn announces_update(&self) -> bool {
+        self.session.announces_update(&whats_new::RELEASE)
+    }
+    /// Whether to show the Windows notification of an update.
+    pub fn notifies_update(&self) -> bool {
+        self.session.notifies_update(&whats_new::RELEASE)
+    }
+    /// This start shows no window; see [`PreferenceSession::quiet_start`].
+    pub fn quiet_start(&mut self) {
+        let saved = self.session.quiet_start(&whats_new::RELEASE);
+        log_unsaved(saved);
+    }
+    /// The changes were opened or dismissed. Saved at once; the draft stays as it is.
+    pub fn release_notes_seen(&mut self) {
+        let saved = self.session.release_notes_seen(&whats_new::RELEASE);
+        log_unsaved(saved);
+    }
+    /// The notification was shown. Saved at once, like the above.
+    pub fn update_notified(&mut self) {
+        let saved = self.session.update_notified(&whats_new::RELEASE);
+        log_unsaved(saved);
+    }
     pub fn saving_blocked(&self) -> bool {
         matches!(
             self.session.load_error(),
@@ -651,6 +675,12 @@ impl<S: PreferencesStore> SettingsController<S> {
                 ApplyOutcome::NotSaved(error.to_string())
             }
         }
+    }
+}
+
+fn log_unsaved(saved: Result<(), StoreError>) {
+    if let Err(error) = saved {
+        crate::logging::log(&format!("preferences not saved: {}", error.log_text()));
     }
 }
 
