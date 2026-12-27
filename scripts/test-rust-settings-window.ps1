@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This changes display settings and sends real input; it only runs on ephemeral GitHub runners' }
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
-Add-Type -ReferencedAssemblies Accessibility @'
+Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -126,6 +126,13 @@ public static class SettingsEvidence {
         if (ChangeDisplaySettingsExW(null, ref mode, IntPtr.Zero, 0, IntPtr.Zero) != 0)
             throw new InvalidOperationException("Display mode change failed");
     }
+}
+'@
+# On its own: naming an assembly leaves out the ones that are there by default.
+Add-Type -ReferencedAssemblies Accessibility @'
+using System;
+using System.Runtime.InteropServices;
+public static class SettingsAccessible {
     [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
     // The name a screen reader takes for a standard control.
     public static string Name(IntPtr window) {
@@ -279,7 +286,7 @@ function Test-Keyboard {
             ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.ClassName)" })
         Assert-Check 'every focusable control has a name' ($unnamed.Count -eq 0) ($unnamed -join ', ')
         $edits = Get-Edits $window
-        $names = @([SettingsEvidence]::Name($edits.Format), [SettingsEvidence]::Name($edits.Size))
+        $names = @([SettingsAccessible]::Name($edits.Format), [SettingsAccessible]::Name($edits.Size))
         Assert-Check 'the text fields are named' ($names[0] -eq 'Format' -and $names[1] -eq 'Maximum font size in points') ($names -join ' | ')
         $context.observed.editFields = @($edits.Format, $edits.Size | ForEach-Object {
                 $element = [Windows.Automation.AutomationElement]::FromHandle($_)
