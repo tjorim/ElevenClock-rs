@@ -53,10 +53,11 @@ impl Shared {
 
     /// The snapshot, if the window is open and still shows `element`.
     fn read(&self, element: Element) -> Result<Snapshot> {
-        let snapshot = *self
+        let snapshot = self
             .snapshot
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         if self.alive.load(Ordering::Acquire) && element.exists(&snapshot) {
             Ok(snapshot)
         } else {
@@ -149,12 +150,16 @@ fn property(shared: &Arc<Shared>, element: Element, id: PROPERTYID) -> Result<VA
             Kind::HeaderItem => UIA_HeaderItemControlTypeId,
             Kind::DataItem => UIA_DataItemControlTypeId,
         }),
-        UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => bool_variant(true),
+        UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => {
+            bool_variant(element.is_listed(&snapshot))
+        }
         UIA_IsEnabledPropertyId => bool_variant(element.is_enabled(&snapshot)),
         // For the window itself these come from the host provider.
         UIA_IsKeyboardFocusablePropertyId if !root => bool_variant(element.is_focusable(&snapshot)),
         UIA_HasKeyboardFocusPropertyId if !root => bool_variant(element.has_focus(&snapshot)),
-        UIA_LiveSettingPropertyId if element == Element::Title => int_variant(LIVE_SETTING_POLITE),
+        UIA_LiveSettingPropertyId if matches!(element, Element::Title | Element::CopyStatus) => {
+            int_variant(LIVE_SETTING_POLITE)
+        }
         _ => VARIANT::default(),
     })
 }
@@ -583,6 +588,9 @@ impl CalendarAccessible {
                 Notice::MonthAnnounced => {
                     UiaRaiseAutomationEvent(&at(Element::Title), UIA_LiveRegionChangedEventId)
                 }
+                Notice::CopyAnnounced => {
+                    UiaRaiseAutomationEvent(&at(Element::CopyStatus), UIA_LiveRegionChangedEventId)
+                }
             }
         };
     }
@@ -624,8 +632,8 @@ impl Drop for CalendarAccessible {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::{CalendarLayout, Focus};
-    use clock_core::calendar::CalendarState;
+    use crate::calendar::{CalendarLayout, DayLine, Focus};
+    use clock_core::{CompiledFormat, calendar::CalendarState};
     use time::{Date, Month};
 
     fn d(year: i32, month: u8, day: u8) -> Date {
@@ -635,6 +643,7 @@ mod tests {
     fn snapshot(today: Date) -> Snapshot {
         Snapshot {
             state: CalendarState::new(today),
+            day: DayLine::new(&CompiledFormat::parse("%g%V.%u").unwrap(), today),
             focus: Focus::Grid,
             active: true,
             origin: (-1000, 40),
@@ -725,9 +734,14 @@ mod tests {
                 "Previous month",
                 "Next month",
                 "December 2026",
-                "Today"
+                "Today",
+                "2652.7",
+                "Copy",
+                ""
             ]
         );
+        assert!(pattern::<IInvokeProvider>(&top[6], UIA_InvokePatternId).is_ok());
+        assert!(pattern::<IInvokeProvider>(&top[5], UIA_InvokePatternId).is_err());
         let grid = &top[3];
         assert_eq!(children(grid).len(), 7 + 6 * 8);
 
@@ -820,8 +834,11 @@ mod tests {
         );
         let mut next = snapshot(d(2026, 12, 27));
         next.focus = Focus::NextMonth;
-        accessible.set(next);
+        accessible.set(next.clone());
         assert_eq!(focus().as_deref(), Some("Next month"));
+        next.focus = Focus::Copy;
+        accessible.set(next.clone());
+        assert_eq!(focus().as_deref(), Some("Copy"));
         next.active = false;
         accessible.set(next);
         assert_eq!(focus(), None);

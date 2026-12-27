@@ -339,11 +339,13 @@ pub struct PaintContext<'a> {
 }
 /// What the calendar pop-up shows. The runtime compares it to know when an open
 /// pop-up needs redrawing (midnight, clock change, theme).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PopupLook {
     pub today: Date,
     pub theme: Theme,
     pub appearance: SystemAppearance,
+    /// The clock's format, for the selected day.
+    pub format: CompiledFormat,
 }
 
 /// Which of a taskbar's overlay windows was clicked.
@@ -357,7 +359,7 @@ pub enum ClockSlot {
 }
 
 /// The open pop-up: which window it belongs to and what it was given.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct OpenPopup {
     key: TaskbarKey,
     slot: ClockSlot,
@@ -444,7 +446,7 @@ pub trait Platform {
     fn open_popup(&mut self, _anchor: PhysicalRect, _look: &PopupLook) -> Result<(), String> {
         Err("no calendar pop-up on this platform".into())
     }
-    /// Redraw the open pop-up with a new date or colors.
+    /// Redraw the open pop-up with a new date, colors or format.
     fn update_popup(&mut self, _look: &PopupLook) -> Result<(), String> {
         Ok(())
     }
@@ -1675,6 +1677,7 @@ impl<P: Platform> Runtime<P> {
         let toggled_off = !notifications
             && self
                 .popup
+                .as_ref()
                 .is_some_and(|popup| popup.key == key && popup.slot == slot);
         self.close_popup();
         if toggled_off {
@@ -1734,6 +1737,7 @@ impl<P: Platform> Runtime<P> {
             today: self.platform.local_now().date(),
             theme: self.state().preferences().theme(),
             appearance: self.tracker.current(),
+            format: self.state().preferences().format().clone(),
         }
     }
 
@@ -1770,11 +1774,11 @@ impl<P: Platform> Runtime<P> {
     }
 
     /// Close the pop-up once it is no longer the chosen action or its clock is no
-    /// longer where it was opened, and redraw it when the date or appearance
-    /// changed. The clock timer already wakes at midnight, so the pop-up needs no
-    /// timer of its own.
+    /// longer where it was opened, and redraw it when the date, appearance or
+    /// clock format changed. The clock timer already wakes at midnight, so the
+    /// pop-up needs no timer of its own.
     fn sync_popup(&mut self) {
-        let Some(popup) = self.popup else {
+        let Some(popup) = self.popup.clone() else {
             return;
         };
         // An auto-hide taskbar slides away when the pointer moves to the pop-up,

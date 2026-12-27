@@ -77,6 +77,10 @@ On the taskbar:
   **Settings > Interaction** you can choose the ElevenClock calendar, which shows
   ISO week numbers, instead; a left click then no longer opens Windows notifications,
   so press **Win+N** for those.
+- The ElevenClock calendar shows the selected day in your clock format, so you can
+  look up that 13 October 2026 is `2642.2`. **Copy** or **Ctrl+C** puts it on the
+  clipboard; selecting a day copies nothing. Lines of your format that show a time are
+  left out, and if no date is left, you get the ISO week date.
 - **Right-click** the clock or the tray icon for **Settings**, **Pause clock
   replacement** (shows the Windows clock until you resume) and **Exit**.
 - Starting ElevenClock-rs again from the Start menu opens Settings for the clock that

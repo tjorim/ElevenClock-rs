@@ -45,6 +45,7 @@ Windows.Win32.CreateToolhelp32Snapshot
 Windows.Win32.CreateWindowExW
 Windows.Win32.D2D1CreateFactory
 Windows.Win32.D2D1_ALPHA_MODE_IGNORE
+Windows.Win32.D2D1_DRAW_TEXT_OPTIONS_CLIP
 Windows.Win32.D2D1_DRAW_TEXT_OPTIONS_NONE
 Windows.Win32.D2D1_FACTORY_TYPE_SINGLE_THREADED
 Windows.Win32.D2D1_HWND_RENDER_TARGET_PROPERTIES
@@ -74,6 +75,8 @@ Windows.Win32.DWRITE_TEXT_ALIGNMENT_CENTER
 Windows.Win32.DWRITE_TEXT_ALIGNMENT_LEADING
 Windows.Win32.DWRITE_TEXT_ALIGNMENT_TRAILING
 Windows.Win32.DWRITE_TEXT_METRICS
+Windows.Win32.DWRITE_TRIMMING
+Windows.Win32.DWRITE_TRIMMING_GRANULARITY_CHARACTER
 Windows.Win32.DWRITE_WORD_WRAPPING_NO_WRAP
 Windows.Win32.DWriteCreateFactory
 Windows.Win32.DXGI_FORMAT_B8G8R8A8_UNORM
@@ -218,8 +221,9 @@ Windows.Win32.IDCANCEL
 Windows.Win32.IDC_ARROW
 Windows.Win32.IDI_APPLICATION
 Windows.Win32.IDOK
-Windows.Win32.IDWriteFactory::{CreateTextFormat, CreateTextLayout}
-Windows.Win32.IDWriteTextFormat::{SetParagraphAlignment, SetTextAlignment, SetWordWrapping}
+Windows.Win32.IDWriteFactory::{CreateEllipsisTrimmingSign, CreateTextFormat, CreateTextLayout}
+Windows.Win32.IDWriteInlineObject
+Windows.Win32.IDWriteTextFormat::{SetParagraphAlignment, SetTextAlignment, SetTrimming, SetWordWrapping}
 Windows.Win32.IDWriteTextLayout::{GetMetrics}
 Windows.Win32.IDYES
 Windows.Win32.IInvokeProvider

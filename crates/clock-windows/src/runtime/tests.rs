@@ -296,7 +296,7 @@ impl Platform for Fake {
         Ok(())
     }
     fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
-        self.calls.push(Call::UpdatePopup(*look));
+        self.calls.push(Call::UpdatePopup(look.clone()));
         if self.popup_fails {
             return Err("EndDraw failed".into());
         }
@@ -4038,7 +4038,7 @@ fn an_open_popup_moves_today_at_midnight_on_the_clock_timer() {
     runtime.platform.now = wall("2026-10-15T00:00:00+00:00");
     runtime.handle(Input::Timer);
     let calls = popup_calls(&take(&mut runtime));
-    let [Call::UpdatePopup(look)] = calls[..] else {
+    let [Call::UpdatePopup(look)] = &calls[..] else {
         panic!("{calls:?}");
     };
     assert_eq!(look.today, runtime.platform.now.date());
@@ -4052,7 +4052,7 @@ fn an_open_popup_follows_the_appearance_and_closes_if_it_cannot_redraw() {
     runtime.platform.appearance = SystemAppearance::Dark;
     runtime.handle(Input::Signal(Signal::AppearanceMaybeChanged));
     let calls = popup_calls(&take(&mut runtime));
-    let [Call::UpdatePopup(look)] = calls[..] else {
+    let [Call::UpdatePopup(look)] = &calls[..] else {
         panic!("{calls:?}");
     };
     assert_eq!(look.appearance, SystemAppearance::Dark);
@@ -4064,6 +4064,23 @@ fn an_open_popup_follows_the_appearance_and_closes_if_it_cannot_redraw() {
         popup_calls(&take(&mut runtime))[..],
         [Call::UpdatePopup(_), Call::ClosePopup]
     ));
+}
+
+#[test]
+fn an_open_popup_follows_a_changed_clock_format() {
+    let mut runtime = popup_open();
+    apply(
+        &mut runtime,
+        Preferences {
+            format: "%A %H:%M".into(),
+            ..app_calendar()
+        },
+    );
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(look.format, CompiledFormat::parse("%A %H:%M").unwrap());
 }
 
 #[test]

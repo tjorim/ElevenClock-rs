@@ -2,7 +2,7 @@
 //! not timezone rules. No clock access or expression evaluation is performed.
 use crate::{Cadence, ClockText};
 use std::{fmt, fmt::Write as _, ops::Range};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 pub const MAX_INPUT_SCALARS: usize = 256;
 pub const MAX_RENDERED_SCALARS: usize = 512;
@@ -81,6 +81,14 @@ impl Directive {
             'B' => Self::MonthLong,
             _ => return None,
         })
+    }
+
+    /// Whether it says something about the time of day.
+    const fn is_time(self) -> bool {
+        matches!(
+            self,
+            Self::Hour | Self::Hour12 | Self::Minute | Self::Second | Self::AmPm
+        )
     }
 
     fn write(self, out: &mut dyn fmt::Write, at: &OffsetDateTime) -> fmt::Result {
@@ -267,6 +275,54 @@ impl CompiledFormat {
         Ok(ClockText {
             lines: output.text.split('\n').map(str::to_owned).collect(),
         })
+    }
+
+    /// The lines for a whole day, such as one picked in a calendar: those
+    /// without a time token, because a time says nothing about another day.
+    /// If none of them has a date, the ISO week date (the first preset).
+    ///
+    /// The clock's output bound does not apply: it is there for the taskbar, and
+    /// the input bound already limits the result.
+    pub fn render_day(&self, date: Date) -> ClockText {
+        let at = date.midnight().assume_utc();
+        #[derive(Default)]
+        struct Line {
+            text: String,
+            timed: bool,
+            dated: bool,
+        }
+        let mut lines = vec![Line::default()];
+        for piece in &self.pieces {
+            match piece {
+                Piece::Literal(text) => {
+                    for (index, part) in text.split('\n').enumerate() {
+                        if index > 0 {
+                            lines.push(Line::default());
+                        }
+                        if let Some(line) = lines.last_mut() {
+                            line.text.push_str(part);
+                        }
+                    }
+                }
+                Piece::Directive(directive) => {
+                    if let Some(line) = lines.last_mut() {
+                        line.timed |= directive.is_time();
+                        line.dated |= !directive.is_time();
+                        // Writing to a String cannot fail.
+                        let _ = directive.write(&mut line.text, &at);
+                    }
+                }
+            }
+        }
+        lines.retain(|line| !line.timed);
+        if !lines.iter().any(|line| line.dated) {
+            return Self::parse(PRESETS[0].format)
+                .expect("the preset is valid and has no time token")
+                .render_day(date);
+        }
+        ClockText {
+            lines: lines.into_iter().map(|line| line.text).collect(),
+        }
     }
 
     /// Preview user-supplied samples without reading system time or zone rules.
