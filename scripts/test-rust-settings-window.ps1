@@ -267,6 +267,35 @@ function Get-ListState($Window) {
     $where = if ($list -eq [IntPtr]::Zero) { 'closed' } else { $r = Get-Rect $list; "open at $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)" }
     "$where front=$(if ($front -eq $Window.Handle) { 'Settings' } else { [SettingsEvidence]::ControlText($front) })"
 }
+function Copy-Screen($Area) {
+    $bitmap = New-Object Drawing.Bitmap ($Area.Right - $Area.Left), ($Area.Bottom - $Area.Top)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try { $graphics.CopyFromScreen($Area.Left, $Area.Top, 0, 0, $bitmap.Size) } finally { $graphics.Dispose() }
+    $bitmap
+}
+# Open and close the list of the drop-down with the keyboard on it. Returns how much
+# of its place on the screen looked different while it was open, in percent.
+function Measure-ShownList($Window) {
+    Press 'Enter'
+    Start-Sleep -Milliseconds 300
+    $list = [SettingsEvidence]::FindWindowW('ElevenClock-rs.SettingsList', [NullString]::Value)
+    if ($list -eq [IntPtr]::Zero) { throw 'Enter opened no list' }
+    $area = Get-Rect $list
+    $with = Copy-Screen $area
+    Press 'Escape'
+    Start-Sleep -Milliseconds 300
+    $without = Copy-Screen $area
+    try {
+        $changed = 0; $total = 0
+        for ($y = 0; $y -lt $with.Height; $y += 4) {
+            for ($x = 0; $x -lt $with.Width; $x += 4) {
+                $total++
+                if ($with.GetPixel($x, $y) -ne $without.GetPixel($x, $y)) { $changed++ }
+            }
+        }
+        [Math]::Round(100 * $changed / $total, 1)
+    } finally { $with.Dispose(); $without.Dispose() }
+}
 function Click-Edit($Window, [string]$Name) {
     $edit = (Get-Edits $Window)[$Name]
     # UI Automation in PowerShell cannot focus a standard text field, so walk to it
@@ -397,6 +426,10 @@ function Test-Keyboard {
         Click-Element $window 'Font family'
         Press 'Escape'
         Assert-Check 'Escape closes the list, not the window' (!$window.Process.HasExited -and !(Find-Element $window 'Choices'))
+        # Windows can lose the first frame of a window, which then stays invisible.
+        $shown = @(foreach ($time in 1..5) { Measure-ShownList $window })
+        $context.observed.listPixels = $shown
+        Assert-Check 'an open list is visible every time' (@($shown | Where-Object { $_ -lt 2 }).Count -eq 0) "changed pixels in percent: $($shown -join ', ')"
 
         Set-EditText $window 'Format' '%H %Q'
         $message = @(Get-Elements $window | Where-Object { $_.Current.Name -like '*not a supported token*' })

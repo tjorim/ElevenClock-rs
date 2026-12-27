@@ -511,6 +511,14 @@ fn present(
     Ok(())
 }
 
+/// Wait for a compositor pass before drawing in a window that was just shown.
+/// A frame presented while it is hidden or straight after showing can be lost, and
+/// `EndDraw` still succeeds: the window then stays invisible until it is redrawn.
+fn after_showing() {
+    // SAFETY: takes no arguments. On failure there is nothing to wait for.
+    let _ = unsafe { DwmFlush() };
+}
+
 /// A child control and where it was last put.
 struct Child {
     hwnd: HWND,
@@ -899,8 +907,6 @@ impl Surface {
             self.view.close_popup();
             return;
         }
-        // SAFETY: our own window.
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
         self.list = Some(ListWindow {
             hwnd,
             owner,
@@ -908,6 +914,12 @@ impl Surface {
             painted: Vec::new(),
             bounds,
         });
+        // SAFETY: our own window.
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+        after_showing();
+        if let Err(error) = self.paint_list() {
+            self.failure = Some(error);
+        }
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -1342,8 +1354,10 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
         }
+        after_showing();
         with_surface(|surface| {
             surface.painted.clear();
+            surface.preview.surface.mark_dirty();
             surface.render();
         });
         Ok(Self {
