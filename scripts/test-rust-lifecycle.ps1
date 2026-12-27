@@ -258,11 +258,12 @@ try {
     if ($app.HasExited) { throw 'Closing Settings stopped the application' }
     $results.steps.closeToBackground = 'Settings closed; process kept running'
     # Windows keeps the drawing and automation libraries that the first Settings window
-    # loads, so its cost is judged apart from that of an Explorer restart.
+    # loads (+61..+78 handles measured on the hosted runners; opening it again adds
+    # none), so its cost is judged apart from that of an Explorer restart.
     Start-Sleep -Seconds 5
     $afterSettings = Sample $app
     $results.steps.afterSettingsSample = $afterSettings
-    if ($afterSettings.handles -gt $idle.handles + 60) { throw "Handles kept after the first Settings window: $($idle.handles) -> $($afterSettings.handles)" }
+    if ($afterSettings.handles -gt $idle.handles + 100) { throw "Handles kept after the first Settings window: $($idle.handles) -> $($afterSettings.handles)" }
 
     # 5. Explorer restarts: the process survives, helpers do not accumulate, and
     #    handles/threads return to their steady state.
@@ -308,7 +309,8 @@ try {
         $final = Sample $app
         $results.steps.afterRestartsSample = $final
         # The first recovery recreates overlays and their graphics resources once
-        # (+41..+44 handles measured on hosted and desktop Windows 11), then counts
+        # (+41..+44 handles measured on hosted and desktop Windows 11, less when Settings
+        # has already loaded the same libraries), then counts
         # plateau. Bound that step, and judge accumulation from the first recovery.
         $settled = $restarts[0].after
         Write-Host "Handles: $($idle.handles) idle, $($afterSettings.handles) after Settings, $($settled.handles) after the first Explorer restart, $($final.handles) after the last"
