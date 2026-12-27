@@ -430,7 +430,7 @@ try {
     Click (Control $window $PAGE.Interaction 1318)
     Wait-Until { [SettingsNative]::IsWindowEnabled($combo) } 'The ElevenClock calendar must enable the theme list'
     Assert ([SettingsNative]::AccessibleName($combo) -like 'Calendar theme*') "Theme list is named '$([SettingsNative]::AccessibleName($combo))'"
-    Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow the clock') "Following the clock must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
+    Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow Windows') "Following Windows must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
     Focus-Themes
     Wait-Until { (Entries) -eq 6 } 'The theme file was not listed'
     Wait-Until { (Theme-Line) -like 'harness-broken.json cannot be used:*' } 'The broken file is not named'
@@ -445,7 +445,7 @@ try {
     [IO.File]::WriteAllText($goodFile, '{ "version": 1, "name": "Harness theme" }')
     Restart-Settings
     Assert ((Chosen-Theme) -eq 'harness-good.json (cannot be used)') "The broken choice shows as '$(Chosen-Theme)'"
-    Wait-Until { (Theme-Line) -like 'This theme cannot be used:*follows the clock.' } 'Problem not named'
+    Wait-Until { (Theme-Line) -like 'This theme cannot be used:*follows Windows.' } 'Problem not named'
     Capture-Window $window 'theme-broken.png'
 
     Focus-Themes
@@ -565,8 +565,8 @@ try {
 
     # Back to the defaults for the steps that follow.
     Focus-Themes
-    Press 0x24                     # Home: Follow the clock
-    Wait-Until { (Chosen-Theme) -eq 'Follow the clock' } "Home chose '$(Chosen-Theme)'"
+    Press 0x24                     # Home: Follow Windows
+    Wait-Until { (Chosen-Theme) -eq 'Follow Windows' } "Home chose '$(Chosen-Theme)'"
     Click (Control $window $PAGE.Interaction 1312)
     Click (Control $window 0 1105)
     Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_theme|app_calendar' } 'The default calendar was not saved'

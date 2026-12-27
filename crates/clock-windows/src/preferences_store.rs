@@ -415,7 +415,7 @@ struct Document {
     // and never together with `click_action`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     app_calendar: Option<bool>,
-    // Version 14: the calendar's theme; absent means it follows the clock. Read
+    // Version 14: the calendar's theme; absent means it follows Windows. Read
     // as any value, so that a name this version cannot use, or something that is
     // no name at all, costs only the theme and not the other preferences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
