@@ -366,7 +366,9 @@ Windows.Win32.SHChangeNotify
 Windows.Win32.SHDeleteEmptyKeyW
 Windows.Win32.SHGetKnownFolderPath
 Windows.Win32.SMTO_ABORTIFHUNG
+Windows.Win32.SM_CXSCREEN
 Windows.Win32.SM_CXSMICON
+Windows.Win32.SM_CYSCREEN
 Windows.Win32.SM_CYSMICON
 Windows.Win32.SPI_GETHIGHCONTRAST
 Windows.Win32.SPI_GETNONCLIENTMETRICS

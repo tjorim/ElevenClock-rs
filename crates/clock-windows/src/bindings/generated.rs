@@ -6723,7 +6723,9 @@ impl Default for SID_AND_ATTRIBUTES {
 pub type SID_NAME_USE = i32;
 pub type SIZE_T = usize;
 pub const SMTO_ABORTIFHUNG: i32 = 2;
+pub const SM_CXSCREEN: i32 = 0;
 pub const SM_CXSMICON: i32 = 49;
+pub const SM_CYSCREEN: i32 = 1;
 pub const SM_CYSMICON: i32 = 50;
 pub const SPI_GETHIGHCONTRAST: i32 = 66;
 pub const SPI_GETNONCLIENTMETRICS: i32 = 41;
