@@ -838,8 +838,10 @@ impl Surface {
         let mut moved = false;
         let rects = [Some(self.scene.clock), self.scene.second_clock];
         let drawn = self.preview.clock.is_some();
+        let mut appeared = false;
         for (clock, rect) in self.preview.clocks.iter_mut().zip(rects) {
             let place = rect.zip(strip).filter(|_| drawn);
+            appeared |= clock.child.placed.is_none() && place.is_some();
             moved |= clock.child.place(place);
         }
         let calendar = self
@@ -847,7 +849,11 @@ impl Surface {
             .calendar
             .map(|(rect, _)| rect)
             .zip(visible(Id::CalendarPreview));
+        appeared |= self.preview.calendar.placed.is_none() && calendar.is_some();
         moved |= self.preview.calendar.place(calendar);
+        if appeared {
+            after_showing();
+        }
         if moved {
             self.painted.clear();
             self.preview.mark_dirty();
@@ -1521,7 +1527,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         after_showing();
         with_surface(|surface| {
             surface.painted.clear();
-            surface.preview.surface.mark_dirty();
+            surface.preview.mark_dirty();
             surface.render();
         });
         announce_banner(hwnd);
