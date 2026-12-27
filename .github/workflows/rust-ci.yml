@@ -103,6 +103,7 @@ jobs:
       # The managed launcher (ADR 0004) ships only in the managed ZIP, but it must keep
       # building with its resources. Its size is reported so growth is noticed.
       - name: Launcher release build, subsystem, version info and size
+        id: built
         shell: pwsh
         run: |
           cargo build -p clock-launcher --release --target x86_64-pc-windows-msvc --locked
@@ -117,28 +118,35 @@ jobs:
           }
           $app = (Get-Item 'target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe').Length
           "Launcher: $($bytes.Length) bytes; app: $app bytes" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      # Each desktop test restores what it changes, so one failure does not skip the others.
       - name: Settings window in the real app
         shell: pwsh
         run: ./scripts/test-rust-settings.ps1
       # Writes the real machine policy on this disposable runner and removes it again.
       - name: Machine policy that turns update checks off
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-update-policy.ps1 -DisposableMachine
       - name: Native harness setup failures preserve saved data
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: powershell
         run: ./scripts/test-rust-harness-cleanup.ps1
       - name: Native template links, sharing and local presets
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-templates.ps1
       # Only a debug build can have something to announce before the version is raised.
       - name: Debug build with an update to announce
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: cargo build -p clock-app --features whats-new-test --target x86_64-pc-windows-msvc --locked
       # Writes the machine policy on this disposable runner and opens the browser.
       - name: What's new after an update
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-whats-new.ps1 -DisposableMachine
       - name: High contrast, keyboard and real display-scaling feasibility
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: powershell
         run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
       # A build you can run. x64 only; not a release package.

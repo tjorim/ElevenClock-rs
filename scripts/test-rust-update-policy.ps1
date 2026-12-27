@@ -24,12 +24,13 @@ $note = 'Update checks are turned off by your organization.'
 function Click([string]$Name) { Click-Element $window $Name }
 # The report is on the Support page.
 function Report { Get-Field $window 'Report text' }
-function Wait-Served([scriptblock]$Condition, [string]$What) {
+# Not named $Condition: the block below runs inside Wait-Ui, which has its own.
+function Wait-Served([scriptblock]$Served, [string]$What) {
     Wait-Ui {
         # A harmless WM_NULL makes the message loop run its service step now, not at the
         # next clock tick.
         if ($window -ne [IntPtr]::Zero) { [SettingsUi]::PostMessageW($window, 0, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-        & $Condition
+        & $Served
     } $What
 }
 # The update controls: Check now and GitHub Releases on Support, the automatic switch and
