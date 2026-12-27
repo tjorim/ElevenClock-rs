@@ -281,7 +281,9 @@ mod tests {
 
     #[test]
     fn the_help_text_follows_the_click_action_on_existing_elements() {
-        let element = provider(0x2222).provider();
+        // Dropping it would end the element.
+        let accessible = provider(0x2222);
+        let element = accessible.provider();
         for text in ["Opens one thing", "Opens another"] {
             set_help_text(text);
             let value = property(&element, UIA_HelpTextPropertyId).unwrap();
