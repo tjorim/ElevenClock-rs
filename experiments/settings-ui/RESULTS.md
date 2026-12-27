@@ -26,7 +26,7 @@ compare the candidates with each other. Memory was sampled for 10 seconds, not 6
 | High contrast | follows Windows | ignored: the page stays white |
 | Close with a dialog open | **crashes, 5 of 5** (`0xC0000005`) | fine, 5 of 5 |
 | The same without the custom title bar | fine, 5 of 5 | - |
-| Font kept after Tab through the page | **no** when the list starts with a blank entry | yes |
+| Font kept after Tab through the page | **no**, the font is cleared; cause unknown | yes |
 
 - The WinUI crash is [windows-rs#5440](https://github.com/microsoft/windows-rs/issues/5440).
   `window_frame` always adds the `TitleBar` that triggers it. Setting only `window_title`
