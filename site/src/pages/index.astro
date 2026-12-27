@@ -47,8 +47,8 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         <article>
           <h3>Never breaks your clock</h3>
           <p>The Windows clock is never changed or disabled. ElevenClock-rs draws on top
-            of it, so clicking still opens the calendar, and exiting brings the
-            original straight back.</p>
+            of it, a click still opens the Windows calendar unless you choose otherwise,
+            and exiting brings the original straight back.</p>
         </article>
         <article>
           <h3>Every display</h3>
@@ -158,6 +158,30 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
            alt="The ElevenClock-rs Settings window with the Time + ISO week date preset, a live preview and the token list">
     </section>
 
+    <section id="calendar" class="calendar">
+      <h2>A calendar with ISO week numbers</h2>
+      <p>Click the clock to open a small calendar beside it, with the week number in front
+        of every week. Pick any day to see and copy it in your own clock format:
+        27 December 2026 is <code>2652.7</code>. It works with the mouse
+        and the keyboard, and tells screen readers what it shows.</p>
+      <p>Follow the clock's colors, choose a built-in theme or
+        <a href={siteUrl('docs/calendar-themes/')}>write your own</a>. The Windows calendar
+        stays the default: switch in <strong>Settings &gt; Interaction</strong>.</p>
+      <div class="calendars">
+        {[
+          ['dark', 'Follow the clock', 'dark colors'],
+          ['paper', 'Paper', 'dark text on a cream background'],
+          ['harbor', 'Harbor', 'light text on a navy background'],
+        ].map(([file, name, colors]) => (
+          <figure>
+            <img src={siteUrl(`docs/design/images/calendar/${file}.png`)} width="302" height="344" loading="lazy"
+                 alt={`The ElevenClock calendar for December 2026 in ${colors}, with ISO weeks 49 to 53 and 1, and 27 December selected`}>
+            <figcaption>{name}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
+
     <section id="install" class="install">
       <h2>Install in a minute</h2>
       <ol>
@@ -222,6 +246,12 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
           is 2026, week 42, Tuesday. Weeks start on Monday and week 1 contains the
           year's first Thursday, so the week-year can differ from the calendar year
           around New Year.</p>
+      </details>
+      <details>
+        <summary>Can a click open a calendar with week numbers?</summary>
+        <p>Yes. In <strong>Settings &gt; Interaction</strong>, choose <strong>Open the
+          ElevenClock calendar, with ISO week numbers</strong>. A left click then no longer
+          opens Windows notifications; press <strong>Win+N</strong> for those.</p>
       </details>
       <details>
         <summary>How does it relate to the original ElevenClock?</summary>

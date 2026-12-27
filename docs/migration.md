@@ -34,7 +34,7 @@ so choose your format again in its Settings window.
 | Pin the clock to the desktop | **Settings > Position > Pin the clock to the desktop when it is off the taskbar** |
 | Covering the Windows clock | In the normal position the clock always covers the Windows one. When the custom clock is elsewhere, the Windows clock stays visible unless you turn on **Settings > Position > Cover the Windows clock** |
 | Start at sign-in | Off by default. Turn it on in **Settings > Startup** |
-| Click the clock for the calendar | Same: left-click opens the Windows calendar and notifications |
+| Click the clock for the calendar | Same: left-click opens the Windows calendar and notifications, or the ElevenClock calendar if you choose it |
 | Right-click menu | Settings, Pause / Resume clock replacement, Exit |
 
 Removed, with no replacement planned:
