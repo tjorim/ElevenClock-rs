@@ -703,12 +703,15 @@ try {
     Assert ([SettingsNative]::GetForegroundWindow() -eq $window) 'Changing startup must not move the window'
     # What Windows would run at logon: the registered command, while the app already runs.
     $registered = Get-Registered
-    $before = @(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     $logon = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru
     if (!$logon.WaitForExit(15000)) { $logon.Kill(); throw 'The logon-style launch did not exit while the app was running' }
     Assert ($logon.ExitCode -eq 0) "Logon-style launch exit code $($logon.ExitCode)"
-    $after = @(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    Assert (($after.Count -eq $before.Count) -and ($after -contains $app.Id)) 'A logon-style launch must not leave a second instance'
+    # The running app starts a short-lived helper from the same executable for each look at
+    # the taskbar, so its children come and go. Nothing else may be left.
+    Assert (!$app.HasExited) 'A logon-style launch must not end the running app'
+    $others = @(Get-CimInstance Win32_Process -Filter "Name = 'elevenclock-rs.exe'" |
+        Where-Object { $_.ProcessId -notin $app.Id, $logon.Id -and $_.ParentProcessId -ne $app.Id })
+    Assert ($others.Count -eq 0) "A logon-style launch must not leave a second instance; found $(@($others | ForEach-Object { "$($_.ProcessId) from $($_.ParentProcessId)" }) -join ', ')"
     Assert ((@(Get-Process -Name elevenclock-rs | Where-Object { [SettingsNative]::Settings($_.Id) -ne [IntPtr]::Zero })).Count -eq 1) 'A logon-style launch must not open another Settings window'
     # Disable: only the dedicated value goes away; the neighbour stays.
     Press 0x20; Start-Sleep -Milliseconds 500
