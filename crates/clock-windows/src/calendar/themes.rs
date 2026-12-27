@@ -11,7 +11,9 @@
 //! the clock* nothing here reads anything.
 use super::CalendarColors;
 use crate::theme::{Rgb, SystemAppearance, contrast_ratio};
-use clock_core::{BuiltInTheme, CalendarTheme, ThemeFileName};
+pub use clock_core::theme::{CORNER_RADIUS_MAX, FONT_MAX, NAME_MAX};
+use clock_core::theme::{CustomTheme, ThemeRule};
+use clock_core::{BuiltInTheme, CalendarTheme, FontColor, ThemeFileName};
 use serde::{Deserialize, Deserializer};
 use std::{
     fmt,
@@ -29,12 +31,6 @@ pub const MAX_BYTES: u64 = 8 * 1024;
 pub const MAX_FILES: usize = 50;
 /// How many folder entries are looked at, whatever they are.
 const MAX_ENTRIES: usize = 500;
-/// Longest theme `name`, in characters.
-pub const NAME_MAX: usize = 48;
-/// Longest `font`, in characters.
-pub const FONT_MAX: usize = 128;
-/// Largest `corner_radius`, in 96-DPI pixels.
-pub const CORNER_RADIUS_MAX: u8 = 12;
 /// Below this ratio text is called hard to read (WCAG AA for normal text).
 pub const READABLE: f64 = 4.5;
 
@@ -257,23 +253,45 @@ struct Fields {
     corner_radius: Option<u64>,
 }
 
-fn color(value: &str, field: &'static str) -> Result<Rgb, ThemeError> {
-    value
-        .strip_prefix('#')
-        .filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-        .map(|value| {
-            let [_, r, g, b] = value.to_be_bytes();
-            Rgb::new(r, g, b)
-        })
-        .ok_or(ThemeError::Color(field))
+impl From<ThemeRule> for ThemeError {
+    fn from(rule: ThemeRule) -> Self {
+        match rule {
+            ThemeRule::Name => Self::Name,
+            ThemeRule::Color(field) => Self::Color(field),
+            ThemeRule::Font => Self::Font,
+            ThemeRule::CornerRadius => Self::CornerRadius,
+        }
+    }
 }
 
-fn plain_name(value: &str, max: usize) -> bool {
-    !value.is_empty()
-        && value == value.trim()
-        && value.chars().count() <= max
-        && !value.chars().any(char::is_control)
+impl From<CustomTheme> for ThemeDocument {
+    fn from(theme: CustomTheme) -> Self {
+        let [
+            background,
+            text,
+            muted_text,
+            week_numbers,
+            today,
+            selected,
+            border,
+        ] = theme
+            .colors()
+            .map(|FontColor { r, g, b }| Rgb::new(r, g, b));
+        Self {
+            name: theme.name().into(),
+            colors: ThemeColors {
+                background,
+                text,
+                muted_text,
+                week_numbers,
+                today,
+                selected,
+                border,
+            },
+            font: theme.font().map(Into::into),
+            corner_radius: theme.corner_radius(),
+        }
+    }
 }
 
 /// Check the contents of one theme file.
@@ -295,40 +313,17 @@ pub fn parse(bytes: &[u8]) -> Result<ThemeDocument, ThemeError> {
         return Err(ThemeError::Version);
     }
     let fields: Fields = serde_json::from_slice(bytes).map_err(reason)?;
-    if !plain_name(&fields.name, NAME_MAX) {
-        return Err(ThemeError::Name);
-    }
-    let colors = ThemeColors {
-        background: color(&fields.background, "background")?,
-        text: color(&fields.text, "text")?,
-        muted_text: color(&fields.muted_text, "muted_text")?,
-        week_numbers: color(&fields.week_numbers, "week_numbers")?,
-        today: color(&fields.today, "today")?,
-        selected: color(&fields.selected, "selected")?,
-        border: color(&fields.border, "border")?,
-    };
-    if fields
-        .font
-        .as_deref()
-        .is_some_and(|font| !plain_name(font, FONT_MAX))
-    {
-        return Err(ThemeError::Font);
-    }
-    let corner_radius = fields
-        .corner_radius
-        .map(|radius| {
-            u8::try_from(radius)
-                .ok()
-                .filter(|radius| *radius <= CORNER_RADIUS_MAX)
-                .ok_or(ThemeError::CornerRadius)
-        })
-        .transpose()?;
-    Ok(ThemeDocument {
-        name: fields.name,
-        colors,
-        font: fields.font,
-        corner_radius,
-    })
+    let colors = [
+        &fields.background,
+        &fields.text,
+        &fields.muted_text,
+        &fields.week_numbers,
+        &fields.today,
+        &fields.selected,
+        &fields.border,
+    ]
+    .map(String::as_str);
+    Ok(CustomTheme::new(fields.name, colors, fields.font, fields.corner_radius)?.into())
 }
 
 fn io_reason(error: &io::Error) -> ThemeError {

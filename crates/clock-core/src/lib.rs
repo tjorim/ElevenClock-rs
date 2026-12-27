@@ -11,6 +11,7 @@ pub use model::*;
 
 pub mod preferences;
 pub mod template;
+pub mod theme;
 pub use preferences::{
     BuiltInTheme, CLOCK_THEME, CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView,
     ClickAction, ClockLocation, EXTRA_WIDTH_MAX, FontColor, Monitors, Preferences,
