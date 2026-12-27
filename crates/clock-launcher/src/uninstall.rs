@@ -1,6 +1,6 @@
 //! `--uninstall`: take the managed copy off this account.
 //!
-//! Only the four known file names are removed (no wildcard, no folder removal), and
+//! Only the five known file names are removed (no wildcard, no folder removal), and
 //! the app's `ElevenClockRust` Run value only when it starts this folder's app or
 //! launcher: the same exact-match rule as the installer's uninstaller. Preferences
 //! and logs are never touched. There is no message box: an administrator's script
@@ -70,13 +70,30 @@ pub fn uninstall(host: &mut dyn Host, ctx: &Context) -> Exit {
             }
         }
     }
+    let mut restore_failed = false;
     if handler_removed && app_kept {
         match host.restore_template_handler(&app) {
             Ok(()) => host.log("template link registration restored"),
-            Err(error) => host.log(&format!(
-                "template link registration not restored: {}",
-                describe(&error)
-            )),
+            Err(error) => {
+                restore_failed = true;
+                host.log(&format!(
+                    "template link registration not restored: {}",
+                    describe(&error)
+                ));
+            }
+        }
+    }
+    // While the app stays, so does the record that keeps links off when the user
+    // turned them off. A removed app is set up afresh by a later launch, and so are
+    // links that could not be put back.
+    if !app_kept || restore_failed {
+        match fs::remove_file(layout.links()) {
+            Ok(()) => host.log("file removed"),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                host.log(&format!("file not removed: {}", describe(&error)));
+                complete = false;
+            }
         }
     }
     if handler_removed && !app_kept && !complete {

@@ -17,11 +17,11 @@ use crate::{
     inventory_support::Code,
     pe, sha256,
     source::{
-        self, APP_EXE, LAUNCHER_EXE, LAUNCHER_OLD, Listed, ListedDigest, Probe, STATE_FILE, SUMS,
-        check_sums, listed_digest,
+        self, APP_EXE, LAUNCHER_EXE, LAUNCHER_OLD, LINKS_FILE, Listed, ListedDigest, Probe,
+        STATE_FILE, SUMS, check_sums, listed_digest,
     },
 };
-use clock_windows::startup::RunKey;
+use clock_windows::{startup::RunKey, template_protocol::Registration};
 use std::{
     any::Any,
     ffi::OsString,
@@ -143,6 +143,8 @@ pub trait Host {
     }
     /// The Run value and its Windows flag.
     fn run_key(&mut self) -> &mut dyn RunKey;
+    /// Register `elevenclock:` links for `app` unless someone else holds them.
+    fn register_template_handler(&mut self, app: &Path) -> io::Result<Registration>;
     fn remove_template_handler(&mut self, _app: &Path) -> io::Result<bool> {
         Ok(false)
     }
@@ -184,6 +186,9 @@ impl Layout {
     }
     pub fn state(&self) -> PathBuf {
         self.destination.join(STATE_FILE)
+    }
+    pub fn links(&self) -> PathBuf {
+        self.destination.join(LINKS_FILE)
     }
 }
 
@@ -349,6 +354,10 @@ fn started(
     local_launcher_current: bool,
 ) -> Observation {
     let exit = start(host, request, layout);
+    // After the start, so it can never hold the app up.
+    if exit == Exit::Done {
+        register_links_once(host, layout);
+    }
     Observation {
         exit,
         local_launcher_current,
@@ -360,6 +369,41 @@ fn started(
             LaunchOutcome::StartFailed
         },
         update_staged: false,
+    }
+}
+
+/// Template links are on by default in the managed copy. The first start that gets
+/// this far decides, and the marker file records it, so that links the user turns off
+/// stay off. The marker is written first: a crash in between then leaves the links off
+/// rather than letting a later run turn them back on. A failure removes it, so the
+/// next start tries again.
+fn register_links_once(host: &mut dyn Host, layout: &Layout) {
+    let marker = layout.links();
+    let written = match marker.try_exists() {
+        Ok(true) => return,
+        Ok(false) => fs::write(&marker, b"Template links have been set up once.\n"),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = written {
+        host.log(&format!(
+            "template links not registered: {}",
+            describe(&error)
+        ));
+        return;
+    }
+    match host.register_template_handler(&layout.app()) {
+        Ok(Registration::Added) => host.log("template links registered"),
+        Ok(Registration::AlreadyOn) => host.log("template links already registered"),
+        Ok(Registration::OtherOwner) => {
+            host.log("template links belong to another copy or program: left alone");
+        }
+        Err(error) => {
+            host.log(&format!(
+                "template links not registered: {}",
+                describe(&error)
+            ));
+            let _ = fs::remove_file(&marker);
+        }
     }
 }
 

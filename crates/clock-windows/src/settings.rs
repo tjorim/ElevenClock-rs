@@ -25,6 +25,7 @@ use crate::{
     support::{
         self, Clipboard, Environment, Progress, RefreshWatch, WindowsClipboard, copy_message,
     },
+    template_protocol::{Links, should_offer},
     update_check::{self, CheckResult, Failure, UpdateAccess, UpdateRuntime, native::Worker},
     update_policy,
 };
@@ -768,17 +769,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 self.templates.is_some(),
             );
         }
-        let enabled = current_executable()
-            .and_then(|exe| crate::template_protocol::enabled(&exe).ok())
-            .unwrap_or(false);
-        set_text(
-            control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_PROTOCOL),
-            if enabled {
-                "Disable template lin&ks"
-            } else {
-                "Enable template lin&ks"
-            },
-        );
+        self.show_link_button(dialog, template_link_state());
         send(
             control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_LINK),
             EM_LIMITTEXT as u32,
@@ -791,6 +782,61 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             96,
             0,
         );
+    }
+
+    fn show_link_button(&self, dialog: HWND, links: Option<Links>) {
+        set_text(
+            control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_PROTOCOL),
+            if links == Some(Links::On) {
+                "Disable template lin&ks"
+            } else {
+                "Enable template lin&ks"
+            },
+        );
+    }
+
+    /// Say on the status line what holds the links now. The registration can change
+    /// outside this window, so this runs whenever the Templates page is opened.
+    fn show_link_state(&mut self, dialog: HWND) {
+        let links = template_link_state();
+        self.show_link_button(dialog, links);
+        // A notice that saving is blocked stays in view.
+        if self.controller.notice().is_none() {
+            self.status = link_sentence(links).to_owned();
+        }
+    }
+
+    /// The offer of a copy that is not managed: before the website opens, where links
+    /// could be turned on and the user has not declined. Returns whether turning them
+    /// on failed.
+    fn offer_template_links(&mut self, dialog: HWND) -> bool {
+        let Some(exe) = current_executable() else {
+            return false;
+        };
+        let Ok(links) = crate::template_protocol::state(&exe) else {
+            return false;
+        };
+        let declined = self.controller.template_links_declined();
+        if !should_offer(links, managed::detect(), declined) {
+            return false;
+        }
+        match ask_template_links(dialog) {
+            Some(true) => {
+                let failed = crate::template_protocol::set_enabled(&exe, true).is_err();
+                self.show_link_button(dialog, template_link_state());
+                failed
+            }
+            Some(false) => {
+                if let Err(error) = self.controller.decline_template_links() {
+                    logging::log(&format!(
+                        "the template link answer was not saved: {}",
+                        error.log_text()
+                    ));
+                }
+                false
+            }
+            None => false,
+        }
     }
 
     fn template_action<P: Platform>(&mut self, dialog: HWND, id: i32, runtime: &mut Runtime<P>) {
@@ -879,6 +925,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 };
             }
             ID_TEMPLATE_WEBSITE => {
+                let links_failed = self.offer_template_links(dialog);
                 let link = self
                     .controller
                     .template()
@@ -903,20 +950,28 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     "Could not open the website editor."
                 }
                 .into();
+                if links_failed {
+                    self.status
+                        .push_str(" Template links could not be turned on.");
+                }
             }
             ID_TEMPLATE_PROTOCOL => {
                 self.status = match current_executable() {
                     Some(exe) => {
-                        let result = crate::template_protocol::enabled(&exe)
-                            .and_then(|on| crate::template_protocol::set_enabled(&exe, !on));
-                        match result {
-                            Ok(()) => "Template link registration updated for your Windows account.".into(),
-                            Err(_) => "Could not change template links. Any other program's registration was preserved.".into(),
+                        let result = crate::template_protocol::state(&exe).and_then(|links| {
+                            crate::template_protocol::set_enabled(&exe, links != Links::On)
+                        });
+                        let now = template_link_state();
+                        if result.is_ok() || now == Some(Links::Taken) {
+                            link_sentence(now)
+                        } else {
+                            "Could not change template links. Any other program's registration was preserved."
                         }
                     }
-                    None => "Could not determine this executable's location.".into(),
-                };
-                self.refresh_templates(dialog, None);
+                    None => "Could not determine this executable's location.",
+                }
+                .into();
+                self.show_link_button(dialog, template_link_state());
             }
             _ => return,
         }
@@ -1972,7 +2027,16 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 let selected =
                     usize::try_from(send(item(dialog, ID_TAB), TCM_GETCURSEL as u32, 0, 0)).ok();
                 if selected.and_then(|index| PAGES.get(index)) == Some(&PAGE_TEMPLATES) {
+                    let library_was_missing = self.templates.is_none();
                     self.retry_template_library(dialog);
+                    // A library that just came back has its own news.
+                    if !(library_was_missing && self.templates.is_some()) {
+                        self.show_link_state(dialog);
+                    }
+                    self.show_status(dialog, runtime);
+                } else if is_link_sentence(&self.status) {
+                    // It belongs to the Templates page.
+                    self.status.clear();
                     self.show_status(dialog, runtime);
                 }
             }
@@ -2536,6 +2600,53 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             // SAFETY: destroys our own dialog on its owning thread.
             let _ = unsafe { DestroyWindow(dialog) };
         }
+    }
+}
+
+fn template_link_state() -> Option<Links> {
+    current_executable().and_then(|exe| crate::template_protocol::state(&exe).ok())
+}
+
+/// The status line's words for a state; `None` is a registry that cannot be read.
+fn link_sentence(links: Option<Links>) -> &'static str {
+    links.map_or(
+        "Could not read the template link registration.",
+        Links::describe,
+    )
+}
+
+fn is_link_sentence(text: &str) -> bool {
+    [
+        None,
+        Some(Links::On),
+        Some(Links::Off),
+        Some(Links::Taken),
+        Some(Links::Abandoned),
+    ]
+    .into_iter()
+    .any(|links| link_sentence(links) == text)
+}
+
+/// `None` when the box could not be shown, so that nothing is remembered. No is the
+/// default button: registering needs a deliberate Yes.
+fn ask_template_links(dialog: HWND) -> Option<bool> {
+    // SAFETY: modal message box owned by our dialog; static strings.
+    let answer = unsafe {
+        MessageBoxW(
+            Some(dialog),
+            w!(
+                "Turn on template links? Open in ElevenClock-rs on the website then opens \
+                 this copy. This changes only your Windows account, and you can turn it off \
+                 on the Templates page."
+            ),
+            w!("ElevenClock-rs"),
+            (MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) as u32,
+        )
+    };
+    match answer {
+        IDYES => Some(true),
+        IDNO => Some(false),
+        _ => None,
     }
 }
 
