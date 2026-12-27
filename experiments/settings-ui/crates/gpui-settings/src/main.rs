@@ -8,7 +8,7 @@ use exp_model::{
 };
 use gpui_kit::base::StyledExt;
 use gpui_kit::component::{
-    ActiveTheme as _, Root, Theme, ThemeMode,
+    ActiveTheme as _, Root, Theme, ThemeMode, WindowExt as _,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     select::{Select, SelectEvent, SelectState},
@@ -17,12 +17,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use time::Month;
 
+actions!(settings_experiment, [NextField, PreviousField]);
+
 fn main() {
     let options = LaunchOptions::from_env();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            // The kit's text area types a tab character. A settings page needs Tab to
+            // move on, as formats cannot contain tabs. Later bindings win.
+            cx.bind_keys([
+                KeyBinding::new("tab", NextField, Some("SettingsPage > Input")),
+                KeyBinding::new("shift-tab", PreviousField, Some("SettingsPage > Input")),
+            ]);
             match options.theme {
                 ThemeChoice::Dark => Theme::change(ThemeMode::Dark, None, cx),
                 ThemeChoice::Light | ThemeChoice::HighContrast | ThemeChoice::System => {
@@ -51,6 +59,14 @@ fn main() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+fn open_test_dialog(window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, |dialog, _, _| {
+        dialog
+            .title("Test dialog")
+            .description("Close the window while this is open.")
+    });
 }
 
 struct SettingsPage {
@@ -92,6 +108,9 @@ impl SettingsPage {
         let labels: Vec<SharedString> = preset_labels().into_iter().map(Into::into).collect();
         let preset = cx.new(|cx| SelectState::new(labels, Some(Default::default()), window, cx));
         let now = now_local();
+        if options.dialog {
+            window.defer(cx, open_test_dialog);
+        }
         let mut page = Self {
             options: options.clone(),
             format: format.clone(),
@@ -177,6 +196,9 @@ impl Render for SettingsPage {
         let calendar_open = self.calendar_open;
         div()
             .id("settings-page")
+            .key_context("SettingsPage")
+            .on_action(|_: &NextField, window, cx| window.focus_next(cx))
+            .on_action(|_: &PreviousField, window, cx| window.focus_prev(cx))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -185,7 +207,11 @@ impl Render for SettingsPage {
             .v_flex()
             .gap_2()
             .child("Preset")
-            .child(Select::new(&self.preset).w_full())
+            .child(
+                Select::new(&self.preset)
+                    .w_full()
+                    .accessibility_label("Preset"),
+            )
             .child("Format (press Enter for a second line)")
             .child(Textarea::new(&self.format).h(px(72.)).aria_label("Format"))
             .when(!error.is_empty(), |this| {
@@ -245,6 +271,11 @@ impl Render for SettingsPage {
                         this.calendar_open = !this.calendar_open;
                         cx.notify();
                     })),
+            )
+            .child(
+                Button::new("dialog")
+                    .label("Open test dialog")
+                    .on_click(|_, window, cx| open_test_dialog(window, cx)),
             )
             .when(calendar_open, |this| this.child(self.calendar_view(cx)))
     }

@@ -1,0 +1,98 @@
+# Temporary: runs the Settings UI experiment (issue #249) on real Windows desktops.
+# It belongs to the experiment branch and must not reach `main`.
+name: Settings UI experiment
+
+on:
+  pull_request:
+    paths:
+      - 'experiments/settings-ui/**'
+      - '.github/workflows/settings-ui-experiment.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: settings-ui-experiment-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-11-arm
+            arch: arm64
+          - runner: windows-2025
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: experiments/settings-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: experiments/settings-ui
+          cache-on-failure: true
+      - run: cargo test --locked -p exp-model
+      - run: cargo build --release --locked -p win32-settings -p winui-settings -p gpui-settings
+
+      # What a user without the runtime sees. Skipped when the image already has it.
+      - name: Start WinUI without the runtime
+        run: |
+          New-Item -ItemType Directory -Force results | Out-Null
+          $query = 'Get-AppxPackage *WindowsAppRuntime.2* | ForEach-Object { "$($_.PackageFullName)" }'
+          $found = @(powershell -NoProfile -Command $query)
+          "Runtime packages before install: $(if ($found) { $found -join ', ' } else { 'none' })" | Tee-Object results/runtime.txt
+          if (!$found) {
+            $p = Start-Process target/release/settings-winui.exe -PassThru
+            Start-Sleep -Seconds 4
+            Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+            $b = [Windows.Forms.SystemInformation]::VirtualScreen
+            $bitmap = New-Object Drawing.Bitmap $b.Width, $b.Height
+            [Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+            $bitmap.Save("$PWD/results/runtime-missing.png")
+            $p.Refresh()
+            "Without the runtime: $(if ($p.HasExited) { 'exited 0x{0:X8}' -f $p.ExitCode } else { 'still open, title: ' + $p.MainWindowTitle })" | Tee-Object results/runtime.txt -Append
+            if (!$p.HasExited) { $p.Kill() }
+          }
+
+      - name: Install the Windows App Runtime
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall.exe'
+          Invoke-WebRequest 'https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-${{ matrix.arch }}.exe' -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "Unexpected signature: $($signature.Status)" }
+          $time = Measure-Command { $script:p = Start-Process $installer -ArgumentList '--quiet' -PassThru -Wait }
+          "Installer: $((Get-Item $installer).Length) bytes, exit $($p.ExitCode), $([int]$time.TotalSeconds) s" | Tee-Object results/runtime.txt -Append
+          if ($p.ExitCode -ne 0) { throw 'Runtime install failed' }
+          powershell -NoProfile -Command 'Get-AppxPackage *WindowsAppRuntime* | ForEach-Object { "$($_.PackageFullName)" }' | Tee-Object results/runtime.txt -Append
+
+      - name: Start, themes, keyboard, names and closing
+        run: ./scripts/test-candidates.ps1
+
+      # Shared virtual machines: good for a rough comparison between candidates only.
+      - name: Rough size, start time and memory
+        if: ${{ !cancelled() }}
+        run: |
+          ./scripts/measure.ps1 -Only settings-win32,settings-winui,settings-gpui -Runs 5 -IdleSeconds 10 -IntervalSeconds 2
+          Get-Content results/runtime.txt -ErrorAction SilentlyContinue | ForEach-Object { "- $_" } | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: settings-ui-${{ matrix.runner }}
+          retention-days: 30
+          path: experiments/settings-ui/results/
+          if-no-files-found: error
+      # The programs themselves, to try on a real PC later.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: settings-ui-programs-${{ matrix.arch }}
+          retention-days: 30
+          path: experiments/settings-ui/target/release/settings-*.exe

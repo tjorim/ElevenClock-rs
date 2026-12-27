@@ -32,6 +32,8 @@ Flags. `--keep-alive` and `--cycles` work in `settings-win32` only, `--ready-fil
 ```text
 --theme system|light|dark|high-contrast
 --calendar
+--dialog          (WinUI and GPUI) open the test dialog at start
+--no-title-bar    (WinUI) leave out the custom title bar
 --ready-file PATH
 --keep-alive
 --cycles N
@@ -46,3 +48,12 @@ Flags. `--keep-alive` and `--cycles` work in `settings-win32` only, `--ready-fil
 The sampler accepts an arbitrary process name, reports private working set and
 private commit, and times launch to the first visible window. It measures Win32 and
 GPUI by default; pass `-Only settings-winui,settings-winui-sc` on Windows 11.
+
+## Automated checks
+
+`.github/workflows/settings-ui-experiment.yml` builds the candidates on GitHub's
+Windows 11 (ARM64) and Windows Server 2025 (x64) machines, installs the Windows App
+Runtime and runs `scripts/test-candidates.ps1`: start, screenshots per theme, control
+names, Tab order, typing, and closing with a dialog open. Results are in the run
+summary and its artifacts. Those machines are shared and virtual, so their timings
+only compare the candidates roughly.

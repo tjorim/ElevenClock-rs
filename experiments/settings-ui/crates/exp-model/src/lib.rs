@@ -39,6 +39,10 @@ pub enum ThemeChoice {
 pub struct LaunchOptions {
     pub theme: ThemeChoice,
     pub calendar: bool,
+    /// Open the test dialog at start, to check closing the window over it.
+    pub dialog: bool,
+    /// WinUI only: leave out the custom title bar (windows-rs#5440).
+    pub no_title_bar: bool,
     pub keep_alive: bool,
     pub cycles: u32,
     pub ready_file: Option<PathBuf>,
@@ -49,6 +53,8 @@ impl Default for LaunchOptions {
         Self {
             theme: ThemeChoice::System,
             calendar: false,
+            dialog: false,
+            no_title_bar: false,
             keep_alive: false,
             cycles: 0,
             ready_file: None,
@@ -73,6 +79,8 @@ impl LaunchOptions {
                     }
                 }
                 "--calendar" => options.calendar = true,
+                "--dialog" => options.dialog = true,
+                "--no-title-bar" => options.no_title_bar = true,
                 "--keep-alive" => options.keep_alive = true,
                 "--cycles" => {
                     options.cycles = args.next().and_then(|v| v.parse().ok()).unwrap_or(0);

@@ -21,9 +21,9 @@ struct SettingsPage {
     preview: String,
     error: String,
     calendar_open: bool,
+    dialog_open: bool,
     year: i32,
     month: Month,
-    ready_marked: bool,
 }
 
 #[derive(Clone)]
@@ -36,6 +36,8 @@ enum Message {
     PrevMonth,
     NextMonth,
     CloseCalendar,
+    OpenDialog,
+    DialogClosed,
 }
 
 impl Component for SettingsPage {
@@ -53,9 +55,9 @@ impl Component for SettingsPage {
             preview: eval.preview,
             error: eval.error.unwrap_or_default(),
             calendar_open: input.calendar,
+            dialog_open: input.dialog,
             year: now.year(),
             month: now.month(),
-            ready_marked: false,
         }
     }
 
@@ -81,17 +83,14 @@ impl Component for SettingsPage {
             Message::FontPicked(None) => {}
             Message::ToggleCalendar => self.calendar_open = !self.calendar_open,
             Message::CloseCalendar => self.calendar_open = false,
+            Message::OpenDialog => self.dialog_open = true,
+            Message::DialogClosed => self.dialog_open = false,
             Message::PrevMonth => self.shift_month(-1),
             Message::NextMonth => self.shift_month(1),
         }
     }
 
     fn view(&self, _input: &Self::Input, context: &mut ViewContext<Self>) -> View {
-        if !self.ready_marked {
-            // Mark ready on the first view pass; the window is about to paint.
-            // The field is not mutated here because view takes &self. The ready
-            // file is written from create via a follow-up in run() instead.
-        }
         let theme = match self.options.theme {
             ThemeChoice::Light => WindowTheme::Light,
             ThemeChoice::Dark => WindowTheme::Dark,
@@ -108,12 +107,14 @@ impl Component for SettingsPage {
             "Preset".into(),
             ComboBox::new()
                 .items_source(presets)
+                .automation_name("Preset")
                 .selected_index(preset_index)
                 .on_selection_changed(context.callback(Message::Preset))
                 .into(),
             "Format (press Enter for a second line)".into(),
             TextBox::new()
                 .text(self.format.replace('\n', "\r\n"))
+                .automation_name("Format")
                 .accepts_return(true)
                 .text_wrapping(TextWrapping::Wrap)
                 .on_text_changed(
@@ -130,18 +131,21 @@ impl Component for SettingsPage {
             "Preview".into(),
             TextBox::new()
                 .text(self.preview.replace('\n', "\r\n"))
+                .automation_name("Preview")
                 .accepts_return(true)
                 .is_read_only(true)
                 .into(),
             "Tokens".into(),
             TextBox::new()
                 .text(TOKEN_HELP.replace('\n', "\r\n"))
+                .automation_name("Tokens")
                 .accepts_return(true)
                 .is_read_only(true)
                 .into(),
             "Font family (editable dropdown)".into(),
             AutoSuggestBox::new()
                 .text(self.font_family.clone())
+                .automation_name("Font family")
                 .items_source(fonts.clone())
                 .on_text_changed(context.callback(|text: Rc<str>| Message::Font(text.to_string())))
                 .into(),
@@ -160,13 +164,34 @@ impl Component for SettingsPage {
                 })
                 .on_click(context.message(Message::ToggleCalendar))
                 .into(),
+            Button::new()
+                .content("Open test dialog")
+                .on_click(context.message(Message::OpenDialog))
+                .into(),
         ];
         if self.calendar_open {
             children.push(self.calendar_view(context));
         }
 
         let body = ScrollViewer::new().content(StackPanel::new().spacing(8.0).children(children));
-        context.window_frame("ElevenClock-rs Settings experiment (WinUI)", body)
+        let title = "ElevenClock-rs Settings experiment (WinUI)";
+        // `window_frame` adds a TitleBar, one half of the crash in windows-rs#5440.
+        let page = if self.options.no_title_bar {
+            context.window_title(title);
+            body.into()
+        } else {
+            context.window_frame(title, body)
+        };
+        page.content_dialog(
+            ContentDialog::new()
+                .title("Test dialog")
+                .content("Close the window while this is open.")
+                .primary_button_text("OK")
+                .close_button_text("Cancel")
+                .default_button(ContentDialogButton::Primary)
+                .on_closed(context.callback(|_: ContentDialogResult| Message::DialogClosed))
+                .is_open(self.dialog_open),
+        )
     }
 }
 
