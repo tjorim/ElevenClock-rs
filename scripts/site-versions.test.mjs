@@ -89,6 +89,7 @@ test('redirect pages keep the query and fragment', () => {
   const forward = forwardingPage('docs/index.html');
   assert.match(forward, /content="0;url=\/ElevenClock-rs\/docs\/"><script>.*to\.hash\|\|=location\.hash/);
   assert.match(forward, /noindex/);
+  assert.match(forwardingPage('design/index.html', 'next/'), /content="0;url=\/ElevenClock-rs\/next\/design\/"/);
 });
 
 test('the list of versions is a page of the latest release', () => {

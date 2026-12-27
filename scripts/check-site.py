@@ -105,7 +105,10 @@ def check(root):
             expected = BASE + relative[len(alias):].removesuffix("index.html")
             if page.redirect != expected:
                 errors.append(f"{relative}: must forward to {expected}")
+        # A page that only Next has forwards there from the main address.
+        to_next = bool(published) and own == "" and page.redirect == BASE + "next/" + relative.removesuffix("index.html")
         for link, leaves_version in page.urls:
+            leaves_version |= to_next
             target = urlsplit(urljoin(current, link))
             if target.netloc != "tjorim.github.io" or target.scheme not in ("http", "https"):
                 continue

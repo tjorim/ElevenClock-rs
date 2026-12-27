@@ -111,6 +111,14 @@ async function assemble(builds, versions, work) {
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, forwardingPage(file));
   }
+  // The app, the README and people link to the main address of pages that are not released yet.
+  const next = versions.at(-1).path;
+  for (const file of pages.get(next)) {
+    if (pages.get('').has(file)) continue;
+    const target = path.join(site, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, forwardingPage(file, next));
+  }
   for (const file of ['selector.css', 'selector.js']) {
     await cp(path.join(root, 'site/versions', file), path.join(site, 'versions', file));
   }

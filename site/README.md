@@ -56,6 +56,9 @@ of its routes that forwards to the main address, so such a link keeps working wh
 release becomes an older one. The app's links and shared template links always use the
 main address.
 
+A page that only Next has forwards there from the main address in the same way, so links
+to it work before the release.
+
 `scripts/build-versions.mjs` builds all of it into `_site/`. It needs the release tags
 in the local clone and replaces `_site/`:
 

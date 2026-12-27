@@ -126,9 +126,10 @@ export function decorate(html, { file, current, versions, pages }) {
   return html;
 }
 
-// The small page that keeps a release's own address working while it is the latest.
-export function forwardingPage(file) {
-  const target = mainBase + route(file);
+// The small page that leads to the same page of the version at `path`: from the latest
+// release's own address to the main one, and from there to Next for pages only it has.
+export function forwardingPage(file, path = '') {
+  const target = mainBase + path + route(file);
   return '<!doctype html><meta charset="utf-8"><title>Redirecting</title>'
     + `<meta http-equiv="refresh" content="0;url=${target}">${KEEP_ADDRESS}`
     + `<meta name="robots" content="noindex"><link rel="canonical" href="${origin}${target}">`
