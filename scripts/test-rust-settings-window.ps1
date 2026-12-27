@@ -260,9 +260,14 @@ function Get-Edits($Window) {
 function Get-EditText([IntPtr]$Edit) { [SettingsEvidence]::ControlText($Edit) }
 function Click-Edit($Window, [string]$Name) {
     $edit = (Get-Edits $Window)[$Name]
-    # Also scrolls it into view.
-    [Windows.Automation.AutomationElement]::FromHandle($edit).SetFocus()
-    Start-Sleep -Milliseconds 200
+    # UI Automation in PowerShell cannot focus a standard text field, so walk to it
+    # with Tab, which also scrolls it into view.
+    foreach ($step in 0..40) {
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement.Current.NativeWindowHandle
+        if ([IntPtr]$focused -eq $edit) { break }
+        if ($step -eq 40) { throw "Tab does not reach the field '$Name'" }
+        Press 'Tab'
+    }
     $rect = New-Object SettingsEvidence+Rect
     [SettingsEvidence]::GetWindowRect($edit, [ref]$rect) | Out-Null
     [SettingsEvidence]::SetCursorPos([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2)) | Out-Null
