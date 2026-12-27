@@ -36,7 +36,6 @@ public static class Lifecycle {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string className, string title);
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int count);
     // Diagnostic: every top-level window of a process, as "class | title | visible".
@@ -105,6 +104,7 @@ public static class Lifecycle {
     }
 }
 '@
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $results = [ordered]@{ executable = $Executable; steps = [ordered]@{} }
 $exe = (Resolve-Path $Executable).Path
@@ -161,24 +161,18 @@ function Capture-Desktop([string]$Name) {
         $bitmap.Save((Join-Path (Resolve-Path $OutputDirectory) "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
-# Choose a click action (a radio button on the Interaction page) in the real Settings.
-function Set-ClickAction([Diagnostics.Process]$P, [int]$Radio) {
+# Choose a click action on the Calendar page of the real Settings.
+function Set-ClickAction([Diagnostics.Process]$P, [string]$Choice) {
     $launch = Start-Process $exe -PassThru
     if (!$launch.WaitForExit(15000)) { $launch.Kill(); throw 'Launch to open Settings did not return' }
-    Wait-Until { Settings-Open $P } 15 'Settings for the click action'
-    $dialog = [Lifecycle]::Settings([uint32]$P.Id)
-    $button = [Lifecycle]::GetDlgItem([Lifecycle]::GetDlgItem($dialog, 116), $Radio)
-    if ($button -eq [IntPtr]::Zero) { throw "No click action $Radio in Settings" }
-    [Lifecycle]::SendMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # BM_CLICK
-    foreach ($id in 1312, 1313, 1318) {
-        $state = [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem([Lifecycle]::GetDlgItem($dialog, 116), $id), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32()
-        if ($state -ne [int]($id -eq $Radio)) { throw "Click action $id has state $state after choosing $Radio" }
-    }
-    # The Interaction tab, for a look at the page (TCM_SETCURFOCUS).
-    [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem($dialog, 1100), 0x1330, [IntPtr]5, [IntPtr]::Zero) | Out-Null
-    Start-Sleep -Milliseconds 500
-    Capture-Desktop "settings-interaction-$Radio"
-    [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem($dialog, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # OK
+    $dialog = Wait-Settings $P
+    Show-InFront $dialog
+    Show-Page $dialog 'Calendar'
+    Select-Entry $dialog 'When you click the clock' $Choice
+    $shown = Get-Value $dialog 'When you click the clock'
+    if ($shown -ne $Choice) { throw "The click action shows '$shown' after choosing '$Choice'" }
+    Capture-Desktop "settings-click-$($Choice -replace '\W', '-')"
+    Click-Element $dialog 'OK' # saves and closes
     Wait-Until { !(Settings-Open $P) } 10 'OK to save and close Settings'
 }
 function Calendar([Diagnostics.Process]$P) { [Lifecycle]::Find([uint32]$P.Id, 'ElevenClock-rs Calendar') }
@@ -327,7 +321,7 @@ try {
         try {
             Wait-Until { (Overlay-Count $app) -gt 0 } 20 'a visible clock'
             Find-Clock $app | Out-Null
-            Set-ClickAction $app 1318
+            Set-ClickAction $app 'ElevenClock calendar'
             if ((Get-Content $preferences -Raw) -notmatch '"app_calendar"\s*:\s*true') { throw 'The chosen calendar was not saved' }
 
             Click-Desktop
@@ -372,7 +366,7 @@ try {
             Click-Clock $app
             Wait-Until { (Calendar $app) -eq [IntPtr]::Zero } 5 'a click on the clock to close the calendar opened by Invoke'
 
-            Set-ClickAction $app 1312
+            Set-ClickAction $app 'Windows calendar'
             if ((Get-Content $preferences -Raw) -match 'app_calendar') { throw 'The Windows calendar was not saved' }
             if ($element.Current.HelpText -ne 'Opens the Windows calendar and notifications') { throw "Help text is '$($element.Current.HelpText)' after going back" }
         } catch {
@@ -387,7 +381,8 @@ try {
     $third = Start-Process $exe -PassThru
     if (!$third.WaitForExit(15000)) { $third.Kill(); throw 'Launch before Exit did not return' }
     Wait-Until { Settings-Open $app } 15 'Settings before Exit'
-    [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem([Lifecycle]::Settings([uint32]$app.Id), 1003), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $settings = Wait-Settings $app
+    Click-Element $settings 'Exit ElevenClock-rs'
     if (!$app.WaitForExit(15000)) { throw 'Exit did not stop the application' }
     if ($app.ExitCode -ne 0) { throw "Exit code $($app.ExitCode)" }
     Wait-Until { (Others).Count -eq 0 } 10 'all helper processes to be gone'

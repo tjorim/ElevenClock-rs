@@ -66,7 +66,7 @@ try {
     }
     $app = Start-Process $Executable -PassThru
     function Wait-Closed([string]$What) {
-        Wait-Until {
+        Wait-Ui {
             $app.Refresh()
             if ($app.HasExited) { throw "Application exited while waiting for: $What" }
             [SettingsUi]::Settings($app.Id) -eq [IntPtr]::Zero
@@ -271,8 +271,8 @@ try {
         @($shell.Windows() | Where-Object { try { $_.Document.Folder.Self.Path -eq $themes } catch { $false } })
     }
     Click 'Open themes folder'
-    Wait-Until { Test-Path -LiteralPath $themes -PathType Container } 'the themes folder to be created' 15
-    Wait-Until { @(Themes-Windows).Count -gt 0 } 'the themes folder to open' 15
+    Wait-Ui { Test-Path -LiteralPath $themes -PathType Container } 'the themes folder to be created' 15
+    Wait-Ui { @(Themes-Windows).Count -gt 0 } 'the themes folder to open' 15
     Themes-Windows | ForEach-Object { $_.Quit() }
 
     # Back to the defaults for the steps that follow.
@@ -288,14 +288,14 @@ try {
     # Turns a color on, which opens the color dialog, and answers it: $null cancels.
     function Pick-Color([string]$Name, $Color) {
         Click $Name
-        Wait-Until { [SettingsUi]::Dialog($app.Id) -ne [IntPtr]::Zero } "the color dialog of '$Name'"
+        Wait-Ui { [SettingsUi]::Dialog($app.Id) -ne [IntPtr]::Zero } "the color dialog of '$Name'"
         $picker = [SettingsUi]::Dialog($app.Id)
         if ($null -eq $Color) { [SettingsUi]::SendMessageW([SettingsUi]::GetDlgItem($picker, 2), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null } # BM_CLICK
         else {
             foreach ($channel in 0..2) { [SettingsUi]::SetText([SettingsUi]::GetDlgItem($picker, 706 + $channel), "$($Color[$channel])") }
             [SettingsUi]::SendMessageW([SettingsUi]::GetDlgItem($picker, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         }
-        Wait-Until { [SettingsUi]::Dialog($app.Id) -eq [IntPtr]::Zero } 'the color dialog to close'
+        Wait-Ui { [SettingsUi]::Dialog($app.Id) -eq [IntPtr]::Zero } 'the color dialog to close'
         Start-Sleep -Milliseconds 300
     }
     # The share of the visible clock's pixels on screen that have this color.
@@ -333,7 +333,7 @@ try {
         $share = Clock-Share $background
         Assert ($share -ge 0 -and $share -lt 0.1) "High contrast must override the chosen background (share $share)"
     } else {
-        Wait-Until { (Clock-Share $background) -gt 0.5 } 'the clock on the taskbar to show the chosen background' 15
+        Wait-Ui { (Clock-Share $background) -gt 0.5 } 'the clock on the taskbar to show the chosen background' 15
     }
     Clock-Share $background 'background-clock.png' | Out-Null
 
@@ -349,7 +349,7 @@ try {
     Click 'Custom background'
     Click 'Apply'
     Assert-Soon { (Get-Content $preferences -Raw) -notmatch 'background_color' } 'Turning the background off was not persisted'
-    Wait-Until { $share = Clock-Share $background; $share -ge 0 -and $share -lt 0.1 } 'the clock to drop the custom background' 15
+    Wait-Ui { $share = Clock-Share $background; $share -ge 0 -and $share -lt 0.1 } 'the clock to drop the custom background' 15
     $steps.background = 'Picker, cancel, persistence, the color on the real clock and the contrast warning passed'
 
     # 8-consent. Automatic update checks are opt-in: enabling one is applied, persisted
@@ -470,7 +470,7 @@ try {
     Show-InFront $window
     $announced = [SettingsUi]::Announcements
     Press 'Alt+F'
-    Wait-Until { Says-Text 'Status refreshed.' } 'Refresh status to finish' 15
+    Wait-Ui { Says-Text 'Status refreshed.' } 'Refresh status to finish' 15
     Start-Sleep -Milliseconds 500
     # Once when the check starts and once when it ends.
     Assert (([SettingsUi]::Announcements - $announced) -ge 2) "Refresh status must announce that it started and finished ($([SettingsUi]::Announcements - $announced))"

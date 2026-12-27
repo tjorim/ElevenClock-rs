@@ -131,7 +131,7 @@ public static class SettingsUi {
 '@
 [SettingsUi]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 
-function Wait-Until([scriptblock]$Condition, [string]$What, [int]$Seconds = 10) {
+function Wait-Ui([scriptblock]$Condition, [string]$What, [int]$Seconds = 10) {
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
     while (!(& $Condition)) {
         if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out waiting for $What" }
@@ -182,7 +182,7 @@ function Show-InFront($Window) {
 
 # The visible Settings window of a process, once there is one.
 function Wait-Settings([Diagnostics.Process]$Process, [int]$Seconds = 20) {
-    Wait-Until {
+    Wait-Ui {
         $Process.Refresh()
         if ($Process.HasExited) { throw "The app exited with $($Process.ExitCode) before Settings opened" }
         [SettingsUi]::Settings($Process.Id) -ne [IntPtr]::Zero
@@ -212,7 +212,7 @@ function Find-Text($Window, [string]$Pattern) {
     @(Get-Elements $Window | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like $Pattern })
 }
 function Wait-Text($Window, [string]$Pattern, [string]$What) {
-    try { Wait-Until { @(Find-Text $Window $Pattern).Count -gt 0 } $What }
+    try { Wait-Ui { @(Find-Text $Window $Pattern).Count -gt 0 } $What }
     catch { throw "$_; the window says: $(@(Get-Elements $Window | ForEach-Object { $_.Current.Name }) -join ' | ')" }
 }
 function Test-Enabled($Window, [string]$Name) { (Get-Element $Window $Name).Current.IsEnabled }
@@ -249,7 +249,7 @@ function Click-Element($Window, [string]$Name) {
 # Clock, Position, Calendar, General or Support.
 function Show-Page($Window, [string]$Page) {
     Click-Element $Window $Page
-    Wait-Until { Test-Selected $Window $Page } "the $Page page"
+    Wait-Ui { Test-Selected $Window $Page } "the $Page page"
 }
 # The entries of an open drop-down list.
 function Get-Entries($Window) {
@@ -258,7 +258,7 @@ function Get-Entries($Window) {
 # Choose an entry of a drop-down by its name, with the keyboard.
 function Select-Entry($Window, [string]$Name, [string]$Entry) {
     Click-Element $Window $Name
-    Wait-Until { @(Get-Entries $Window).Count -gt 0 } "the list of $Name"
+    Wait-Ui { @(Get-Entries $Window).Count -gt 0 } "the list of $Name"
     $entries = @(Get-Entries $Window)
     $at = [array]::IndexOf($entries, $Entry)
     if ($at -lt 0) { Press 'Escape'; throw "'$Name' offers no '$Entry': $($entries -join ' | ')" }
@@ -351,8 +351,8 @@ function Save-Window($Window, [string]$Path) {
 # Delete the chosen saved clock and answer the question the app asks.
 function Remove-SavedClock($Window, [int]$ProcessId, [bool]$Yes) {
     Click-Element $Window 'Delete'
-    Wait-Until { [SettingsUi]::Dialog($ProcessId) -ne [IntPtr]::Zero } 'the question before deleting a saved clock'
+    Wait-Ui { [SettingsUi]::Dialog($ProcessId) -ne [IntPtr]::Zero } 'the question before deleting a saved clock'
     Press $(if ($Yes) { 'Alt+Y' } else { 'Alt+N' })
-    Wait-Until { [SettingsUi]::Dialog($ProcessId) -eq [IntPtr]::Zero } 'the question to close'
+    Wait-Ui { [SettingsUi]::Dialog($ProcessId) -eq [IntPtr]::Zero } 'the question to close'
     Start-Sleep -Milliseconds 300
 }

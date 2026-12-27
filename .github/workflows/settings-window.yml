@@ -8,6 +8,7 @@ on:
       - 'crates/clock-windows/**'
       - 'crates/clock-app/examples/settings_window.rs'
       - 'scripts/block-wsl-prompt.ps1'
+      - 'scripts/rust-settings-ui.ps1'
       - 'scripts/test-rust-settings-window.ps1'
       - '.github/workflows/settings-window.yml'
   workflow_dispatch:

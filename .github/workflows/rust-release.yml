@@ -16,6 +16,7 @@ on:
       - 'scripts/test-rust-release.py'
       - 'scripts/rust-license-check.py'
       - 'scripts/test-rust-license-check.py'
+      - 'scripts/rust-settings-ui.ps1'
       - 'scripts/test-rust-installer.ps1'
       - 'scripts/test-rust-managed.ps1'
       - 'scripts/test-rust-replace.ps1'
