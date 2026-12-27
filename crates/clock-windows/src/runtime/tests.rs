@@ -4127,12 +4127,15 @@ fn an_open_popup_follows_newly_applied_layout_options() {
     let every = [Compact, Large, Comfortable]
         .into_iter()
         .flat_map(|spacing| {
-            (0..8u8).rev().map(move |bits| clock_core::CalendarOptions {
-                spacing,
-                hide_today: bits & 1 != 0,
-                hide_selected_day: bits & 2 != 0,
-                hide_week_numbers: bits & 4 != 0,
-            })
+            (0..16u8)
+                .rev()
+                .map(move |bits| clock_core::CalendarOptions {
+                    spacing,
+                    hide_today: bits & 1 != 0,
+                    hide_selected_day: bits & 2 != 0,
+                    hide_week_numbers: bits & 4 != 0,
+                    three_months: bits & 8 != 0,
+                })
         });
     for options in every {
         apply(
