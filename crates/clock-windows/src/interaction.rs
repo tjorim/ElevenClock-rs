@@ -16,6 +16,7 @@
 //! | Tray icon: context menu, select or keyboard activation | The same fixed menu |
 //! | Screen-reader Invoke on the overlay's UIA element | Same as a left click |
 //! | Menu *Settings* / *Pause* / *Resume* / *Exit* | Open or focus Settings / toggle replacement / quit |
+//! | Menu *What's new in X.Y.Z*, after an update | Open the website's page of changes |
 //!
 //! There is no arbitrary-command, double-click, middle-click or shortcut
 //! customization, and the overlay never relays a mouse click.
@@ -54,13 +55,16 @@ pub enum MenuCommand {
     TogglePause,
     Exit,
     CheckTaskbars,
+    /// Offered only while an update is announced.
+    WhatsNew,
 }
 impl MenuCommand {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Settings,
         Self::TogglePause,
         Self::Exit,
         Self::CheckTaskbars,
+        Self::WhatsNew,
     ];
     /// Stable, non-zero menu item identifier (zero means "no selection").
     pub const fn id(self) -> u32 {
@@ -69,6 +73,7 @@ impl MenuCommand {
             Self::TogglePause => 2,
             Self::Exit => 3,
             Self::CheckTaskbars => 4,
+            Self::WhatsNew => 5,
         }
     }
     pub fn from_id(id: u32) -> Option<Self> {
@@ -83,9 +88,14 @@ pub struct MenuItem {
     /// Drawn bold and chosen by Enter on the menu's first item.
     pub default: bool,
 }
+/// The menu item that opens the changes of this version.
+pub const WHATS_NEW_LABEL: &str = concat!("What's new in ", env!("CARGO_PKG_VERSION"));
+
 /// The menu for the current state. The pause item names the action it performs.
-pub fn menu_items(paused: bool) -> [MenuItem; 4] {
-    [
+/// `announced` adds the changes of an update below Settings. No label carries an
+/// ampersand, so Windows takes each first letter as its key; they all differ.
+pub fn menu_items(paused: bool, announced: bool) -> Vec<MenuItem> {
+    let mut items = vec![
         MenuItem {
             command: MenuCommand::Settings,
             label: "Settings",
@@ -110,7 +120,18 @@ pub fn menu_items(paused: bool) -> [MenuItem; 4] {
             label: "Exit",
             default: false,
         },
-    ]
+    ];
+    if announced {
+        items.insert(
+            1,
+            MenuItem {
+                command: MenuCommand::WhatsNew,
+                label: WHATS_NEW_LABEL,
+                default: false,
+            },
+        );
+    }
+    items
 }
 /// Tray tooltip. It states the mode, because a paused replacement is otherwise
 /// indistinguishable from the original clock.
@@ -322,10 +343,10 @@ mod tests {
 
     #[test]
     fn menu_includes_retry_and_state_aware_pause_label() {
-        let running = menu_items(false);
-        let paused = menu_items(true);
+        let running = menu_items(false, false);
+        let paused = menu_items(true, false);
         assert_eq!(
-            running.map(|item| item.command),
+            running.iter().map(|item| item.command).collect::<Vec<_>>(),
             [
                 MenuCommand::Settings,
                 MenuCommand::TogglePause,
@@ -345,6 +366,30 @@ mod tests {
     }
 
     #[test]
+    fn an_announced_update_adds_its_changes_below_settings() {
+        for paused in [false, true] {
+            let mut items = menu_items(paused, true);
+            assert_eq!(items[1].command, MenuCommand::WhatsNew);
+            assert!(!items[1].default);
+            assert_eq!(
+                items[1].label,
+                format!("What's new in {}", env!("CARGO_PKG_VERSION"))
+            );
+            assert_eq!(
+                MenuCommand::from_id(items[1].command.id()),
+                Some(items[1].command)
+            );
+            // Each first letter is the item's key.
+            let mut keys: Vec<_> = items.iter().map(|item| &item.label[..1]).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), items.len());
+            items.remove(1);
+            assert_eq!(items, menu_items(paused, false));
+        }
+    }
+
+    #[test]
     fn menu_ids_are_nonzero_unique_and_round_trip() {
         let ids: Vec<_> = MenuCommand::ALL.iter().map(|c| c.id()).collect();
         assert!(ids.iter().all(|id| *id != 0));
@@ -355,7 +400,7 @@ mod tests {
             assert_eq!(MenuCommand::from_id(command.id()), Some(command));
         }
         assert_eq!(MenuCommand::from_id(0), None);
-        assert_eq!(MenuCommand::from_id(5), None);
+        assert_eq!(MenuCommand::from_id(6), None);
     }
 
     #[test]

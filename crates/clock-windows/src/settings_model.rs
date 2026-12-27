@@ -18,6 +18,7 @@ use crate::{
     preferences_store::{PreferenceSession, PreferencesStore, StoreError},
     render::Overflow,
     theme::contrast_ratio,
+    whats_new,
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
@@ -525,6 +526,16 @@ impl<S: PreferencesStore> SettingsController<S> {
     /// Saved at once; the draft stays as the user left it.
     pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
         self.session.decline_template_links()
+    }
+    /// Whether to say that the app was updated.
+    pub fn announces_update(&self) -> bool {
+        self.session.announces_update(whats_new::RUNNING)
+    }
+    /// The user opened the notes. Saved at once; the draft stays as it is.
+    pub fn release_notes_opened(&mut self) {
+        if let Err(error) = self.session.release_notes_opened(whats_new::RUNNING) {
+            crate::logging::log(&format!("preferences not saved: {}", error.log_text()));
+        }
     }
     pub fn saving_blocked(&self) -> bool {
         matches!(

@@ -464,6 +464,10 @@ pub trait Platform {
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand>;
     /// Ask the application to open or focus Settings (Settings owns the window).
     fn open_settings(&mut self);
+    /// Whether an update is announced: the menu then offers its changes.
+    fn set_update_announced(&mut self, _announced: bool) {}
+    /// Ask the application to open the changes (Settings owns the preferences).
+    fn open_release_notes(&mut self) {}
     /// (Re-)register the notification-area icon. Called at start, from the shell
     /// replacement path and, while [`Platform::tray_missing`], from the recovery
     /// poll. Failure is expected while Explorer starts or is too busy to answer.
@@ -1850,6 +1854,7 @@ impl<P: Platform> Runtime<P> {
     fn command(&mut self, command: MenuCommand) {
         match command {
             MenuCommand::Settings => self.platform.open_settings(),
+            MenuCommand::WhatsNew => self.platform.open_release_notes(),
             MenuCommand::TogglePause => {
                 let paused = !self.state().is_paused();
                 self.set_paused(paused);

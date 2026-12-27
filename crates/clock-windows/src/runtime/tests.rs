@@ -78,6 +78,7 @@ enum Call {
     Launch(String),
     ShowMenu(Option<ScreenPoint>, bool),
     OpenSettings,
+    OpenReleaseNotes,
     RestoreTray,
     PausedChanged(bool),
     Stop,
@@ -319,6 +320,9 @@ impl Platform for Fake {
     }
     fn open_settings(&mut self) {
         self.calls.push(Call::OpenSettings);
+    }
+    fn open_release_notes(&mut self) {
+        self.calls.push(Call::OpenReleaseNotes);
     }
     fn restore_tray(&mut self) {
         self.calls.push(Call::RestoreTray);
@@ -1711,6 +1715,14 @@ fn the_menu_reports_the_current_mode_and_dispatches_exactly_the_chosen_command()
         vec![Call::ShowMenu(at, false), Call::OpenSettings]
     );
     assert!(!runtime.is_finished());
+
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    runtime.platform.menu_choice = Some(MenuCommand::WhatsNew);
+    runtime.handle(Input::Action(UserAction::ShowMenu(at)));
+    assert_eq!(
+        take(&mut runtime),
+        vec![Call::ShowMenu(at, false), Call::OpenReleaseNotes]
+    );
 }
 
 #[test]

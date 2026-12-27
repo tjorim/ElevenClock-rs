@@ -34,6 +34,7 @@ pub mod template_protocol;
 pub mod templates;
 pub mod update_check;
 pub mod update_policy;
+pub mod whats_new;
 
 pub mod render;
 pub mod theme;

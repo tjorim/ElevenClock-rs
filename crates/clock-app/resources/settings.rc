@@ -226,7 +226,9 @@ BEGIN
     PUSHBUTTON "Re&port a problem", 1506, 90, 175, 85, 14, WS_TABSTOP
     LTEXT "Share diagnostics with your IT administrator.", 1507, 90, 176, 230, 12, NOT WS_VISIBLE
     LTEXT "", 1505, 4, 192, 316, 14
-    LTEXT "", 1107, 4, 212, 316, 10
+    LTEXT "", 1107, 4, 212, 228, 10
+    // Shown in every mode, unlike the update controls below it.
+    PUSHBUTTON "&What's new", 1510, 236, 209, 84, 14, WS_TABSTOP
     PUSHBUTTON "GitH&ub Releases", 1108, 4, 226, 90, 14, WS_TABSTOP
     PUSHBUTTON "Check &now", 1109, 98, 226, 66, 14, WS_TABSTOP
     AUTOCHECKBOX "Check for updates auto&matically", 1110, 170, 227, 150, 12, WS_TABSTOP

@@ -65,6 +65,7 @@ thread_local! {
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    static SHOW_RELEASE_NOTES: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static RESTART: Cell<bool> = const { Cell::new(false) };
     /// Timers `SetTimer` refused, with the delay they were meant to have. They are
@@ -189,6 +190,8 @@ pub struct NativePlatform {
     placements: HashMap<TaskbarKey, OverlayPlacement>,
     /// The calendar pop-up, only while it is open.
     popup: Option<CalendarPopup>,
+    /// The menu offers the changes of an update.
+    update_announced: bool,
     /// The open pop-up's theme, so that its file is read once.
     popup_theme: OpeningTheme,
 }
@@ -917,11 +920,17 @@ impl Platform for NativePlatform {
         ok
     }
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand> {
-        interaction::show_menu(self.host, anchor, paused)
+        interaction::show_menu(self.host, anchor, paused, self.update_announced)
     }
     fn open_settings(&mut self) {
         // Handled by the loop after the current input, which owns the window.
         SHOW_SETTINGS.set(true);
+    }
+    fn set_update_announced(&mut self, announced: bool) {
+        self.update_announced = announced;
+    }
+    fn open_release_notes(&mut self) {
+        SHOW_RELEASE_NOTES.set(true);
     }
     fn restore_tray(&mut self) {
         if let Some(tray) = &mut self.tray {
@@ -1274,10 +1283,14 @@ pub fn run<S: PreferencesStore>(
         sampled_appearance: None,
         placements: HashMap::new(),
         popup: None,
+        update_announced: false,
         popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };
     let mut runtime = Runtime::new(platform, initial);
+    runtime
+        .platform_mut()
+        .set_update_announced(settings.announces_update());
     runtime.start();
     settings.service_updates(&mut runtime);
     if launch == LaunchMode::Interactive {
@@ -1414,6 +1427,9 @@ fn pump<S: PreferencesStore>(
         } else {
             settings.show_or_focus(runtime)?;
         }
+    }
+    if SHOW_RELEASE_NOTES.take() {
+        settings.open_release_notes(runtime)?;
     }
     // Last, so the Support page shows what the work above just changed.
     settings.refresh_support(runtime);

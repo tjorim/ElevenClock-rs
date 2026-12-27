@@ -27,7 +27,7 @@ use crate::{
     },
     template_protocol::{Links, should_offer},
     update_check::{self, CheckResult, Failure, UpdateAccess, UpdateRuntime, native::Worker},
-    update_policy,
+    update_policy, whats_new,
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, FontColor,
@@ -163,6 +163,8 @@ const ID_SUPPORT_FILE_ISSUE: i32 = 1506;
 const ID_SUPPORT_CONTACT_IT: i32 = 1507;
 const ID_SUPPORT_RESTART: i32 = 1508;
 const ID_SUPPORT_LOGS: i32 = 1509;
+/// Opens the website's page of changes. Present in every mode.
+const ID_SUPPORT_WHATS_NEW: i32 = 1510;
 /// Also on the Support page: the version and the update controls.
 pub const ID_VERSION: i32 = 1107;
 pub const ID_UPDATES: i32 = 1108;
@@ -1084,14 +1086,77 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         set_text(control(dialog, PAGE_DATE, ID_TOKENS), TOKEN_HELP);
         // The Startup controls are filled by `show_startup` from the registry.
         // The Support controls are filled by `update_support` from live diagnostics.
+        self.show_intro(dialog);
+        Ok(())
+    }
+
+    /// The paragraph at the top: the welcome, the news of an update or the usual one.
+    fn show_intro(&self, dialog: HWND) {
+        let updated = format!(
+            "ElevenClock-rs was updated to {}. Select What's new on the Support page to see \
+             what changed.",
+            whats_new::RUNNING
+        );
         let intro = if self.welcome {
             "Welcome to ElevenClock-rs. Choose how the clock looks, then select OK. ElevenClock-rs \
              keeps running when you close this window; use its clock or tray menu to exit."
+        } else if self.controller.announces_update() {
+            &updated
         } else {
             "ElevenClock-rs keeps running after you close this window. Choose Exit to stop it; \
              the Windows clock is never changed."
         };
         set_text(item(dialog, ID_INTRO), intro);
+    }
+
+    /// Whether an update is announced.
+    pub fn announces_update(&self) -> bool {
+        self.controller.announces_update()
+    }
+
+    /// Open the changes of this version in the default browser, from the Support page
+    /// or the menu. No request is made by this app. Opened counts as seen; a failure
+    /// keeps the announcement and is told in Settings.
+    pub fn open_release_notes<P: Platform>(
+        &mut self,
+        runtime: &mut Runtime<P>,
+    ) -> Result<(), PlatformError> {
+        let url = wide(&whats_new::page(whats_new::RUNNING));
+        let _com = crate::apartment::Apartment::enter();
+        // SAFETY: a fixed HTTPS address as a live NUL-terminated string; no borrowed
+        // state crosses the shell call, which runs outside window callbacks.
+        let result = unsafe {
+            ShellExecuteW(
+                open_dialog(),
+                w!("open"),
+                PCWSTR(url.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        let opened = result as isize > 32;
+        if opened {
+            self.controller.release_notes_opened();
+            runtime
+                .platform_mut()
+                .set_update_announced(self.controller.announces_update());
+        } else {
+            logging::log("the What's new page could not be opened");
+            // From the menu there may be no window to say so in.
+            self.show_or_focus(runtime)?;
+        }
+        if let Some(dialog) = open_dialog() {
+            self.show_intro(dialog);
+            self.status = if opened {
+                "Opened What's new in your default browser."
+            } else {
+                "Could not open the What's new page. Try again or visit \
+                 tjorim.github.io/ElevenClock-rs in your browser."
+            }
+            .into();
+            self.show_status(dialog, runtime);
+        }
         Ok(())
     }
 
@@ -1744,7 +1809,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             let Some(dialog) = open_dialog() else {
                 break;
             };
-            self.handle(dialog, event, runtime);
+            self.handle(dialog, event, runtime)?;
         }
         Ok(())
     }
@@ -2032,7 +2097,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.set_y_offset(&offset);
     }
 
-    fn handle<P: Platform>(&mut self, dialog: HWND, event: UiEvent, runtime: &mut Runtime<P>) {
+    fn handle<P: Platform>(
+        &mut self,
+        dialog: HWND,
+        event: UiEvent,
+        runtime: &mut Runtime<P>,
+    ) -> Result<(), PlatformError> {
         if matches!(event, UiEvent::Command { .. }) {
             self.pull_inputs(dialog);
         }
@@ -2477,9 +2547,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_theme(theme);
                     edited(self, runtime);
                 }
+                (ID_SUPPORT_WHATS_NEW, 0) => self.open_release_notes(runtime)?,
                 _ => {}
             },
         }
+        Ok(())
     }
 
     /// Apply, and for OK also close. Persists before the clock is told.
