@@ -519,6 +519,13 @@ impl<S: PreferencesStore> SettingsController<S> {
         self.session.load_error().map(ToString::to_string)
     }
     /// A newer app version wrote the data: this version must not overwrite it.
+    pub fn template_links_declined(&self) -> bool {
+        self.session.template_links_declined()
+    }
+    /// Saved at once; the draft stays as the user left it.
+    pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
+        self.session.decline_template_links()
+    }
     pub fn saving_blocked(&self) -> bool {
         matches!(
             self.session.load_error(),

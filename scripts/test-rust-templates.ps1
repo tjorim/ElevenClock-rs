@@ -26,6 +26,7 @@ $clipboard = Get-Clipboard -Raw
 $protocol = 'HKCU:\Software\Classes\elevenclock'
 $protocolWasPresent = Test-Path -LiteralPath $protocol
 $ownedCommand = '"' + $exe + '" --template "%1"'
+$otherCopy = Join-Path (Split-Path $exe) 'other\elevenclock-rs.exe'
 $app = $null
 function Assert($value, [string]$message) { if (!$value) { throw $message }; Write-Output "PASS: $message" }
 . (Join-Path $PSScriptRoot 'confirm-prompt.ps1')
@@ -42,6 +43,23 @@ function Launch-Link([string]$link) {
     $sender = Start-Process -FilePath $exe -ArgumentList '--template', ('"' + $link + '"') -PassThru -WindowStyle Hidden
     Assert ($sender.WaitForExit(10000) -and $sender.ExitCode -eq 0) 'second-instance template sender exits successfully'
     Start-Sleep -Milliseconds 400
+}
+function Wait-Until([scriptblock]$condition, [string]$message) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (!(& $condition) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Assert (& $condition) $message
+}
+function Read-Handler { if (Test-Path -LiteralPath ($protocol + '\shell\open\command')) { (Get-Item -LiteralPath ($protocol + '\shell\open\command')).GetValue('') } }
+# Registers this app's own form for another program, as a copy elsewhere would have.
+function Set-Handler([string]$program) {
+    New-Item -Path ($protocol + '\shell\open\command') -Force | Out-Null
+    Set-Item -LiteralPath $protocol -Value 'URL:ElevenClock-rs template'
+    New-ItemProperty -LiteralPath $protocol -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+    Set-Item -LiteralPath ($protocol + '\shell\open\command') -Value ('"' + $program + '" --template "%1"')
+}
+# Leaves the Templates page and opens it again, which reads the registration.
+function Show-Templates {
+    foreach ($index in 0, 4) { [SettingsNative]::SendMessageW((Control 0 1100), 0x1330, [IntPtr]$index, [IntPtr]::Zero) | Out-Null }
 }
 try {
     foreach ($path in @($preferences, $library)) {
@@ -125,6 +143,26 @@ try {
         Assert ((Text 115 1607) -like '*%C3%A9%20%26%20%E6%97%A5%20%25%25*') 'Windows protocol dispatch preserves Unicode, ampersands and literal percent signs'
         Click 115 1610
         Assert (!(Test-Path -LiteralPath $protocol)) 'disabling template links removes the owned registration'
+
+        $gone = Join-Path (Split-Path $exe) 'gone\elevenclock-rs.exe'
+        Set-Handler $gone
+        Show-Templates
+        Wait-Until { (Text 0 1102) -like '*a copy that is gone*' } 'Settings reports an entry left by a copy that is gone'
+        Click 115 1610
+        Wait-Until { (Read-Handler) -eq $ownedCommand } 'Enable takes over the entry of a program that is gone'
+        Wait-Until { (Text 0 1102) -eq 'Template links are on for this copy.' } 'Settings reports links as on'
+        Click 115 1610
+        Wait-Until { !(Test-Path -LiteralPath $protocol) } 'the taken-over registration can be removed'
+
+        New-Item -ItemType Directory -Path (Split-Path $otherCopy) | Out-Null
+        Set-Content -LiteralPath $otherCopy -Value 'another copy, never run'
+        Set-Handler $otherCopy
+        Show-Templates
+        Wait-Until { (Text 0 1102) -like 'Another copy or program owns*' } 'Settings reports another copy'
+        Click 115 1610
+        Wait-Until { (Text 0 1102) -like 'Another copy or program owns*' } 'Enable refuses while the other copy exists'
+        Assert ((Read-Handler) -eq ('"' + $otherCopy + '" --template "%1"')) 'the existing copy keeps its registration'
+        Remove-Item -LiteralPath $protocol -Recurse
     } else { Write-Output 'SKIP: existing URL handler preserved; scratch-key registration tests cover ownership' }
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
     $rect = New-Object SettingsNative+Rect
@@ -142,9 +180,8 @@ try {
     $cleanupFailures = @()
     foreach ($cleanup in @(
         {
-            if (!$protocolWasPresent -and (Test-Path -LiteralPath ($protocol + '\shell\open\command'))) {
-                if ((Get-Item -LiteralPath ($protocol + '\shell\open\command')).GetValue('') -eq $ownedCommand) { Remove-Item -LiteralPath $protocol -Recurse }
-            }
+            # Only entries this run wrote: every one of them names a program beside the test copy.
+            if (!$protocolWasPresent -and "$(Read-Handler)".StartsWith('"' + (Split-Path $exe) + '\')) { Remove-Item -LiteralPath $protocol -Recurse }
         },
         {
             Get-Process elevenclock-rs -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object {
@@ -166,6 +203,7 @@ try {
         {
             # The disposable executable is removed by exact file path, without recursion.
             Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $otherCopy -ErrorAction SilentlyContinue
             Write-Output ('Evidence: ' + $OutputDirectory)
         }
     )) {
