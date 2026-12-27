@@ -2,7 +2,8 @@
 # Drives the real window with the Windows input queue and reads the real controls:
 # structure, tab order and mnemonics, live preview (including the ISO year boundary),
 # format errors, Apply persistence, Cancel, close-to-background, second-launch focus
-# and Exit. It saves and restores the current user's preferences file.
+# and Exit. It saves and restores the current user's preferences file and calendar
+# themes folder.
 param(
     [string]$Executable = 'target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe',
     [string]$OutputDirectory = 'native-evidence',
@@ -185,6 +186,10 @@ if (Test-Path $preferences) { $backup = [IO.File]::ReadAllBytes($preferences) }
 $templatesFile = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs\templates.json'
 $templatesBackup = if (Test-Path -LiteralPath $templatesFile) { [IO.File]::ReadAllBytes($templatesFile) } else { $null }
 
+$themes = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs\themes'
+$themesBackup = "$themes.harness-backup"
+if (Test-Path -LiteralPath $themesBackup) { throw "A themes backup from an earlier run is still there: $themesBackup" }
+
 # Processes of this executable that exist before the run (other tests, helpers).
 $baseline = @(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
 # --- Startup: the real per-user startup registration is saved, cleared and restored ---
@@ -201,10 +206,13 @@ function Clear-Startup {
 $startupBackup = @{ Run = Get-Registered; Approved = Get-Approved }
 $app = $null
 $isolated = $null
+$themesTouched = $false
 $startupTouched = $false
 try {
     if (Test-Path -LiteralPath $preferences) { Remove-Item -LiteralPath $preferences -Force }
     if (Test-Path -LiteralPath $templatesFile) { Remove-Item -LiteralPath $templatesFile }
+    if (Test-Path -LiteralPath $themes) { Move-Item -LiteralPath $themes -Destination $themesBackup }
+    $themesTouched = $true
     $startupTouched = $true
     Clear-Startup
     # A launcher beside the executable makes it a managed copy (ADR 0004), which registers
@@ -259,7 +267,7 @@ try {
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
     foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
-    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
     Assert ((Control $window $PAGE.Support 1501) -ne [IntPtr]::Zero) 'Missing Support page'
@@ -343,6 +351,104 @@ try {
     Assert ([SettingsNative]::Text((Control $window 0 1101)) -like 'ElevenClock-rs keeps running*') 'Welcome text must only show once'
     Assert ([SettingsNative]::GetForegroundWindow() -eq $window) 'The second launch must bring Settings to the front'
     $steps.cancel = 'Cancel discarded the draft, the clock kept running and a second launch refocused Settings'
+
+    # 8-theme. The calendar theme: the folder is read only when the list is reached,
+    #     a theme file can be chosen, a broken one is named and does not block, and
+    #     the button creates and opens the folder.
+    function Wait-Until([scriptblock]$Condition, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(& $Condition)) {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "$Message; the theme line says '$([SettingsNative]::Text((Control $window $PAGE.Interaction 1331)))'"
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    function Entries { [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1329), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() } # CB_GETCOUNT
+    function Chosen-Theme { [SettingsNative]::Text((Control $window $PAGE.Interaction 1329)) }
+    function Theme-Line { [SettingsNative]::Text((Control $window $PAGE.Interaction 1331)) }
+    function Focus-Themes {
+        Foreground $window
+        [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1329), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+        Wait-Until { (Focused-Id $window) -eq 1329 } 'The theme list did not take the keyboard'
+    }
+    function Restart-Settings {
+        Click (Control $window 0 2)
+        Wait-Settings $false 'Cancel to close Settings'
+        $again = Start-Process $Executable -PassThru
+        if (!$again.WaitForExit(15000)) { $again.Kill(); throw 'Relaunch did not exit' }
+        Wait-Settings $true 'relaunch to show Settings'
+        $script:window = [SettingsNative]::Settings($app.Id)
+        Show-Page $script:window 5
+    }
+    $good = [ordered]@{
+        version = 1; name = 'Harness theme'; background = '#102030'; text = '#FFFFFF'
+        muted_text = '#B0B8C0'; week_numbers = '#90E0C0'; today = '#FFC060'
+        selected = '#406080'; border = '#506070'; corner_radius = 10
+    } | ConvertTo-Json
+    New-Item -ItemType Directory -Path $themes | Out-Null
+    $goodFile = Join-Path $themes 'harness-good.json'
+    [IO.File]::WriteAllText($goodFile, $good)
+    [IO.File]::WriteAllText((Join-Path $themes 'harness-broken.json'), '{ "version": 1')
+
+    Show-Page $window 5
+    $combo = Control $window $PAGE.Interaction 1329
+    Assert (-not [SettingsNative]::IsWindowEnabled($combo)) 'The theme list must be disabled for the Windows calendar'
+    Click (Control $window $PAGE.Interaction 1318)
+    Assert ([SettingsNative]::IsWindowEnabled($combo)) 'The ElevenClock calendar must enable the theme list'
+    Assert ([SettingsNative]::AccessibleName($combo) -like 'Calendar theme*') "Theme list is named '$([SettingsNative]::AccessibleName($combo))'"
+    Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow the clock') "Following the clock must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
+    Focus-Themes
+    Wait-Until { (Entries) -eq 6 } 'The theme file was not listed'
+    Assert ((Theme-Line) -like 'harness-broken.json cannot be used:*') "The broken file is not named: '$(Theme-Line)'"
+    Press 0x23                     # End: the last entry, the theme file
+    Wait-Until { (Chosen-Theme) -eq 'Harness theme' } "End chose '$(Chosen-Theme)'"
+    Capture-Window $window 'theme.png'
+    Click (Control $window 0 1105)
+    Assert-Saved '"calendar_theme"\s*:\s*"file:harness-good\.json"' 'The theme file choice was not persisted'
+
+    # Reopened, so that nothing remembers the earlier reading: the chosen file is
+    # now broken, and Settings says so beside the list.
+    [IO.File]::WriteAllText($goodFile, '{ "version": 1, "name": "Harness theme" }')
+    Restart-Settings
+    Assert ((Chosen-Theme) -eq 'harness-good.json (cannot be used)') "The broken choice shows as '$(Chosen-Theme)'"
+    Assert ((Theme-Line) -like 'This theme cannot be used:*follows the clock.') "Problem not named: '$(Theme-Line)'"
+    Capture-Window $window 'theme-broken.png'
+
+    Focus-Themes
+    Press 0x24; Press 0x28         # Home, Down: the first built-in theme
+    Wait-Until { (Chosen-Theme) -eq 'Harbor' } "Home and Down chose '$(Chosen-Theme)'"
+    Click (Control $window 0 1105)
+    Assert-Saved '"calendar_theme"\s*:\s*"harbor"' 'The built-in theme was not persisted'
+
+    # Tab order of the page, with Apply disabled again.
+    Foreground $window
+    [SettingsNative]::SendMessageW($window, 0x0028, (Control $window 0 1100), [IntPtr]1) | Out-Null
+    $themeOrder = 1100, 1318, 1329, 1330, 1003, 1104, 1, 2
+    $visited = @(Focused-Id $window)
+    1..($themeOrder.Count - 1) | ForEach-Object { Press 9; $visited += Focused-Id $window }
+    Assert (($visited -join ',') -eq ($themeOrder -join ',')) "Interaction Tab order was $($visited -join ',')"
+
+    # The button creates a missing folder and shows it.
+    Remove-Item -LiteralPath $themes -Recurse -Force
+    $shell = New-Object -ComObject Shell.Application
+    function Themes-Windows {
+        @($shell.Windows() | Where-Object { try { $_.Document.Folder.Self.Path -eq $themes } catch { $false } })
+    }
+    Click (Control $window $PAGE.Interaction 1330)
+    Wait-Until { Test-Path -LiteralPath $themes -PathType Container } 'The themes folder was not created'
+    Wait-Until { (Themes-Windows).Count -gt 0 } 'The themes folder was not opened'
+    Themes-Windows | ForEach-Object { $_.Quit() }
+
+    # Back to the defaults for the steps that follow.
+    Focus-Themes
+    Press 0x24                     # Home: Follow the clock
+    Wait-Until { (Chosen-Theme) -eq 'Follow the clock' } "Home chose '$(Chosen-Theme)'"
+    Click (Control $window $PAGE.Interaction 1312)
+    Click (Control $window 0 1105)
+    Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_theme|app_calendar' } 'The default calendar was not saved'
+    Show-Page $window 0
+    $steps.calendarTheme = 'Lazy folder reading, theme file and built-in choice, broken files named, Tab order and the folder button passed'
 
     # 8-consent. Automatic update checks are opt-in: enabling one is applied, persisted
     #     and shown again after reopening; it is switched back off so the run makes no
@@ -763,6 +869,12 @@ try {
                 if (!(Test-Path -LiteralPath $templatesFile) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($templatesFile)) -ne [Convert]::ToBase64String($templatesBackup)) { [IO.File]::WriteAllBytes($templatesFile, $templatesBackup) }
             }
             elseif (Test-Path -LiteralPath $templatesFile) { Remove-Item -LiteralPath $templatesFile }
+        },
+        {
+            if ($themesTouched) {
+                if (Test-Path -LiteralPath $themes) { Remove-Item -LiteralPath $themes -Recurse -Force }
+                if (Test-Path -LiteralPath $themesBackup) { Move-Item -LiteralPath $themesBackup -Destination $themes }
+            }
         }
     )) {
         try { & $cleanup } catch { $cleanupFailures += $_ }
