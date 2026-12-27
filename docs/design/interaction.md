@@ -56,6 +56,9 @@ has no timer. Its colors are one set (`CalendarColors`): the two system colors u
 high contrast, otherwise the light or dark set that matches the clock's text,
 including *Match taskbar*.
 
+The development example `calendar_popup` in `clock-app` opens the window without the
+clock, for desktop tests; its flags are listed at the top of the source.
+
 ## UI Automation provider
 
 * One element per visible clock window (`accessibility.rs`, `IRawElementProviderSimple` +
