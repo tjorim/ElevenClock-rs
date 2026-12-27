@@ -15,5 +15,7 @@ export default defineConfig({
   outDir: '../_site',
   trailingSlash: 'always',
   redirects,
+  // Astro's default drops the space where a line of text ends before a link or <strong>.
+  compressHTML: true,
   markdown: { processor: unified({ remarkPlugins: [remarkLinks] }) },
 });
