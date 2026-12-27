@@ -178,7 +178,12 @@ function Get-Controls([IntPtr]$Window) {
 function Test-Keyboard($Run) {
     $result = [ordered]@{ foreground = [Desk]::Activate($Run.Window) }
     $getFont = { ($uia::FromHandle($Run.Window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'Font family*' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit } | ForEach-Object { Get-Text $_ }) -join ' | ' }
-    $controls = @(Get-Controls $Run.Window)
+    # GPUI builds its accessibility tree only after the first request, so ask until it is there.
+    foreach ($i in 1..10) {
+        $controls = @(Get-Controls $Run.Window)
+        if (@($controls | Where-Object Name).Count -gt 3) { break }
+        Start-Sleep -Milliseconds 300
+    }
     $result.controls = @($controls | ForEach-Object { "$($_.Type): $($_.Name)" })
     $result.unnamed = @($controls | Where-Object { $_.Focusable -and -not $_.Name } | ForEach-Object { $_.Type })
 
@@ -233,6 +238,17 @@ foreach ($i in 1..10) {
     # Accept the defaults of this throwaway profile; if that is not enough, end the host.
     if ($i -le 6) { [Windows.Forms.SendKeys]::SendWait('{ENTER}') } else { Stop-Process -Id $ownerId -Force }
     Start-Sleep -Milliseconds 1500
+}
+# Windows opens the Start menu after first-run setup; it would cover every window.
+Start-Sleep -Seconds 3
+foreach ($i in 1..6) {
+    [uint32]$ownerId = 0
+    [Desk]::GetWindowThreadProcessId([Desk]::GetForegroundWindow(), [ref]$ownerId) | Out-Null
+    $owner = (Get-Process -Id $ownerId -ErrorAction SilentlyContinue).ProcessName
+    $setup += "$owner"
+    if ($owner -notmatch 'SearchHost|StartMenu|ShellExperience|ShellHost') { break }
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 1000
 }
 $os = Get-CimInstance Win32_OperatingSystem
 $report = [ordered]@{
