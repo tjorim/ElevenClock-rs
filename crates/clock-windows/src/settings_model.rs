@@ -29,6 +29,9 @@ use clock_core::{
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
 
+mod pages;
+pub use pages::*;
+
 pub const FONT_MIN: u8 = 6;
 pub const FONT_MAX: u8 = 24;
 const FONT_MESSAGE: &str = "Font size must be between 6 and 24 pt.";
