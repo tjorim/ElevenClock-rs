@@ -25,7 +25,7 @@ function Click([string]$Name) { Click-Element $window $Name }
 # The report is on the Support page.
 function Report { Get-Field $window 'Report text' }
 function Wait-Served([scriptblock]$Condition, [string]$What) {
-    Wait-Until {
+    Wait-Ui {
         # A harmless WM_NULL makes the message loop run its service step now, not at the
         # next clock tick.
         if ($window -ne [IntPtr]::Zero) { [SettingsUi]::PostMessageW($window, 0, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
