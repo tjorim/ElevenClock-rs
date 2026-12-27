@@ -30,8 +30,7 @@ public static class CalendarEvidence {
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
-    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+    [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
     public static IntPtr Find(int process, string title) {
         IntPtr found = IntPtr.Zero;
@@ -43,12 +42,6 @@ public static class CalendarEvidence {
             return true;
         }, IntPtr.Zero);
         return found;
-    }
-    // The app opens the calendar on a user's click, which gives it the right to take the
-    // foreground. Pass that right on: an unused key (F24), then allow any process.
-    public static void AllowForeground() {
-        keybd_event(0x87, 0, 0, IntPtr.Zero); keybd_event(0x87, 0, 2, IntPtr.Zero);
-        AllowSetForegroundWindow(-1);
     }
     public static bool Hits(int x, int y, IntPtr window) { return WindowFromPoint(new Point { X = x, Y = y }) == window; }
     static void Button(uint flags) {
@@ -117,11 +110,38 @@ function Get-WindowRectangle([IntPtr]$Window) {
     $rect
 }
 
+# Stands in for the clock: the app opens the calendar on a user's click on its own window,
+# and Windows gives the right to take the foreground to the process that got the click.
+# Without one, the search panel of a fresh hosted profile keeps the foreground.
+$fixture = New-Object Windows.Forms.Form
+$fixture.Text = 'Calendar foreground fixture'
+$fixture.StartPosition = 'Manual'
+$fixture.TopMost = $true
+$fixture.Bounds = New-Object Drawing.Rectangle(100, 100, 400, 240)
+function Click-Fixture {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        [Windows.Forms.Application]::DoEvents()
+        $point = $fixture.PointToScreen([Drawing.Point]::new(60, 80))
+        [CalendarEvidence]::SetCursorPos($point.X, $point.Y) | Out-Null
+        [CalendarEvidence]::Press()
+        foreach ($wait in 1..10) {
+            [Windows.Forms.Application]::DoEvents()
+            if ([CalendarEvidence]::GetForegroundWindow() -eq $fixture.Handle) {
+                [CalendarEvidence]::AllowSetForegroundWindow(-1) | Out-Null
+                return
+            }
+            Start-Sleep -Milliseconds 50
+        }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "the test's own window did not come to the front after a click; foreground process: '$(Get-ForegroundName)'"
+}
+
 $started = New-Object Collections.Generic.List[Diagnostics.Process]
 function Start-Calendar([string]$Name, [string[]]$Extra = @()) {
     $resultFile = Join-Path $output "$Name.result.txt"
     $arguments = @('--today', $today, '--result-file', "`"$resultFile`"") + $Extra
-    [CalendarEvidence]::AllowForeground()
+    Click-Fixture
     $watch = [Diagnostics.Stopwatch]::StartNew()
     # No new window: a console of its own would compete for the foreground.
     $process = Start-Process $exe -ArgumentList $arguments -PassThru -NoNewWindow `
@@ -295,13 +315,8 @@ function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
 }
 
 try {
-    # Windows can leave the Start menu open after first-run setup; it covers every window.
-    foreach ($attempt in 1..3) {
-        if ((Get-ForegroundName) -notmatch 'SearchHost|StartMenu|ShellExperience|ShellHost') { break }
-        [Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Start-Sleep -Milliseconds 750
-    }
     $context.results.foregroundBefore = Get-ForegroundName
+    $fixture.Show()
 
     Invoke-Scenario 'window and light theme' {
         $run = Open-Calendar 'light' @('--theme', 'light', '--no-dismiss')
@@ -383,6 +398,7 @@ try {
     }
 } finally {
     foreach ($process in $started) { Stop-Calendar $process }
+    $fixture.Dispose()
     Save-Context
 }
 
