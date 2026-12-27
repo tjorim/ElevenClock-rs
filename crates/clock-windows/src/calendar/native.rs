@@ -958,24 +958,19 @@ impl CalendarPopup {
         publish(window.hwnd, snapshot, &[]);
 
         // SAFETY: shows and attempts to focus our own popup on the UI thread.
-        let focused = unsafe {
+        unsafe {
             let _ = ShowWindow(window.hwnd, SW_SHOW);
-            let fg = SetForegroundWindow(window.hwnd).as_bool();
+            let _ = SetForegroundWindow(window.hwnd);
             let _ = SetFocus(Some(window.hwnd));
-            fg
-        };
-        // Discard any synchronous WM_PAINT queued during ShowWindow while
-        // preserving any immediate close/deactivation signal.
-        let pending = drain_events();
-        let mut open = true;
-        for event in pending {
-            if matches!(event, PopupEvent::CloseRequested)
-                || (dismiss_on_focus_loss
-                    && matches!(event, PopupEvent::Deactivated | PopupEvent::FocusLost))
-            {
-                open = false;
-            }
         }
+        // Drop what showing it queued, such as a WM_PAINT. Focus that was refused or
+        // lost again this soon does not close it (ADR 0006): it stays open without the
+        // keyboard, and a click on it activates it.
+        let open = !drain_events()
+            .iter()
+            .any(|event| matches!(event, PopupEvent::CloseRequested));
+        // SAFETY: plain query.
+        let focused = unsafe { GetForegroundWindow() } == window.hwnd;
         // Draw again now that the window is visible. A frame presented while hidden or
         // straight after showing can be lost when another window appears at that
         // moment, and EndDraw still succeeds: the pop-up then stays invisible until
@@ -1067,7 +1062,7 @@ impl CalendarPopup {
         self.layout.dpi
     }
 
-    /// Whether Windows granted foreground activation when the pop-up opened.
+    /// Whether the pop-up had the keyboard once it was open. Windows can refuse it.
     pub fn focused(&self) -> bool {
         self.focused
     }
