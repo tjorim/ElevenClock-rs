@@ -6,7 +6,9 @@ Windows calendar.
 
 Choose one in **Settings > Interaction > Calendar theme**, after choosing
 *Open the ElevenClock calendar*, and click **Apply**. **Follow the clock**, the default,
-gives the light or dark colors that match the clock's text. The built-in themes are
+gives the light or dark colors that match the clock's text. With a custom clock
+background, the background decides: light colors for a light one, dark colors for a dark
+one. The built-in themes are
 **Harbor**, **Paper**, **Forest** and **Plum**.
 
 Under Windows high contrast the calendar always uses your system colors, whatever theme

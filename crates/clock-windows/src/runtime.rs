@@ -39,8 +39,8 @@ use crate::{
 };
 use clock_core::{
     CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event,
-    HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State, TaskbarKey,
-    TaskbarSnapshot, TaskbarVisibility, TextStyle, Theme, ValidatedPreferences, reduce,
+    FontColor, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State,
+    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, Theme, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -344,6 +344,8 @@ pub struct PopupLook {
     pub today: Date,
     pub theme: Theme,
     pub appearance: SystemAppearance,
+    /// The clock's custom background, which *Follow the clock* follows too.
+    pub background_color: Option<FontColor>,
     /// The clock's format, for the selected day.
     pub format: CompiledFormat,
     /// The chosen theme. A theme file is read by the platform, once per opening.
@@ -1739,6 +1741,7 @@ impl<P: Platform> Runtime<P> {
             today: self.platform.local_now().date(),
             theme: self.state().preferences().theme(),
             appearance: self.tracker.current(),
+            background_color: self.state().preferences().background_color(),
             format: self.state().preferences().format().clone(),
             calendar_theme: self.state().preferences().calendar_theme().clone(),
         }

@@ -4,7 +4,7 @@
 //! the bottom touches Win32. No screen pixels are ever sampled: opaque colors come
 //! from per-user shell settings or high-contrast system colors. The accent is
 //! an opaque approximation, not the taskbar's wallpaper/transparency composition.
-use clock_core::Theme;
+use clock_core::{FontColor, Theme};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Rgb {
@@ -27,6 +27,11 @@ impl Rgb {
             }
         };
         0.2126 * channel(self.r) + 0.7152 * channel(self.g) + 0.0722 * channel(self.b)
+    }
+}
+impl From<FontColor> for Rgb {
+    fn from(color: FontColor) -> Self {
+        Self::new(color.r, color.g, color.b)
     }
 }
 /// WCAG contrast ratio, 1.0 (identical) to 21.0 (black on white).
@@ -307,9 +312,112 @@ pub fn overlay_palette(
     }
 }
 
+/// What decides the clock's own colors. A custom background takes the place of a
+/// taskbar sample, whatever the theme: the text is then black or white, whichever
+/// reads better on it. High contrast still wins in [`overlay_palette`].
+pub fn clock_source(
+    preference: Theme,
+    sample: Option<(Rgb, Rgb)>,
+    background: Option<Rgb>,
+) -> (Theme, Option<(Rgb, Rgb)>) {
+    match background {
+        Some(color) => (Theme::TaskbarMatch, Some((color, color))),
+        None => (preference, sample),
+    }
+}
+
+/// [`overlay_palette`] for a clock window. A custom background has no taskbar
+/// edge line: the line belongs to the taskbar's own color. The cover over the
+/// Windows clock is not a clock window and keeps [`overlay_palette`].
+pub fn clock_palette(
+    preference: Theme,
+    system: SystemAppearance,
+    sample: Option<(Rgb, Rgb)>,
+    background: Option<Rgb>,
+) -> (Palette, Option<Rgb>) {
+    let (preference, sample) = clock_source(preference, sample, background);
+    let (palette, edge) = overlay_palette(preference, system, sample);
+    (palette, edge.filter(|_| background.is_none()))
+}
+
+/// Whether *Match taskbar* has any use for a sample on one taskbar. With a custom
+/// background only the cover over the Windows clock still shows the taskbar's color.
+pub fn needs_sample(system: SystemAppearance, background: Option<Rgb>, has_cover: bool) -> bool {
+    !matches!(system, SystemAppearance::HighContrast { .. }) && (background.is_none() || has_cover)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_custom_background_replaces_the_theme_and_picks_the_readable_text() {
+        let black = Rgb::new(0, 0, 0);
+        let white = Rgb::new(255, 255, 255);
+        let sample = Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60)));
+        let accent = SystemAppearance::Accent {
+            background: Rgb::new(24, 80, 130),
+        };
+        for preference in [
+            Theme::System,
+            Theme::Light,
+            Theme::Dark,
+            Theme::TaskbarMatch,
+        ] {
+            for system in [SystemAppearance::Light, SystemAppearance::Dark, accent] {
+                for (background, text) in [
+                    (Rgb::new(250, 220, 60), black),
+                    (Rgb::new(90, 0, 120), white),
+                    (Rgb::new(128, 128, 128), black),
+                ] {
+                    let (palette, edge) =
+                        clock_palette(preference, system, sample, Some(background));
+                    assert_eq!(palette.background, background);
+                    assert_eq!(palette.foreground, text, "{background:?}");
+                    assert_eq!(edge, None, "no taskbar line over a custom color");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_custom_background_a_clock_looks_as_before() {
+        let sample = Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60)));
+        for preference in [
+            Theme::System,
+            Theme::Light,
+            Theme::Dark,
+            Theme::TaskbarMatch,
+        ] {
+            for system in [SystemAppearance::Light, SystemAppearance::Dark, HC_BLACK] {
+                assert_eq!(
+                    clock_palette(preference, system, sample, None),
+                    overlay_palette(preference, system, sample)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn high_contrast_ignores_a_custom_background() {
+        for preference in [Theme::System, Theme::Light, Theme::TaskbarMatch] {
+            assert_eq!(
+                clock_palette(preference, HC_BLACK, None, Some(Rgb::new(250, 220, 60))),
+                (resolve(preference, HC_BLACK), None)
+            );
+        }
+    }
+
+    #[test]
+    fn a_taskbar_sample_is_taken_only_while_something_shows_it() {
+        let color = Some(Rgb::new(1, 2, 3));
+        let dark = SystemAppearance::Dark;
+        assert!(needs_sample(dark, None, false));
+        assert!(needs_sample(dark, None, true));
+        assert!(needs_sample(dark, color, true), "the cover still blends in");
+        assert!(!needs_sample(dark, color, false));
+        assert!(!needs_sample(HC_BLACK, None, true));
+    }
 
     #[test]
     fn taskbar_match_follows_system_until_a_sample_exists_and_samples_pick_contrasting_text() {

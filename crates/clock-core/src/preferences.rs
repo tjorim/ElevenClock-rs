@@ -188,6 +188,9 @@ pub struct Preferences {
     pub update_check_enabled: bool,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
+    /// Fills the clock and its notification-area strip in place of the theme's
+    /// background. `None` follows the theme.
+    pub background_color: Option<FontColor>,
     pub text_style: TextStyle,
     /// `None` uses the system message font. Whether the family exists on the
     /// machine is checked by the Windows settings layer, not here.
@@ -240,6 +243,7 @@ impl Default for Preferences {
             update_check_enabled: false,
             cover_notifications: false,
             font_color: None,
+            background_color: None,
             text_style: TextStyle::default(),
             font_family: None,
             click_action: ClickAction::default(),
@@ -386,6 +390,9 @@ impl ValidatedPreferences {
     }
     pub fn font_color(&self) -> Option<FontColor> {
         self.draft.font_color
+    }
+    pub fn background_color(&self) -> Option<FontColor> {
+        self.draft.background_color
     }
     pub fn text_style(&self) -> TextStyle {
         self.draft.text_style

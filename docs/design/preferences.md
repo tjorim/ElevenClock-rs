@@ -48,7 +48,9 @@ upgrades keep that; a file with both is damaged.
 Version 14 added the optional `calendar_theme`: a built-in theme's identifier or
 `file:` and the file name of a [theme](../calendar-themes.md); absent means *Follow the
 clock*. A value that is unknown or not an allowed file name is read as *Follow the
-clock*, and the rest of the preferences is kept.
+clock*, and the rest of the preferences is kept. Version 14 also added the optional
+`background_color`, the clock's custom background as red, green and blue; absent means
+off.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
@@ -110,8 +112,8 @@ relevant enum/optional-field cases; ordinary same-format UI changes need none.
 Version 2 adds the editable `update_check_enabled` flag and private update history:
 `last_update_check` (UTC epoch seconds or none), `last_notified_version` (or none),
 and `backoff_until` (UTC epoch seconds). The `v14-defaults.json` and `v14-custom.json`
-fixtures record the expected migrated values and `v14-calendar-theme.json` the version 14
-choice. `v13-defaults.json`, `v13-custom.json` and `v13-app-calendar.json` remain as
+fixtures record the expected migrated values, `v14-calendar-theme.json` the version 14
+theme choice and `v14-background.json` a custom background. `v13-defaults.json`, `v13-custom.json` and `v13-app-calendar.json` remain as
 version 13 inputs. `v12-defaults.json`, `v12-custom.json`, `v12-left-covered.json` (a stored
 covering choice) and `v12-placement.json` (the placement fields) remain as version 12
 inputs;
