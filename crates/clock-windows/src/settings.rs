@@ -116,6 +116,7 @@ const ID_THEME_NOTICE: i32 = 1331;
 const ID_CALENDAR_TODAY: i32 = 1351;
 const ID_CALENDAR_DAY: i32 = 1352;
 const ID_CALENDAR_SPACING: i32 = 1353;
+const ID_CALENDAR_WEEKS: i32 = 1354;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -1114,6 +1115,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 0,
             );
             for (id, on) in [
+                (ID_CALENDAR_WEEKS, !calendar.hide_week_numbers),
                 (ID_CALENDAR_TODAY, !calendar.hide_today),
                 (ID_CALENDAR_DAY, !calendar.hide_selected_day),
             ] {
@@ -1192,6 +1194,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_CALENDAR_THEME),
             (PAGE_INTERACTION, ID_CALENDAR_SPACING),
+            (PAGE_INTERACTION, ID_CALENDAR_WEEKS),
             (PAGE_INTERACTION, ID_CALENDAR_TODAY),
             (PAGE_INTERACTION, ID_CALENDAR_DAY),
             (PAGE_POSITION, ID_COVER),
@@ -1582,6 +1585,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         for id in [
             ID_CALENDAR_THEME,
             ID_CALENDAR_SPACING,
+            ID_CALENDAR_WEEKS,
             ID_CALENDAR_TODAY,
             ID_CALENDAR_DAY,
         ] {
@@ -2277,7 +2281,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     });
                     edited(self, runtime);
                 }
-                (ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
+                (ID_CALENDAR_WEEKS | ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
                     let on = |id| {
                         send(
                             control(dialog, PAGE_INTERACTION, id),
@@ -2287,6 +2291,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         ) == 1
                     };
                     self.controller.set_calendar_options(CalendarOptions {
+                        hide_week_numbers: !on(ID_CALENDAR_WEEKS),
                         hide_today: !on(ID_CALENDAR_TODAY),
                         hide_selected_day: !on(ID_CALENDAR_DAY),
                         ..self.controller.draft().calendar_options
