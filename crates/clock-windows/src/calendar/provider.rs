@@ -579,6 +579,11 @@ impl CalendarAccessible {
                     StructureChangeType_ChildrenInvalidated,
                     &mut runtime_id(Element::Grid),
                 ),
+                Notice::PartsChanged => UiaRaiseStructureChangedEvent(
+                    &at(Element::Root),
+                    StructureChangeType_ChildrenInvalidated,
+                    &mut runtime_id(Element::Root),
+                ),
                 Notice::Focused(element) => {
                     UiaRaiseAutomationEvent(&at(element), UIA_AutomationFocusChangedEventId)
                 }

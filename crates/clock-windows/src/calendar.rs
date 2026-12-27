@@ -15,7 +15,7 @@ use crate::{
     theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
 };
 use clock_core::{
-    CompiledFormat, PhysicalRect, Theme,
+    CalendarOptions, CompiledFormat, PhysicalRect, Theme,
     calendar::{CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, YearMonth},
     format::{month_name, weekday_abbreviation},
 };
@@ -25,25 +25,78 @@ use time::Date;
 /// Default gap between the pop-up window and its anchor rectangle, in 96-DPI DIPs.
 pub const POPUP_GAP_DIP: i32 = 8;
 
-const PADDING_DIP: i32 = 12;
-const HEADER_HEIGHT_DIP: i32 = 32;
-const NAV_BUTTON_DIP: i32 = 28;
-const NAV_GAP_DIP: i32 = 4;
-const HEADER_GAP_DIP: i32 = 8;
-const WEEK_COL_WIDTH_DIP: i32 = 32;
-const WEEK_DIVIDER_GAP_DIP: i32 = 8;
-const DAY_CELL_WIDTH_DIP: i32 = 34;
-const DAY_CELL_HEIGHT_DIP: i32 = 30;
-const WEEKDAY_HEIGHT_DIP: i32 = 24;
-const WEEKDAY_GAP_DIP: i32 = 4;
-const FOOTER_GAP_DIP: i32 = 8;
-const FOOTER_HEIGHT_DIP: i32 = 28;
-const TODAY_BUTTON_WIDTH_DIP: i32 = 76;
+/// The sizes, in 96-DPI DIPs, of one spacing.
+struct Metrics {
+    padding: i32,
+    header_height: i32,
+    nav_button: i32,
+    nav_gap: i32,
+    header_gap: i32,
+    week_col_width: i32,
+    week_divider_gap: i32,
+    day_cell_width: i32,
+    day_cell_height: i32,
+    weekday_height: i32,
+    weekday_gap: i32,
+    footer_gap: i32,
+    /// Height of the Today and Copy buttons.
+    footer_height: i32,
+    today_button_width: i32,
+    /// Between the Today button and the selected day.
+    day_row_gap: i32,
+    /// Room for two lines of the selected day.
+    day_row_height: i32,
+    copy_button_width: i32,
+    /// Between the selected day and the Copy button.
+    copy_gap: i32,
+    /// Borders between today's marker bar and the bottom of its cell.
+    today_bar_borders: i32,
+}
+const COMFORTABLE: Metrics = Metrics {
+    padding: 12,
+    header_height: 32,
+    nav_button: 28,
+    nav_gap: 4,
+    header_gap: 8,
+    week_col_width: 32,
+    week_divider_gap: 8,
+    day_cell_width: 34,
+    day_cell_height: 30,
+    weekday_height: 24,
+    weekday_gap: 4,
+    footer_gap: 8,
+    footer_height: 28,
+    today_button_width: 76,
+    day_row_gap: 4,
+    day_row_height: 32,
+    copy_button_width: 64,
+    copy_gap: 8,
+    today_bar_borders: 2,
+};
+/// Days and buttons stay at least 24 DIPs each way. The header keeps its height:
+/// a failed copy is said there, on two lines, when the selected day is hidden.
+const COMPACT: Metrics = Metrics {
+    padding: 8,
+    header_height: 32,
+    nav_button: 24,
+    nav_gap: 4,
+    header_gap: 4,
+    week_col_width: 32,
+    week_divider_gap: 8,
+    day_cell_width: 32,
+    day_cell_height: 26,
+    weekday_height: 20,
+    weekday_gap: 2,
+    footer_gap: 8,
+    footer_height: 24,
+    today_button_width: 72,
+    day_row_gap: 4,
+    day_row_height: 32,
+    copy_button_width: 56,
+    copy_gap: 6,
+    today_bar_borders: 1,
+};
 const CORNER_RADIUS_DIP: i32 = 4;
-const DAY_ROW_GAP_DIP: i32 = 4;
-/// Room for two lines of the selected day.
-const DAY_ROW_HEIGHT_DIP: i32 = 32;
-const COPY_BUTTON_WIDTH_DIP: i32 = 64;
 /// How many lines of the selected day the pop-up shows.
 const DAY_LINES_SHOWN: usize = 2;
 
@@ -196,11 +249,23 @@ pub enum HitTarget {
     Copy,
     Day { row: usize, col: usize },
 }
+impl HitTarget {
+    /// Whether a calendar with `options` has this at all.
+    pub const fn is_shown(self, options: CalendarOptions) -> bool {
+        match self {
+            Self::Today => !options.hide_today,
+            Self::Copy => !options.hide_selected_day,
+            _ => true,
+        }
+    }
+}
 
 /// Physical-pixel geometry of the calendar pop-up at one monitor DPI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarLayout {
     pub dpi: u32,
+    /// What this layout was made for.
+    pub options: CalendarOptions,
     pub size: PixelSize,
     pub header_title: ClientRect,
     pub prev_button: ClientRect,
@@ -212,35 +277,48 @@ pub struct CalendarLayout {
     pub week_divider_bottom: i32,
     pub week_cells: [ClientRect; GRID_WEEKS],
     pub day_cells: [[ClientRect; DAYS_PER_WEEK]; GRID_WEEKS],
-    pub footer_divider_y: i32,
-    pub today_button: ClientRect,
-    /// The selected day in the user's format, under the footer.
-    pub day_text: ClientRect,
-    pub copy_button: ClientRect,
+    /// Absent when nothing is below the grid.
+    pub footer_divider_y: Option<i32>,
+    pub today_button: Option<ClientRect>,
+    /// The selected day in the user's format, under the footer. It and the Copy
+    /// button are shown or hidden together.
+    pub day_text: Option<ClientRect>,
+    pub copy_button: Option<ClientRect>,
+    /// Between the bottom of a day cell and today's marker bar.
+    pub today_bar_gap_px: i32,
     pub border_px: i32,
     pub focus_px: i32,
     pub corner_radius_px: i32,
 }
 impl CalendarLayout {
-    /// Compute all client-space regions for `dpi` (zero falls back to 96 DPI).
+    /// The default layout: comfortable, with every part.
     pub fn for_dpi(dpi: u32) -> Self {
+        Self::new(dpi, CalendarOptions::default())
+    }
+
+    /// Compute all client-space regions for `dpi` (zero falls back to 96 DPI).
+    pub fn new(dpi: u32, options: CalendarOptions) -> Self {
         let dpi = if dpi == 0 { BASE_DPI } else { dpi };
         let px = |dip: i32| scale_dip(dip, dpi);
+        let metrics = if options.compact {
+            &COMPACT
+        } else {
+            &COMFORTABLE
+        };
 
-        let pad = px(PADDING_DIP);
-        let header_h = px(HEADER_HEIGHT_DIP);
-        let nav_size = px(NAV_BUTTON_DIP);
-        let nav_gap = px(NAV_GAP_DIP);
-        let header_gap = px(HEADER_GAP_DIP);
-        let week_w = px(WEEK_COL_WIDTH_DIP);
-        let week_div_gap = px(WEEK_DIVIDER_GAP_DIP);
-        let day_w = px(DAY_CELL_WIDTH_DIP);
-        let day_h = px(DAY_CELL_HEIGHT_DIP);
-        let weekday_h = px(WEEKDAY_HEIGHT_DIP);
-        let weekday_gap = px(WEEKDAY_GAP_DIP);
-        let footer_gap = px(FOOTER_GAP_DIP);
-        let footer_h = px(FOOTER_HEIGHT_DIP);
-        let today_w = px(TODAY_BUTTON_WIDTH_DIP);
+        let pad = px(metrics.padding);
+        let header_h = px(metrics.header_height);
+        let nav_size = px(metrics.nav_button);
+        let nav_gap = px(metrics.nav_gap);
+        let header_gap = px(metrics.header_gap);
+        let week_w = px(metrics.week_col_width);
+        let week_div_gap = px(metrics.week_divider_gap);
+        let day_w = px(metrics.day_cell_width);
+        let day_h = px(metrics.day_cell_height);
+        let weekday_h = px(metrics.weekday_height);
+        let weekday_gap = px(metrics.weekday_gap);
+        let footer_gap = px(metrics.footer_gap);
+        let footer_h = px(metrics.footer_height);
 
         let content_w = week_w + week_div_gap + day_w * DAYS_PER_WEEK as i32;
         let total_w = pad * 2 + content_w;
@@ -295,30 +373,46 @@ impl CalendarLayout {
         let week_divider_top = weekday_top;
         let week_divider_bottom = grid_bottom;
 
-        // Footer divider and Today button.
-        let footer_divider_y = grid_bottom + footer_gap / 2;
+        // Below the grid: the Today button, then the selected day and its Copy
+        // button. Either can be left out, and with both the window ends here.
         let footer_top = grid_bottom + footer_gap;
-        let today_button = ClientRect::new(content_right - today_w, footer_top, today_w, footer_h);
-        // The selected day and its Copy button.
-        let day_row_top = footer_top + footer_h + px(DAY_ROW_GAP_DIP);
-        let day_row_h = px(DAY_ROW_HEIGHT_DIP);
-        let copy_w = px(COPY_BUTTON_WIDTH_DIP);
-        let copy_button = ClientRect::new(
-            content_right - copy_w,
-            day_row_top + (day_row_h - footer_h) / 2,
-            copy_w,
-            footer_h,
-        );
-        let day_text = ClientRect::new(
-            content_left,
-            day_row_top,
-            copy_button.left - footer_gap - content_left,
-            day_row_h,
-        );
-        let total_h = day_row_top + day_row_h + pad;
+        let mut bottom = grid_bottom;
+        let today_button = (!options.hide_today).then(|| {
+            let today_w = px(metrics.today_button_width);
+            bottom = footer_top + footer_h;
+            ClientRect::new(content_right - today_w, footer_top, today_w, footer_h)
+        });
+        let (day_text, copy_button) = if options.hide_selected_day {
+            (None, None)
+        } else {
+            let top = if today_button.is_some() {
+                bottom + px(metrics.day_row_gap)
+            } else {
+                footer_top
+            };
+            let height = px(metrics.day_row_height);
+            let copy_w = px(metrics.copy_button_width);
+            let copy = ClientRect::new(
+                content_right - copy_w,
+                top + (height - footer_h) / 2,
+                copy_w,
+                footer_h,
+            );
+            let text = ClientRect::new(
+                content_left,
+                top,
+                copy.left - px(metrics.copy_gap) - content_left,
+                height,
+            );
+            bottom = top + height;
+            (Some(text), Some(copy))
+        };
+        let footer_divider_y = (bottom > grid_bottom).then_some(grid_bottom + footer_gap / 2);
+        let total_h = bottom + pad;
 
         Self {
             dpi,
+            options,
             size: PixelSize {
                 width: total_w,
                 height: total_h,
@@ -337,6 +431,7 @@ impl CalendarLayout {
             today_button,
             day_text,
             copy_button,
+            today_bar_gap_px: px(1).max(1) * metrics.today_bar_borders,
             border_px: px(1).max(1),
             focus_px: px(2).max(2),
             corner_radius_px: px(CORNER_RADIUS_DIP).max(2),
@@ -351,6 +446,12 @@ impl CalendarLayout {
         self
     }
 
+    /// Where a screen reader is told the copy status is. Without the selected
+    /// day, a failed copy is shown in place of the month title.
+    pub fn status_rect(&self) -> ClientRect {
+        self.day_text.unwrap_or(self.header_title)
+    }
+
     /// Return the interactive target under client-space point `(x, y)`, if any.
     pub fn hit_test(&self, x: i32, y: i32) -> Option<HitTarget> {
         if self.prev_button.contains(x, y) {
@@ -359,10 +460,10 @@ impl CalendarLayout {
         if self.next_button.contains(x, y) {
             return Some(HitTarget::NextMonth);
         }
-        if self.today_button.contains(x, y) {
+        if self.today_button.is_some_and(|rect| rect.contains(x, y)) {
             return Some(HitTarget::Today);
         }
-        if self.copy_button.contains(x, y) {
+        if self.copy_button.is_some_and(|rect| rect.contains(x, y)) {
             return Some(HitTarget::Copy);
         }
         for (row, cells) in self.day_cells.iter().enumerate() {
@@ -443,6 +544,11 @@ impl DayLine {
         self.copied
     }
 
+    /// Whether the last copy did not work.
+    pub const fn failed(&self) -> bool {
+        matches!(self.copied, Some(Err(_)))
+    }
+
     pub const fn attempts(&self) -> u32 {
         self.attempts
     }
@@ -507,12 +613,29 @@ impl Focus {
         Self::Copy,
     ];
 
-    /// The control Tab (or, `backwards`, Shift+Tab) moves to; it wraps around.
-    pub fn step(self, backwards: bool) -> Self {
+    /// The control Tab (or, `backwards`, Shift+Tab) moves to; it wraps around
+    /// and passes over hidden ones.
+    pub fn step(self, backwards: bool, options: CalendarOptions) -> Self {
         let count = Self::ORDER.len();
         let at = Self::ORDER.iter().position(|f| *f == self).unwrap_or(0);
         let by = if backwards { count - 1 } else { 1 };
-        Self::ORDER[(at + by) % count]
+        (1..=count)
+            .map(|steps| Self::ORDER[(at + steps * by) % count])
+            .find(|focus| focus.is_shown(options))
+            .unwrap_or_default()
+    }
+
+    /// This control, or the grid if `options` hides it.
+    pub fn within(self, options: CalendarOptions) -> Self {
+        if self.is_shown(options) {
+            self
+        } else {
+            Self::Grid
+        }
+    }
+
+    pub fn is_shown(self, options: CalendarOptions) -> bool {
+        self.button().is_none_or(|target| target.is_shown(options))
     }
 
     /// What Enter or Space presses; nothing on the grid.
@@ -576,18 +699,20 @@ pub enum PopupOutcome {
 /// As in the ARIA date-grid pattern, the keys that move through dates (arrows,
 /// Home, End, Page Up and Page Down) act only while the grid has the keyboard,
 /// and Enter and Space press the focused button. Escape, T and Ctrl+C act
-/// everywhere: they belong to the window, not to a control.
+/// everywhere: they belong to the window, not to a control. T and Ctrl+C work
+/// even when `options` hides the Today button or the selected day.
 pub fn handle_key(
     state: &mut CalendarState,
     focus: &mut Focus,
     key: Key,
     shift_or_ctrl: bool,
+    options: CalendarOptions,
 ) -> PopupOutcome {
     let action = match key {
         Key::Escape => return PopupOutcome::Close,
         Key::Copy => return PopupOutcome::Copy,
         Key::Tab | Key::BackTab => {
-            *focus = focus.step(key == Key::BackTab);
+            *focus = focus.step(key == Key::BackTab, options);
             return PopupOutcome::Repaint;
         }
         Key::Enter | Key::Space => {
@@ -925,21 +1050,33 @@ mod tests {
     /// An estimate that runs on any host; `native` measures the real text with
     /// DirectWrite on Windows.
     #[test]
-    fn labels_have_room_inside_the_window_at_100_150_and_200_percent() {
-        for dpi in [96, 144, 192] {
-            let layout = CalendarLayout::for_dpi(dpi);
+    fn labels_have_room_inside_the_window_at_every_scale_and_combination() {
+        for (dpi, options) in every_layout() {
+            let layout = CalendarLayout::new(dpi, options);
             let mut labels = vec![
                 (layout.header_title, HEADER_FONT_PT, "September 9998"),
                 (layout.prev_button, BUTTON_FONT_PT, "<"),
                 (layout.next_button, BUTTON_FONT_PT, ">"),
-                (layout.today_button, BUTTON_FONT_PT, "Today"),
-                (layout.copy_button, BUTTON_FONT_PT, "Copied"),
                 // The longest message about a failed copy.
-                (layout.day_text, DAY_FONT_PT, "The clipboard is unchanged."),
+                (
+                    layout.status_rect(),
+                    DAY_FONT_PT,
+                    "The clipboard is unchanged.",
+                ),
                 (layout.week_header, CAPTION_FONT_PT, "Wk"),
                 (layout.week_cells[5], CAPTION_FONT_PT, "53"),
                 (layout.day_cells[5][6], DAY_FONT_PT, "31"),
             ];
+            labels.extend(
+                layout
+                    .today_button
+                    .map(|rect| (rect, BUTTON_FONT_PT, "Today")),
+            );
+            labels.extend(
+                layout
+                    .copy_button
+                    .map(|rect| (rect, BUTTON_FONT_PT, "Copied")),
+            );
             labels.extend(
                 layout
                     .weekday_headers
@@ -963,19 +1100,138 @@ mod tests {
         }
     }
 
+    /// Every spacing and choice of parts.
+    fn every_options() -> Vec<CalendarOptions> {
+        (0..8u8)
+            .map(|bits| CalendarOptions {
+                compact: bits & 1 != 0,
+                hide_today: bits & 2 != 0,
+                hide_selected_day: bits & 4 != 0,
+            })
+            .collect()
+    }
+
+    /// The same at 100%, 125%, 150% and 200%.
+    fn every_layout() -> Vec<(u32, CalendarOptions)> {
+        [96, 120, 144, 192]
+            .into_iter()
+            .flat_map(|dpi| every_options().into_iter().map(move |o| (dpi, o)))
+            .collect()
+    }
+
+    #[test]
+    fn the_default_layout_keeps_its_size_and_click_points() {
+        // What scripts/test-rust-calendar.ps1 clicks, at 100%.
+        let layout = CalendarLayout::for_dpi(96);
+        assert_eq!((layout.size.width, layout.size.height), (302, 344));
+        assert_eq!(layout.today_button, Some(ClientRect::new(214, 268, 76, 28)));
+        assert_eq!(layout.copy_button, Some(ClientRect::new(226, 302, 64, 28)));
+        let size = |compact, hide_today, hide_selected_day| {
+            let size = CalendarLayout::new(
+                96,
+                CalendarOptions {
+                    compact,
+                    hide_today,
+                    hide_selected_day,
+                },
+            )
+            .size;
+            (size.width, size.height)
+        };
+        assert_eq!(size(false, true, false), (302, 312));
+        assert_eq!(size(false, false, true), (302, 308));
+        assert_eq!(size(false, true, true), (302, 272));
+        assert_eq!(size(true, false, false), (280, 298));
+        assert_eq!(size(true, true, false), (280, 270));
+        assert_eq!(size(true, false, true), (280, 262));
+        assert_eq!(size(true, true, true), (280, 230));
+    }
+
+    #[test]
+    fn every_size_stays_beside_the_clock_and_inside_the_work_area() {
+        // A bottom, top, left and right taskbar, and a clock off the taskbar.
+        let places = [
+            (rect(0, 0, 3840, 2064), rect(3692, 2064, 148, 96)),
+            (rect(0, 96, 3840, 2064), rect(3692, 0, 148, 96)),
+            (rect(128, 0, 3712, 2160), rect(0, 2064, 128, 96)),
+            (rect(0, 0, 3712, 2160), rect(3712, 2064, 128, 96)),
+            (rect(0, 0, 3840, 2064), rect(1900, 0, 148, 96)),
+        ];
+        for (dpi, options) in every_layout() {
+            let size = CalendarLayout::new(dpi, options).size;
+            for (work, clock) in places {
+                let popup = place_popup(clock, work, size, scale_dip(POPUP_GAP_DIP, dpi));
+                assert!(work.contains(popup), "{dpi} {options:?} {clock:?}");
+                assert!(!intersects(popup, clock), "{dpi} {options:?} {clock:?}");
+                assert_eq!(
+                    (popup.width(), popup.height()),
+                    (size.width, size.height),
+                    "{dpi} {options:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tab_and_clicks_reach_only_what_is_shown() {
+        use Focus::{Copy, Grid, NextMonth, PreviousMonth, Today};
+        for options in every_options() {
+            let mut order = vec![PreviousMonth, NextMonth, Grid];
+            order.extend((!options.hide_today).then_some(Today));
+            order.extend((!options.hide_selected_day).then_some(Copy));
+            // Around once in each direction, from where the pop-up starts.
+            let mut state = CalendarState::new(d(2026, 12, 27));
+            let mut focus = Focus::default();
+            assert_eq!(focus, Grid);
+            for backwards in [false, true] {
+                for step in 1..=order.len() {
+                    let key = if backwards { Key::BackTab } else { Key::Tab };
+                    handle_key(&mut state, &mut focus, key, false, options);
+                    let at = if backwards {
+                        2 + order.len() - step
+                    } else {
+                        2 + step
+                    };
+                    assert_eq!(focus, order[at % order.len()], "{options:?} {key:?}");
+                }
+            }
+            for focus in Focus::ORDER {
+                let shown = order.contains(&focus);
+                assert_eq!(focus.is_shown(options), shown);
+                assert_eq!(focus.within(options), if shown { focus } else { Grid });
+            }
+
+            // T and Ctrl+C work whatever is shown.
+            state.apply(CalendarMove::NextMonth);
+            let mut focus = Grid;
+            handle_key(&mut state, &mut focus, Key::Today, false, options);
+            assert_eq!(state.selected(), d(2026, 12, 27));
+            assert_eq!(
+                handle_key(&mut state, &mut focus, Key::Copy, true, options),
+                PopupOutcome::Copy
+            );
+        }
+    }
+
     #[test]
     fn layout_scales_cleanly_across_dpis_and_hit_tests_every_target() {
-        for dpi in [0, 96, 120, 144, 192, 240] {
-            let layout = CalendarLayout::for_dpi(dpi);
+        let mut layouts = every_layout();
+        layouts.extend([0, 240].map(|dpi| (dpi, CalendarOptions::default())));
+        for (dpi, options) in layouts {
+            let layout = CalendarLayout::new(dpi, options);
             let bounds = ClientRect::new(0, 0, layout.size.width, layout.size.height);
 
             // Every interactive rect is non-empty and inside the window.
             let mut rects = vec![
                 (HitTarget::PrevMonth, layout.prev_button),
                 (HitTarget::NextMonth, layout.next_button),
-                (HitTarget::Today, layout.today_button),
-                (HitTarget::Copy, layout.copy_button),
             ];
+            rects.extend(layout.today_button.map(|r| (HitTarget::Today, r)));
+            rects.extend(layout.copy_button.map(|r| (HitTarget::Copy, r)));
+            // Hidden parts have no place, and nothing else does.
+            assert_eq!(layout.today_button.is_none(), options.hide_today);
+            assert_eq!(layout.copy_button.is_none(), options.hide_selected_day);
+            assert_eq!(layout.day_text.is_none(), options.hide_selected_day);
             for (row, cells) in layout.day_cells.iter().enumerate() {
                 for (col, cell) in cells.iter().enumerate() {
                     rects.push((HitTarget::Day { row, col }, *cell));
@@ -1005,16 +1261,44 @@ mod tests {
                 }
             }
 
+            // Big enough to click: at least 24 by 24 at 100%.
+            let smallest = scale_dip(24, layout.dpi);
+            for (target, r) in &rects {
+                assert!(
+                    r.width() >= smallest && r.height() >= smallest,
+                    "dpi={dpi} {options:?} {target:?}: {r:?}"
+                );
+            }
+
+            // The footer is as tall as what is in it: the window ends one margin
+            // below the last thing shown, and the divider is there only above it.
+            let grid_bottom = layout.day_cells[GRID_WEEKS - 1][0].bottom;
+            let lowest = [layout.today_button, layout.day_text]
+                .into_iter()
+                .flatten()
+                .map(|r| r.bottom)
+                .max();
+            assert_eq!(
+                bounds.bottom - lowest.unwrap_or(grid_bottom),
+                layout.header_title.top,
+                "dpi={dpi} {options:?}"
+            );
+            assert_eq!(layout.footer_divider_y.is_some(), lowest.is_some());
+
             // The selected day is inside the window, clear of the buttons, is
             // not a button itself and has room for two lines.
-            let text = layout.day_text;
-            assert!(text.left >= 0 && text.right <= layout.copy_button.left);
-            assert!(text.top >= layout.today_button.bottom);
-            assert!(text.bottom <= bounds.bottom);
-            assert!(layout.copy_button.right <= bounds.right);
-            assert_eq!(layout.hit_test(text.left + 1, text.top + 1), None);
+            if let (Some(text), Some(copy)) = (layout.day_text, layout.copy_button) {
+                assert!(text.left >= 0 && text.right <= copy.left);
+                assert!(text.top >= layout.today_button.map_or(grid_bottom, |r| r.bottom));
+                assert!(text.bottom <= bounds.bottom);
+                assert!(copy.right <= bounds.right);
+                assert_eq!(layout.hit_test(text.left + 1, text.top + 1), None);
+                let font = font_size_px(DAY_FONT_PT, layout.dpi).unwrap();
+                assert!(text.height() as f32 >= 2.0 * font * 1.33, "dpi={dpi}");
+            }
+            // A failed copy has two lines in the title too.
             let font = font_size_px(DAY_FONT_PT, layout.dpi).unwrap();
-            assert!(text.height() as f32 >= 2.0 * font * 1.33, "dpi={dpi}");
+            assert!(layout.status_rect().height() as f32 >= 2.0 * font * 1.33);
 
             // Outer padding and week-number column are not interactive targets.
             assert_eq!(layout.hit_test(0, 0), None);
@@ -1151,8 +1435,9 @@ mod tests {
         let mut focus = Focus::default();
         assert_eq!(focus, Focus::Grid);
         let mut press = |focus: &mut Focus, key| {
+            let options = CalendarOptions::default();
             assert_eq!(
-                handle_key(&mut state, focus, key, false),
+                handle_key(&mut state, focus, key, false, options),
                 PopupOutcome::Repaint
             );
             *focus
@@ -1172,7 +1457,13 @@ mod tests {
         let start = CalendarState::new(d(2026, 12, 9));
         let press = |mut focus, key| {
             let mut state = start;
-            let outcome = handle_key(&mut state, &mut focus, key, false);
+            let outcome = handle_key(
+                &mut state,
+                &mut focus,
+                key,
+                false,
+                CalendarOptions::default(),
+            );
             (outcome, state.selected(), focus)
         };
         use Key::{Down, End, Enter, Home, Left, PageDown, PageUp, Right, Space, Up};
@@ -1201,11 +1492,23 @@ mod tests {
             let mut state = CalendarState::new(d(2026, 12, 27));
             let mut focus = Focus::Today;
             assert_eq!(
-                handle_key(&mut state, &mut focus, key, false),
+                handle_key(
+                    &mut state,
+                    &mut focus,
+                    key,
+                    false,
+                    CalendarOptions::default()
+                ),
                 PopupOutcome::Ignored
             );
             state.apply(CalendarMove::NextMonth);
-            handle_key(&mut state, &mut focus, key, false);
+            handle_key(
+                &mut state,
+                &mut focus,
+                key,
+                false,
+                CalendarOptions::default(),
+            );
             assert_eq!(state.selected(), d(2026, 12, 27));
         }
         // Escape and T belong to the window.
@@ -1214,7 +1517,13 @@ mod tests {
             let mut state = CalendarState::new(d(2026, 12, 27));
             state.apply(CalendarMove::NextMonth);
             let mut now = focus;
-            handle_key(&mut state, &mut now, Key::Today, false);
+            handle_key(
+                &mut state,
+                &mut now,
+                Key::Today,
+                false,
+                CalendarOptions::default(),
+            );
             assert_eq!((state.selected(), now), (d(2026, 12, 27), focus));
         }
     }
@@ -1247,13 +1556,21 @@ mod tests {
         for focus in Focus::ORDER {
             let (mut state, mut now) = (start, focus);
             assert_eq!(
-                handle_key(&mut state, &mut now, Key::Copy, true),
+                handle_key(
+                    &mut state,
+                    &mut now,
+                    Key::Copy,
+                    true,
+                    CalendarOptions::default()
+                ),
                 PopupOutcome::Copy
             );
             assert_eq!((state, now), (start, focus), "nothing moves");
             for key in [Key::Enter, Key::Space] {
                 let (mut state, mut now) = (start, focus);
-                let copies = handle_key(&mut state, &mut now, key, false) == PopupOutcome::Copy;
+                let copies =
+                    handle_key(&mut state, &mut now, key, false, CalendarOptions::default())
+                        == PopupOutcome::Copy;
                 assert_eq!(copies, focus == Focus::Copy, "{focus:?} {key:?}");
             }
         }
@@ -1265,7 +1582,13 @@ mod tests {
         // Selecting a day, by key or click, only selects it.
         let mut focus = Focus::Grid;
         for outcome in [
-            handle_key(&mut state, &mut focus, Key::Right, false),
+            handle_key(
+                &mut state,
+                &mut focus,
+                Key::Right,
+                false,
+                CalendarOptions::default(),
+            ),
             handle_click(&mut state, HitTarget::Day { row: 2, col: 2 }),
         ] {
             assert_eq!(outcome, PopupOutcome::Repaint);
@@ -1363,24 +1686,48 @@ mod tests {
         let mut focus = Focus::Grid;
         let mut state = CalendarState::new(d(2026, 12, 27));
         assert_eq!(
-            handle_key(&mut state, &mut focus, Key::Escape, false),
+            handle_key(
+                &mut state,
+                &mut focus,
+                Key::Escape,
+                false,
+                CalendarOptions::default()
+            ),
             PopupOutcome::Close
         );
 
         assert_eq!(
-            handle_key(&mut state, &mut focus, Key::Right, false),
+            handle_key(
+                &mut state,
+                &mut focus,
+                Key::Right,
+                false,
+                CalendarOptions::default()
+            ),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2026, 12, 28));
 
         assert_eq!(
-            handle_key(&mut state, &mut focus, Key::PageUp, false),
+            handle_key(
+                &mut state,
+                &mut focus,
+                Key::PageUp,
+                false,
+                CalendarOptions::default()
+            ),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2026, 11, 28));
 
         assert_eq!(
-            handle_key(&mut state, &mut focus, Key::PageDown, true),
+            handle_key(
+                &mut state,
+                &mut focus,
+                Key::PageDown,
+                true,
+                CalendarOptions::default()
+            ),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2027, 11, 28));
