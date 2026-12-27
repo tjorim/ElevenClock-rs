@@ -106,7 +106,8 @@ resolves them. When you add a page, list it in `site/lib/nav.mjs` (`pnpm test` f
 otherwise). Preview and check the site with `pnpm install --frozen-lockfile`, `pnpm run dev` and
 `pnpm run build && pnpm run check:site`; the Node and pnpm versions, routes and
 deployment are in [`site/README.md`](../site/README.md). The `pages.yml` workflow builds
-and checks the site for pull requests that touch it and deploys from `main`.
+and checks the site for pull requests that touch it, and publishes a version for each release
+from `main`.
 
 ## Boundaries and ownership
 
