@@ -64,12 +64,12 @@ code of [Copy diagnostics](diagnostics.md#copy-diagnostics-and-the-clipboard).
 
 ### Website preview
 
-The website's designer draws the calendar again in HTML. Its dates and sizes are tested
-against the app's (`calendar_vectors.rs` writes the vectors that the site tests read);
-colors and input rules are a copy and are changed by hand. It differs on purpose: the
-browser draws the text, it never closes, a view that does not fit is scaled or scrolls,
-*Follow Windows* goes by the preview taskbar, and the wheel is left to the page when a
-scroll only passes over.
+The website's designer draws the calendar again in HTML. Its dates are tested against the
+app's (`calendar_vectors.rs` writes the vectors that the site tests read). Its sizes are a
+copy, as are colors and input rules: change them by hand, the sizes also in
+`scripts/calendar-dates.test.mjs`. It differs on purpose: the browser draws the text, it
+never closes, a view that does not fit is scaled or scrolls, *Follow Windows* goes by the
+preview taskbar, and the wheel is left to the page when a scroll only passes over.
 
 ### Screen reader
 
