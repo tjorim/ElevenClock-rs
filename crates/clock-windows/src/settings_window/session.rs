@@ -1,22 +1,35 @@
-//! The window's draft: what each request does to it, and what the page shows of
-//! it. The rules are `settings_model`'s; this only connects them to the window.
+//! The window's draft and everything else it shows: what each request does, and
+//! what the page holds. The rules are `settings_model`'s; this only connects
+//! them to the window. Whatever is not the window's own comes through [`Host`].
 use super::{
     Id, Page,
-    scene::{PageData, PreviewData},
-    view::{Act, View},
+    scene::{
+        Banner, CalendarData, CalendarPicture, ClockData, Content, GeneralData, PageData,
+        PositionData, PreviewData, SupportData,
+    },
+    view::{Act, TypeAhead, View},
 };
 use crate::{
+    calendar::themes::{self, OpeningTheme, Scan, ThemeError},
+    managed,
     preferences_store::PreferencesStore,
     render::scale_dip,
-    settings_model::{
-        APPLIED_STATUS, ApplyOutcome, DAMAGED_KEPT_STATUS, FORMAT_PARTS, FORMAT_TOKENS, Field,
-        INVALID_STATUS, LayoutCheck, PreviewClock, Problems, SettingsController, not_saved_status,
-    },
+    runtime::{Diagnostics, Reason},
+    settings_model::*,
+    startup::{StartupError, StartupState},
+    support::{self, ClipboardError, Environment, Progress, RefreshWatch},
+    template_protocol::{Links, should_offer},
     templates::SavedTemplate,
     theme::{Rgb, SystemAppearance, TaskbarColors, clock_palette},
+    update_check::UpdateAccess,
+    whats_new,
 };
-use clock_core::{FontColor, ValidatedPreferences, format::PRESETS, template::ClockTemplate};
-use std::ops::Range;
+use clock_core::{
+    CalendarOptions, CalendarTheme, FontColor, ValidatedPreferences,
+    format::PRESETS,
+    template::{ClockTemplate, TemplateError},
+};
+use std::{ops::Range, time::Instant};
 use time::OffsetDateTime;
 
 /// The taskbar of the monitor the window is on, as its clock would see it.
@@ -29,20 +42,85 @@ pub struct PreviewTaskbar {
     pub slot: (i32, i32),
 }
 
-/// What the window needs from the application.
+/// Something of Windows' own that the window asks to have opened.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Open {
+    /// The latest release page, or the one an update check found.
+    Releases,
+    /// The page of changes of the running version.
+    ReleaseNotes,
+    /// `settings_model::PROBLEM_URL`.
+    ProblemForm,
+    /// The website editor: its own address or a validated template link.
+    Website(String),
+    LogFolder,
+    /// The themes folder, created if need be.
+    ThemesFolder,
+}
+
+/// What the window needs from the application. The window holds none of it: it
+/// is lent for each call, so that the app can lend what its message loop owns.
+///
+/// Nothing here may run a message loop or call back into the window.
 pub trait Host: LayoutCheck {
+    /// The local time now.
     fn now(&mut self) -> OffsetDateTime;
-    /// The installed font families.
+    /// The installed font families, for the font list.
     fn font_families(&mut self) -> Vec<String>;
-    fn saved_clocks(&mut self) -> Vec<SavedTemplate>;
+    /// The colors and clock size of the taskbar by the window; see
+    /// `preview_taskbar` of this module for the real one.
     fn preview_taskbar(&mut self) -> PreviewTaskbar;
-    /// False while update checks are unavailable, so that nothing here changes
-    /// the saved choice.
-    fn updates_available(&mut self) -> bool {
-        true
-    }
+
+    /// The saved clocks, read now if they could not be before; `None` while
+    /// they cannot be read (`templates::Library`).
+    fn saved_clocks(&mut self) -> Option<Vec<SavedTemplate>>;
+    /// Save under `name`, replacing one of that name. The error is shown.
+    fn save_clock(&mut self, name: &str, clock: &ClockTemplate) -> Result<(), String>;
+    fn delete_clock(&mut self, name: &str) -> Result<(), String>;
+
+    /// The theme files, read now (`calendar::themes::scan`). Asked for when the
+    /// Calendar page is first shown and when its theme list is used.
+    fn themes(&mut self) -> Scan;
+
+    /// What Windows holds for starting at sign-in, read now; `None` when the app
+    /// cannot tell where it runs from. Also the moment to keep the diagnostics'
+    /// startup fact in step.
+    fn startup_state(&mut self) -> Option<Result<StartupState, StartupError>>;
+    /// Change it, and log how that went.
+    fn change_startup(&mut self, action: StartupAction) -> Result<(), StartupError>;
+
+    /// The registration of template links, read now.
+    fn template_links(&mut self) -> Option<Links>;
+    /// Register or remove them: whether Windows took it, `None` when the app
+    /// cannot tell where it runs from.
+    fn set_template_links(&mut self, enabled: bool) -> Option<bool>;
+
+    /// The facts of the report, with managed mode and the update policy read
+    /// now. Which update controls exist follows from these.
+    fn environment(&mut self) -> Environment;
+    fn diagnostics(&mut self) -> Diagnostics;
+    /// The newest log lines.
+    fn recent_log(&mut self) -> Vec<String>;
+    /// Ask the runtime to look at the taskbars again; the answer arrives as a
+    /// change of [`Host::diagnostics`], announced by `runtime_changed`.
+    fn refresh_status(&mut self);
+    /// Restart the app; the window closes itself after this.
+    fn restart(&mut self);
+
+    /// Put `text` on the clipboard, because the user asked for it.
+    fn copy(&mut self, text: &str) -> Result<(), ClipboardError>;
+    /// Open something; false if Windows would not.
+    fn open(&mut self, what: Open) -> bool;
+
+    /// Start a check now; false if it could not start. Its end is told to the
+    /// window with `update_check_ended`.
+    fn check_for_updates(&mut self) -> bool;
+    fn checking_for_updates(&mut self) -> bool;
+
     /// The preferences are saved; the running clock takes them.
     fn applied(&mut self, preferences: ValidatedPreferences);
+    /// The news of an update was seen or dismissed: the menu item goes too.
+    fn announcement_ended(&mut self);
     /// **Exit ElevenClock-rs** was chosen.
     fn exit(&mut self);
 }
@@ -50,7 +128,7 @@ pub trait Host: LayoutCheck {
 /// What the window has to do after a request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Effect {
-    /// Put the draft's text back into the edit controls.
+    /// Lay out again and put the values back into the edit controls.
     Reload,
     /// Replace the format editor's selection.
     Insert(String),
@@ -66,8 +144,19 @@ pub enum Effect {
     ConfirmRecovery {
         close: bool,
     },
-    /// Send the keyboard to a setting that is not valid, selecting what is wrong.
-    Focus(Id, Option<Range<usize>>),
+    /// Ask before a saved clock goes; answer with [`Session::delete`].
+    ConfirmDelete(String),
+    /// Ask whether template links may be turned on; answer with
+    /// [`Session::answer_links`].
+    AskTemplateLinks,
+    /// Ask for a program or document; answer with [`Session::set_field`].
+    Browse,
+    /// Show `page` and send the keyboard to `id`, selecting what is wrong.
+    Focus {
+        page: Page,
+        id: Id,
+        selection: Option<Range<usize>>,
+    },
     Close,
 }
 
@@ -78,32 +167,196 @@ struct Shown {
     stale: bool,
 }
 
+/// What the Support page was last written from.
+struct SupportText {
+    diagnostics: Diagnostics,
+    status: String,
+    report: String,
+}
+
 pub struct Session<S> {
     pub controller: SettingsController<S>,
+    page: Page,
     status: String,
     problems: Problems,
     shown: Option<Shown>,
+    welcome: bool,
+    environment: Environment,
     families: Vec<String>,
-    saved: Vec<SavedTemplate>,
+    typed: TypeAhead,
+    // Clock
+    saved: Option<Vec<SavedTemplate>>,
+    save_name: String,
+    link: String,
+    /// The saved clock chosen in the list, by name.
+    picked: Option<String>,
+    // Calendar, read when first shown
+    themes: Option<Scan>,
+    themes_failed: bool,
+    // General, read when shown
+    startup: Option<StartupView>,
+    startup_feedback: String,
+    links: Option<Links>,
+    // Support, read when shown
+    support: Option<SupportText>,
+    support_feedback: String,
+    refresh: Option<(RefreshWatch, Instant)>,
 }
 
 const SYSTEM_FONT: &str = "System font";
 const CUSTOM_FORMAT: &str = "Custom format";
+const NO_SAVED: &str = "None saved yet";
+const UNREADABLE_SAVED: &str = "Not available";
+
+fn label_of<T: PartialEq>(list: &[(T, &str)], value: &T) -> String {
+    list.iter()
+        .find(|(of, _)| of == value)
+        .map_or_else(String::new, |(_, label)| (*label).to_owned())
+}
+fn names<T>(list: &[(T, &str)]) -> Vec<String> {
+    list.iter().map(|(_, label)| (*label).to_owned()).collect()
+}
 
 impl<S: PreferencesStore> Session<S> {
-    /// A window opens on what is live.
+    /// A window opens on what is live, at the Clock page.
     pub fn new(mut controller: SettingsController<S>, host: &mut dyn Host) -> Self {
         controller.open();
         let mut session = Self {
-            families: host.font_families(),
-            saved: host.saved_clocks(),
+            welcome: controller.first_run(),
             controller,
+            page: Page::Clock,
             status: String::new(),
             problems: Problems::default(),
             shown: None,
+            environment: host.environment(),
+            families: host.font_families(),
+            typed: TypeAhead::default(),
+            saved: None,
+            save_name: String::new(),
+            link: String::new(),
+            picked: None,
+            themes: None,
+            themes_failed: false,
+            startup: None,
+            startup_feedback: String::new(),
+            links: None,
+            support: None,
+            support_feedback: String::new(),
+            refresh: None,
         };
+        session.enter(host, Page::Clock);
         session.evaluate(host);
         session
+    }
+
+    pub const fn page(&self) -> Page {
+        self.page
+    }
+
+    /// `page` is about to be shown: read what only it needs.
+    pub fn enter(&mut self, host: &mut dyn Host, page: Page) {
+        let changed = self.page != page;
+        self.page = page;
+        match page {
+            Page::Clock => {
+                if self.saved.is_none() {
+                    self.saved = host.saved_clocks();
+                    if self.saved.is_none() {
+                        self.status = LIBRARY_UNREADABLE.into();
+                    } else if changed {
+                        self.status = LIBRARY_BACK.into();
+                    }
+                }
+            }
+            Page::Position => {}
+            Page::Calendar => {
+                if self.themes.is_none() {
+                    self.themes = Some(host.themes());
+                }
+            }
+            Page::General => {
+                if changed || self.startup.is_none() {
+                    self.startup = Some(startup_view(host.startup_state()));
+                    self.startup_feedback.clear();
+                    self.links = host.template_links();
+                    self.environment = host.environment();
+                }
+            }
+            Page::Support => {
+                if changed || self.support.is_none() {
+                    // The report names the program that starts at sign-in.
+                    if self.startup.is_none() {
+                        self.startup = Some(startup_view(host.startup_state()));
+                    }
+                    self.environment = host.environment();
+                    self.support = None;
+                    self.support_feedback.clear();
+                    self.write_support(host);
+                }
+            }
+        }
+    }
+
+    /// Rewrite the status and report if what they say has changed.
+    fn write_support(&mut self, host: &mut dyn Host) {
+        let diagnostics = host.diagnostics();
+        let finished = self.refresh.as_ref().and_then(|(watch, started)| {
+            match watch.progress(&diagnostics, started.elapsed()) {
+                Progress::Waiting => None,
+                Progress::Done => Some(REFRESH_DONE),
+                Progress::TimedOut => Some(REFRESH_TIMED_OUT),
+            }
+        });
+        if finished.is_some() {
+            self.refresh = None;
+        }
+        let status = support::status_text(&self.environment, &diagnostics);
+        let same = self
+            .support
+            .as_ref()
+            .is_some_and(|shown| shown.diagnostics == diagnostics && shown.status == status);
+        if !same {
+            // What was last copied no longer matches the preview.
+            if self.support.is_some() && self.refresh.is_none() {
+                self.support_feedback.clear();
+            }
+            let now = host.now().to_offset(time::UtcOffset::UTC);
+            let report = support::report(&self.environment, &diagnostics, now)
+                + &support::log_section(&host.recent_log());
+            self.support = Some(SupportText {
+                diagnostics,
+                status,
+                report,
+            });
+        }
+        if let Some(message) = finished {
+            self.support_feedback = message.into();
+        }
+    }
+
+    /// The runtime has moved on: a taskbar answered, a check ran, a policy
+    /// changed. Cheap for a page that does not show any of it.
+    pub fn runtime_changed(&mut self, host: &mut dyn Host) {
+        if self.page == Page::Support {
+            self.environment = host.environment();
+            self.write_support(host);
+        } else if self.page == Page::General {
+            self.environment = host.environment();
+        }
+    }
+
+    /// An update check started here or by itself has ended, with what to say.
+    pub fn update_check_ended(&mut self, message: Option<String>) {
+        match message {
+            Some(message) => self.status = message,
+            None if self.status == CHECKING_STATUS => self.status.clear(),
+            None => {}
+        }
+    }
+
+    /// The page of changes was opened from outside the window, or failed to.
+    pub fn release_notes_opened(&mut self, opened: bool) {
+        self.status = release_notes_status(opened).into();
     }
 
     /// Look at the draft again. Nothing else measures or renders it.
@@ -131,17 +384,30 @@ impl<S: PreferencesStore> Session<S> {
         self.evaluate(host);
     }
 
-    pub fn set_format(&mut self, host: &mut dyn Host, text: &str) {
-        if self.controller.draft().format != text.replace("\r\n", "\n") {
-            self.controller.set_format(text);
-            self.edited(host);
+    /// The text of the edit control `id` is now `text`.
+    pub fn set_field(&mut self, host: &mut dyn Host, id: Id, text: &str) {
+        let draft = self.controller.draft();
+        match id {
+            Id::Format if draft.format != text.replace("\r\n", "\n") => {
+                self.controller.set_format(text);
+            }
+            Id::Size if draft.font_size != text => self.controller.set_font_size(text),
+            Id::Path if draft.click_path != text => self.controller.set_click_path(text),
+            Id::ExtraWidth if draft.extra_width != text => self.controller.set_extra_width(text),
+            Id::Offset if draft.x_offset != text => self.controller.set_x_offset(text),
+            Id::VerticalOffset if draft.y_offset != text => self.controller.set_y_offset(text),
+            // These two are not settings.
+            Id::SaveName => {
+                text.clone_into(&mut self.save_name);
+                return;
+            }
+            Id::Link => {
+                text.clone_into(&mut self.link);
+                return;
+            }
+            _ => return,
         }
-    }
-    pub fn set_font_size(&mut self, host: &mut dyn Host, text: &str) {
-        if self.controller.draft().font_size != text {
-            self.controller.set_font_size(text);
-            self.edited(host);
-        }
+        self.edited(host);
     }
 
     /// The clock for the preview, or `None` while no valid one has been seen.
@@ -149,18 +415,22 @@ impl<S: PreferencesStore> Session<S> {
         self.shown.as_ref().map(|shown| &shown.clock)
     }
 
+    fn saved_list(&self) -> &[SavedTemplate] {
+        self.saved.as_deref().unwrap_or_default()
+    }
+
     fn start(&self) -> (Vec<String>, Option<usize>) {
         let draft = self.controller.draft();
         let items = PRESETS
             .iter()
             .map(|preset| preset.name.to_owned())
-            .chain(self.saved.iter().map(|saved| saved.name.clone()))
+            .chain(self.saved_list().iter().map(|saved| saved.name.clone()))
             .collect();
         let preset = PRESETS
             .iter()
             .position(|preset| preset.format == draft.format);
         let saved = || {
-            self.saved.iter().position(|saved| {
+            self.saved_list().iter().position(|saved| {
                 ClockTemplate::from_link(&saved.link).is_ok_and(|template| {
                     template.format() == draft.format
                         && template.font_size_pt().to_string() == draft.font_size
@@ -187,36 +457,76 @@ impl<S: PreferencesStore> Session<S> {
         (items, selected)
     }
 
+    fn saved_choices(&self) -> (Vec<String>, Option<usize>) {
+        let items: Vec<String> = self
+            .saved_list()
+            .iter()
+            .map(|saved| saved.name.clone())
+            .collect();
+        let picked = self.picked.as_deref().map(str::to_lowercase);
+        let selected = items
+            .iter()
+            .position(|name| Some(name.to_lowercase()) == picked)
+            .or_else(|| (!items.is_empty()).then_some(0));
+        (items, selected)
+    }
+
+    fn theme_menu(&self) -> themes::Menu {
+        themes::menu(
+            self.themes.as_ref(),
+            &self.controller.draft().calendar_theme,
+        )
+    }
+
+    /// The entries of a drop-down list and the chosen one.
     fn list(&self, owner: Id) -> Option<(Vec<String>, Option<usize>)> {
-        match owner {
-            Id::StartFrom => Some(self.start()),
-            Id::Font => Some(self.fonts()),
-            Id::More => Some((
+        let draft = self.controller.draft();
+        let options = draft.calendar_options;
+        fn at<T: PartialEq>(list: &[(T, &str)], value: &T) -> Option<usize> {
+            list.iter().position(|(of, _)| of == value)
+        }
+        Some(match owner {
+            Id::StartFrom => self.start(),
+            Id::Font => self.fonts(),
+            Id::More => (
                 FORMAT_TOKENS
                     .iter()
                     .map(|(token, what)| format!("{token}  {what}"))
                     .collect(),
                 None,
-            )),
-            _ => None,
-        }
+            ),
+            Id::SavedList => self.saved_choices(),
+            Id::Displays => (names(&DISPLAYS), at(&DISPLAYS, &draft.monitors)),
+            Id::Location => (names(&LOCATIONS), at(&LOCATIONS, &draft.location)),
+            Id::Click => (names(&CLICKS), at(&CLICKS, &draft.click)),
+            Id::View => (names(&VIEWS), at(&VIEWS, &options.view)),
+            Id::Spacing => (names(&SPACINGS), at(&SPACINGS, &options.spacing)),
+            Id::Theme => {
+                let menu = self.theme_menu();
+                let selected = Some(menu.selected);
+                (
+                    menu.entries.into_iter().map(|(label, _)| label).collect(),
+                    selected,
+                )
+            }
+            _ => return None,
+        })
     }
 
     fn choose(&mut self, host: &mut dyn Host, owner: Id, index: usize) -> Vec<Effect> {
+        let options = self.controller.draft().calendar_options;
         match owner {
             Id::StartFrom => {
                 if !self.controller.select_preset(index) {
                     let template = index
                         .checked_sub(PRESETS.len())
-                        .and_then(|at| self.saved.get(at))
+                        .and_then(|at| self.saved_list().get(at))
                         .and_then(|saved| ClockTemplate::from_link(&saved.link).ok());
                     let Some(template) = template else {
                         return Vec::new();
                     };
                     self.controller.stage_template(&template);
                 }
-                self.edited(host);
-                vec![Effect::Reload]
             }
             Id::Font => {
                 let (items, _) = self.fonts();
@@ -225,17 +535,58 @@ impl<S: PreferencesStore> Session<S> {
                     _ => items.get(index).map_or("", String::as_str),
                 };
                 self.controller.set_font_family(family);
-                self.edited(host);
-                Vec::new()
             }
-            _ => Vec::new(),
+            // Only which one Delete takes.
+            Id::SavedList => {
+                self.picked = self.saved_list().get(index).map(|saved| saved.name.clone());
+                return Vec::new();
+            }
+            Id::Displays => match DISPLAYS.get(index) {
+                Some((monitors, _)) => self.controller.set_monitors(*monitors),
+                None => return Vec::new(),
+            },
+            Id::Location => match LOCATIONS.get(index) {
+                Some((location, _)) => self.controller.set_location(*location),
+                None => return Vec::new(),
+            },
+            Id::Click => match CLICKS.get(index) {
+                Some((click, _)) => self.controller.set_click(*click),
+                None => return Vec::new(),
+            },
+            Id::View => match VIEWS.get(index) {
+                Some((view, _)) => self.controller.set_calendar_options(CalendarOptions {
+                    view: *view,
+                    ..options
+                }),
+                None => return Vec::new(),
+            },
+            Id::Spacing => match SPACINGS.get(index) {
+                Some((spacing, _)) => self.controller.set_calendar_options(CalendarOptions {
+                    spacing: *spacing,
+                    ..options
+                }),
+                None => return Vec::new(),
+            },
+            Id::Theme => match self.theme_menu().entries.into_iter().nth(index) {
+                Some((_, theme)) => {
+                    self.themes_failed = false;
+                    self.controller.set_calendar_theme(theme);
+                }
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
         }
+        self.edited(host);
+        vec![Effect::Reload]
     }
 
     pub fn perform(&mut self, host: &mut dyn Host, view: &View, act: Act) -> Vec<Effect> {
         let editable = !self.controller.saving_blocked();
         match act {
-            Act::ShowPage(_) => Vec::new(),
+            Act::ShowPage(page) => {
+                self.enter(host, page);
+                vec![Effect::Reload]
+            }
             Act::Exit => {
                 host.exit();
                 self.close()
@@ -251,15 +602,20 @@ impl<S: PreferencesStore> Session<S> {
                 .map(|(token, _)| Effect::Insert((*token).to_owned()))
                 .into_iter()
                 .collect(),
-            Act::Open(owner) => self
-                .list(owner)
-                .map(|(items, selected)| Effect::OpenList {
-                    owner,
-                    items,
-                    selected,
-                })
-                .into_iter()
-                .collect(),
+            Act::Open(owner) => {
+                // The folder is read when the user goes to choose.
+                if owner == Id::Theme {
+                    self.themes = Some(host.themes());
+                }
+                self.list(owner)
+                    .map(|(items, selected)| Effect::OpenList {
+                        owner,
+                        items,
+                        selected,
+                    })
+                    .into_iter()
+                    .collect()
+            }
             Act::Arrow(owner, key) => {
                 let Some((items, selected)) = self.list(owner) else {
                     return Vec::new();
@@ -269,34 +625,29 @@ impl<S: PreferencesStore> Session<S> {
                     None => Vec::new(),
                 }
             }
-            Act::Choose(owner, index) if editable => self.choose(host, owner, index),
+            Act::Type(owner, letter, now_ms) => {
+                if owner == Id::Theme {
+                    self.themes = Some(host.themes());
+                }
+                let Some((items, selected)) = self.list(owner) else {
+                    return Vec::new();
+                };
+                match self.typed.find(&items, selected, letter, now_ms) {
+                    Some(index) if Some(index) != selected => self.choose(host, owner, index),
+                    _ => Vec::new(),
+                }
+            }
+            Act::Choose(owner, index) if editable || owner == Id::SavedList => {
+                self.choose(host, owner, index)
+            }
             Act::Choose(..) => Vec::new(),
             Act::StepSize(up) => {
                 self.controller.step_font_size(up);
                 self.edited(host);
                 vec![Effect::Reload]
             }
-            Act::Toggle(id) => {
-                let draft = self.controller.draft();
-                let (style, text, background) =
-                    (draft.text_style, draft.font_color, draft.background_color);
-                match id {
-                    Id::Bold => self.controller.set_bold(!style.bold),
-                    Id::Italic => self.controller.set_italic(!style.italic),
-                    // Turning a color on asks for it; cancelling leaves it off.
-                    Id::TextColorSwitch => match text {
-                        Some(_) => self.controller.set_font_color(None),
-                        None => return vec![Effect::PickColor(Id::TextColor, None)],
-                    },
-                    Id::BackgroundSwitch => match background {
-                        Some(_) => self.controller.set_background_color(None),
-                        None => return vec![Effect::PickColor(Id::Background, None)],
-                    },
-                    _ => return Vec::new(),
-                }
-                self.edited(host);
-                Vec::new()
-            }
+            Act::Toggle(id) => self.toggle(host, id),
+            Act::Press(id) => self.press(host, id),
             Act::Align(alignment) => {
                 self.controller.set_alignment(alignment);
                 self.edited(host);
@@ -313,7 +664,7 @@ impl<S: PreferencesStore> Session<S> {
             }
             Act::Reset => {
                 self.controller.reset_to_defaults();
-                if !host.updates_available() {
+                if !self.updates(host).is_available() {
                     self.controller.keep_saved_update_choice();
                 }
                 self.edited(host);
@@ -323,6 +674,318 @@ impl<S: PreferencesStore> Session<S> {
             Act::Apply => self.apply(host, view, false, None),
             Act::Cancel => self.close(),
         }
+    }
+
+    /// Managed mode and the update policy as they are now.
+    fn updates(&mut self, host: &mut dyn Host) -> UpdateAccess {
+        self.environment = host.environment();
+        self.environment.update_access()
+    }
+
+    fn toggle(&mut self, host: &mut dyn Host, id: Id) -> Vec<Effect> {
+        match id {
+            // These two act at once and are not part of the draft.
+            Id::Startup => {
+                let on = self.startup.as_ref().is_some_and(|view| view.on);
+                let action = if on {
+                    StartupAction::Disable
+                } else {
+                    StartupAction::Enable
+                };
+                self.change_startup(host, action);
+                return vec![Effect::Reload];
+            }
+            Id::TemplateLinks => {
+                let done = host.set_template_links(self.links != Some(Links::On));
+                self.links = host.template_links();
+                self.status = link_change_status(done, self.links).into();
+                return vec![Effect::Reload];
+            }
+            _ => {}
+        }
+        let draft = self.controller.draft();
+        let (style, text, background, options) = (
+            draft.text_style,
+            draft.font_color,
+            draft.background_color,
+            draft.calendar_options,
+        );
+        let (left, second, cover, notifications, pin, updates) = (
+            draft.clock_on_left,
+            draft.second_clock,
+            draft.cover_windows_clock,
+            draft.cover_notifications,
+            draft.pin_to_desktop,
+            draft.update_check_enabled,
+        );
+        let controller = &mut self.controller;
+        match id {
+            Id::Bold => controller.set_bold(!style.bold),
+            Id::Italic => controller.set_italic(!style.italic),
+            // Turning a color on asks for it; cancelling leaves it off.
+            Id::TextColorSwitch => match text {
+                Some(_) => controller.set_font_color(None),
+                None => return vec![Effect::PickColor(Id::TextColor, None)],
+            },
+            Id::BackgroundSwitch => match background {
+                Some(_) => controller.set_background_color(None),
+                None => return vec![Effect::PickColor(Id::Background, None)],
+            },
+            Id::OnLeft => controller.set_clock_on_left(!left),
+            Id::SecondClock => controller.set_second_clock(!second),
+            Id::CoverClock => controller.set_cover_windows_clock(!cover),
+            Id::CoverNotifications => controller.set_cover_notifications(!notifications),
+            Id::Pin => controller.set_pin_to_desktop(!pin),
+            Id::AutoUpdate => controller.set_update_check_enabled(!updates),
+            Id::WeekNumbers => controller.set_calendar_options(CalendarOptions {
+                hide_week_numbers: !options.hide_week_numbers,
+                ..options
+            }),
+            Id::TodayButton => controller.set_calendar_options(CalendarOptions {
+                hide_today: !options.hide_today,
+                ..options
+            }),
+            Id::SelectedDay => controller.set_calendar_options(CalendarOptions {
+                hide_selected_day: !options.hide_selected_day,
+                ..options
+            }),
+            _ => return Vec::new(),
+        }
+        self.edited(host);
+        Vec::new()
+    }
+
+    fn change_startup(&mut self, host: &mut dyn Host, action: StartupAction) {
+        let result = host.change_startup(action);
+        self.startup_feedback = startup_feedback(action, &result);
+        // What is shown is always what Windows holds afterwards.
+        self.startup = Some(startup_view(host.startup_state()));
+    }
+
+    fn press(&mut self, host: &mut dyn Host, id: Id) -> Vec<Effect> {
+        match id {
+            Id::Save => self.save(host),
+            Id::Delete => {
+                let (items, selected) = self.saved_choices();
+                return match selected.and_then(|at| items.get(at)) {
+                    Some(name) => vec![Effect::ConfirmDelete(name.clone())],
+                    None => {
+                        self.status = CHOOSE_SAVED.into();
+                        Vec::new()
+                    }
+                };
+            }
+            Id::Share => self.share(host),
+            Id::Website => {
+                let links = host.template_links();
+                let declined = self.controller.template_links_declined();
+                self.environment = host.environment();
+                if links
+                    .is_some_and(|links| should_offer(links, self.environment.managed, declined))
+                {
+                    return vec![Effect::AskTemplateLinks];
+                }
+                self.open_website(host, false);
+            }
+            Id::Review => return self.review(),
+            Id::Browse => return vec![Effect::Browse],
+            Id::ThemesFolder => {
+                self.themes_failed = !host.open(Open::ThemesFolder);
+            }
+            Id::Repair => {
+                self.change_startup(host, StartupAction::Repair);
+                // Repair goes once it has worked: keep the keyboard on the page.
+                return vec![
+                    Effect::Reload,
+                    Effect::Focus {
+                        page: Page::General,
+                        id: Id::Startup,
+                        selection: None,
+                    },
+                ];
+            }
+            Id::WhatsNew | Id::BannerWhatsNew => {
+                let opened = host.open(Open::ReleaseNotes);
+                self.status = release_notes_status(opened).into();
+                if opened {
+                    self.controller.release_notes_seen();
+                    host.announcement_ended();
+                }
+            }
+            Id::BannerDismiss => {
+                self.controller.release_notes_seen();
+                host.announcement_ended();
+            }
+            Id::Refresh => {
+                if self.refresh.is_some() {
+                    self.support_feedback = REFRESH_RUNNING.into();
+                } else {
+                    let watch = RefreshWatch::start(&host.diagnostics());
+                    self.refresh = Some((watch, Instant::now()));
+                    host.refresh_status();
+                    self.support_feedback = REFRESH_STARTED.into();
+                    self.write_support(host);
+                }
+            }
+            Id::Restart => {
+                if host.diagnostics().discovery_disabled {
+                    host.restart();
+                    return self.close();
+                }
+            }
+            Id::Copy => {
+                if let Some(shown) = &self.support {
+                    let result = host.copy(&shown.report);
+                    match result {
+                        Ok(()) => crate::logging::log("diagnostics copied to the clipboard"),
+                        Err(error) => crate::logging::log(&format!(
+                            "diagnostics were not copied ({:?}, clipboard cleared: {})",
+                            error.fault, error.replaced
+                        )),
+                    }
+                    self.support_feedback = support::copy_message(result);
+                }
+            }
+            Id::Problem => {
+                let opened = host.open(Open::ProblemForm);
+                self.support_feedback = problem_form_status(opened).into();
+            }
+            Id::LogFolder => {
+                let opened = host.open(Open::LogFolder);
+                self.support_feedback = log_folder_status(opened).into();
+            }
+            Id::CheckNow => {
+                if self.updates(host).is_available() {
+                    self.status = if host.check_for_updates() {
+                        CHECKING_STATUS
+                    } else {
+                        CHECK_FAILED_STATUS
+                    }
+                    .into();
+                }
+            }
+            Id::Releases => {
+                if self.updates(host).is_available() {
+                    let opened = host.open(Open::Releases);
+                    self.status = releases_status(opened).into();
+                }
+            }
+            _ => return Vec::new(),
+        }
+        vec![Effect::Reload]
+    }
+
+    fn save(&mut self, host: &mut dyn Host) {
+        let (Some(saved), Ok(template)) = (&self.saved, self.controller.template()) else {
+            self.status = SAVE_NEEDS_VALID.into();
+            return;
+        };
+        let name = self.save_name.trim().to_lowercase();
+        let replaces = saved.iter().any(|old| old.name.to_lowercase() == name);
+        self.status = match host.save_clock(&self.save_name, &template) {
+            Ok(()) => {
+                self.picked = Some(self.save_name.trim().to_owned());
+                self.saved = host.saved_clocks();
+                if replaces {
+                    REPLACED_CLOCK
+                } else {
+                    SAVED_CLOCK
+                }
+                .into()
+            }
+            Err(message) => message,
+        };
+    }
+
+    /// The answer to [`Effect::ConfirmDelete`].
+    pub fn delete(&mut self, host: &mut dyn Host, name: &str) {
+        self.status = match host.delete_clock(name) {
+            Ok(()) => DELETED_CLOCK.into(),
+            Err(message) => message,
+        };
+        self.saved = host.saved_clocks();
+        self.picked = None;
+    }
+
+    fn share(&mut self, host: &mut dyn Host) {
+        self.status = match self.controller.template() {
+            Ok(template) => {
+                self.link = template.share_link();
+                match host.copy(&self.link) {
+                    Ok(()) => LINK_COPIED,
+                    Err(_) => LINK_NOT_COPIED,
+                }
+                .into()
+            }
+            Err(TemplateError::Invalid) => SHARE_NEEDS_VALID.into(),
+            // The format is valid and applied, but not shareable as a template.
+            Err(reason) => reason.to_string(),
+        };
+    }
+
+    fn review(&mut self) -> Vec<Effect> {
+        match ClockTemplate::from_link(self.link.trim()) {
+            Ok(template) if !self.controller.saving_blocked() => {
+                self.controller.stage_template(&template);
+                self.page = Page::Clock;
+                self.status = TEMPLATE_STAGED.into();
+                return vec![Effect::Focus {
+                    page: Page::Clock,
+                    id: Id::Format,
+                    selection: None,
+                }];
+            }
+            Ok(_) => self.status = TEMPLATE_BLOCKED.into(),
+            Err(error) => self.status = error.to_string(),
+        }
+        vec![Effect::Reload]
+    }
+
+    fn open_website(&mut self, host: &mut dyn Host, links_failed: bool) {
+        let link = self
+            .controller
+            .template()
+            .map(|template| template.share_link())
+            .unwrap_or_else(|_| WEBSITE_URL.into());
+        let opened = host.open(Open::Website(link));
+        self.status = website_status(opened, links_failed);
+    }
+
+    /// The answer to [`Effect::AskTemplateLinks`]; `None` when nobody could be
+    /// asked, so that nothing is remembered.
+    pub fn answer_links(&mut self, host: &mut dyn Host, answer: Option<bool>) {
+        let mut failed = false;
+        match answer {
+            Some(true) => failed = host.set_template_links(true) != Some(true),
+            Some(false) => {
+                if let Err(error) = self.controller.decline_template_links() {
+                    crate::logging::log(&format!(
+                        "the template link answer was not saved: {}",
+                        error.log_text()
+                    ));
+                }
+            }
+            None => {}
+        }
+        self.links = host.template_links();
+        self.open_website(host, failed);
+    }
+
+    /// A template received from outside is put in the link field to be reviewed;
+    /// the draft is as it was.
+    pub fn receive_template(
+        &mut self,
+        host: &mut dyn Host,
+        template: &ClockTemplate,
+    ) -> Vec<Effect> {
+        self.link = template.share_link();
+        self.enter(host, Page::Clock);
+        self.status = TEMPLATE_RECEIVED.into();
+        vec![Effect::Focus {
+            page: Page::Clock,
+            id: Id::Review,
+            selection: None,
+        }]
     }
 
     pub fn set_color(&mut self, host: &mut dyn Host, id: Id, color: FontColor) {
@@ -350,7 +1013,7 @@ impl<S: PreferencesStore> Session<S> {
         close: bool,
         recover: Option<bool>,
     ) -> Vec<Effect> {
-        if !host.updates_available() {
+        if !self.updates(host).is_available() {
             self.controller.keep_saved_update_choice();
         }
         if !self.controller.is_dirty() {
@@ -376,7 +1039,7 @@ impl<S: PreferencesStore> Session<S> {
             ApplyOutcome::Invalid => {
                 self.evaluate(host);
                 self.status = INVALID_STATUS.into();
-                self.problem_focus(view)
+                self.problem_focus(host, view)
             }
             ApplyOutcome::NotSaved(message) => {
                 crate::logging::log(&format!("settings were not saved: {message}"));
@@ -386,49 +1049,79 @@ impl<S: PreferencesStore> Session<S> {
         }
     }
 
-    /// Where the first problem of the Clock page is.
-    fn problem_focus(&self, view: &View) -> Vec<Effect> {
-        if view.page != Page::Clock {
-            return Vec::new();
-        }
-        let (id, selection) = match self.problems.first() {
-            Some(Field::Format) => (
-                Id::Format,
-                self.problems
-                    .format
-                    .as_ref()
-                    .and_then(|problem| problem.selection.clone()),
-            ),
-            Some(Field::FontSize) => (Id::Size, None),
-            Some(Field::FontFamily) => (Id::Font, None),
-            _ => return Vec::new(),
+    /// Go to the first problem, on whichever page it is.
+    fn problem_focus(&mut self, host: &mut dyn Host, view: &View) -> Vec<Effect> {
+        let (page, id) = match self.problems.first() {
+            Some(Field::Format) => (Page::Clock, Id::Format),
+            Some(Field::FontSize) => (Page::Clock, Id::Size),
+            Some(Field::FontFamily) => (Page::Clock, Id::Font),
+            Some(Field::ClickPath) => (Page::Calendar, Id::Path),
+            Some(Field::ExtraWidth) => (Page::Position, Id::ExtraWidth),
+            Some(Field::Offset) => (Page::Position, Id::Offset),
+            Some(Field::VerticalOffset) => (Page::Position, Id::VerticalOffset),
+            None => return Vec::new(),
         };
-        vec![Effect::Focus(id, selection)]
+        let selection = self
+            .problems
+            .format
+            .as_ref()
+            .filter(|_| id == Id::Format)
+            .and_then(|problem| problem.selection.clone());
+        if view.page != page {
+            self.enter(host, page);
+        }
+        vec![Effect::Focus {
+            page,
+            id,
+            selection,
+        }]
     }
 
     /// What the window shows now, at `dpi`.
-    pub fn data(&self, host: &mut dyn Host, page: Page, dpi: u32) -> PageData {
+    pub fn data(&self, host: &mut dyn Host, dpi: u32) -> PageData {
+        let hidden = host
+            .diagnostics()
+            .taskbars
+            .iter()
+            .any(|bar| matches!(bar.reason, Some(Reason::Overflow(_))));
+        let banner = if self.welcome {
+            Some(Banner::Welcome)
+        } else {
+            self.controller
+                .announces_update()
+                .then(|| Banner::Updated(whats_new::RELEASE.running.to_owned()))
+        };
+        let content = match self.page {
+            Page::Clock => Content::Clock(Box::new(self.clock_data())),
+            Page::Position => Content::Position(self.position_data()),
+            Page::Calendar => Content::Calendar(self.calendar_data(host)),
+            Page::General => Content::General(self.general_data()),
+            Page::Support => Content::Support(self.support_data(host)),
+        };
+        PageData {
+            status: status_line(&self.status, self.controller.notice(), hidden),
+            editable: !self.controller.saving_blocked(),
+            can_apply: self.controller.can_apply(),
+            preview: self.preview(host, dpi),
+            banner,
+            content,
+        }
+    }
+
+    fn clock_data(&self) -> ClockData {
         let draft = self.controller.draft();
         let (items, selected) = self.start();
         let start = selected
             .and_then(|at| items.get(at).cloned())
             .unwrap_or_else(|| CUSTOM_FORMAT.into());
         let family = draft.font_family.trim();
-        let format_message = self
-            .problems
-            .format
-            .as_ref()
-            .map(|problem| problem.message.clone())
-            .or_else(|| self.problems.fit.clone())
-            .unwrap_or_default();
-        let font_message = self
-            .problems
-            .font
-            .clone()
-            .or_else(|| self.problems.font_family.clone())
-            .unwrap_or_default();
-        PageData {
-            page,
+        let (names, picked) = self.saved_choices();
+        let saved = match picked.and_then(|at| names.get(at)) {
+            Some(name) => name.clone(),
+            None if self.saved.is_some() => NO_SAVED.into(),
+            None => UNREADABLE_SAVED.into(),
+        };
+        ClockData {
             format: draft.format.clone(),
             size: draft.font_size.clone(),
             start,
@@ -442,17 +1135,109 @@ impl<S: PreferencesStore> Session<S> {
             alignment: draft.text_style.alignment,
             text_color: draft.font_color.map(Rgb::from),
             background: draft.background_color.map(Rgb::from),
-            format_message,
-            font_message,
+            // The tokens are in another place in this window.
+            format_message: self.problems.format_message().replace(
+                TOKEN_LIST_BELOW,
+                "The list under More\u{2026} shows what you can use.",
+            ),
+            font_message: self.problems.font_message().to_owned(),
             color_warning: self.controller.color_warning().unwrap_or_default().into(),
-            status: if self.status.is_empty() {
-                self.controller.notice().unwrap_or_default()
-            } else {
-                self.status.clone()
-            },
-            editable: !self.controller.saving_blocked(),
-            can_apply: self.controller.can_apply(),
-            preview: self.preview(host, dpi),
+            save_name: self.save_name.clone(),
+            saved,
+            has_saved: !names.is_empty(),
+            library: self.saved.is_some(),
+            link: self.link.clone(),
+        }
+    }
+
+    fn position_data(&self) -> PositionData {
+        let draft = self.controller.draft();
+        let field = |value: &str, problem: &Option<String>| {
+            (value.to_owned(), problem.clone().unwrap_or_default())
+        };
+        PositionData {
+            displays: label_of(&DISPLAYS, &draft.monitors),
+            on_left: draft.clock_on_left,
+            left_applies: draft.left_applies(),
+            second_clock: draft.second_clock,
+            cover_windows_clock: draft.cover_windows_clock,
+            cover_applies: draft.leaves_windows_clock_place(),
+            cover_notifications: draft.cover_notifications,
+            location: label_of(&LOCATIONS, &draft.location),
+            pin_to_desktop: draft.pin_to_desktop,
+            extra_width: field(&draft.extra_width, &self.problems.extra_width),
+            x_offset: field(&draft.x_offset, &self.problems.x_offset),
+            y_offset: field(&draft.y_offset, &self.problems.y_offset),
+        }
+    }
+
+    fn calendar_data(&self, host: &mut dyn Host) -> CalendarData {
+        let draft = self.controller.draft();
+        let options = draft.calendar_options;
+        let mut menu = self.theme_menu();
+        let theme = menu.entries.swap_remove(menu.selected).0;
+        let (theme_notice, theme_problem) = if self.themes_failed {
+            (THEMES_NOT_OPENED.to_owned(), true)
+        } else {
+            themes::notice(self.themes.as_ref(), &draft.calendar_theme, |family| {
+                host.has_font(family)
+            })
+        };
+        CalendarData {
+            click: label_of(&CLICKS, &draft.click),
+            launch: draft.path_applies(),
+            calendar: draft.calendar_applies(),
+            path: draft.click_path.clone(),
+            path_message: self.problems.click_path.clone().unwrap_or_default(),
+            view: label_of(&VIEWS, &options.view),
+            spacing: label_of(&SPACINGS, &options.spacing),
+            theme,
+            theme_notice,
+            theme_problem,
+            week_numbers: !options.hide_week_numbers,
+            today_button: !options.hide_today,
+            selected_day: !options.hide_selected_day,
+        }
+    }
+
+    fn general_data(&self) -> GeneralData {
+        GeneralData {
+            startup: self.startup_shown(),
+            startup_feedback: self.startup_feedback.clone(),
+            links: link_sentence(self.links).to_owned(),
+            links_on: self.links == Some(Links::On),
+            links_can_change: !matches!(self.links, None | Some(Links::Taken)),
+            updates: self.environment.update_access(),
+            check_automatically: self.controller.draft().update_check_enabled,
+        }
+    }
+
+    /// What Windows holds, naming this window's switch and button.
+    fn startup_shown(&self) -> StartupView {
+        let mut view = self.startup.clone().unwrap_or_default();
+        view.text = view
+            .text
+            .replace("Select the checkbox", "Turn the switch on")
+            .replace("clear the checkbox", "turn the switch off")
+            .replace("Choose Repair startup entry", "Choose Repair");
+        view
+    }
+
+    fn support_data(&self, host: &mut dyn Host) -> SupportData {
+        let shown = self.support.as_ref();
+        let managed = self.environment.managed;
+        SupportData {
+            status: shown.map_or_else(String::new, |s| s.status.clone()),
+            report: shown.map_or_else(String::new, |s| s.report.clone()),
+            restart: shown.is_some_and(|s| s.diagnostics.discovery_disabled),
+            feedback: self.support_feedback.clone(),
+            version: format!(
+                "ElevenClock-rs {}",
+                managed::version_text(&self.environment.app_version, managed)
+            ),
+            managed,
+            updates: self.environment.update_access(),
+            checking: host.checking_for_updates(),
         }
     }
 
@@ -467,15 +1252,73 @@ impl<S: PreferencesStore> Session<S> {
             .and_then(|c| c.font_color)
             .filter(|_| !high_contrast)
             .map_or(palette.foreground, Rgb::from);
-        let width = taskbar.slot.0 + i32::from(clock.map_or(0, |c| c.extra_width_dip));
+        let now = host.now();
+        let (bar, _) = clock_palette(taskbar.system, taskbar.colors, None);
         PreviewData {
-            taskbar: palette.background,
+            taskbar: bar.background,
+            taskbar_text: bar.foreground,
+            background: palette.background,
             text,
             lines: clock.map_or_else(Vec::new, |c| c.lines.clone()),
-            clock: (scale_dip(width, dpi), scale_dip(taskbar.slot.1, dpi)),
-            on_left: clock.is_some_and(|c| c.clock_on_left),
+            clock: (
+                scale_dip(taskbar.slot.0, dpi),
+                scale_dip(taskbar.slot.1, dpi),
+            ),
+            placement: self.controller.draft().placement(),
+            windows_clock: [
+                format!("{:02}:{:02}", now.hour(), now.minute()),
+                format!(
+                    "{:02}/{:02}/{}",
+                    now.day(),
+                    u8::from(now.month()),
+                    now.year()
+                ),
+            ],
             stale: shown.is_some_and(|s| s.stale),
+            calendar: self.picture(host, taskbar.system),
         }
+    }
+
+    /// The ElevenClock calendar as the draft would open it.
+    fn picture(
+        &self,
+        host: &mut dyn Host,
+        system: SystemAppearance,
+    ) -> Option<Box<CalendarPicture>> {
+        let draft = self.controller.draft();
+        if self.page != Page::Calendar || !draft.calendar_applies() {
+            return None;
+        }
+        let format = self.shown.as_ref()?.clock.format.clone();
+        let choice: &CalendarTheme = &draft.calendar_theme;
+        // From what was read; the picture reads no file.
+        let style = OpeningTheme::default().style(
+            choice,
+            system,
+            |name| {
+                self.themes
+                    .iter()
+                    .flat_map(|scan| &scan.themes)
+                    .find(|(file, _)| file == name)
+                    .map(|(_, theme)| theme.clone())
+                    .ok_or(ThemeError::Missing)
+            },
+            |_| {},
+        );
+        let options = draft.calendar_options;
+        let menu = self.theme_menu();
+        Some(Box::new(CalendarPicture {
+            options,
+            style,
+            today: host.now().date(),
+            format,
+            name: format!(
+                "Preview of the ElevenClock calendar: {}, {}, {}",
+                label_of(&VIEWS, &options.view),
+                label_of(&SPACINGS, &options.spacing),
+                menu.entries[menu.selected].0
+            ),
+        }))
     }
 }
 

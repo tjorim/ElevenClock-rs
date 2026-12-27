@@ -29,6 +29,9 @@ use clock_core::{
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
 
+mod pages;
+pub use pages::*;
+
 pub const FONT_MIN: u8 = 6;
 pub const FONT_MAX: u8 = 24;
 const FONT_MESSAGE: &str = "Font size must be between 6 and 24 pt.";
@@ -96,6 +99,9 @@ pub const FORMAT_TOKENS: [(&str, &str); 20] = [
 ];
 
 /// What the status line says after Apply, in either window.
+/// Where the current window's tokens are, as the message about an unknown one
+/// says it.
+pub const TOKEN_LIST_BELOW: &str = "The token list below shows what you can use.";
 pub const APPLIED_STATUS: &str = "Settings applied.";
 pub const INVALID_STATUS: &str =
     "Settings were not applied. Fix the message shown next to the highlighted setting.";
@@ -854,9 +860,9 @@ fn format_problem(text: &str, error: &FormatError) -> FormatProblem {
         FormatErrorKind::UnsupportedDirective if snippet.starts_with("%-") => format!(
             "\u{201c}{snippet}\u{201d} is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V."
         ),
-        FormatErrorKind::UnsupportedDirective => format!(
-            "\u{201c}{snippet}\u{201d} is not a supported token. The token list below shows what you can use."
-        ),
+        FormatErrorKind::UnsupportedDirective => {
+            format!("\u{201c}{snippet}\u{201d} is not a supported token. {TOKEN_LIST_BELOW}")
+        }
         FormatErrorKind::OutputTooLong => {
             "The result would be longer than 512 characters.".to_owned()
         }

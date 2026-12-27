@@ -3,9 +3,28 @@
 //! order and the screen reader all read that list, so they cannot disagree.
 //!
 //! All geometry is in physical pixels of the client area.
+mod calendar;
+mod clock;
+mod general;
+mod position;
+mod support;
+
+pub use calendar::CalendarData;
+pub use clock::ClockData;
+pub use general::GeneralData;
+pub use position::PositionData;
+pub use support::SupportData;
+
 use super::{Font, Id, Page};
-use crate::{render::scale_dip, settings_model::FORMAT_PARTS, theme::Rgb, ui::ClientRect};
-use clock_core::TextAlignment;
+use crate::{
+    calendar::{CalendarLayout, themes::CalendarStyle},
+    render::scale_dip,
+    settings_model::{Placement, WELCOME_TEXT},
+    theme::Rgb,
+    ui::ClientRect,
+};
+use clock_core::{CalendarOptions, format::CompiledFormat, template::MAX_LINK_BYTES};
+use time::Date;
 
 /// Text sizes as DirectWrite (or a test) measures them, in physical pixels.
 pub trait Measure {
@@ -17,43 +36,160 @@ pub trait Measure {
     fn block(&self, text: &str, font: Font, width: i32) -> i32;
 }
 
-/// The values the Clock page shows.
+/// What the window shows: the parts every page has, and the page itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PageData {
-    pub page: Page,
-    /// The format editor's text, LF separated.
-    pub format: String,
-    pub size: String,
-    /// What "Start from" shows.
-    pub start: String,
-    /// What the font list shows.
-    pub font: String,
-    pub bold: bool,
-    pub italic: bool,
-    pub alignment: TextAlignment,
-    pub text_color: Option<Rgb>,
-    pub background: Option<Rgb>,
-    pub format_message: String,
-    pub font_message: String,
-    pub color_warning: String,
     pub status: String,
     /// False while saving is blocked: nothing can be changed.
     pub editable: bool,
     pub can_apply: bool,
     pub preview: PreviewData,
+    pub banner: Option<Banner>,
+    pub content: Content,
+}
+impl PageData {
+    pub const fn page(&self) -> Page {
+        match self.content {
+            Content::Clock(_) => Page::Clock,
+            Content::Position(_) => Page::Position,
+            Content::Calendar(_) => Page::Calendar,
+            Content::General(_) => Page::General,
+            Content::Support(_) => Page::Support,
+        }
+    }
+    /// The text of the edit control `id`, if the page has it.
+    pub fn field_text(&self, id: Id) -> Option<&str> {
+        Some(match (&self.content, id) {
+            (Content::Clock(c), Id::Format) => &c.format,
+            (Content::Clock(c), Id::Size) => &c.size,
+            (Content::Clock(c), Id::SaveName) => &c.save_name,
+            (Content::Clock(c), Id::Link) => &c.link,
+            (Content::Position(p), Id::ExtraWidth) => &p.extra_width.0,
+            (Content::Position(p), Id::Offset) => &p.x_offset.0,
+            (Content::Position(p), Id::VerticalOffset) => &p.y_offset.0,
+            (Content::Calendar(c), Id::Path) => &c.path,
+            (Content::Support(s), Id::StatusInfo) => &s.status,
+            (Content::Support(s), Id::Report) => &s.report,
+            _ => return None,
+        })
+    }
 }
 
-/// What the preview strip shows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Content {
+    Clock(Box<ClockData>),
+    Position(PositionData),
+    Calendar(CalendarData),
+    General(GeneralData),
+    Support(SupportData),
+}
+
+/// What is said above every page.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Banner {
+    /// The first run.
+    Welcome,
+    /// The app was updated to this version.
+    Updated(String),
+}
+impl Banner {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Welcome => WELCOME_TEXT.to_owned(),
+            Self::Updated(version) => format!("ElevenClock-rs was updated to {version}."),
+        }
+    }
+}
+
+/// What the preview shows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreviewData {
+    /// The taskbar and the text of what Windows draws on it.
     pub taskbar: Rgb,
+    pub taskbar_text: Rgb,
+    /// The clock's own colors.
+    pub background: Rgb,
     pub text: Rgb,
     pub lines: Vec<String>,
-    /// The clock's width and height at the window's DPI.
+    /// The width and height of the Windows clock's place at the window's DPI.
     pub clock: (i32, i32),
-    pub on_left: bool,
+    pub placement: Placement,
+    /// The time and date of the Windows clock, shown where the app leaves it.
+    pub windows_clock: [String; 2],
     /// The draft is not valid; this is the last clock that was.
     pub stale: bool,
+    /// The ElevenClock calendar, on the Calendar page while it is chosen.
+    pub calendar: Option<Box<CalendarPicture>>,
+}
+
+/// What the picture of the calendar is drawn from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CalendarPicture {
+    pub options: CalendarOptions,
+    pub style: CalendarStyle,
+    pub today: Date,
+    pub format: CompiledFormat,
+    /// What a screen reader calls it.
+    pub name: String,
+}
+
+/// An edit control: what the window creates and how it is drawn around.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Field {
+    pub id: Id,
+    /// What a screen reader calls it.
+    pub label: &'static str,
+    pub multiline: bool,
+    pub mono: bool,
+    pub readonly: bool,
+    pub digits: bool,
+    /// The most characters that can be typed; 0 for no limit of its own.
+    pub limit: usize,
+}
+
+const fn field(id: Id, label: &'static str, limit: usize) -> Field {
+    Field {
+        id,
+        label,
+        multiline: false,
+        mono: false,
+        readonly: false,
+        digits: false,
+        limit,
+    }
+}
+const fn text_box(id: Id, label: &'static str, mono: bool) -> Field {
+    Field {
+        multiline: true,
+        mono,
+        readonly: true,
+        ..field(id, label, 0)
+    }
+}
+const fn digits(of: Field) -> Field {
+    Field { digits: true, ..of }
+}
+
+/// Every edit control of the window. The first two exist from the start.
+pub const FIELDS: [Field; 10] = [
+    Field {
+        multiline: true,
+        mono: true,
+        ..field(Id::Format, "Format", 0)
+    },
+    digits(field(Id::Size, "Maximum font size in points", 3)),
+    field(Id::SaveName, "Name to save this clock under", 96),
+    field(Id::Link, "Template link", MAX_LINK_BYTES),
+    field(Id::Path, "Program or document path", 1100),
+    digits(field(Id::ExtraWidth, "Extra width in pixels", 3)),
+    field(Id::Offset, "Offset in pixels", 4),
+    field(Id::VerticalOffset, "Vertical offset in pixels", 4),
+    text_box(Id::StatusInfo, "Status", false),
+    text_box(Id::Report, "Report text", true),
+];
+
+pub fn field_of(id: Id) -> Option<&'static Field> {
+    FIELDS.iter().find(|field| field.id == id)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,7 +231,7 @@ pub enum Kind {
     Segment,
     DropDown,
     /// A button showing a color.
-    Swatch(Option<Rgb>),
+    Swatch(Rgb),
     /// The frame of a standard Windows edit control.
     Edit {
         multiline: bool,
@@ -165,8 +301,15 @@ pub struct Scene {
     pub viewport: ClientRect,
     pub scroll: i32,
     pub max_scroll: i32,
-    /// Where the clock is drawn inside the preview.
+    /// Where the clock is drawn inside the preview, and a second one.
     pub clock: ClientRect,
+    pub second_clock: Option<ClientRect>,
+    /// Where the Windows clock shows in the preview.
+    pub windows_clock: Option<ClientRect>,
+    /// The notification icons next to it.
+    pub tray: ClientRect,
+    /// Where the calendar is drawn, and the DPI that makes it fit there.
+    pub calendar: Option<(ClientRect, u32)>,
 }
 impl Scene {
     pub fn widget(&self, id: Id) -> Option<&Widget> {
@@ -219,11 +362,17 @@ pub const PREFERRED_SIZE: (i32, i32) = (760, 640);
 pub const MINIMUM_SIZE: (i32, i32) = (520, 340);
 /// Below this height the preview scrolls with the settings.
 const PINNED_PREVIEW_HEIGHT: i32 = 460;
+/// The least a pinned preview leaves for the settings and the footer.
+const BELOW_PINNED: i32 = 296;
 
 const NAV_WIDTH: i32 = 172;
 const FOOTER_HEIGHT: i32 = 56;
 const BUTTON_HEIGHT: i32 = 30;
 const PREVIEW_HEIGHT: i32 = 86;
+/// With room above the taskbar, for a clock that is off it.
+const RAISED_PREVIEW_HEIGHT: i32 = 136;
+/// With the calendar above the taskbar.
+const CALENDAR_PREVIEW_HEIGHT: i32 = 240;
 const CLOCK_HEIGHT: i32 = 48;
 /// The preview's taskbar: the usual height, between a line above and below that
 /// the clock's window must not cover.
@@ -370,343 +519,186 @@ fn heading(b: &mut Builder<'_>, index: u16, x: i32, y: &mut i32, width: i32, tex
     *y += tall + b.px(6);
 }
 
-/// The Clock page's cards from `y` down; returns where they end.
-fn clock_page(b: &mut Builder<'_>, data: &PageData, x: i32, mut y: i32, width: i32) -> i32 {
-    let (pad_x, pad_y) = (b.px(14), b.px(10));
-    let inner = width - pad_x * 2;
-    let editable = b.editable;
+// ---- what the pages share --------------------------------------------------
 
-    // The format editor, across the card.
+/// A card from `y` on; [`close_card`] sets where it ends.
+fn open_card(b: &mut Builder<'_>, x: i32, y: &mut i32, width: i32) -> usize {
     let card = b.widgets.len();
     b.add(
         Id::Card(card as u16),
         Kind::Card,
-        ClientRect::new(x, y, width, 0),
+        ClientRect::new(x, *y, width, 0),
         "",
     );
-    let top = y;
-    y += pad_y;
-    y += b.label(
-        (x + pad_x, y, inner),
-        "Format",
-        "Press Enter for a second line.",
-        Some(('F', Id::Format)),
-    );
-    y += b.px(8);
-    let tall = b.measure.line(Font::Mono) * 2 + b.px(16);
-    let edit = b.add(
-        Id::Format,
-        Kind::Edit { multiline: true },
-        ClientRect::new(x + pad_x, y, inner, tall),
-        &data.format,
-    );
-    edit.name = "Format".into();
-    edit.enabled = editable;
-    y += tall;
-    if !data.format_message.is_empty() {
-        y += b.px(6);
-        let height = b.measure.block(&data.format_message, Font::Small, inner);
-        b.add(
-            Id::FormatMessage,
-            Kind::Message { error: true },
-            ClientRect::new(x + pad_x, y, inner, height),
-            &data.format_message,
-        );
-        y += height;
-    }
-    y += pad_y;
-    b.widgets[card].rect.bottom = y;
-    debug_assert!(y > top);
-    y += b.px(4);
+    *y += b.px(10);
+    card
+}
 
-    let drop_width = b.px(230).min(inner);
-    let button = b.px(32);
+/// Go on in the card that a row has just closed; `close_card` closes it again.
+fn reopen_card(b: &Builder<'_>, y: &mut i32) {
+    // Past the gap after the card, onto its lower padding.
+    *y -= b.px(4) + b.px(2);
+}
+
+fn close_card(b: &mut Builder<'_>, card: usize, y: &mut i32) {
+    *y += b.px(10);
+    b.widgets[card].rect.bottom = *y;
+    *y += b.px(4);
+}
+
+/// A warning or a mistake below what it is about; nothing while there is none.
+fn message(
+    b: &mut Builder<'_>,
+    id: Id,
+    (x, y, width): (i32, &mut i32, i32),
+    text: &str,
+    error: bool,
+) {
+    if text.is_empty() {
+        return;
+    }
+    *y += b.px(6);
+    let tall = b.measure.block(text, Font::Small, width);
+    b.add(
+        id,
+        Kind::Message { error },
+        ClientRect::new(x, *y, width, tall),
+        text,
+    );
+    *y += tall;
+}
+
+/// The frame of the edit control `id`, `lines` high.
+fn edit(
+    b: &mut Builder<'_>,
+    id: Id,
+    (x, y, width): (i32, i32, i32),
+    lines: i32,
+    text: &str,
+    enabled: bool,
+) -> i32 {
+    let field = field_of(id).expect("a field of the table");
+    let height = if field.multiline {
+        let font = if field.mono { Font::Mono } else { Font::Body };
+        b.measure.line(font) * lines + b.px(16)
+    } else {
+        b.px(32)
+    };
+    let widget = b.add(
+        id,
+        Kind::Edit {
+            multiline: field.multiline,
+        },
+        ClientRect::new(x, y, width, height),
+        text,
+    );
+    widget.name = field.label.into();
+    widget.enabled = enabled;
+    height
+}
+
+/// A button of a wrapping line of buttons.
+struct Press<'a> {
+    id: Id,
+    label: &'a str,
+    key: Option<char>,
+    enabled: bool,
+}
+impl<'a> Press<'a> {
+    const fn new(id: Id, label: &'a str, key: char, enabled: bool) -> Self {
+        Self {
+            id,
+            label,
+            key: Some(key),
+            enabled,
+        }
+    }
+}
+
+fn button_width(b: &Builder<'_>, label: &str) -> i32 {
+    (b.measure.width(label, Font::Body) + b.px(28)).max(b.px(80))
+}
+
+/// Buttons from `x`, wrapping over as many lines as needed.
+fn buttons(b: &mut Builder<'_>, (x, y, width): (i32, &mut i32, i32), all: &[Press<'_>]) {
+    let (height, gap) = (b.px(32), b.px(8));
+    let mut at = x;
+    for press in all {
+        let wide = button_width(b, press.label).min(width);
+        if at + wide > x + width && at > x {
+            at = x;
+            *y += height + gap;
+        }
+        let widget = b.add(
+            press.id,
+            Kind::Button,
+            ClientRect::new(at, *y, wide, height),
+            press.label,
+        );
+        widget.access = press.key.map(|key| (key, press.id));
+        widget.enabled = press.enabled;
+        at += wide + gap;
+    }
+    if !all.is_empty() {
+        *y += height;
+    }
+}
+
+/// The name and explanation of a setting, and its access key.
+type Title<'a> = (&'a str, &'a str, char);
+
+fn switch_row(
+    b: &mut Builder<'_>,
+    (x, y, width): (i32, &mut i32, i32),
+    id: Id,
+    (title, hint, key): Title<'_>,
+    (on, enabled): (bool, bool),
+) {
+    let (switch, button) = (b.px(40), b.px(32));
     row(
         b,
         x,
-        &mut y,
+        y,
         width,
-        (
-            "Start from a preset",
-            "Or load one of your saved clocks.",
-            Some(('p', Id::StartFrom)),
-        ),
-        (drop_width, button),
+        (title, hint, Some((key, id))),
+        (switch, button),
+        None,
+        |b, x, y| {
+            let widget = b.add(id, Kind::Switch, ClientRect::new(x, y, switch, button), "");
+            widget.name = title.into();
+            widget.on = on;
+            widget.enabled = enabled;
+        },
+    );
+}
+
+fn drop_row(
+    b: &mut Builder<'_>,
+    (x, y, width): (i32, &mut i32, i32),
+    id: Id,
+    (title, hint, key): Title<'_>,
+    (value, enabled): (&str, bool),
+) {
+    let (wide, button) = (b.px(230).min(width - b.px(28)), b.px(32));
+    row(
+        b,
+        x,
+        y,
+        width,
+        (title, hint, Some((key, id))),
+        (wide, button),
         None,
         |b, x, y| {
             let widget = b.add(
-                Id::StartFrom,
+                id,
                 Kind::DropDown,
-                ClientRect::new(x, y, drop_width, button),
-                &data.start,
+                ClientRect::new(x, y, wide, button),
+                value,
             );
-            widget.name = "Start from a preset".into();
-            widget.enabled = editable;
+            widget.name = title.into();
+            widget.enabled = enabled;
         },
     );
-
-    // Buttons that insert a part of a format, wrapping over as many lines as needed.
-    let card = b.widgets.len();
-    b.add(
-        Id::Card(card as u16),
-        Kind::Card,
-        ClientRect::new(x, y, width, 0),
-        "",
-    );
-    y += pad_y;
-    y += b.label((x + pad_x, y, inner), "Insert", "", None);
-    y += b.px(8);
-    let (mut at, chip, gap) = (x + pad_x, b.px(28), b.px(6));
-    let chips = FORMAT_PARTS
-        .iter()
-        .map(|(label, _)| *label)
-        .chain(["More\u{2026}"]);
-    for (index, label) in chips.enumerate() {
-        let more = index == FORMAT_PARTS.len();
-        let wide = b.measure.width(label, Font::Small) + b.px(if more { 40 } else { 22 });
-        if at + wide > x + pad_x + inner && at > x + pad_x {
-            at = x + pad_x;
-            y += chip + gap;
-        }
-        let widget = b.add(
-            if more {
-                Id::More
-            } else {
-                Id::Insert(index as u8)
-            },
-            if more { Kind::DropDown } else { Kind::Chip },
-            ClientRect::new(at, y, wide, chip),
-            label,
-        );
-        widget.name = if more {
-            "More parts".into()
-        } else {
-            format!("Insert {}", label.to_lowercase())
-        };
-        widget.enabled = editable;
-        at += wide + gap;
-    }
-    y += chip + pad_y;
-    b.widgets[card].rect.bottom = y;
-    y += b.px(4);
-
-    heading(b, 0, x, &mut y, width, "Look");
-
-    let (size_width, step, unit) = (b.px(52), b.px(24), b.measure.width("pt", Font::Body));
-    let number = size_width + step + b.px(6) + unit;
-    let gap = b.px(8);
-    let font_width = b.px(190).min(inner - number - gap);
-    row(
-        b,
-        x,
-        &mut y,
-        width,
-        (
-            "Font family",
-            "The size is a maximum: 6 to 24.",
-            Some(('y', Id::Font)),
-        ),
-        (font_width + gap + number, button),
-        Some((Id::FontMessage, &data.font_message, true)),
-        |b, x, y| {
-            let font = b.add(
-                Id::Font,
-                Kind::DropDown,
-                ClientRect::new(x, y, font_width, button),
-                &data.font,
-            );
-            font.name = "Font family".into();
-            font.enabled = editable;
-            let size_x = x + font_width + gap;
-            let size = b.add(
-                Id::Size,
-                Kind::Edit { multiline: false },
-                ClientRect::new(size_x, y, size_width, button),
-                &data.size,
-            );
-            size.name = "Maximum font size in points".into();
-            size.enabled = editable;
-            size.access = Some(('s', Id::Size));
-            for (id, up, name, top, high) in [
-                (Id::SizeUp, true, "Increase the font size", y, button / 2),
-                (
-                    Id::SizeDown,
-                    false,
-                    "Decrease the font size",
-                    y + button / 2,
-                    button - button / 2,
-                ),
-            ] {
-                let widget = b.add(
-                    id,
-                    Kind::Step { up },
-                    ClientRect::new(size_x + size_width + b.px(2), top, step, high),
-                    "",
-                );
-                widget.name = name.into();
-                widget.enabled = editable;
-            }
-            let line = b.measure.line(Font::Body);
-            b.add(
-                Id::Label(u16::MAX),
-                Kind::Text {
-                    font: Font::Body,
-                    dim: true,
-                },
-                ClientRect::new(
-                    x + font_width + gap + number - unit,
-                    y + (button - line) / 2,
-                    unit,
-                    line,
-                ),
-                "pt",
-            );
-        },
-    );
-
-    let box_size = b.px(18);
-    let check_width =
-        |b: &Builder<'_>, label: &str| box_size + b.px(8) + b.measure.width(label, Font::Body);
-    let (bold, italic) = (check_width(b, "Bold"), check_width(b, "Italic"));
-    let between = b.px(20);
-    row(
-        b,
-        x,
-        &mut y,
-        width,
-        ("Style", "", None),
-        (bold + between + italic, button),
-        None,
-        |b, x, y| {
-            for (id, label, key, on, left, wide) in [
-                (Id::Bold, "Bold", 'B', data.bold, x, bold),
-                (
-                    Id::Italic,
-                    "Italic",
-                    'I',
-                    data.italic,
-                    x + bold + between,
-                    italic,
-                ),
-            ] {
-                let widget = b.add(
-                    id,
-                    Kind::Check,
-                    ClientRect::new(left, y, wide, button),
-                    label,
-                );
-                widget.on = on;
-                widget.enabled = editable;
-                widget.access = Some((key, id));
-            }
-        },
-    );
-
-    let segment = b.px(68);
-    row(
-        b,
-        x,
-        &mut y,
-        width,
-        (
-            "Alignment",
-            "",
-            Some(('g', Id::Align(TextAlignment::Center))),
-        ),
-        (segment * 3, button),
-        None,
-        |b, x, y| {
-            for (index, (alignment, label)) in [
-                (TextAlignment::Left, "Left"),
-                (TextAlignment::Center, "Center"),
-                (TextAlignment::Right, "Right"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let widget = b.add(
-                    Id::Align(alignment),
-                    Kind::Segment,
-                    ClientRect::new(x + segment * index as i32, y, segment, button),
-                    label,
-                );
-                widget.on = data.alignment == alignment;
-                widget.enabled = editable;
-            }
-        },
-    );
-
-    let (swatch, switch, between) = (b.px(30), b.px(40), b.px(12));
-    for (title, hint, key, color, swatch_id, switch_id, pick, message) in [
-        (
-            "Custom text color",
-            "Off: black or white, to suit the background.",
-            'u',
-            data.text_color,
-            Id::TextColor,
-            Id::TextColorSwitch,
-            "Choose the text color",
-            "",
-        ),
-        (
-            "Custom background",
-            "Off: the color of the taskbar.",
-            'k',
-            data.background,
-            Id::Background,
-            Id::BackgroundSwitch,
-            "Choose the background color",
-            data.color_warning.as_str(),
-        ),
-    ] {
-        row(
-            b,
-            x,
-            &mut y,
-            width,
-            (title, hint, Some((key, switch_id))),
-            (swatch + between + switch, button),
-            Some((Id::ColorMessage, message, false)),
-            |b, x, y| {
-                let widget = b.add(
-                    swatch_id,
-                    Kind::Swatch(color),
-                    ClientRect::new(x, y, swatch, button),
-                    "",
-                );
-                widget.name = pick.into();
-                widget.enabled = editable;
-                let widget = b.add(
-                    switch_id,
-                    Kind::Switch,
-                    ClientRect::new(x + swatch + between, y, switch, button),
-                    "",
-                );
-                widget.name = title.into();
-                widget.on = color.is_some();
-                widget.enabled = editable;
-            },
-        );
-    }
-
-    heading(b, 1, x, &mut y, width, "Save and share");
-    let card = b.widgets.len();
-    b.add(
-        Id::Card(card as u16),
-        Kind::Card,
-        ClientRect::new(x, y, width, 0),
-        "",
-    );
-    y += pad_y;
-    y += b.label(
-        (x + pad_x, y, inner),
-        "Templates",
-        "Saving and sharing clocks will be here. Until then, use the current Settings window.",
-        None,
-    );
-    y += pad_y;
-    b.widgets[card].rect.bottom = y;
-    y
 }
 
 /// Lay out the window at `size` for `dpi`, scrolled to `scroll` (kept in range).
@@ -729,6 +721,8 @@ pub fn layout(
 
     // The page list.
     let (item, gap, side) = (b.px(36), b.px(2), b.px(8));
+    // The banner comes first in the focus order; it is placed with the page.
+    let banner_at = b.widgets.len();
     let mut y = b.px(6);
     for page in Page::ALL {
         let widget = b.add(
@@ -737,7 +731,7 @@ pub fn layout(
             ClientRect::new(side, y, nav - side * 2, item),
             page.title(),
         );
-        widget.on = page == data.page;
+        widget.on = page == data.page();
         y += item + gap;
     }
 
@@ -772,22 +766,31 @@ pub fn layout(
     let footer_top = height - footer;
     let button_top = height - (b.px(FOOTER_HEIGHT) + button) / 2;
 
-    let exit_top = footer_top - item - b.px(6);
-    let exit = b.add(
-        Id::Exit,
-        Kind::Link,
-        ClientRect::new(side, exit_top.max(y), nav - side * 2, item),
-        "Exit ElevenClock-rs",
-    );
-    exit.access = Some(('x', Id::Exit));
+    let exit_top = (footer_top - item - b.px(6)).max(y);
 
     // The preview, above the settings or, in a low window, scrolling with them.
     let content_x = nav;
     let content_width = width - nav - b.px(18);
-    let preview_height = b.px(PREVIEW_HEIGHT);
-    let pinned = height >= b.px(PINNED_PREVIEW_HEIGHT);
+    let placement = data.preview.placement;
+    let preview_height = b.px(if data.preview.calendar.is_some() {
+        CALENDAR_PREVIEW_HEIGHT
+    } else if data.page() == Page::Position || placement.top_of_screen || placement.y_offset != 0 {
+        RAISED_PREVIEW_HEIGHT
+    } else {
+        PREVIEW_HEIGHT
+    });
+    let pinned = height
+        >= b.px(PINNED_PREVIEW_HEIGHT)
+            .max(preview_height + b.px(BELOW_PINNED));
+
+    // The banner is above the preview and pinned or scrolling with it.
+    let start = b.widgets.len();
+    b.scrolls = !pinned;
+    let top = b.px(6);
+    let banner_height = banner(&mut b, data, content_x, top, content_width);
+    let preview_top = top + banner_height;
     let viewport_top = if pinned {
-        b.px(6) + preview_height + b.px(10)
+        preview_top + preview_height + b.px(10)
     } else {
         0
     };
@@ -799,12 +802,7 @@ pub fn layout(
     };
 
     // The page is laid out unscrolled first, to know how far it can scroll.
-    let start = b.widgets.len();
-    b.scrolls = true;
-    let mut y = viewport_top;
     let preview_index = b.widgets.len();
-    let preview_top = if pinned { b.px(6) } else { y + b.px(6) };
-    b.scrolls = !pinned;
     b.add(
         Id::Preview,
         Kind::Preview,
@@ -812,26 +810,24 @@ pub fn layout(
         "",
     )
     .name = format!("Preview: {}", data.preview.lines.join(", "));
+    let calendar = data.preview.calendar.as_deref().map(|picture| {
+        let preview = b.widgets[preview_index].rect;
+        let (rect, scaled) = place_calendar(picture, preview, placement.on_left, dpi);
+        b.add(Id::CalendarPreview, Kind::Preview, rect, "").name = picture.name.clone();
+        (b.widgets.len() - 1, scaled)
+    });
     b.scrolls = true;
-    if !pinned {
-        y = preview_top + preview_height + b.px(10);
-    }
-    let end = match data.page {
-        Page::Clock => clock_page(&mut b, data, content_x, y, content_width),
-        page => {
-            let text = format!("The {} page is not built yet.", page.title());
-            let tall = b.measure.block(&text, Font::Body, content_width);
-            b.add(
-                Id::Label(0),
-                Kind::Text {
-                    font: Font::Body,
-                    dim: true,
-                },
-                ClientRect::new(content_x, y + b.px(8), content_width, tall),
-                &text,
-            );
-            y + b.px(8) + tall
-        }
+    let y = if pinned {
+        viewport_top
+    } else {
+        preview_top + preview_height + b.px(10)
+    };
+    let end = match &data.content {
+        Content::Clock(c) => clock::page(&mut b, c, content_x, y, content_width),
+        Content::Position(p) => position::page(&mut b, p, content_x, y, content_width),
+        Content::Calendar(c) => calendar::page(&mut b, c, content_x, y, content_width),
+        Content::General(g) => general::page(&mut b, g, content_x, y, content_width),
+        Content::Support(s) => support::page(&mut b, s, content_x, y, content_width),
     };
     let max_scroll = (end + b.px(12) - viewport.bottom).max(0);
     let scroll = scroll.clamp(0, max_scroll);
@@ -841,23 +837,13 @@ pub fn layout(
             widget.rect.bottom -= scroll;
         }
     }
-
-    // The clock sits on the preview's taskbar, clear of where Show Desktop is.
+    let calendar = calendar.map(|(at, scaled)| (b.widgets[at].rect, scaled));
     let preview = b.widgets[preview_index].rect;
-    let (clock_width, clock_height) = data.preview.clock;
-    let taskbar = taskbar_height(dpi);
-    let clock_width = clock_width.min(preview.width() - b.px(16));
-    let clock_height = clock_height.min(b.px(CLOCK_HEIGHT));
-    let clock = ClientRect::new(
-        if data.preview.on_left {
-            preview.left + b.px(8)
-        } else {
-            preview.right - b.px(8) - clock_width
-        },
-        preview.bottom - taskbar + (taskbar - clock_height) / 2,
-        clock_width,
-        clock_height,
-    );
+    let taskbar = preview_taskbar(&data.preview, preview, dpi);
+
+    // The banner's widgets go before the page list, for the focus order.
+    let banner_end = preview_index;
+    b.widgets[banner_at..banner_end].rotate_right(banner_end - start);
 
     // The footer, after the page in the focus order.
     b.scrolls = false;
@@ -905,6 +891,14 @@ pub fn layout(
         widget.enabled = enabled;
         x += wide + gap_button;
     }
+    // Last in the focus order, though it sits below the page list.
+    b.add(
+        Id::Exit,
+        Kind::Link,
+        ClientRect::new(side, exit_top, nav - side * 2, item),
+        "Exit ElevenClock-rs",
+    )
+    .access = Some(('x', Id::Exit));
 
     Scene {
         size,
@@ -913,6 +907,177 @@ pub fn layout(
         viewport,
         scroll,
         max_scroll,
-        clock,
+        clock: taskbar.clock,
+        second_clock: taskbar.second_clock,
+        windows_clock: taskbar.windows_clock,
+        tray: taskbar.tray,
+        calendar,
     }
+}
+
+/// The welcome text of a first run, or the news of an update with its buttons.
+/// Returns the height it takes.
+fn banner(b: &mut Builder<'_>, data: &PageData, x: i32, y: i32, width: i32) -> i32 {
+    let Some(banner) = &data.banner else {
+        return 0;
+    };
+    let (pad_x, pad_y) = (b.px(14), b.px(10));
+    let inner = width - pad_x * 2;
+    let text = banner.text();
+    let card = b.widgets.len();
+    b.add(
+        Id::Card(u16::MAX),
+        Kind::Card,
+        ClientRect::new(x, y, width, 0),
+        "",
+    );
+    let mut at = y + pad_y;
+    let tall = b.measure.block(&text, Font::Body, inner);
+    b.add(
+        Id::Banner,
+        Kind::Text {
+            font: Font::Body,
+            dim: false,
+        },
+        ClientRect::new(x + pad_x, at, inner, tall),
+        &text,
+    );
+    at += tall;
+    if matches!(banner, Banner::Updated(_)) {
+        at += b.px(8);
+        let press = |id, label| Press {
+            id,
+            label,
+            key: None,
+            enabled: true,
+        };
+        buttons(
+            b,
+            (x + pad_x, &mut at, inner),
+            &[
+                press(Id::BannerWhatsNew, "What\u{2019}s new"),
+                press(Id::BannerDismiss, "Dismiss"),
+            ],
+        );
+    }
+    at += pad_y;
+    b.widgets[card].rect.bottom = at;
+    at - y + b.px(6)
+}
+
+struct Taskbar {
+    clock: ClientRect,
+    second_clock: Option<ClientRect>,
+    windows_clock: Option<ClientRect>,
+    tray: ClientRect,
+}
+
+/// Where the preview's clocks go: as the placement says, as far as a picture of
+/// one taskbar can show it.
+fn preview_taskbar(data: &PreviewData, preview: ClientRect, dpi: u32) -> Taskbar {
+    let px = |dip| scale_dip(dip, dpi);
+    let placement = data.placement;
+    let taskbar = taskbar_height(dpi);
+    let row = preview.bottom - taskbar;
+    let margin = px(8);
+    let height = data.clock.1.min(px(CLOCK_HEIGHT));
+    let slot = data.clock.0.min(preview.width() - margin * 2);
+    let width = (slot + px(placement.extra_width)).min(preview.width() - margin * 2);
+    let tray_width = px(52);
+    // The place the Windows clock has, and the icons left of it.
+    let windows = ClientRect::new(
+        preview.right - margin - slot,
+        row + (taskbar - height) / 2,
+        slot,
+        height,
+    );
+    let tray = ClientRect::new(windows.left - tray_width, row, tray_width, taskbar);
+
+    let inside = |left: i32, wide: i32| {
+        left.clamp(
+            preview.left + margin,
+            (preview.right - margin - wide).max(preview.left + margin),
+        )
+    };
+    let base_top = if placement.top_of_screen {
+        preview.top + px(4)
+    } else {
+        windows.top
+    };
+    let top = (base_top + px(placement.y_offset)).clamp(
+        preview.top + 1,
+        (preview.bottom - height - 1).max(preview.top + 1),
+    );
+    let shift = px(placement.x_offset);
+    let covering_tray = placement.cover_notifications && !placement.on_left;
+    let grown = if covering_tray {
+        width + tray_width
+    } else {
+        width
+    };
+    let at_left = |wide| {
+        ClientRect::new(
+            inside(preview.left + margin + shift, wide),
+            top,
+            wide,
+            height,
+        )
+    };
+    let at_right = |wide: i32| {
+        ClientRect::new(
+            inside(preview.right - margin - wide + shift, wide),
+            top,
+            wide,
+            height,
+        )
+    };
+    let clock = if placement.on_left {
+        at_left(width)
+    } else {
+        at_right(grown)
+    };
+    let second_clock = placement.second_clock.then(|| at_left(width));
+    let shows = placement.leaves_windows_clock_place() && !placement.cover_windows_clock;
+    Taskbar {
+        clock,
+        second_clock,
+        windows_clock: shows.then_some(windows),
+        tray,
+    }
+}
+
+/// The calendar above the taskbar, at the side the clock is on, made smaller
+/// until it fits the preview.
+fn place_calendar(
+    picture: &CalendarPicture,
+    preview: ClientRect,
+    on_left: bool,
+    dpi: u32,
+) -> (ClientRect, u32) {
+    let margin = scale_dip(8, dpi);
+    let room = (
+        preview.width() - margin * 2,
+        preview.height() - taskbar_height(dpi) - margin * 2,
+    );
+    let full = CalendarLayout::new(dpi, picture.options).size;
+    let mut scaled = dpi;
+    for (size, room) in [(full.width, room.0), (full.height, room.1)] {
+        if size > room {
+            scaled = scaled.min((i64::from(dpi) * i64::from(room) / i64::from(size)) as u32);
+        }
+    }
+    scaled = scaled.max(24);
+    let mut size = CalendarLayout::new(scaled, picture.options).size;
+    // Each part is rounded on its own, so the whole can be a little over.
+    while scaled > 24 && (size.width > room.0 || size.height > room.1) {
+        scaled -= 1;
+        size = CalendarLayout::new(scaled, picture.options).size;
+    }
+    let left = if on_left {
+        preview.left + margin
+    } else {
+        preview.right - margin - size.width
+    };
+    let top = preview.bottom - taskbar_height(dpi) - margin - size.height;
+    (ClientRect::new(left, top, size.width, size.height), scaled)
 }

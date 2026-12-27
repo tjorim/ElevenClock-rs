@@ -6,7 +6,7 @@
 //! shared copy of the window's [`Snapshot`]: reads use the copy and actions are
 //! posted to the window as two numbers. No method panics.
 use crate::{
-    accessibility::{bool_variant, int_variant, text_variant},
+    accessibility::{bool_variant, int_variant, return_object, text_variant},
     bindings::*,
     ui::{
         ClientRect,
@@ -228,6 +228,44 @@ fn bounds(shared: &Arc<Shared>, code: u32) -> Result<UiaRect> {
             width: f64::from(element.rect.width()),
             height: f64::from(element.rect.height()),
         }))
+}
+
+/// A child window that only shows a picture. Its element is in the window's own
+/// list, so the window itself stays out of what a screen reader walks.
+#[implement(IRawElementProviderSimple)]
+struct PictureProvider {
+    /// An `HWND`, kept as a number.
+    window: usize,
+}
+
+impl IRawElementProviderSimple_Impl for PictureProvider_Impl {
+    fn ProviderOptions(&self) -> Result<ProviderOptions> {
+        Ok(ProviderOptions_ServerSideProvider)
+    }
+    fn GetPatternProvider(&self, _pattern: PATTERNID) -> Result<IUnknown> {
+        none()
+    }
+    fn GetPropertyValue(&self, id: PROPERTYID) -> Result<VARIANT> {
+        Ok(match id {
+            _ if id == UIA_IsControlElementPropertyId || id == UIA_IsContentElementPropertyId => {
+                bool_variant(false)
+            }
+            _ => VARIANT::default(),
+        })
+    }
+    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        // SAFETY: plain query; a destroyed window returns an error.
+        unsafe { UiaHostProviderFromHwnd(self.window as HWND) }
+    }
+}
+
+/// The answer to `WM_GETOBJECT` of a window that only shows a picture.
+pub(super) fn picture_object(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let provider: IRawElementProviderSimple = PictureProvider {
+        window: hwnd as usize,
+    }
+    .into();
+    return_object(&provider, hwnd, wp, lp)
 }
 
 #[implement(

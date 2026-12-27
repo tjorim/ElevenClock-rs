@@ -148,6 +148,7 @@ $app = (Resolve-Path $AppExecutable).Path
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $output = (Resolve-Path $OutputDirectory).Path
 $title = 'ElevenClock-rs Settings'
+$sizeField = 'Maximum font size in points'
 $context = [ordered]@{ source = (& git rev-parse HEAD).Trim(); failed = @(); observed = [ordered]@{} }
 function Save-Context { $context | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $output 'context.json') }
 function Assert-Check([string]$Name, [bool]$Passed, [string]$Observed = '') {
@@ -163,7 +164,7 @@ function Wait-Until([scriptblock]$Condition, [string]$What, [int]$Seconds = 10) 
     }
 }
 
-$virtualKeys = @{ Tab = 0x09; Enter = 0x0D; Shift = 0x10; Ctrl = 0x11; Alt = 0x12; Escape = 0x1B; Space = 0x20; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27; A = 0x41; B = 0x42; N = 0x4E; R = 0x52; X = 0x58 }
+$virtualKeys = @{ Tab = 0x09; Enter = 0x0D; Shift = 0x10; Ctrl = 0x11; Alt = 0x12; Escape = 0x1B; Space = 0x20; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27; A = 0x41; B = 0x42; N = 0x4E; R = 0x52; X = 0x58; Y = 0x59 }
 # 'Alt+A', 'Ctrl+Tab', 'Shift+Tab' or one key.
 function Press([string]$Chord) {
     $keys = @($Chord -split '\+' | ForEach-Object { [uint16]$virtualKeys[$_] })
@@ -227,12 +228,17 @@ function Get-Elements($Window) {
 function Find-Element($Window, [string]$Name) {
     # A control rather than the label that shares its name.
     Get-Elements $Window | Where-Object { $_.Current.Name -eq $Name } |
-        Sort-Object { -not $_.Current.IsKeyboardFocusable } -Stable | Select-Object -First 1
+        Sort-Object { -not $_.Current.IsKeyboardFocusable }, { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Text } -Stable |
+        Select-Object -First 1
 }
 function Get-Element($Window, [string]$Name) {
     $found = Find-Element $Window $Name
     if (!$found) { throw "No element named '$Name'" }
     $found
+}
+# The name of the first color swatch, which also says the color.
+function Get-SwatchName($Window) {
+    Get-Elements $Window | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like 'Choose the * color*' } | Select-Object -First 1
 }
 function Click-Element($Window, [string]$Name) {
     $element = Get-Element $Window $Name
@@ -254,10 +260,13 @@ function Get-Focused {
     if ($focused.ClassName -eq 'Edit') { return [SettingsEvidence]::Name([IntPtr]$focused.NativeWindowHandle) }
     $focused.Name
 }
-function Get-Edits($Window) {
-    $format = [SettingsEvidence]::FindWindowExW($Window.Handle, [IntPtr]::Zero, 'Edit', [NullString]::Value)
-    $size = [SettingsEvidence]::FindWindowExW($Window.Handle, $format, 'Edit', [NullString]::Value)
-    @{ Format = $format; Size = $size }
+function Get-Edit($Window, [string]$Name) {
+    $edit = [IntPtr]::Zero
+    while ($true) {
+        $edit = [SettingsEvidence]::FindWindowExW($Window.Handle, $edit, 'Edit', [NullString]::Value)
+        if ($edit -eq [IntPtr]::Zero) { throw "No text field named '$Name'" }
+        if ([SettingsEvidence]::Name($edit) -eq $Name) { return $edit }
+    }
 }
 function Get-EditText([IntPtr]$Edit) { [SettingsEvidence]::ControlText($Edit) }
 # The window of an open drop-down list, and which window has the keyboard.
@@ -297,7 +306,7 @@ function Measure-ShownList($Window) {
     } finally { $with.Dispose(); $without.Dispose() }
 }
 function Click-Edit($Window, [string]$Name) {
-    $edit = (Get-Edits $Window)[$Name]
+    $edit = Get-Edit $Window $Name
     # UI Automation in PowerShell cannot focus a standard text field, so walk to it
     # with Tab, which also scrolls it into view.
     foreach ($step in 0..40) {
@@ -355,26 +364,20 @@ function Test-Keyboard {
         $unnamed = @(Get-Elements $window | Where-Object { $_.Current.IsKeyboardFocusable -and !$_.Current.Name } |
             ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.ClassName)" })
         Assert-Check 'every focusable control has a name' ($unnamed.Count -eq 0) ($unnamed -join ', ')
-        $edits = Get-Edits $window
-        $names = @([SettingsEvidence]::Name($edits.Format), [SettingsEvidence]::Name($edits.Size))
-        Assert-Check 'the text fields are named' ($names[0] -eq 'Format' -and $names[1] -eq 'Maximum font size in points') ($names -join ' | ')
+        $edits = @{ Format = Get-Edit $window 'Format'; Size = Get-Edit $window $sizeField }
         $context.observed.editFields = @($edits.Format, $edits.Size | ForEach-Object {
                 $element = [Windows.Automation.AutomationElement]::FromHandle($_)
                 "$($element.Current.ControlType.ProgrammaticName): $($element.Current.Name)"
             })
 
         $before = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
-        $order = @()
-        foreach ($step in 1..40) {
-            Press 'Tab'
-            $focused = Get-Focused
-            if ($order -contains $focused) { break }
-            $order += $focused
-        }
+        $order = @(Get-TabOrder)
         $context.observed.tabOrder = $order
-        foreach ($expected in 'Format', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Choose the text color', 'Custom text color', 'Choose the background color', 'Custom background', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
+        foreach ($expected in 'Format', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
             Assert-Check "Tab reaches $expected" ($order -contains $expected) ($order -join ' > ')
         }
+        Assert-ExitLast $window $order 'Clock'
+        Assert-Check 'a color that is off has no swatch' (!(Get-SwatchName $window))
         $at = [array]::IndexOf($order, 'Format')
         Assert-Check 'Tab leaves the format editor' ($at -ge 0 -and $order[($at + 1) % $order.Count] -eq 'Start from a preset') ($order -join ' > ')
         $after = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
@@ -392,7 +395,7 @@ function Test-Keyboard {
         $applied = @(Get-Applied $window)[-1]
         Assert-Check 'typed text, Enter as a new line, Alt+B and Alt+A are applied' ($applied -like 'applied format=%H:%M\n%d size=*bold=true*') $applied
 
-        Click-Edit $window 'Size'
+        Click-Edit $window $sizeField
         $size = [int](Get-EditText $edits.Size)
         Press 'Up'
         Assert-Check 'Up steps the font size' ([int](Get-EditText $edits.Size) -eq $size + 1) (Get-EditText $edits.Size)
@@ -466,7 +469,17 @@ function Test-Keyboard {
 function Test-Dialogs {
     $window = Start-Settings
     try {
-        Click-Element $window 'Choose the text color'
+        Click-Element $window 'Custom text color'
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
+        Press 'Enter'
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the color dialog to close'
+        Start-Sleep -Milliseconds 300
+        $swatch = Get-SwatchName $window
+        Assert-Check 'a chosen color brings its swatch' ($swatch -like 'Choose the text color, now #*') $swatch
+        Press 'Alt+A'
+        Wait-Until { @(Get-Applied $window).Count -gt 0 } 'Apply'
+        Assert-Check 'the chosen color is applied' (@(Get-Applied $window)[-1] -match ' text=#[0-9a-f]{6} ') (@(Get-Applied $window)[-1])
+        Click-Element $window $swatch
         Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
         $dialog = [SettingsEvidence]::Dialog($window.Process.Id)
         # Close while the dialog is open: the request waits for it.
@@ -534,6 +547,218 @@ function Test-Looks {
         [SettingsEvidence]::Contrast($contrast.Flags, $scheme)
         Set-AppsLight $original
     }
+}
+
+# Tab round the page once: the name of every stop.
+function Get-TabOrder {
+    $order = @()
+    foreach ($step in 1..45) {
+        Press 'Tab'
+        $focused = Get-Focused
+        if ($order -contains $focused) { break }
+        $order += $focused
+    }
+    $order
+}
+# Exit comes after everything else, for Tab and for UI Automation. Windows places
+# the standard text fields in that tree itself, so only our own elements count.
+function Assert-ExitLast($Window, $Order, [string]$Page) {
+    $at = [array]::IndexOf($Order, 'Exit ElevenClock-rs')
+    $next = if ($at -ge 0) { $Order[($at + 1) % $Order.Count] }
+    Assert-Check "Exit is last in the Tab order of $Page" ($next -eq $Page) ($Order -join ' > ')
+    $own = @(Get-Elements $Window | Where-Object { $_.Current.IsKeyboardFocusable -and $_.Current.NativeWindowHandle -eq 0 } |
+        ForEach-Object { $_.Current.Name })
+    Assert-Check "Exit is last for UI Automation on $Page" ($own.Count -and $own[-1] -eq 'Exit ElevenClock-rs') ($own -join ' > ')
+}
+function Assert-Page($Window, [string]$Page, [string[]]$Stops) {
+    $unnamed = @(Get-Elements $Window | Where-Object { $_.Current.IsKeyboardFocusable -and !$_.Current.Name } |
+        ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.ClassName)" })
+    Assert-Check "every focusable control of $Page has a name" ($unnamed.Count -eq 0) ($unnamed -join ', ')
+    $order = @(Get-TabOrder)
+    $context.observed["tabOrder$Page"] = $order
+    $missing = @($Stops | Where-Object { $order -notcontains $_ })
+    Assert-Check "Tab reaches the controls of $Page" ($missing.Count -eq 0) "missing $($missing -join ', ') in $($order -join ' > ')"
+    Assert-ExitLast $Window $order $Page
+}
+function Capture-Looks($Window, [string]$Name) {
+    $personalize = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    $original = if ($null -eq $personalize.AppsUseLightTheme) { 1 } else { $personalize.AppsUseLightTheme }
+    try {
+        Set-AppsLight 1
+        Capture $Window "$Name-light" | Out-Null
+        Set-AppsLight 0
+        Capture $Window "$Name-dark" | Out-Null
+    } finally { Set-AppsLight $original }
+}
+function Assert-Reported($Window, [string]$Pattern, [string]$What) {
+    $lines = @(Read-Report $Window)
+    Assert-Check $What (@($lines -like $Pattern).Count -gt 0) ($lines -join '; ')
+}
+# Open a drop-down and take the entry that many places below the chosen one.
+function Select-Entry($Window, [string]$Name, [int]$Down) {
+    Click-Element $Window $Name
+    foreach ($step in 1..$Down) { Press 'Down' }
+    Press 'Enter'
+}
+function Test-Enabled($Window, [string]$Name) { (Get-Element $Window $Name).Current.IsEnabled }
+function Invoke-Apply($Window) {
+    $count = @(Get-Applied $Window).Count
+    Press 'Alt+A'
+    Wait-Until { @(Get-Applied $Window).Count -gt $count } 'Apply'
+    @(Get-Applied $Window)[-1]
+}
+
+# A clock that is too wide is left out of the preview, and nothing keeps drawing.
+function Test-TooWide {
+    $window = Start-Settings @('--format', ('%A %d %B %Y ' * 6).Trim())
+    try {
+        Start-Sleep -Seconds 1
+        $message = @(Get-Elements $window | Where-Object { $_.Current.Name -like '*not fit*' })
+        Assert-Check 'a clock that does not fit is reported' ($message.Count -ge 1)
+        Start-Sleep -Seconds 1
+        $window.Process.Refresh()
+        $before = $window.Process.TotalProcessorTime
+        Start-Sleep -Seconds 3
+        $window.Process.Refresh()
+        $spent = [int]($window.Process.TotalProcessorTime - $before).TotalMilliseconds
+        Capture $window 'too-wide' | Out-Null
+        Assert-Check 'a clock that does not fit costs nothing while nothing changes' ($spent -le 100) "$spent ms in 3 s"
+        Press 'Escape'
+        Assert-Closed $window 'Escape with a clock that does not fit'
+    } finally { Stop-Settings $window }
+}
+
+function Test-Saving {
+    $window = Start-Settings @('--format', '%H:%M')
+    try {
+        Set-EditText $window 'Name to save this clock under' 'Home'
+        Click-Element $window 'Save'
+        Assert-Reported $window 'saved Home' 'Save keeps the clock under its name'
+        Click-Element $window 'Copy share link'
+        Assert-Reported $window 'copy *' 'Copy share link copies'
+        $link = Get-EditText (Get-Edit $window 'Template link')
+        Assert-Check 'the shared link is shown' ($link.Length -gt 10) $link
+        Set-EditText $window 'Format' '%d'
+        Click-Element $window 'Review template'
+        $format = Get-EditText (Get-Edit $window 'Format')
+        Assert-Check 'Review template stages the link' ($format -eq '%H:%M') $format
+        Click-Element $window 'Website editor'
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the template link question'
+        Press 'Alt+N'
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the question to close'
+        Start-Sleep -Milliseconds 300
+        Assert-Reported $window 'open Website*' 'Website editor opens the website'
+        Capture $window 'saving' | Out-Null
+        Click-Element $window 'Delete'
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the delete question'
+        Press 'Alt+Y'
+        Wait-Until { @(@(Read-Report $window) -like 'deleted *').Count -gt 0 } 'the deletion'
+        Assert-Reported $window 'deleted Home' 'Delete removes the chosen clock'
+        Press 'Escape'
+        Assert-Closed $window 'Escape after saving'
+    } finally { Stop-Settings $window }
+}
+
+function Test-Position {
+    $window = Start-Settings @('--page', 'position')
+    try {
+        Capture-Looks $window 'position'
+        Assert-Page $window 'Position' @('Displays', 'Clock on the left', 'Second clock', 'Cover the notification area', 'Clock location', 'Pin to desktop', 'Extra width in pixels', 'Offset in pixels', 'Vertical offset in pixels', 'Reset to defaults', 'OK', 'Cancel')
+        Assert-Check 'covering the Windows clock waits for its place to be free' (!(Test-Enabled $window 'Cover the Windows clock'))
+        Click-Element $window 'Second clock'
+        Assert-Check 'a second clock takes both ends' (!(Test-Enabled $window 'Clock on the left'))
+        Click-Element $window 'Second clock'
+        Click-Element $window 'Clock on the left'
+        Assert-Check 'a free place can be covered' (Test-Enabled $window 'Cover the Windows clock')
+        Click-Element $window 'Cover the Windows clock'
+        Select-Entry $window 'Displays' 1
+        Set-EditText $window 'Offset in pixels' '-12'
+        $applied = Invoke-Apply $window
+        Assert-Check 'the position is applied' ($applied -like '*monitors=All left=true second=false cover=true *offset=-12 *') $applied
+        Press 'Escape'
+        Assert-Closed $window 'Escape on Position'
+    } finally { Stop-Settings $window }
+}
+
+function Test-Calendar {
+    $window = Start-Settings @('--page', 'calendar')
+    try {
+        Assert-Page $window 'Calendar' @('When you click the clock', 'Open themes folder', 'Reset to defaults', 'OK', 'Cancel')
+        Assert-Check 'the calendar settings wait for the ElevenClock calendar' (!(Test-Enabled $window 'View'))
+        Select-Entry $window 'When you click the clock' 1
+        Select-Entry $window 'View' 1
+        Click-Element $window 'Show week numbers'
+        $pictures = @(Get-Elements $window | Where-Object { $_.Current.Name -like 'Preview of the ElevenClock calendar:*' })
+        Assert-Check 'the calendar picture is one named element' ($pictures.Count -eq 1) $pictures.Count
+        Capture-Looks $window 'calendar'
+        Click-Element $window 'Open themes folder'
+        Assert-Reported $window 'open ThemesFolder' 'the themes folder opens'
+        $applied = Invoke-Apply $window
+        Assert-Check 'the calendar is applied' ($applied -like '*click=AppCalendar view=Continuous *') $applied
+        Select-Entry $window 'When you click the clock' 1
+        Set-EditText $window 'Program or document path' "$env:WINDIR\notepad.exe"
+        Click-Element $window "Browse$([char]0x2026)"
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the file dialog'
+        Press 'Escape'
+        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the file dialog to close'
+        Start-Sleep -Milliseconds 300
+        Capture $window 'calendar-program' | Out-Null
+        $applied = Invoke-Apply $window
+        Assert-Check 'a program for clicks is applied' ($applied -like '*click=Launch(*notepad.exe*') $applied
+        Press 'Escape'
+        Assert-Closed $window 'Escape on Calendar'
+    } finally { Stop-Settings $window }
+}
+
+function Test-General {
+    $whatsNew = "What$([char]0x2019)s new"
+    $window = Start-Settings @('--page', 'general', '--startup', 'stale', '--first-run')
+    try {
+        $welcome = @(Get-Elements $window | Where-Object { $_.Current.Name -like 'Welcome to ElevenClock-rs.*' })
+        Assert-Check 'the first start is welcomed' ($welcome.Count -ge 1)
+        Capture-Looks $window 'general'
+        Assert-Page $window 'General' @('Start with Windows', 'Repair', 'Open template links', $whatsNew, 'Check for updates automatically')
+        Click-Element $window 'Repair'
+        Assert-Reported $window 'startup Repair' 'Repair acts at once'
+        Click-Element $window 'Start with Windows'
+        Assert-Reported $window 'startup Disable' 'the startup switch acts at once'
+        Click-Element $window 'Open template links'
+        Assert-Reported $window 'links true' 'template links are turned on'
+        Click-Element $window $whatsNew
+        Assert-Reported $window 'open ReleaseNotes' "What's new opens the notes"
+        Click-Element $window 'Check for updates automatically'
+        $applied = Invoke-Apply $window
+        Assert-Check 'the update choice is applied' ($applied -like '*updates=true') $applied
+        Press 'Escape'
+        Assert-Closed $window 'Escape on General'
+    } finally { Stop-Settings $window }
+}
+
+function Test-Support {
+    $window = Start-Settings @('--page', 'support', '--status-problem')
+    try {
+        Capture-Looks $window 'support'
+        Assert-Page $window 'Support' @('Status', 'Refresh status', 'Restart ElevenClock-rs', 'Open log folder', 'Report text', 'Copy diagnostics', 'Report a problem', 'Check now', 'GitHub Releases')
+        $report = Get-EditText (Get-Edit $window 'Report text')
+        Assert-Check 'the report can be read' ($report.Length -gt 100) $report.Length
+        foreach ($action in @(
+                @('Refresh status', 'refresh'), @('Open log folder', 'open LogFolder'), @('Copy diagnostics', 'copy *'),
+                @('Report a problem', 'open ProblemForm'), @('Check now', 'check'), @('GitHub Releases', 'open Releases'),
+                @('Restart ElevenClock-rs', 'restart'))) {
+            Click-Element $window $action[0]
+            Assert-Reported $window $action[1] "$($action[0]) asks the app"
+        }
+        Assert-Closed $window 'Restart'
+    } finally { Stop-Settings $window }
+
+    $window = Start-Settings @('--page', 'support', '--managed', '--updates-off')
+    try {
+        Capture $window 'support-managed' | Out-Null
+        Assert-Check 'a managed copy without updates offers neither reporting nor checking' `
+            (!(Find-Element $window 'Report a problem') -and !(Find-Element $window 'Check now'))
+        Press 'Escape'
+        Assert-Closed $window 'Escape on Support'
+    } finally { Stop-Settings $window }
 }
 
 function Get-PrivateWorkingSet([int]$ProcessId) {
@@ -704,7 +929,7 @@ function Test-Scaling {
 
 # Measured first, on the desktop as it was found. Each part runs even if one
 # before it failed.
-foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-Looks', 'Test-Scaling') {
+foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
     try { & $part } catch {
         $context.failed += "$part stopped: $_"
         Write-Host "::error::$part stopped: $_`n$($_.ScriptStackTrace)"
