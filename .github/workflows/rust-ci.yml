@@ -145,10 +145,6 @@ jobs:
         if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-whats-new.ps1 -DisposableMachine
-      - name: High contrast, keyboard and real display-scaling feasibility
-        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
-        shell: powershell
-        run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
       # A build you can run. x64 only; not a release package.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -161,6 +157,29 @@ jobs:
         with:
           # Settings/UI captures, for reviewing a change and diagnosing a failed run.
           name: windows-ui-evidence
+          retention-days: 14
+          path: native-evidence/
+          if-no-files-found: warn
+  # Apart from the tests above, because it repeats the Settings test in high contrast, at
+  # four display scales and with every way to close the window: about ten minutes.
+  windows-environment:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build -p clock-app --release --target x86_64-pc-windows-msvc --locked
+      - run: cargo build -p clock-app --features whats-new-test --target x86_64-pc-windows-msvc --locked
+      - name: High contrast, keyboard and real display-scaling feasibility
+        shell: powershell
+        run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-environment-evidence
           retention-days: 14
           path: native-evidence/
           if-no-files-found: warn

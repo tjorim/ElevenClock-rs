@@ -101,7 +101,7 @@ try {
     # 3. Nothing but update checks changes: this is not managed mode.
     Show-Page $window 'Support'
     Assert ((Report).Contains("`nManaged: no`n")) 'The policy must not report managed mode'
-    Assert (@(Find-Text $window 'ElevenClock-rs *managed*').Count -eq 0) 'The policy must not change the version note'
+    Assert (@(Find-Text $window '*managed by your organization*').Count -eq 0) 'The policy must not change the version note'
     Assert ((Report) -notmatch 'Policies|DisableUpdateChecks|HKLM|HKEY') 'Diagnostics must not contain registry data'
     Assert ((Report).Contains('Last update check: not checked')) 'No check may run under the policy'
 
