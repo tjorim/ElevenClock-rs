@@ -1,20 +1,19 @@
 ---
 import SiteLayout from '../../layouts/SiteLayout.astro';
-import { documentRoute, repository, siteUrl } from '../../../lib/paths.mjs';
+import { documentRoute, repository, siteUrl, sourceUrl } from '../../../lib/paths.mjs';
+import { anchorLinks, movedSections } from '../../../lib/moved.mjs';
 import { describe } from '../../../lib/describe.mjs';
-import { navigation } from '../../../lib/nav.mjs';
+import { developerIndex, navigation, titles } from '../../../lib/nav.mjs';
 
 export async function getStaticPaths() {
   // Keys are relative to this file: four levels up is the repository root, three is site/.
   const modules = import.meta.glob([
-    '../../../../docs/**/*.md',
+    '../../../../docs/*.md',
     '../../../../README.md',
-    '../../../../CODE_OF_CONDUCT.md',
     '../../../../crates/clock-core/FORMAT.md',
-    '../../../README.md',
   ], { eager: true });
   return Object.entries(modules).flatMap(([file, doc]) => {
-    const source = file.startsWith('../../../../') ? file.slice(12) : `site/${file.slice(9)}`;
+    const source = file.slice(12);
     const route = documentRoute(source);
     if (route === undefined) return [];
     return [{ params: { slug: route.slice(5).replace(/\/$/, '') || undefined }, props: { doc, source } }];
@@ -24,8 +23,8 @@ const { doc, source } = Astro.props;
 const { Content, getHeadings, rawContent } = doc;
 const headings = getHeadings();
 const labels = Object.fromEntries(navigation.flatMap(([, pages]) => pages));
-const title = source === 'docs/README.md' ? 'Documentation'
-  : labels[source] ?? headings.find(heading => heading.depth === 1)?.text ?? 'Documentation';
+const title = titles[source] ?? labels[source] ?? 'Documentation';
+const moved = anchorLinks(movedSections[source]);
 ---
 <SiteLayout title={`${title} · ElevenClock-rs`} description={describe(rawContent(), undefined)} documentation>
   <main id="main" tabindex="-1" class="docs-layout">
@@ -37,6 +36,7 @@ const title = source === 'docs/README.md' ? 'Documentation'
           <h2>{group}</h2>
           {pages.map(([file, label]) => <a href={siteUrl(documentRoute(file))} aria-current={file === source ? 'page' : undefined}>{label}</a>)}
         </>)}
+        <a class="developer-docs" href={sourceUrl(developerIndex)}>Developer documentation on GitHub ↗</a>
       </nav>
       {headings.some(h => h.depth === 2) && <details class="toc" open>
         <summary>On this page</summary>
@@ -44,8 +44,10 @@ const title = source === 'docs/README.md' ? 'Documentation'
       </details>}
     </aside>
     <article class="prose">
-      <div class="source-links"><a href={`${repository}/blob/main/${source}`}>View Markdown source ↗</a><a href={`${repository}/edit/main/${source}`}>Edit on GitHub ↗</a></div>
+      <div class="source-links"><a href={sourceUrl(source)}>View Markdown source ↗</a><a href={`${repository}/edit/main/${source}`}>Edit on GitHub ↗</a></div>
       <Content />
+      {moved.map(([from, href]) => <a hidden data-from={from} href={href}></a>)}
+      {moved.length > 0 && <script is:inline>{`{const moved=document.querySelector('a[data-from="'+CSS.escape(location.hash.slice(1))+'"]');if(moved)location.replace(moved.href)}`}</script>}
     </article>
   </main>
 </SiteLayout>

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { decorate, forwardingPage, layout, patchBase, selectReleases, versionsPage } from '../site/lib/versions.mjs';
+import { forwardPage } from '../site/lib/moved.mjs';
 import { runInBrowser } from './headless-browser.mjs';
 
 const release = (tag_name, extra = {}) => ({ tag_name, draft: false, prerelease: false, ...extra });
@@ -90,6 +91,10 @@ test('redirect pages keep the query and fragment', () => {
   assert.match(forward, /content="0;url=\/ElevenClock-rs\/docs\/"><script>.*to\.hash\|\|=location\.hash/);
   assert.match(forward, /noindex/);
   assert.match(forwardingPage('design/index.html', 'next/'), /content="0;url=\/ElevenClock-rs\/next\/design\/"/);
+  // A release's own forwarding pages keep the address already.
+  const own = forwardPage({ to: '/ElevenClock-rs/0.5.0/docs/', anchors: [] });
+  assert.equal(add(older, 'docs/guide/index.html', own), own.replace(/<link rel="canonical"[^>]*>/, ''));
+  assert.equal(add(latest, 'docs/guide/index.html', own), own);
 });
 
 test('the list of versions is a page of the latest release', () => {

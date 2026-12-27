@@ -14,9 +14,15 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent / "_site"
 BASE = "/ElevenClock-rs/"
 ORIGIN = "https://tjorim.github.io"
+REPOSITORY = "/tjorim/ElevenClock-rs/"
+# Every address the website ever had to keep, as paths of HTML files.
+ADDRESSES = ROOT.parent / "scripts" / "site-addresses.txt"
+# The one link of the documentation menu that leaves the website.
+DEVELOPERS = "docs/developers.md"
 # Every release has these; the current checkout (a single build, or Next) has more.
 ALWAYS = ("index.html", "docs/index.html", "404.html")
-CURRENT = ("design/index.html", "theme-editor/index.html")
+CURRENT = ("design/index.html", "theme-editor/index.html", "docs/user-guide/index.html",
+           "docs/inventory/index.html", "docs/about/index.html")
 MIN_PAGES = 26
 
 
@@ -30,6 +36,8 @@ class Page(HTMLParser):
         self.redirect = None
         self.selector = False
         self.notice = False
+        self.menu = []
+        self.in_menu = False
         self.feed(text)
 
     def handle_starttag(self, tag, attrs):
@@ -37,6 +45,10 @@ class Page(HTMLParser):
         classes = (attrs.get("class") or "").split()
         self.selector |= "versions" in classes
         self.notice |= "version-note" in classes
+        if tag == "nav" and attrs.get("aria-label") == "Documentation":
+            self.in_menu = True
+        if tag == "a" and self.in_menu and attrs.get("href"):
+            self.menu.append(attrs["href"])
         if "id" in attrs:
             self.ids.add(attrs["id"])
         for key in ("href", "src"):
@@ -56,7 +68,39 @@ class Page(HTMLParser):
                 self.urls.append((attrs["content"], False))
 
 
-def check(root):
+    def handle_endtag(self, tag):
+        if tag == "nav":
+            self.in_menu = False
+
+
+def check_menu(root, relative, page, pages):
+    """The documentation menu of this checkout leads to pages, and once to GitHub."""
+    errors, developer = [], 0
+    for link in page.menu:
+        target = urlsplit(link)
+        if target.netloc:
+            developer += 1
+            if not target.path.endswith("/" + DEVELOPERS):
+                errors.append(f"{relative}: the menu leaves the website: {link}")
+            continue
+        dest = pages.get(root / target.path[len(BASE):] / "index.html")
+        if dest is None or dest.redirect:
+            errors.append(f"{relative}: the menu lists something that is not a page: {link}")
+    if developer != 1:
+        errors.append(f"{relative}: the menu needs one link to the developer documentation, has {developer}")
+    return errors
+
+
+def repository_file(link, repository):
+    """An error for a link to a file on main that this checkout does not have."""
+    target = urlsplit(link)
+    found = re.fullmatch(re.escape(REPOSITORY) + r"(?:blob|tree|edit)/main/(.+)", target.path)
+    if target.netloc != "github.com" or not found or (repository / unquote(found[1])).exists():
+        return None
+    return f"missing file in the repository: {link}"
+
+
+def check(root, addresses=None):
     """Returns the errors of the site in `root` and the number of pages checked."""
     pages = {file: Page(file.read_text(encoding="utf-8")) for file in root.rglob("*.html")}
     manifest = root / "versions" / "versions.json"
@@ -78,6 +122,13 @@ def check(root):
         count = sum(1 for file in pages if folder(file.relative_to(root).as_posix()) == version)
         if count < MIN_PAGES:
             errors.append(f"{version or 'main address'}: only {count} pages; build the landing page and all documentation pages")
+
+    kept = [line for line in (addresses or ADDRESSES).read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#")]
+    # The main address and Next; older releases have what their tag had.
+    for version in ("", "next/") if published else ("",):
+        errors += [f"{version}{name}: an address of the website no longer leads anywhere"
+                   for name in kept if root / version / name not in pages]
 
     for file, page in pages.items():
         relative = file.relative_to(root).as_posix()
@@ -105,6 +156,12 @@ def check(root):
             expected = BASE + relative[len(alias):].removesuffix("index.html")
             if page.redirect != expected:
                 errors.append(f"{relative}: must forward to {expected}")
+        # This checkout: a single build, or Next. Releases link to the files of their tag.
+        if not published or own == "next/":
+            if page.menu:
+                errors += check_menu(root, relative, page, pages)
+            errors += [f"{relative}: {error}" for link, _ in page.urls
+                       if (error := repository_file(link, ROOT.parent))]
         # A page that only Next has forwards there from the main address.
         to_next = bool(published) and own == "" and page.redirect == BASE + "next/" + relative.removesuffix("index.html")
         for link, leaves_version in page.urls:
