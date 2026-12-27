@@ -26,6 +26,7 @@ export const navigation = [
     ['docs/adr/0003-update-checks.md', 'ADR 0003: update checks'],
     ['docs/adr/0004-managed-launcher.md', 'ADR 0004: managed launcher'],
     ['docs/adr/0005-date-time-library.md', 'ADR 0005: date/time library'],
+    ['docs/adr/0006-calendar-popup.md', 'ADR 0006: calendar pop-up'],
   ]],
   ['Project', [
     ['docs/contributing.md', 'Contributor guide'],
