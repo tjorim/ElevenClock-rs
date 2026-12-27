@@ -127,6 +127,27 @@ function New-Layout([string]$Spacing, [bool]$NoToday, [bool]$NoDay, [bool]$NoWee
     }
     $new
 }
+# Three months: the same, side by side with two margins between them. The buttons and
+# the footer end at the last month, and only the title of the first one is looked at.
+# Where the window does not fit above a clock on the taskbar, one month is shown.
+function New-Three([string]$Spacing, [bool]$Bare = $false) {
+    $new = New-Layout $Spacing $Bare $Bare $Bare
+    $pitch = $new.width
+    foreach ($point in 'previousMonth', 'nextMonth', 'todayButton', 'copyButton') {
+        if ($new[$point]) { $new[$point] = @(($new[$point][0] + 2 * $pitch), $new[$point][1]) }
+    }
+    foreach ($edges in 'todayEdges', 'copyEdges') {
+        if ($new[$edges]) { $new[$edges].left += 2 * $pitch; $new[$edges].right += 2 * $pitch }
+    }
+    $new.width += 2 * $pitch
+    $new
+}
+function Get-Expected([string]$Spacing, [bool]$Bare, [double]$Scale) {
+    $three = New-Three $Spacing $Bare
+    $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    if ($three.width * $scale -le $work.Width -and ($three.height + 8) * $scale -le $work.Height) { return $three }
+    New-Layout $Spacing $Bare $Bare $Bare
+}
 # A leak of one object per open adds 20 between 2 and 22 opens, so these tolerances still
 # catch it. Kernel handles also move with system thread pools; GDI and USER objects do not.
 $tolerance = @{ handles = 10; gdi = 4; user = 4 }
@@ -560,6 +581,60 @@ try {
             $run = Open-Calendar $name (@('--no-dismiss', '--spacing', $spacing) + $flags)
             Assert-Placed $run $parts $name
             Assert-Painted $run 'dark' '' $parts $name
+        }
+    }
+    # Three months: each spacing, and one with everything hidden. Where the display is too
+    # narrow or low for them, the same checks see one month in that spacing.
+    $screenScale = [CalendarEvidence]::GetDpiForWindow($fixture.Handle) / 96
+    foreach ($case in @(@('compact', $false), @('comfortable', $false), @('large', $false), @('compact', $true))) {
+        $spacing, $bare = $case
+        $flags = @('--three-months') + @(if ($bare) { '--hide-week-numbers'; '--hide-today'; '--hide-selected-day' })
+        $name = "three-$spacing$(if ($bare) { '-bare' })"
+        Invoke-Scenario $name {
+            $parts = Get-Expected $spacing $bare $screenScale
+            $run = Open-Calendar $name (@('--no-dismiss', '--spacing', $spacing) + $flags)
+            Assert-Placed $run $parts $name
+            Assert-Painted $run 'dark' '' $parts $name
+        }
+    }
+    # A clock that leaves 850 pixels to its left and nothing elsewhere: room for one
+    # comfortable month (302 and the gap) but not for three (906), on any display.
+    $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $narrowLeft = $work.Left + [int](850 * $screenScale)
+    Invoke-Scenario 'three months do not fit' {
+        $narrow = "$narrowLeft,$($work.Top),$($work.Right - $narrowLeft),$($work.Height)"
+        $run = Open-Calendar 'three-fallback' @('--no-dismiss', '--three-months', '--anchor', $narrow)
+        $scale = [CalendarEvidence]::GetDpiForWindow($run.Window) / 96
+        $rect = Get-WindowRectangle $run.Window
+        $width = $rect.Right - $rect.Left
+        Assert-Check 'one month where three do not fit' ([math]::Abs($width - 302 * $scale) -le 2 -and $rect.Right -le $narrowLeft) "width $width at scale $scale, right edge $($rect.Right), clock from $narrowLeft"
+        Stop-Calendar $run.Process
+    }
+    # Three comfortable months fit the 1024 pixel wide test display.
+    $sideBySide = Get-Expected 'comfortable' $false $screenScale
+    if ($sideBySide.width -gt $layout.width) {
+        Invoke-Scenario 'three months' {
+            $run = Open-Calendar 'three-months' @('--no-dismiss', '--three-months')
+            Start-Sleep -Milliseconds 500
+            $grids = @(Find-Elements ([Windows.Automation.AutomationElement]::FromHandle($run.Window)) ([Windows.Automation.ControlType]::Calendar))
+            $names = @($grids | ForEach-Object { $_.Current.Name }) -join ', '
+            Assert-Check 'a grid for each of three months' ($names -eq 'November 2026, December 2026, January 2027') $names
+            $days = @($grids | ForEach-Object { Find-Elements $_ ([Windows.Automation.ControlType]::DataItem) })
+            Assert-Check 'every date of the three months once' ($days.Count -eq 92 -and @($days | ForEach-Object { $_.Current.Name } | Sort-Object -Unique).Count -eq 92) "$($days.Count) days"
+            # Monday 2 November, in the left month, and on from there by keys: no month moves.
+            Send-Click $run @(69, 125) '2 November'
+            Send-Key $run '{LEFT}'
+            Set-Clipboard -Value $untouched
+            Send-Key $run '^c'
+            Assert-Clipboard 'three months: a day of the first month is reached' '2644.7'
+            Assert-Check 'the months stay while the day is on screen' ((Get-PartIds $run) -like 'Month-2026-11 *') (Get-PartIds $run)
+            # One day before the first month: everything moves back by one.
+            Send-Key $run '{LEFT}'
+            Assert-Check 'the months follow a day past the first' ((Get-PartIds $run) -like 'Month-2026-10 *') (Get-PartIds $run)
+            Send-Click $run $sideBySide.nextMonth 'Next month'
+            Assert-Check 'Next month moves all three by one' ((Get-PartIds $run) -like 'Month-2026-11 *') (Get-PartIds $run)
+            Send-Key $run '{ESC}'
+            Assert-Closed $run 'three months close with exit code 0' 'keys and clicks across months select the expected date' '2026-11-30'
         }
     }
     foreach ($spacing in 'compact', 'large') {
@@ -1021,9 +1096,12 @@ try {
     # Recorded only: hosted runners are shared virtual machines and timings vary.
     Invoke-Scenario 'opening time' {
         # Comfortable, then Large, which draws more pixels.
-        foreach ($case in @(@('openMilliseconds', 'comfortable'), @('openMillisecondsLarge', 'large'))) {
+        # And three comfortable months, which are three times as many days.
+        $cases = @(@('openMilliseconds', 'comfortable'), @('openMillisecondsLarge', 'large'),
+            @('openMillisecondsThreeMonths', 'comfortable', '--three-months'))
+        foreach ($case in $cases) {
             $times = @(foreach ($i in 1..5) {
-                $run = Open-Calendar 'timing' @('--no-dismiss', '--spacing', $case[1])
+                $run = Open-Calendar 'timing' (@('--no-dismiss', '--spacing', $case[1]) + @($case | Select-Object -Skip 2))
                 $run.Watch.Elapsed.TotalMilliseconds
                 Stop-Calendar $run.Process
             }) | Sort-Object
@@ -1037,6 +1115,7 @@ try {
 }
 
 $summary = "Calendar pop-up: open median $($context.results.openMilliseconds.median) ms (process start to visible window), " +
+    "three months $($context.results.openMillisecondsThreeMonths.median) ms, " +
     "closed after 22 opens $($context.results.closedAfter22.privateWorkingSetMiB) MiB private working set, " +
     "idle CPU $($context.results.idleCpuPercentOfOneCore)%, $($context.failed.Count) failed checks."
 Write-Host $summary
