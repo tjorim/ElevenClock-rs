@@ -245,20 +245,32 @@ function Click-Element($Window, [string]$Name) {
     [SettingsEvidence]::Click()
     Start-Sleep -Milliseconds 400
 }
-function Get-Focused { [Windows.Automation.AutomationElement]::FocusedElement.Current.Name }
+# UI Automation in PowerShell gives a standard text field its text for a name; the
+# name that screen readers use comes from its label.
+function Get-Focused {
+    $focused = [Windows.Automation.AutomationElement]::FocusedElement.Current
+    if ($focused.ClassName -eq 'Edit') { return [SettingsEvidence]::Name([IntPtr]$focused.NativeWindowHandle) }
+    $focused.Name
+}
 function Get-Edits($Window) {
     $format = [SettingsEvidence]::FindWindowExW($Window.Handle, [IntPtr]::Zero, 'Edit', [NullString]::Value)
     $size = [SettingsEvidence]::FindWindowExW($Window.Handle, $format, 'Edit', [NullString]::Value)
     @{ Format = $format; Size = $size }
 }
 function Get-EditText([IntPtr]$Edit) { [SettingsEvidence]::ControlText($Edit) }
-function Set-EditText($Window, [string]$Name, [string]$Text) {
+function Click-Edit($Window, [string]$Name) {
     $edit = (Get-Edits $Window)[$Name]
+    # Also scrolls it into view.
+    [Windows.Automation.AutomationElement]::FromHandle($edit).SetFocus()
+    Start-Sleep -Milliseconds 200
     $rect = New-Object SettingsEvidence+Rect
     [SettingsEvidence]::GetWindowRect($edit, [ref]$rect) | Out-Null
     [SettingsEvidence]::SetCursorPos([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2)) | Out-Null
     [SettingsEvidence]::Click()
     Start-Sleep -Milliseconds 300
+}
+function Set-EditText($Window, [string]$Name, [string]$Text) {
+    Click-Edit $Window $Name
     Press 'Ctrl+A'
     Type-Text $Text
 }
@@ -337,7 +349,7 @@ function Test-Keyboard {
         $applied = @((Read-Report $window) -match '^applied ')[-1]
         Assert-Check 'typed text, Enter as a new line, Alt+B and Alt+A are applied' ($applied -like 'applied format=%H:%M\n%d size=*bold=true*') $applied
 
-        Click-Element $window 'Maximum font size in points'
+        Click-Edit $window 'Size'
         $size = [int](Get-EditText $edits.Size)
         Press 'Up'
         Assert-Check 'Up steps the font size' ([int](Get-EditText $edits.Size) -eq $size + 1) (Get-EditText $edits.Size)
@@ -481,12 +493,12 @@ function Median($Values) {
     $sorted[[int][Math]::Floor($sorted.Count / 2)]
 }
 # Open, look and close once, from the same idle process state for both windows:
-# $Open asks an idle process to show Settings.
-function Measure-Window([Diagnostics.Process]$Process, [scriptblock]$Open) {
+# $Ask asks an idle process to show Settings.
+function Measure-Window([Diagnostics.Process]$Process, [scriptblock]$Ask) {
     Start-Sleep -Seconds 3
     $idle = Sample $Process
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    & $Open
+    & $Ask
     while ([SettingsEvidence]::Find($Process.Id, $title) -eq [IntPtr]::Zero) {
         if ($watch.Elapsed.TotalSeconds -gt 30) { throw 'Settings did not open' }
         Start-Sleep -Milliseconds 2
