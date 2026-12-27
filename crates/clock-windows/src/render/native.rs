@@ -27,7 +27,7 @@ use windows_numerics::Vector2;
 
 /// `D2DERR_RECREATE_TARGET`: the render target's device was lost or the
 /// display configuration changed. Resources must be rebuilt, never reused.
-const RECREATE_TARGET: HRESULT = HRESULT(0x8899000Cu32 as i32);
+pub(crate) const RECREATE_TARGET: HRESULT = HRESULT(0x8899000Cu32 as i32);
 const FALLBACK_FONT: &str = "Segoe UI";
 /// Layout box used only to measure a line; large enough that nothing wraps.
 const MEASURE_BOX: f32 = 16_384.0;
@@ -53,13 +53,13 @@ fn subtle_divider(background: Rgb) -> Rgb {
     }
 }
 
-fn native(operation: &'static str) -> impl FnOnce(windows_core::Error) -> RenderError {
+pub(crate) fn native(operation: &'static str) -> impl FnOnce(windows_core::Error) -> RenderError {
     move |error| RenderError::Native {
         operation,
         code: error.code().0,
     }
 }
-fn color(rgb: Rgb) -> D2D1_COLOR_F {
+pub(crate) fn color(rgb: Rgb) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: f32::from(rgb.r) / 255.0,
         g: f32::from(rgb.g) / 255.0,
@@ -337,7 +337,46 @@ impl Renderer {
         })
     }
 
-    fn text_format(
+    pub(crate) fn font_generation(&self) -> u64 {
+        self.font_generation
+    }
+    /// Create a 96-DPI opaque ClearType Direct2D HWND target over physical pixels.
+    pub(crate) fn create_hwnd_target(
+        &self,
+        hwnd: HWND,
+        size: PixelSize,
+    ) -> Result<ID2D1HwndRenderTarget, RenderError> {
+        let pixels = D2D_SIZE_U {
+            width: size.width as u32,
+            height: size.height as u32,
+        };
+        let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                // Opaque: keeps ClearType and guarantees nothing shows through.
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            // 96 DPI over physical pixels; fonts carry the real scale.
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: Default::default(),
+        };
+        let window = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+            hwnd,
+            pixelSize: pixels,
+            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+        };
+        // SAFETY: both property structs outlive the call.
+        let target = unsafe { self.d2d.CreateHwndRenderTarget(&properties, &window) }
+            .map_err(native("CreateHwndRenderTarget"))?;
+        // SAFETY: freshly created target.
+        unsafe { target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE) };
+        Ok(target)
+    }
+
+    pub(crate) fn text_format(
         &self,
         font_px: f32,
         style: TextStyle,
@@ -394,6 +433,21 @@ impl Renderer {
         }
         Ok(format)
     }
+    pub(crate) fn text_layout(
+        &self,
+        format: &IDWriteTextFormat,
+        text: &str,
+        width: f32,
+        height: f32,
+    ) -> Result<crate::bindings::IDWriteTextLayout, RenderError> {
+        let units = wide(text);
+        // SAFETY: valid factory/format; `units` outlives the call.
+        unsafe {
+            self.dwrite
+                .CreateTextLayout(units.as_ptr(), units.len() as u32, format, width, height)
+        }
+        .map_err(native("CreateTextLayout"))
+    }
     fn metrics(
         &self,
         format: &IDWriteTextFormat,
@@ -401,13 +455,7 @@ impl Renderer {
         width: f32,
         height: f32,
     ) -> Result<(crate::bindings::IDWriteTextLayout, DWRITE_TEXT_METRICS), RenderError> {
-        let units = wide(text);
-        // SAFETY: valid factory/format; `units` outlives the call.
-        let layout = unsafe {
-            self.dwrite
-                .CreateTextLayout(units.as_ptr(), units.len() as u32, format, width, height)
-        }
-        .map_err(native("CreateTextLayout"))?;
+        let layout = self.text_layout(format, text, width, height)?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         // SAFETY: `metrics` is writable.
         unsafe { layout.GetMetrics(&mut metrics) }
@@ -619,29 +667,7 @@ impl ClockSurface {
             }
         }
         if self.target.is_none() {
-            let properties = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    // Opaque: keeps ClearType and guarantees nothing shows through.
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                },
-                // 96 DPI over physical pixels; fonts carry the real scale.
-                dpiX: 96.0,
-                dpiY: 96.0,
-                usage: D2D1_RENDER_TARGET_USAGE_NONE,
-                minLevel: Default::default(),
-            };
-            let window = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                hwnd: self.hwnd,
-                pixelSize: pixels,
-                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-            };
-            // SAFETY: both property structs outlive the call.
-            let target = unsafe { renderer.d2d.CreateHwndRenderTarget(&properties, &window) }
-                .map_err(native("CreateHwndRenderTarget"))?;
-            // SAFETY: freshly created target.
-            unsafe { target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE) };
+            let target = renderer.create_hwnd_target(self.hwnd, size)?;
             self.target = Some(target);
             self.brush = None;
             self.painted = None;

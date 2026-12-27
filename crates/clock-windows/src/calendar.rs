@@ -1,0 +1,798 @@
+//! Calendar pop-up: named color sets, DPI-scaled layout, hit testing,
+//! placement beside an anchor rectangle inside a work area, keyboard/mouse
+//! interaction rules, and (on Windows) the DirectWrite/Direct2D pop-up window.
+//!
+//! Everything in this file is portable and tested on any host. The native
+//! Direct2D/Win32 window and drawing surface live in `calendar/native.rs`.
+use crate::{
+    render::{BASE_DPI, PixelSize, scale_dip},
+    theme::Rgb,
+};
+use clock_core::{
+    CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, PhysicalRect, YearMonth,
+    format::{month_name, weekday_abbreviation},
+};
+
+/// Default gap between the pop-up window and its anchor rectangle, in 96-DPI DIPs.
+pub const POPUP_GAP_DIP: i32 = 8;
+
+const PADDING_DIP: i32 = 12;
+const HEADER_HEIGHT_DIP: i32 = 32;
+const NAV_BUTTON_DIP: i32 = 28;
+const NAV_GAP_DIP: i32 = 4;
+const HEADER_GAP_DIP: i32 = 8;
+const WEEK_COL_WIDTH_DIP: i32 = 32;
+const WEEK_DIVIDER_GAP_DIP: i32 = 8;
+const DAY_CELL_WIDTH_DIP: i32 = 34;
+const DAY_CELL_HEIGHT_DIP: i32 = 30;
+const WEEKDAY_HEIGHT_DIP: i32 = 24;
+const WEEKDAY_GAP_DIP: i32 = 4;
+const FOOTER_GAP_DIP: i32 = 8;
+const FOOTER_HEIGHT_DIP: i32 = 28;
+const TODAY_BUTTON_WIDTH_DIP: i32 = 76;
+const CORNER_RADIUS_DIP: i32 = 4;
+
+/// Light or dark built-in color set for the PoC pop-up.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarTheme {
+    Light,
+    #[default]
+    Dark,
+}
+impl CalendarTheme {
+    pub const fn colors(self) -> CalendarColors {
+        match self {
+            Self::Light => CalendarColors::LIGHT,
+            Self::Dark => CalendarColors::DARK,
+        }
+    }
+}
+
+/// One struct of named opaque colors driving all calendar drawing.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct CalendarColors {
+    pub background: Rgb,
+    pub text: Rgb,
+    pub muted_text: Rgb,
+    pub week_numbers: Rgb,
+    pub today: Rgb,
+    pub selected: Rgb,
+    pub selected_text: Rgb,
+    pub border: Rgb,
+    pub hover: Rgb,
+}
+impl CalendarColors {
+    pub const LIGHT: Self = Self {
+        background: Rgb::new(243, 243, 243),
+        text: Rgb::new(26, 26, 26),
+        muted_text: Rgb::new(102, 102, 102),
+        week_numbers: Rgb::new(96, 96, 96),
+        today: Rgb::new(0, 95, 184),
+        selected: Rgb::new(0, 95, 184),
+        selected_text: Rgb::new(255, 255, 255),
+        border: Rgb::new(204, 204, 204),
+        hover: Rgb::new(229, 229, 229),
+    };
+
+    pub const DARK: Self = Self {
+        background: Rgb::new(32, 32, 32),
+        text: Rgb::new(255, 255, 255),
+        muted_text: Rgb::new(158, 158, 158),
+        week_numbers: Rgb::new(166, 166, 166),
+        today: Rgb::new(96, 205, 255),
+        selected: Rgb::new(96, 205, 255),
+        selected_text: Rgb::new(0, 0, 0),
+        border: Rgb::new(68, 68, 68),
+        hover: Rgb::new(50, 50, 50),
+    };
+}
+
+/// Client-space rectangle in physical pixels (origin at top-left of the window).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClientRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+impl ClientRect {
+    pub const fn new(left: i32, top: i32, width: i32, height: i32) -> Self {
+        Self {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
+    pub const fn width(self) -> i32 {
+        self.right - self.left
+    }
+
+    pub const fn height(self) -> i32 {
+        self.bottom - self.top
+    }
+
+    pub const fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+
+    /// Shrink on every side by `px`, clamped so the rectangle never inverts.
+    pub fn inset(self, px: i32) -> Self {
+        let dx = px.min(self.width() / 2);
+        let dy = px.min(self.height() / 2);
+        Self {
+            left: self.left + dx,
+            top: self.top + dy,
+            right: self.right - dx,
+            bottom: self.bottom - dy,
+        }
+    }
+}
+
+/// Interactive elements in the calendar pop-up.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum HitTarget {
+    PrevMonth,
+    NextMonth,
+    Today,
+    Day { row: usize, col: usize },
+}
+
+/// Physical-pixel geometry of the calendar pop-up at one monitor DPI.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CalendarLayout {
+    pub dpi: u32,
+    pub size: PixelSize,
+    pub header_title: ClientRect,
+    pub prev_button: ClientRect,
+    pub next_button: ClientRect,
+    pub week_header: ClientRect,
+    pub weekday_headers: [ClientRect; DAYS_PER_WEEK],
+    pub week_divider_x: i32,
+    pub week_divider_top: i32,
+    pub week_divider_bottom: i32,
+    pub week_cells: [ClientRect; GRID_WEEKS],
+    pub day_cells: [[ClientRect; DAYS_PER_WEEK]; GRID_WEEKS],
+    pub footer_divider_y: i32,
+    pub today_button: ClientRect,
+    pub border_px: i32,
+    pub focus_px: i32,
+    pub corner_radius_px: i32,
+}
+impl CalendarLayout {
+    /// Compute all client-space regions for `dpi` (zero falls back to 96 DPI).
+    pub fn for_dpi(dpi: u32) -> Self {
+        let dpi = if dpi == 0 { BASE_DPI } else { dpi };
+        let px = |dip: i32| scale_dip(dip, dpi);
+
+        let pad = px(PADDING_DIP);
+        let header_h = px(HEADER_HEIGHT_DIP);
+        let nav_size = px(NAV_BUTTON_DIP);
+        let nav_gap = px(NAV_GAP_DIP);
+        let header_gap = px(HEADER_GAP_DIP);
+        let week_w = px(WEEK_COL_WIDTH_DIP);
+        let week_div_gap = px(WEEK_DIVIDER_GAP_DIP);
+        let day_w = px(DAY_CELL_WIDTH_DIP);
+        let day_h = px(DAY_CELL_HEIGHT_DIP);
+        let weekday_h = px(WEEKDAY_HEIGHT_DIP);
+        let weekday_gap = px(WEEKDAY_GAP_DIP);
+        let footer_gap = px(FOOTER_GAP_DIP);
+        let footer_h = px(FOOTER_HEIGHT_DIP);
+        let today_w = px(TODAY_BUTTON_WIDTH_DIP);
+
+        let content_w = week_w + week_div_gap + day_w * DAYS_PER_WEEK as i32;
+        let total_w = pad * 2 + content_w;
+        let content_left = pad;
+        let content_right = pad + content_w;
+
+        // Header row: month + year on the left, prev/next buttons on the right.
+        let header_top = pad;
+        let nav_top = header_top + (header_h - nav_size) / 2;
+        let next_left = content_right - nav_size;
+        let prev_left = next_left - nav_gap - nav_size;
+        let next_button = ClientRect::new(next_left, nav_top, nav_size, nav_size);
+        let prev_button = ClientRect::new(prev_left, nav_top, nav_size, nav_size);
+        let header_title = ClientRect::new(
+            content_left,
+            header_top,
+            (prev_left - nav_gap - content_left).max(1),
+            header_h,
+        );
+
+        // Weekday header row + week-number column.
+        let weekday_top = header_top + header_h + header_gap;
+        let week_header = ClientRect::new(content_left, weekday_top, week_w, weekday_h);
+        let days_left = content_left + week_w + week_div_gap;
+        let weekday_headers = std::array::from_fn(|col| {
+            ClientRect::new(
+                days_left + col as i32 * day_w,
+                weekday_top,
+                day_w,
+                weekday_h,
+            )
+        });
+
+        // Six rows of ISO week numbers and days.
+        let grid_top = weekday_top + weekday_h + weekday_gap;
+        let week_cells = std::array::from_fn(|row| {
+            ClientRect::new(content_left, grid_top + row as i32 * day_h, week_w, day_h)
+        });
+        let day_cells = std::array::from_fn(|row| {
+            std::array::from_fn(|col| {
+                ClientRect::new(
+                    days_left + col as i32 * day_w,
+                    grid_top + row as i32 * day_h,
+                    day_w,
+                    day_h,
+                )
+            })
+        });
+        let grid_bottom = grid_top + day_h * GRID_WEEKS as i32;
+
+        let week_divider_x = content_left + week_w + week_div_gap / 2;
+        let week_divider_top = weekday_top;
+        let week_divider_bottom = grid_bottom;
+
+        // Footer divider and Today button.
+        let footer_divider_y = grid_bottom + footer_gap / 2;
+        let footer_top = grid_bottom + footer_gap;
+        let today_button = ClientRect::new(content_right - today_w, footer_top, today_w, footer_h);
+        let total_h = footer_top + footer_h + pad;
+
+        Self {
+            dpi,
+            size: PixelSize {
+                width: total_w,
+                height: total_h,
+            },
+            header_title,
+            prev_button,
+            next_button,
+            week_header,
+            weekday_headers,
+            week_divider_x,
+            week_divider_top,
+            week_divider_bottom,
+            week_cells,
+            day_cells,
+            footer_divider_y,
+            today_button,
+            border_px: px(1).max(1),
+            focus_px: px(2).max(2),
+            corner_radius_px: px(CORNER_RADIUS_DIP).max(2),
+        }
+    }
+
+    /// Return the interactive target under client-space point `(x, y)`, if any.
+    pub fn hit_test(&self, x: i32, y: i32) -> Option<HitTarget> {
+        if self.prev_button.contains(x, y) {
+            return Some(HitTarget::PrevMonth);
+        }
+        if self.next_button.contains(x, y) {
+            return Some(HitTarget::NextMonth);
+        }
+        if self.today_button.contains(x, y) {
+            return Some(HitTarget::Today);
+        }
+        for (row, cells) in self.day_cells.iter().enumerate() {
+            for (col, rect) in cells.iter().enumerate() {
+                if rect.contains(x, y) {
+                    return Some(HitTarget::Day { row, col });
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Format `"Month YYYY"` using the same English month names as the clock.
+pub fn header_title(month: YearMonth) -> String {
+    format!("{} {}", month_name(month.month()), month.year())
+}
+
+/// Two-letter weekday header label (`"Mo"`..`"Su"`), derived from the clock's
+/// English weekday abbreviations.
+pub fn weekday_header_label(weekday: time::Weekday) -> &'static str {
+    &weekday_abbreviation(weekday)[..2]
+}
+
+/// Keys handled by the calendar pop-up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    Escape,
+    Today,
+}
+
+/// Result of handling one keyboard or mouse action.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PopupOutcome {
+    Ignored,
+    Repaint,
+    Close,
+}
+
+/// Map a key press onto `CalendarState` or a close request.
+pub fn handle_key(state: &mut CalendarState, key: Key, shift_or_ctrl: bool) -> PopupOutcome {
+    let action = match key {
+        Key::Escape => return PopupOutcome::Close,
+        Key::Left => CalendarMove::PrevDay,
+        Key::Right => CalendarMove::NextDay,
+        Key::Up => CalendarMove::PrevWeek,
+        Key::Down => CalendarMove::NextWeek,
+        Key::Home => CalendarMove::StartOfWeek,
+        Key::End => CalendarMove::EndOfWeek,
+        Key::PageUp if shift_or_ctrl => CalendarMove::PrevYear,
+        Key::PageUp => CalendarMove::PrevMonth,
+        Key::PageDown if shift_or_ctrl => CalendarMove::NextYear,
+        Key::PageDown => CalendarMove::NextMonth,
+        Key::Today => CalendarMove::Today,
+    };
+    if state.apply(action) {
+        PopupOutcome::Repaint
+    } else {
+        PopupOutcome::Ignored
+    }
+}
+
+/// Map a completed click on `target` onto `CalendarState`.
+pub fn handle_click(state: &mut CalendarState, target: HitTarget) -> PopupOutcome {
+    let changed = match target {
+        HitTarget::PrevMonth => state.apply(CalendarMove::PrevMonth),
+        HitTarget::NextMonth => state.apply(CalendarMove::NextMonth),
+        HitTarget::Today => state.apply(CalendarMove::Today),
+        HitTarget::Day { row, col } => {
+            let grid = state.grid();
+            grid.weeks
+                .get(row)
+                .and_then(|week| week.days.get(col))
+                .filter(|day| day.in_range)
+                .is_some_and(|day| state.select(day.date))
+        }
+    };
+    if changed {
+        PopupOutcome::Repaint
+    } else {
+        PopupOutcome::Ignored
+    }
+}
+
+fn clamp_axis(start: i64, len: i64, lo: i64, hi: i64) -> i32 {
+    let max_start = (hi - len).max(lo);
+    start.clamp(lo, max_start) as i32
+}
+
+fn align_horizontal(anchor: PhysicalRect, work_area: PhysicalRect, width: i32) -> i32 {
+    let anchor_center = i64::from(anchor.left()) + i64::from(anchor.right());
+    let work_center = i64::from(work_area.left()) + i64::from(work_area.right());
+    let preferred = if anchor_center >= work_center {
+        i64::from(anchor.right()) - i64::from(width)
+    } else {
+        i64::from(anchor.left())
+    };
+    clamp_axis(
+        preferred,
+        i64::from(width),
+        i64::from(work_area.left()),
+        i64::from(work_area.right()),
+    )
+}
+
+fn align_vertical(anchor: PhysicalRect, work_area: PhysicalRect, height: i32) -> i32 {
+    let anchor_center = i64::from(anchor.top()) + i64::from(anchor.bottom());
+    let work_center = i64::from(work_area.top()) + i64::from(work_area.bottom());
+    let preferred = if anchor_center >= work_center {
+        i64::from(anchor.bottom()) - i64::from(height)
+    } else {
+        i64::from(anchor.top())
+    };
+    clamp_axis(
+        preferred,
+        i64::from(height),
+        i64::from(work_area.top()),
+        i64::from(work_area.bottom()),
+    )
+}
+
+/// Place a pop-up of `popup_size` beside `anchor` while keeping it entirely
+/// inside `work_area`.
+///
+/// Covers taskbars docked on any screen edge (bottom, top, left, right), clocks
+/// moved off the taskbar (top/bottom of the screen), auto-hide taskbars, second
+/// clocks at the far end of a taskbar, negative monitor coordinates and mixed DPI.
+pub fn place_popup(
+    anchor: PhysicalRect,
+    work_area: PhysicalRect,
+    popup_size: PixelSize,
+    gap_px: i32,
+) -> PhysicalRect {
+    let width = popup_size.width.min(work_area.width()).max(1);
+    let height = popup_size.height.min(work_area.height()).max(1);
+    let gap = i64::from(gap_px.max(0));
+    let w = i64::from(width);
+    let h = i64::from(height);
+    let wl = i64::from(work_area.left());
+    let wr = i64::from(work_area.right());
+    let wt = i64::from(work_area.top());
+    let wb = i64::from(work_area.bottom());
+
+    let (left, top) = if anchor.top() >= work_area.bottom() {
+        // Bottom taskbar: sit above the clock.
+        (
+            align_horizontal(anchor, work_area, width),
+            clamp_axis(i64::from(anchor.top()) - gap - h, h, wt, wb),
+        )
+    } else if anchor.bottom() <= work_area.top() {
+        // Top taskbar: sit below the clock.
+        (
+            align_horizontal(anchor, work_area, width),
+            clamp_axis(i64::from(anchor.bottom()) + gap, h, wt, wb),
+        )
+    } else if anchor.right() <= work_area.left() {
+        // Left taskbar: sit to the right of the clock.
+        (
+            clamp_axis(i64::from(anchor.right()) + gap, w, wl, wr),
+            align_vertical(anchor, work_area, height),
+        )
+    } else if anchor.left() >= work_area.right() {
+        // Right taskbar: sit to the left of the clock.
+        (
+            clamp_axis(i64::from(anchor.left()) - gap - w, w, wl, wr),
+            align_vertical(anchor, work_area, height),
+        )
+    } else {
+        // Anchor lies inside the work area (off-taskbar clock, auto-hide bar, or
+        // explicit anchor). Prefer above for lower-half anchors and below for
+        // upper-half anchors, falling back to the opposite vertical or horizontal
+        // side when room is tight.
+        let space_above = i64::from(anchor.top()) - wt;
+        let space_below = wb - i64::from(anchor.bottom());
+        let space_left = i64::from(anchor.left()) - wl;
+        let space_right = wr - i64::from(anchor.right());
+        let needed_v = h + gap;
+        let needed_h = w + gap;
+        let lower_half = i64::from(anchor.top()) + i64::from(anchor.bottom()) >= wt + wb;
+
+        if lower_half && space_above >= needed_v {
+            (
+                align_horizontal(anchor, work_area, width),
+                clamp_axis(i64::from(anchor.top()) - gap - h, h, wt, wb),
+            )
+        } else if !lower_half && space_below >= needed_v {
+            (
+                align_horizontal(anchor, work_area, width),
+                clamp_axis(i64::from(anchor.bottom()) + gap, h, wt, wb),
+            )
+        } else if space_above >= needed_v {
+            (
+                align_horizontal(anchor, work_area, width),
+                clamp_axis(i64::from(anchor.top()) - gap - h, h, wt, wb),
+            )
+        } else if space_below >= needed_v {
+            (
+                align_horizontal(anchor, work_area, width),
+                clamp_axis(i64::from(anchor.bottom()) + gap, h, wt, wb),
+            )
+        } else if space_left >= needed_h || space_right >= needed_h {
+            let x = if space_left >= space_right {
+                clamp_axis(i64::from(anchor.left()) - gap - w, w, wl, wr)
+            } else {
+                clamp_axis(i64::from(anchor.right()) + gap, w, wl, wr)
+            };
+            (x, align_vertical(anchor, work_area, height))
+        } else {
+            let y = if space_above >= space_below {
+                clamp_axis(i64::from(anchor.top()) - gap - h, h, wt, wb)
+            } else {
+                clamp_axis(i64::from(anchor.bottom()) + gap, h, wt, wb)
+            };
+            (align_horizontal(anchor, work_area, width), y)
+        }
+    };
+
+    PhysicalRect::new(left, top, width, height)
+        .expect("clamped width and height inside work_area form a valid rect")
+}
+
+#[cfg(windows)]
+mod native;
+#[cfg(windows)]
+pub use native::{CalendarPopup, CalendarSurface, default_anchor};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::contrast_ratio;
+    use clock_core::calendar::max_date;
+    use time::{Date, Month};
+
+    fn rect(left: i32, top: i32, width: i32, height: i32) -> PhysicalRect {
+        PhysicalRect::new(left, top, width, height).unwrap()
+    }
+
+    fn intersects(a: PhysicalRect, b: PhysicalRect) -> bool {
+        a.left() < b.right() && b.left() < a.right() && a.top() < b.bottom() && b.top() < a.bottom()
+    }
+
+    fn d(year: i32, month: u8, day: u8) -> Date {
+        Date::from_calendar_date(year, Month::try_from(month).unwrap(), day).unwrap()
+    }
+
+    #[test]
+    fn light_and_dark_color_sets_meet_contrast_requirements() {
+        for (name, c) in [
+            ("light", CalendarColors::LIGHT),
+            ("dark", CalendarColors::DARK),
+        ] {
+            assert!(
+                contrast_ratio(c.background, c.text) >= 7.0,
+                "{name} text contrast"
+            );
+            assert!(
+                contrast_ratio(c.background, c.muted_text) >= 4.5,
+                "{name} muted_text contrast"
+            );
+            assert!(
+                contrast_ratio(c.background, c.week_numbers) >= 4.5,
+                "{name} week_numbers contrast"
+            );
+            assert!(
+                contrast_ratio(c.background, c.today) >= 4.5,
+                "{name} today contrast"
+            );
+            assert!(
+                contrast_ratio(c.selected, c.selected_text) >= 4.5,
+                "{name} selected_text contrast"
+            );
+        }
+    }
+
+    #[test]
+    fn layout_scales_cleanly_across_dpis_and_hit_tests_every_target() {
+        for dpi in [0, 96, 120, 144, 192, 240] {
+            let layout = CalendarLayout::for_dpi(dpi);
+            let bounds = ClientRect::new(0, 0, layout.size.width, layout.size.height);
+
+            // Every interactive rect is non-empty and inside the window.
+            let mut rects = vec![
+                (HitTarget::PrevMonth, layout.prev_button),
+                (HitTarget::NextMonth, layout.next_button),
+                (HitTarget::Today, layout.today_button),
+            ];
+            for (row, cells) in layout.day_cells.iter().enumerate() {
+                for (col, cell) in cells.iter().enumerate() {
+                    rects.push((HitTarget::Day { row, col }, *cell));
+                }
+            }
+
+            for (i, (target, r)) in rects.iter().enumerate() {
+                assert!(r.width() > 0 && r.height() > 0, "dpi={dpi} {target:?}");
+                assert!(
+                    r.left >= bounds.left
+                        && r.top >= bounds.top
+                        && r.right <= bounds.right
+                        && r.bottom <= bounds.bottom,
+                    "dpi={dpi} {target:?} out of bounds"
+                );
+                let cx = (r.left + r.right) / 2;
+                let cy = (r.top + r.bottom) / 2;
+                assert_eq!(layout.hit_test(cx, cy), Some(*target), "dpi={dpi}");
+
+                // No pair of interactive rects overlaps.
+                for (other_target, other) in &rects[i + 1..] {
+                    let overlap = r.left < other.right
+                        && other.left < r.right
+                        && r.top < other.bottom
+                        && other.top < r.bottom;
+                    assert!(!overlap, "dpi={dpi}: {target:?} overlaps {other_target:?}");
+                }
+            }
+
+            // Outer padding and week-number column are not interactive targets.
+            assert_eq!(layout.hit_test(0, 0), None);
+            assert_eq!(
+                layout.hit_test(
+                    (layout.week_cells[0].left + layout.week_cells[0].right) / 2,
+                    (layout.week_cells[0].top + layout.week_cells[0].bottom) / 2,
+                ),
+                None
+            );
+        }
+
+        // Higher DPI yields strictly larger dimensions.
+        let s96 = CalendarLayout::for_dpi(96).size;
+        let s144 = CalendarLayout::for_dpi(144).size;
+        let s192 = CalendarLayout::for_dpi(192).size;
+        assert!(s96.width < s144.width && s144.width < s192.width);
+        assert!(s96.height < s144.height && s144.height < s192.height);
+    }
+
+    #[test]
+    fn placement_covers_all_four_taskbar_sides_and_second_clock() {
+        let size = CalendarLayout::for_dpi(96).size;
+        let gap = scale_dip(POPUP_GAP_DIP, 96);
+
+        // Bottom taskbar: primary clock (right) and second clock (left).
+        let work_bottom = rect(0, 0, 1920, 1032);
+        let right_clock = rect(1838, 1032, 74, 48);
+        let p_right = place_popup(right_clock, work_bottom, size, gap);
+        assert!(work_bottom.contains(p_right));
+        assert!(!intersects(p_right, right_clock));
+        assert_eq!(p_right.bottom(), right_clock.top() - gap);
+        assert_eq!(p_right.right(), right_clock.right());
+
+        let left_clock = rect(0, 1032, 74, 48);
+        let p_left = place_popup(left_clock, work_bottom, size, gap);
+        assert!(work_bottom.contains(p_left));
+        assert!(!intersects(p_left, left_clock));
+        assert_eq!(p_left.bottom(), left_clock.top() - gap);
+        assert_eq!(p_left.left(), left_clock.left());
+
+        // Top taskbar: primary clock (right) and second clock (left).
+        let work_top = rect(0, 48, 1920, 1032);
+        let top_right = rect(1838, 0, 74, 48);
+        let p_top_right = place_popup(top_right, work_top, size, gap);
+        assert!(work_top.contains(p_top_right));
+        assert!(!intersects(p_top_right, top_right));
+        assert_eq!(p_top_right.top(), top_right.bottom() + gap);
+        assert_eq!(p_top_right.right(), top_right.right());
+
+        let top_left = rect(0, 0, 74, 48);
+        let p_top_left = place_popup(top_left, work_top, size, gap);
+        assert!(work_top.contains(p_top_left));
+        assert_eq!(p_top_left.top(), top_left.bottom() + gap);
+        assert_eq!(p_top_left.left(), top_left.left());
+
+        // Left taskbar: bottom clock and second top clock.
+        let work_left = rect(64, 0, 1856, 1080);
+        let left_bar_bottom = rect(0, 1020, 64, 48);
+        let p_lb = place_popup(left_bar_bottom, work_left, size, gap);
+        assert!(work_left.contains(p_lb));
+        assert!(!intersects(p_lb, left_bar_bottom));
+        assert_eq!(p_lb.left(), left_bar_bottom.right() + gap);
+        assert_eq!(p_lb.bottom(), left_bar_bottom.bottom());
+
+        let left_bar_top = rect(0, 12, 64, 48);
+        let p_lt = place_popup(left_bar_top, work_left, size, gap);
+        assert!(work_left.contains(p_lt));
+        assert_eq!(p_lt.left(), left_bar_top.right() + gap);
+        assert_eq!(p_lt.top(), left_bar_top.top());
+
+        // Right taskbar: bottom clock and second top clock.
+        let work_right = rect(0, 0, 1856, 1080);
+        let right_bar_bottom = rect(1856, 1020, 64, 48);
+        let p_rb = place_popup(right_bar_bottom, work_right, size, gap);
+        assert!(work_right.contains(p_rb));
+        assert!(!intersects(p_rb, right_bar_bottom));
+        assert_eq!(p_rb.right(), right_bar_bottom.left() - gap);
+        assert_eq!(p_rb.bottom(), right_bar_bottom.bottom());
+
+        let right_bar_top = rect(1856, 12, 64, 48);
+        let p_rt = place_popup(right_bar_top, work_right, size, gap);
+        assert!(work_right.contains(p_rt));
+        assert_eq!(p_rt.right(), right_bar_top.left() - gap);
+        assert_eq!(p_rt.top(), right_bar_top.top());
+    }
+
+    #[test]
+    fn placement_handles_off_taskbar_clocks_negative_monitors_and_mixed_dpi() {
+        // Off-taskbar clock at top of screen (taskbar is at bottom).
+        let work = rect(0, 0, 1920, 1032);
+        let size_96 = CalendarLayout::for_dpi(96).size;
+        let gap_96 = scale_dip(POPUP_GAP_DIP, 96);
+        let screen_top_clock = rect(1838, 0, 74, 48);
+        let p_screen_top = place_popup(screen_top_clock, work, size_96, gap_96);
+        assert!(work.contains(p_screen_top));
+        assert!(!intersects(p_screen_top, screen_top_clock));
+        assert_eq!(p_screen_top.top(), screen_top_clock.bottom() + gap_96);
+
+        // Off-taskbar clock at bottom of screen (taskbar is at top).
+        let work_top_bar = rect(0, 48, 1920, 1032);
+        let screen_bottom_clock = rect(1838, 1032, 74, 48);
+        let p_screen_bottom = place_popup(screen_bottom_clock, work_top_bar, size_96, gap_96);
+        assert!(work_top_bar.contains(p_screen_bottom));
+        assert!(!intersects(p_screen_bottom, screen_bottom_clock));
+        assert_eq!(p_screen_bottom.bottom(), screen_bottom_clock.top() - gap_96);
+
+        // Secondary monitor with negative coordinates at 200% DPI (192 DPI).
+        let size_192 = CalendarLayout::for_dpi(192).size;
+        let gap_192 = scale_dip(POPUP_GAP_DIP, 192);
+        let neg_work = rect(-3840, -2160, 3840, 2064);
+        let neg_clock = rect(-164, -96, 148, 96);
+        let p_neg = place_popup(neg_clock, neg_work, size_192, gap_192);
+        assert!(neg_work.contains(p_neg));
+        assert!(!intersects(p_neg, neg_clock));
+        assert_eq!(p_neg.width(), size_192.width);
+        assert_eq!(p_neg.height(), size_192.height);
+        assert_eq!(p_neg.bottom(), neg_clock.top() - gap_192);
+        assert_eq!(p_neg.right(), neg_clock.right());
+
+        // Tiny work area clamps popup size without panicking.
+        let tiny_work = rect(0, 0, 100, 100);
+        let tiny_anchor = rect(50, 100, 40, 20);
+        let p_tiny = place_popup(tiny_anchor, tiny_work, size_192, gap_192);
+        assert!(tiny_work.contains(p_tiny));
+        assert_eq!(p_tiny.width(), 100);
+        assert_eq!(p_tiny.height(), 100);
+    }
+
+    #[test]
+    fn keyboard_and_mouse_handlers_drive_state_and_close_on_escape() {
+        let mut state = CalendarState::new(d(2026, 12, 27));
+        assert_eq!(
+            handle_key(&mut state, Key::Escape, false),
+            PopupOutcome::Close
+        );
+
+        assert_eq!(
+            handle_key(&mut state, Key::Right, false),
+            PopupOutcome::Repaint
+        );
+        assert_eq!(state.selected(), d(2026, 12, 28));
+
+        assert_eq!(
+            handle_key(&mut state, Key::PageUp, false),
+            PopupOutcome::Repaint
+        );
+        assert_eq!(state.selected(), d(2026, 11, 28));
+
+        assert_eq!(
+            handle_key(&mut state, Key::PageDown, true),
+            PopupOutcome::Repaint
+        );
+        assert_eq!(state.selected(), d(2027, 11, 28));
+
+        assert_eq!(
+            handle_click(&mut state, HitTarget::Today),
+            PopupOutcome::Repaint
+        );
+        assert_eq!(state.selected(), d(2026, 12, 27));
+        assert_eq!(
+            handle_click(&mut state, HitTarget::Today),
+            PopupOutcome::Ignored
+        );
+
+        // Clicking a leading/trailing day in the 6-week grid switches month.
+        assert_eq!(
+            handle_click(&mut state, HitTarget::Day { row: 0, col: 0 }),
+            PopupOutcome::Repaint
+        );
+        assert_eq!(state.selected(), d(2026, 11, 30));
+        assert_eq!(state.shown().month(), Month::November);
+
+        // Clicking an out-of-range trailing day in MAX_YEAR-12 is ignored.
+        let mut at_end = CalendarState::new(max_date());
+        let trailing = at_end
+            .grid()
+            .weeks
+            .iter()
+            .enumerate()
+            .find_map(|(r, w)| {
+                w.days
+                    .iter()
+                    .enumerate()
+                    .find(|(_, day)| !day.in_range)
+                    .map(|(c, _)| (r, c))
+            })
+            .expect("MAX_YEAR-12 has trailing out-of-range days");
+        assert_eq!(
+            handle_click(
+                &mut at_end,
+                HitTarget::Day {
+                    row: trailing.0,
+                    col: trailing.1
+                }
+            ),
+            PopupOutcome::Ignored
+        );
+        assert_eq!(at_end.selected(), max_date());
+    }
+}
