@@ -19,7 +19,8 @@ use crate::{
     preferences_store::{PreferenceSession, PreferencesStore},
     runtime::{Diagnostics, Input, Platform, Reason, Runtime},
     settings_model::{
-        ApplyOutcome, ClickChoice, FONT_MAX, FONT_MIN, Field, SettingsController, TOKEN_HELP,
+        APPLIED_STATUS, ApplyOutcome, ClickChoice, DAMAGED_KEPT_STATUS, FONT_MAX, FONT_MIN, Field,
+        INVALID_STATUS, RECOVERY_QUESTION, SettingsController, TOKEN_HELP, not_saved_status,
     },
     startup::{self, RegistryRunKey, StartupController, StartupState, current_executable},
     support::{
@@ -2673,7 +2674,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             outcome = if confirm_recovery(dialog) {
                 self.controller.apply(runtime, now, true)
             } else {
-                self.status = "Your damaged saved settings were left as they are.".into();
+                self.status = DAMAGED_KEPT_STATUS.into();
                 self.refresh(dialog, runtime);
                 return;
             };
@@ -2689,21 +2690,19 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 if close {
                     self.finish(dialog);
                 } else {
-                    self.status = "Settings applied.".into();
+                    self.status = APPLIED_STATUS.into();
                     self.sync_all(dialog);
                     self.refresh(dialog, runtime);
                 }
             }
             ApplyOutcome::Invalid => {
-                self.status = "Settings were not applied. Fix the message shown next to the \
-                               highlighted setting."
-                    .into();
+                self.status = INVALID_STATUS.into();
                 self.refresh(dialog, runtime);
                 self.focus_problem(dialog, runtime, now);
             }
             ApplyOutcome::NotSaved(message) => {
                 logging::log(&format!("settings were not saved: {message}"));
-                self.status = format!("Settings were not saved. {message}");
+                self.status = not_saved_status(&message);
                 self.refresh(dialog, runtime);
             }
             // Handled above; a second confirmation is never needed.
@@ -2878,14 +2877,13 @@ fn confirm_delete_preset(dialog: HWND, name: &str) -> bool {
 }
 
 fn confirm_recovery(dialog: HWND) -> bool {
-    // SAFETY: modal message box owned by our dialog; static strings.
+    let text = wide(RECOVERY_QUESTION);
+    // SAFETY: modal message box owned by our dialog; `text` is NUL-terminated and
+    // outlives the call.
     unsafe {
         MessageBoxW(
             Some(dialog),
-            w!(
-                "Your saved ElevenClock-rs settings are damaged. ElevenClock-rs will keep a copy \
-                 of the damaged data and save your new settings. Continue?"
-            ),
+            PCWSTR(text.as_ptr()),
             w!("ElevenClock-rs"),
             (MB_YESNO | MB_ICONQUESTION) as u32,
         ) == IDYES

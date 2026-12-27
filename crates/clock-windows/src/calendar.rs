@@ -9,6 +9,7 @@
 pub mod themes;
 pub mod tree;
 
+pub use crate::ui::ClientRect;
 use crate::{
     render::{BASE_DPI, PixelSize, scale_dip},
     support::{Clipboard, ClipboardError, ClipboardFault},
@@ -256,50 +257,6 @@ const fn metrics(spacing: CalendarSpacing) -> &'static Metrics {
 /// The text sizes of `spacing`.
 pub const fn calendar_fonts(spacing: CalendarSpacing) -> CalendarFonts {
     metrics(spacing).fonts
-}
-
-/// Client-space rectangle in physical pixels (origin at top-left of the window).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ClientRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-impl ClientRect {
-    pub const fn new(left: i32, top: i32, width: i32, height: i32) -> Self {
-        Self {
-            left,
-            top,
-            right: left + width,
-            bottom: top + height,
-        }
-    }
-
-    pub const fn width(self) -> i32 {
-        self.right - self.left
-    }
-
-    pub const fn height(self) -> i32 {
-        self.bottom - self.top
-    }
-
-    pub const fn contains(self, x: i32, y: i32) -> bool {
-        x >= self.left && x < self.right && y >= self.top && y < self.bottom
-    }
-
-    /// Shrink on every side by `px`, clamped so the rectangle never inverts; a
-    /// negative `px` grows it.
-    pub fn inset(self, px: i32) -> Self {
-        let dx = px.min(self.width() / 2);
-        let dy = px.min(self.height() / 2);
-        Self {
-            left: self.left + dx,
-            top: self.top + dy,
-            right: self.right - dx,
-            bottom: self.bottom - dy,
-        }
-    }
 }
 
 /// Interactive elements in the calendar pop-up.
@@ -752,29 +709,6 @@ pub fn span_labels(month: YearMonth) -> [String; 2] {
             short.into()
         },
     ]
-}
-
-/// The turns of the mouse wheel not yet used: a precision touchpad sends a
-/// notch in small parts.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Wheel {
-    part: i32,
-}
-impl Wheel {
-    /// One notch, `WHEEL_DELTA`.
-    pub const NOTCH: i32 = 120;
-
-    /// Take one message's `delta`, positive away from the user, and return the
-    /// months to move: negative for earlier ones, as turning away is. What is
-    /// left of a notch is kept, until the wheel turns the other way.
-    pub fn turn(&mut self, delta: i32) -> i32 {
-        if delta.signum() == -self.part.signum() {
-            self.part = 0;
-        }
-        let total = self.part.saturating_add(delta);
-        self.part = total % Self::NOTCH;
-        -(total / Self::NOTCH)
-    }
 }
 
 /// Move `months` months, as that many presses of a month button do.
@@ -2662,7 +2596,7 @@ mod tests {
 
     #[test]
     fn a_wheel_notch_is_a_month_and_parts_of_one_add_up() {
-        let mut wheel = Wheel::default();
+        let mut wheel = crate::ui::Wheel::default();
         // Turned away: the previous month.
         assert_eq!(wheel.turn(120), -1);
         assert_eq!(wheel.turn(-120), 1);

@@ -1,0 +1,127 @@
+//! The self-drawn Settings window (ADR 0007): the Clock page and the shell the
+//! other pages will go into. Not yet opened by the app; the `settings_window`
+//! example in `clock-app` shows it.
+//!
+//! Portable: [`scene`] (where everything is), [`view`] (focus, pointer, keys and
+//! the open list), [`paint`] (a list of drawing commands), [`theme`] and
+//! [`session`] (the draft, through `settings_model`). Windows only: `native` (the
+//! window, its two child controls and the Direct2D drawing) and `provider` (UI
+//! Automation). Every rule about a setting is in `settings_model`.
+#[cfg(windows)]
+mod native;
+pub mod paint;
+#[cfg(windows)]
+mod provider;
+pub mod scene;
+pub mod session;
+pub mod theme;
+pub mod view;
+
+#[cfg(windows)]
+pub use native::{Idle, SettingsWindow, idle_like_the_app, preview_taskbar, system_appearance};
+
+#[cfg(test)]
+mod tests;
+
+use clock_core::TextAlignment;
+
+pub const TITLE: &str = "ElevenClock-rs Settings";
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Page {
+    Clock,
+    Position,
+    Calendar,
+    General,
+    Support,
+}
+impl Page {
+    pub const ALL: [Self; 5] = [
+        Self::Clock,
+        Self::Position,
+        Self::Calendar,
+        Self::General,
+        Self::Support,
+    ];
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Clock => "Clock",
+            Self::Position => "Position",
+            Self::Calendar => "Calendar",
+            Self::General => "General",
+            Self::Support => "Support",
+        }
+    }
+    const fn icon(self) -> scene::Icon {
+        match self {
+            Self::Clock => scene::Icon::Clock,
+            Self::Position => scene::Icon::Position,
+            Self::Calendar => scene::Icon::Calendar,
+            Self::General => scene::Icon::General,
+            Self::Support => scene::Icon::Support,
+        }
+    }
+}
+
+/// Which widget. Stable across layouts, so focus survives a relayout.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Id {
+    Nav(Page),
+    Exit,
+    Preview,
+    Format,
+    FormatMessage,
+    StartFrom,
+    /// One of `FORMAT_PARTS`.
+    Insert(u8),
+    More,
+    Font,
+    Size,
+    SizeUp,
+    SizeDown,
+    FontMessage,
+    Bold,
+    Italic,
+    Align(TextAlignment),
+    TextColor,
+    TextColorSwitch,
+    Background,
+    BackgroundSwitch,
+    ColorMessage,
+    Status,
+    Reset,
+    Ok,
+    Cancel,
+    Apply,
+    Heading(u16),
+    Card(u16),
+    Label(u16),
+}
+
+/// The text styles of the window, in 96-DPI pixel sizes.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Font {
+    Body,
+    Small,
+    Heading,
+    /// The format editor's.
+    Mono,
+}
+impl Font {
+    pub const fn size_dip(self) -> i32 {
+        match self {
+            Self::Body | Self::Heading => 14,
+            Self::Small => 12,
+            Self::Mono => 14,
+        }
+    }
+    pub const fn family(self) -> &'static str {
+        match self {
+            Self::Mono => "Consolas",
+            _ => "Segoe UI Variable Text",
+        }
+    }
+    pub const fn bold(self) -> bool {
+        matches!(self, Self::Heading)
+    }
+}
