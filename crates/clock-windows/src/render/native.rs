@@ -386,6 +386,22 @@ impl Renderer {
         self.text_format_in(&self.family_wide, font_px, style)
     }
 
+    /// [`Self::text_format`] in another family, the system font when `family`
+    /// is not installed. For a calendar theme's font.
+    pub(crate) fn text_format_family(
+        &self,
+        family: &str,
+        font_px: f32,
+        style: TextStyle,
+    ) -> Result<IDWriteTextFormat, RenderError> {
+        let family = if font_family_exists(family) {
+            family.to_owned()
+        } else {
+            system_font_family()
+        };
+        self.text_format_in(&null_terminated(&family), font_px, style)
+    }
+
     fn text_format_in(
         &self,
         family_wide: &[u16],
