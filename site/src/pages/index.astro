@@ -125,8 +125,8 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         there is no upload. After opening one in the app, review and apply it there to change your clock; browser
         previews cannot check your taskbar’s available space.</p>
       <p class="open-help"><strong>Open in ElevenClock-rs does nothing?</strong> Choose <strong>Enable template links</strong>
-        once in the app, under Settings → Templates. Only the installer turns this on for you; the portable and managed
-        versions don’t. You can also copy the share link and paste it on that page.</p>
+        once in the app, under Settings → Templates. The installer and the managed version turn this on for you; the
+        portable version doesn’t. You can also copy the share link and paste it on that page.</p>
       <p id="template-status" role="status" aria-live="polite"></p>
       </div>
       </div>
@@ -167,8 +167,7 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         and the keyboard, and tells screen readers what it shows.</p>
       <p>Follow the clock's colors, choose a built-in theme or
         make your own in the <a href={siteUrl('theme-editor/')}>theme editor</a> or
-        <a href={siteUrl('docs/calendar-themes/')}>by hand</a>. Make it compact, or hide the parts you don’t use.
-        The Windows calendar
+        <a href={siteUrl('docs/calendar-themes/')}>by hand</a>. The Windows calendar
         stays the default: switch in <strong>Settings &gt; Interaction</strong>.</p>
       <div class="calendars">
         {[
@@ -179,6 +178,23 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
           <figure>
             <img src={siteUrl(`docs/design/images/calendar/${file}.png`)} width="302" height="344" loading="lazy"
                  alt={`The ElevenClock calendar for December 2026 in ${colors}, with ISO weeks 49 to 53 and 1, and 27 December selected`}>
+            <figcaption>{name}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <h3>See more than one month</h3>
+      <p>Keep it to one month, or show the weeks around it: as one continuous list, stacked
+        by month or with three months side by side. Scroll the mouse wheel to change the month.
+        Make it compact or large, and hide the week numbers and other parts you don’t use.
+        Where a view does not fit your display, you see one month.</p>
+      <div class="calendars views">
+        {[
+          ['continuous', 'Continuous weeks', 326, 464, 'Ten weeks in one list, with the names of November, December and January beside them and a line where each month starts'],
+          ['stacked', 'Months, stacked', 302, 542, 'December 2026 below the last weeks of November and above the first weeks of January, each under its own heading'],
+          ['side-by-side', 'Months, side by side', 906, 344, 'November 2026, December 2026 and January 2027 beside each other'],
+        ].map(([file, name, width, height, alt]) => (
+          <figure>
+            <img src={siteUrl(`docs/design/images/calendar/${file}.png`)} width={width} height={height} loading="lazy" alt={alt}>
             <figcaption>{name}</figcaption>
           </figure>
         ))}
@@ -206,13 +222,14 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
           <h4>Portable ZIP</h4>
           <p>For a copy you manage yourself. Extract it to a writable folder and run
             <code>elevenclock-rs.exe</code>. Exit and replace the executable to update;
-            enable template links in Settings if you want them.</p>
+            template links are offered when you first open this website from
+            Settings.</p>
           <a href={siteUrl('docs/guide/#install')}>Portable instructions</a>
         </article>
         <article>
           <h4>Managed ZIP</h4>
           <p>For organizations. A deployment manager maintains a central copy; the
-            launcher updates and starts each user’s local app. Includes separate
+            launcher updates and starts each user’s local app, with template links on. Includes separate
             user and manager guides, plus optional organization inventory.</p>
           <a href={siteUrl('docs/managed-deployment/')}>Managed deployment guide</a>
         </article>

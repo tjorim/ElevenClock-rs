@@ -269,6 +269,8 @@ main section > * { max-width: 1000px; margin-left: auto; margin-right: auto; }
 .calendars { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; margin-top: 2rem; }
 .calendars figure { margin: 0; text-align: center; }
 .calendars img { max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 12px 30px rgba(23, 43, 66, 0.25); }
+.calendars.views { align-items: flex-end; }
+.calendar h3 { margin-top: 2.5rem; }
 .calendars figcaption { margin-top: .6rem; color: var(--muted); }
 
 .install { background: #fff; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
