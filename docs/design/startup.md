@@ -14,7 +14,7 @@ and does nothing when an instance already runs.
 
 Startup is never turned on for the user, and a stale or moved entry is never rewritten
 silently: launching the app and opening the page leave it alone, and only **Repair** points
-it at this executable (clearing the checkbox removes it). Installed and portable copies share the value name on purpose: only one of them can
+it at this executable (turning the switch off removes it). Installed and portable copies share the value name on purpose: only one of them can
 start at sign-in, and the page says which.
 
 ## Managed mode: the launcher is the registered program
@@ -28,11 +28,12 @@ An entry that already points at the app stays valid when the launcher is added. 
 user turns Startup off and on again, sign-in starts the app directly and skips the
 launcher's update step.
 
-## Settings page
+## On the General page
 
 ![Startup page](images/startup/startup-page.png)
 
-The checkbox is the registration itself, not a draft: it acts immediately, and Apply,
+(The picture is of an earlier window and awaits a new capture.) The **Start with Windows**
+switch is the registration itself, not a draft: it acts immediately, and Apply,
 Cancel and Reset to defaults do not touch it. The page is rewritten from the registry after
 every action and each time it is opened, because Task Manager and Windows Settings can
 change the registration. An unreadable registry is never shown as "off".
