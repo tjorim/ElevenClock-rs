@@ -1371,13 +1371,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             WM_MOUSEWHEEL => {
                 let delta = i32::from((message.wParam >> 16) as u16 as i16);
                 with_surface(|surface| {
-                    // A notch is 120; finer turns move at least one.
-                    let notches = if delta.abs() < 120 {
-                        delta.signum()
-                    } else {
-                        delta / 120
-                    };
-                    surface.view.wheel(&surface.scene, notches);
+                    surface.view.wheel(&surface.scene, delta);
                     if surface.view.popup.is_none() {
                         surface.sync_list();
                     }

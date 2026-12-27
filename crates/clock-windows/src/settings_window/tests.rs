@@ -636,6 +636,27 @@ fn every_control_can_be_scrolled_into_view_and_has_a_name() {
     }
 }
 
+/// A touchpad sends a notch in small parts, which move as far as the notch does.
+#[test]
+fn small_turns_of_the_wheel_add_up_to_a_notch() {
+    let mut w = Window::new();
+    w.size = MINIMUM_SIZE;
+    let turn = |w: &mut Window, delta| {
+        let scene = w.scene();
+        w.view.wheel(&scene, delta);
+        w.view.scroll
+    };
+    assert_eq!(turn(&mut w, -120), 60);
+    assert_eq!(turn(&mut w, 120), 0);
+    assert_eq!([-1, -1, -1, -57].map(|d| turn(&mut w, d)), [0, 1, 1, 30]);
+    w.click(Id::More);
+    assert_eq!(w.view.popup.as_ref().map(|p| p.first), Some(0));
+    turn(&mut w, -39);
+    assert_eq!(w.view.popup.as_ref().map(|p| p.first), Some(0));
+    turn(&mut w, -81);
+    assert_eq!(w.view.popup.as_ref().map(|p| p.first), Some(3));
+}
+
 #[test]
 fn a_list_opens_below_or_where_there_is_room() {
     let area = ClientRect::new(0, 0, 1024, 720);

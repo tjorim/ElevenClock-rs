@@ -4,7 +4,10 @@ use super::{
     Id, Page,
     scene::{Kind, Scene},
 };
-use crate::{render::scale_dip, ui::ClientRect};
+use crate::{
+    render::scale_dip,
+    ui::{ClientRect, Wheel},
+};
 use clock_core::TextAlignment;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,6 +105,7 @@ pub struct View {
     pub pressed: Option<Id>,
     pub scroll: i32,
     pub popup: Option<Popup>,
+    wheel: Wheel,
     /// The part button that Tab comes back to.
     part: u8,
     typed: (String, u64),
@@ -116,6 +120,7 @@ impl Default for View {
             pressed: None,
             scroll: 0,
             popup: None,
+            wheel: Wheel::default(),
             part: 0,
             typed: (String::new(), 0),
         }
@@ -570,12 +575,13 @@ impl View {
         }
     }
 
-    /// Wheel notches, positive away from the user.
-    pub fn wheel(&mut self, scene: &Scene, notches: i32) {
+    /// A turn of the wheel, positive away from the user: three entries a notch in
+    /// a list, and the page by pixels, so that a touchpad scrolls it smoothly.
+    pub fn wheel(&mut self, scene: &Scene, delta: i32) {
         match &mut self.popup {
-            Some(popup) => popup.scroll(-notches * 3),
+            Some(popup) => popup.scroll(self.wheel.turn(delta * 3)),
             None => {
-                let by = -notches * scale_dip(60, scene.dpi);
+                let by = self.wheel.turn(delta * scale_dip(60, scene.dpi));
                 self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
             }
         }

@@ -7,7 +7,7 @@
 //! acts on them outside the callback, and a panic never unwinds across FFI.
 use super::{
     CalendarColors, CalendarLayout, ClientRect, CloseCause, DayLine, Focus, HitTarget, Key,
-    POPUP_GAP_DIP, PopupOutcome, Wheel, calendar_fonts, handle_click, handle_key, handle_wheel,
+    POPUP_GAP_DIP, PopupOutcome, calendar_fonts, handle_click, handle_key, handle_wheel,
     header_title, place_popup,
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
     span_labels,
@@ -25,7 +25,10 @@ use crate::{
     },
     support::WindowsClipboard,
     theme::Rgb,
-    ui::native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
+    ui::{
+        Wheel,
+        native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
+    },
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect, TextAlignment,
