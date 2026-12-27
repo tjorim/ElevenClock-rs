@@ -11,35 +11,19 @@ use super::tree::{Action, Element, Kind, Notice, Snapshot, row_start, rows, slot
 use crate::{
     accessibility::{bool_variant, int_variant, text_variant},
     bindings::*,
+    ui::uia::{done, failure, int_array, interface_array, none},
 };
 use clock_core::calendar::DAYS_PER_WEEK;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use windows_core::{Error, HRESULT, IUnknown, IUnknownImpl, Interface, Result, implement};
+use windows_core::{HRESULT, IUnknown, IUnknownImpl, Interface, Result, implement};
 
 /// Posted to the pop-up window to carry one [`Action`].
 pub(super) const WM_POPUP_AUTOMATION: u32 = WM_APP as u32 + 2;
 
 const E_INVALIDARG: u32 = 0x8007_0057;
-const E_OUTOFMEMORY: u32 = 0x8007_000E;
-
-fn failure(code: u32) -> Error {
-    Error::from_hresult(HRESULT(code as i32))
-}
-
-/// "S_OK with a null pointer": there is no such element or pattern.
-fn none<T>() -> Result<T> {
-    Err(Error::empty())
-}
-
-fn done(result: Result<()>) -> HRESULT {
-    match result {
-        Ok(()) => HRESULT(0),
-        Err(error) => error.code(),
-    }
-}
 
 struct Shared {
     window: u64,
@@ -164,42 +148,8 @@ fn property(shared: &Arc<Shared>, element: Element, id: PROPERTYID) -> Result<VA
     })
 }
 
-fn int_array(values: &[i32]) -> Result<*mut SAFEARRAY> {
-    // SAFETY: a new vector of `values.len()` integers, filled within its bounds.
-    unsafe {
-        let array = SafeArrayCreateVector(VT_I4 as u16, 0, values.len() as u32);
-        if array.is_null() {
-            return Err(failure(E_OUTOFMEMORY));
-        }
-        for (mut index, value) in (0i32..).zip(values) {
-            let put = SafeArrayPutElement(array, &mut index, std::ptr::from_ref(value).cast());
-            if let Err(error) = put.ok() {
-                let _ = SafeArrayDestroy(array);
-                return Err(error);
-            }
-        }
-        Ok(array)
-    }
-}
-
 fn provider_array(shared: &Arc<Shared>, elements: &[Element]) -> Result<*mut SAFEARRAY> {
-    // SAFETY: a new vector of interface pointers, filled within its bounds; the
-    // array takes its own reference to each.
-    unsafe {
-        let array = SafeArrayCreateVector(VT_UNKNOWN as u16, 0, elements.len() as u32);
-        if array.is_null() {
-            return Err(failure(E_OUTOFMEMORY));
-        }
-        for (mut index, element) in (0i32..).zip(elements) {
-            let provider = simple(shared, *element);
-            let put = SafeArrayPutElement(array, &mut index, provider.as_raw());
-            if let Err(error) = put.ok() {
-                let _ = SafeArrayDestroy(array);
-                return Err(error);
-            }
-        }
-        Ok(array)
-    }
+    interface_array(elements.iter().map(|element| simple(shared, *element)))
 }
 
 /// The window's own element, root of the fragment tree.

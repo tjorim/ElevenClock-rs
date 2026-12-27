@@ -25,6 +25,7 @@ use crate::{
     },
     support::WindowsClipboard,
     theme::Rgb,
+    ui::native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect, TextAlignment,
@@ -135,33 +136,6 @@ fn drain_events() -> Vec<PopupEvent> {
 fn reset_callback_state() {
     EVENTS.with(|queue| queue.borrow_mut().clear());
     TRACKING_MOUSE.with(|tracking| tracking.set(false));
-}
-
-fn to_d2d_rect(r: ClientRect) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: r.left as f32,
-        top: r.top as f32,
-        right: r.right as f32,
-        bottom: r.bottom as f32,
-    }
-}
-
-fn to_rounded_rect(r: ClientRect, radius: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT {
-        rect: to_d2d_rect(r),
-        radiusX: radius,
-        radiusY: radius,
-    }
-}
-
-fn to_d2d_stroke_rect(r: ClientRect, stroke_px: f32) -> D2D_RECT_F {
-    let half = stroke_px * 0.5;
-    D2D_RECT_F {
-        left: r.left as f32 + half,
-        top: r.top as f32 + half,
-        right: r.right as f32 - half,
-        bottom: r.bottom as f32 - half,
-    }
 }
 
 struct CalendarFormats {
@@ -281,31 +255,25 @@ struct InputState {
 /// for factories, fonts and targets. Drop before destroying the HWND.
 struct CalendarSurface {
     hwnd: HWND,
-    target: Option<ID2D1HwndRenderTarget>,
-    brush: Option<ID2D1SolidColorBrush>,
+    target: Target,
     formats: Option<CalendarFormats>,
     painted: Option<PaintKey>,
-    device_generation: u64,
     _ui_thread: PhantomData<*const ()>,
 }
 impl CalendarSurface {
     fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
-            target: None,
-            brush: None,
+            target: Target::default(),
             formats: None,
             painted: None,
-            device_generation: 0,
             _ui_thread: PhantomData,
         }
     }
 
     fn invalidate_device(&mut self) {
-        self.brush = None;
-        self.target = None;
+        self.target.invalidate();
         self.painted = None;
-        self.device_generation += 1;
     }
 
     fn mark_dirty(&mut self) {
@@ -317,36 +285,11 @@ impl CalendarSurface {
         renderer: &Renderer,
         size: PixelSize,
     ) -> Result<(ID2D1HwndRenderTarget, ID2D1SolidColorBrush), RenderError> {
-        let pixels = D2D_SIZE_U {
-            width: size.width as u32,
-            height: size.height as u32,
-        };
-        if let Some(target) = &self.target {
-            // SAFETY: valid render target owned by this UI thread.
-            let current = unsafe { target.GetPixelSize() };
-            if current.width != pixels.width || current.height != pixels.height {
-                // SAFETY: valid target; `pixels` outlives the call.
-                if unsafe { target.Resize(&pixels) }.is_err() {
-                    self.invalidate_device();
-                } else {
-                    self.painted = None;
-                }
-            }
-        }
-        if self.target.is_none() {
-            let target = renderer.create_hwnd_target(self.hwnd, size)?;
-            let initial = color(Rgb::new(0, 0, 0));
-            // SAFETY: `initial` outlives the call.
-            let brush = unsafe { target.CreateSolidColorBrush(&initial, None) }
-                .map_err(native("CreateSolidColorBrush"))?;
-            self.target = Some(target);
-            self.brush = Some(brush);
+        let (target, brush, fresh) = self.target.ensure(renderer, self.hwnd, size)?;
+        if fresh {
             self.painted = None;
         }
-        Ok((
-            self.target.clone().expect("target created above"),
-            self.brush.clone().expect("brush created above"),
-        ))
+        Ok((target, brush))
     }
 
     fn ensure_formats(
@@ -393,9 +336,9 @@ impl CalendarSurface {
             pressed: input.pressed,
             focus: input.focus,
             font_generation: renderer.font_generation(),
-            device_generation: self.device_generation,
+            device_generation: self.target.device_generation(),
         };
-        if self.painted.as_ref() == Some(&key) && self.target.is_some() {
+        if self.painted.as_ref() == Some(&key) && self.target.exists() {
             return Ok(false);
         }
         let CalendarOptions { spacing, view, .. } = layout.options;
@@ -405,7 +348,7 @@ impl CalendarSurface {
             match self.draw(renderer, state, day, style.colors, layout, input) {
                 Ok(()) => {
                     self.painted = Some(PaintKey {
-                        device_generation: self.device_generation,
+                        device_generation: self.target.device_generation(),
                         ..key
                     });
                     return Ok(true);
@@ -1828,13 +1771,6 @@ fn translate_vk(wparam: WPARAM) -> Option<Key> {
         code if code == i32::from(b'C') => Some(Key::Copy),
         _ => None,
     }
-}
-
-fn unpack_client_point(lp: LPARAM) -> (i32, i32) {
-    (
-        i32::from(lp as u16 as i16),
-        i32::from((lp >> 16) as u16 as i16),
-    )
 }
 
 fn wake(hwnd: HWND) {

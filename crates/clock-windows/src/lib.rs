@@ -52,3 +52,4 @@ pub mod instance;
 pub mod interaction;
 pub mod runtime;
 pub mod tray;
+pub mod ui;
