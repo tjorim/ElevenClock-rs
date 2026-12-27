@@ -82,7 +82,9 @@ fn main() {
 #[cfg(windows)]
 mod app {
     use super::Options;
-    use clock_core::{CompiledFormat, TextStyle, ValidatedPreferences, template::ClockTemplate};
+    use clock_core::{
+        CompiledFormat, Preferences, TextStyle, ValidatedPreferences, template::ClockTemplate,
+    };
     use clock_windows::{
         preferences_store::{
             MemoryPreferencesStore, PreferenceSession, PreferencesStore, StoreError,
@@ -236,14 +238,23 @@ mod app {
             memory: MemoryPreferencesStore::default(),
             damaged: options.damaged,
         };
-        let mut controller = SettingsController::new(PreferenceSession::open(store));
-        controller.open();
-        if let Some(format) = &options.format {
-            controller.set_format(format);
+        // Saved before the window opens, which starts from what is saved.
+        let mut preferences = PreferenceSession::open(store);
+        if options.format.is_some() || options.size.is_some() {
+            let mut start = Preferences::default();
+            if let Some(format) = &options.format {
+                start.format.clone_from(format);
+            }
+            if let Some(size) = &options.size {
+                start.font_size_pt = size
+                    .parse()
+                    .map_err(|_| format!("Invalid --size '{size}'"))?;
+            }
+            preferences
+                .apply(start)
+                .map_err(|error| format!("--format or --size: {error}"))?;
         }
-        if let Some(size) = &options.size {
-            controller.set_font_size(size);
-        }
+        let controller = SettingsController::new(preferences);
         let host = Fake {
             renderer: Renderer::new().map_err(|error| error.to_string())?,
             saved,
