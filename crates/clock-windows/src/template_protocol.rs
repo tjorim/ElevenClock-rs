@@ -433,7 +433,11 @@ mod native {
                 r"Software\ElevenClock-rs-tests\template-protocol-{}",
                 std::process::id()
             );
-            let exe = Path::new(r"C:\Example\elevenclock-rs.exe");
+            // It exists, so no other copy may take the entry over.
+            let folder = tempfile::tempdir().unwrap();
+            let exe = folder.path().join("elevenclock-rs.exe");
+            let exe = exe.as_path();
+            std::fs::write(exe, b"registered copy").unwrap();
             set(&root, exe, true).unwrap();
             assert_eq!(read(&root).unwrap(), Some(command(exe).unwrap()));
             assert!(set(&root, Path::new(r"C:\Other\other.exe"), true).is_err());
