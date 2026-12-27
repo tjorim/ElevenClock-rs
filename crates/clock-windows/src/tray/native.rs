@@ -199,6 +199,16 @@ impl Tray {
         }
     }
 
+    /// Settings failed while opening or open. The log says how.
+    pub fn notify_settings_failed(&mut self) {
+        if self.registered {
+            self.notify_problem(
+                "ElevenClock-rs could not show Settings. Your clock keeps running. Try again, or restart ElevenClock-rs.",
+                NIIF_ERROR as u32,
+            );
+        }
+    }
+
     fn notify_problem(&mut self, message: &str, flags: u32) {
         // A click on this balloon must open nothing earlier.
         self.show_balloon("ElevenClock-rs", message, flags, Balloon::Nothing);

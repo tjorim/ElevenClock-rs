@@ -7,7 +7,7 @@
 //! asks of the running clock or the update checks is noted and done after its
 //! call has returned, so that the runtime is changed outside the boundary that
 //! catches the window's failures: a Settings window that fails or panics is
-//! logged and closed, and the clock keeps running.
+//! logged and closed, the tray says so, and the clock keeps running.
 use crate::{
     bindings::*,
     calendar::themes,
@@ -326,6 +326,7 @@ impl<S: PreferencesStore> Settings<S> {
         if result.is_none() {
             logging::log("Settings was closed after an internal error");
             self.close_window();
+            runtime.platform_mut().notify_settings_failed();
         }
         result
     }
@@ -346,6 +347,7 @@ impl<S: PreferencesStore> Settings<S> {
                     Ok(window) => Place::Open(Box::new(window)),
                     Err((error, controller)) => {
                         logging::log(&format!("Settings could not be opened: {error}"));
+                        runtime.platform_mut().notify_settings_failed();
                         Place::Closed(controller)
                     }
                 });
@@ -385,6 +387,7 @@ impl<S: PreferencesStore> Settings<S> {
         if let Some(Err(error)) = self.with_window(runtime, |window, host| window.service(host)) {
             logging::log(&format!("Settings was closed: {error}"));
             self.close_window();
+            runtime.platform_mut().notify_settings_failed();
         }
         self.finish_call(runtime);
     }

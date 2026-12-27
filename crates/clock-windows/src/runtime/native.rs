@@ -1024,6 +1024,11 @@ impl Platform for NativePlatform {
             tray.notify_unverified_taskbar();
         }
     }
+    fn notify_settings_failed(&mut self) {
+        if let Some(tray) = &mut self.tray {
+            tray.notify_settings_failed();
+        }
+    }
 
     fn notify_update(&mut self, version: &str, url: &str) {
         if let Some(tray) = &mut self.tray {

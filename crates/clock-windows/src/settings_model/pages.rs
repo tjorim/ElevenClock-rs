@@ -94,12 +94,12 @@ impl Problems {
             .or(self.fit.as_deref())
             .unwrap_or("")
     }
-    /// The message under the font and its size.
+    /// The message under the font and its size. A clock that does not fit is told
+    /// under the format only.
     pub fn font_message(&self) -> &str {
         self.font
             .as_deref()
             .or(self.font_family.as_deref())
-            .or(self.fit.as_deref())
             .unwrap_or("")
     }
 }

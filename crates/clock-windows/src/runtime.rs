@@ -494,6 +494,8 @@ pub trait Platform {
     }
     fn arm_update_timer(&mut self, _delay: Option<Duration>) {}
     fn notify_unverified_taskbar(&mut self) {}
+    /// Settings could not be opened, or had to be closed.
+    fn notify_settings_failed(&mut self) {}
     fn notify_update(&mut self, _version: &str, _url: &str) {}
     /// Replacement was paused or resumed: update anything that shows the mode.
     fn paused_changed(&mut self, _paused: bool) {}
