@@ -325,12 +325,12 @@ pub struct CalendarLayout {
     pub header_title: ClientRect,
     pub prev_button: ClientRect,
     pub next_button: ClientRect,
-    pub week_header: ClientRect,
+    /// The week-number column: its header, the numbers and the line beside them.
+    /// All three are shown or hidden together.
+    pub week_header: Option<ClientRect>,
     pub weekday_headers: [ClientRect; DAYS_PER_WEEK],
-    pub week_divider_x: i32,
-    pub week_divider_top: i32,
-    pub week_divider_bottom: i32,
-    pub week_cells: [ClientRect; GRID_WEEKS],
+    pub week_divider: Option<ClientRect>,
+    pub week_cells: Option<[ClientRect; GRID_WEEKS]>,
     pub day_cells: [[ClientRect; DAYS_PER_WEEK]; GRID_WEEKS],
     /// Absent when nothing is below the grid.
     pub footer_divider_y: Option<i32>,
@@ -397,8 +397,12 @@ impl CalendarLayout {
         let nav_size = px(metrics.nav_button);
         let nav_gap = px(metrics.nav_gap);
         let header_gap = px(metrics.header_gap);
-        let week_w = px(metrics.week_col_width);
-        let week_div_gap = px(metrics.week_divider_gap);
+        // Hidden week numbers leave no column and no line beside it.
+        let (week_w, week_div_gap) = if options.hide_week_numbers {
+            (0, 0)
+        } else {
+            (px(metrics.week_col_width), px(metrics.week_divider_gap))
+        };
         let day_w = px(metrics.day_cell_width);
         let day_h = px(metrics.day_cell_height);
         let weekday_h = px(metrics.weekday_height);
@@ -426,8 +430,10 @@ impl CalendarLayout {
         );
 
         // Weekday header row + week-number column.
+        let weeks_shown = !options.hide_week_numbers;
         let weekday_top = header_top + header_h + header_gap;
-        let week_header = ClientRect::new(content_left, weekday_top, week_w, weekday_h);
+        let week_header =
+            weeks_shown.then(|| ClientRect::new(content_left, weekday_top, week_w, weekday_h));
         let days_left = content_left + week_w + week_div_gap;
         let weekday_headers = std::array::from_fn(|col| {
             ClientRect::new(
@@ -440,8 +446,10 @@ impl CalendarLayout {
 
         // Six rows of ISO week numbers and days.
         let grid_top = weekday_top + weekday_h + weekday_gap;
-        let week_cells = std::array::from_fn(|row| {
-            ClientRect::new(content_left, grid_top + row as i32 * day_h, week_w, day_h)
+        let week_cells = weeks_shown.then(|| {
+            std::array::from_fn(|row| {
+                ClientRect::new(content_left, grid_top + row as i32 * day_h, week_w, day_h)
+            })
         });
         let day_cells = std::array::from_fn(|row| {
             std::array::from_fn(|col| {
@@ -455,9 +463,14 @@ impl CalendarLayout {
         });
         let grid_bottom = grid_top + day_h * GRID_WEEKS as i32;
 
-        let week_divider_x = content_left + week_w + week_div_gap / 2;
-        let week_divider_top = weekday_top;
-        let week_divider_bottom = grid_bottom;
+        let week_divider = weeks_shown.then(|| {
+            ClientRect::new(
+                content_left + week_w + week_div_gap / 2,
+                weekday_top,
+                px(1).max(1),
+                grid_bottom - weekday_top,
+            )
+        });
 
         // Below the grid: the Today button, then the selected day and its Copy
         // button. Either can be left out, and with both the window ends here.
@@ -508,9 +521,7 @@ impl CalendarLayout {
             next_button,
             week_header,
             weekday_headers,
-            week_divider_x,
-            week_divider_top,
-            week_divider_bottom,
+            week_divider,
             week_cells,
             day_cells,
             footer_divider_y,
@@ -1144,16 +1155,14 @@ mod tests {
                 (layout.header_title, fonts.header, "September 9998"),
                 (layout.prev_button, fonts.button, "<"),
                 (layout.next_button, fonts.button, ">"),
-                // The longest message about a failed copy.
-                (
-                    layout.status_rect(),
-                    fonts.day,
-                    "The clipboard is unchanged.",
-                ),
-                (layout.week_header, fonts.caption, "Wk"),
-                (layout.week_cells[5], fonts.caption, "53"),
                 (layout.day_cells[5][6], fonts.day, "31"),
             ];
+            labels.extend(layout.week_header.map(|rect| (rect, fonts.caption, "Wk")));
+            labels.extend(
+                layout
+                    .week_cells
+                    .map(|cells| (cells[5], fonts.caption, "53")),
+            );
             labels.extend(
                 layout
                     .today_button
@@ -1169,11 +1178,28 @@ mod tests {
                     .weekday_headers
                     .map(|rect| (rect, fonts.caption, "Mo")),
             );
-            for (rect, points, text) in labels {
+            // The longest message about a failed copy. It is a sentence of mostly
+            // narrow letters: 0.46 em a character in Selawik, which has Segoe UI's
+            // widths. The narrower window is bounded by 0.48 em, not by 0.62.
+            let message = (
+                layout.status_rect(),
+                fonts.day,
+                "The clipboard is unchanged.",
+            );
+            let message_em = if options.hide_week_numbers {
+                0.48
+            } else {
+                0.62
+            };
+            let labels = labels
+                .into_iter()
+                .map(|label| (label, 0.62))
+                .chain([(message, message_em)]);
+            for ((rect, points, text), em) in labels {
                 let font = font_size_px(points, dpi).unwrap();
-                // Generous bounds for Segoe UI: 0.62 em a character, 1.34 em a line.
+                // Generous bounds for Segoe UI: the width above, 1.34 em a line.
                 assert!(
-                    rect.width() as f32 >= text.len() as f32 * font * 0.62,
+                    rect.width() as f32 >= text.len() as f32 * font * em,
                     "dpi={dpi} {text} width"
                 );
                 assert!(
@@ -1192,10 +1218,11 @@ mod tests {
         CalendarSpacing::ALL
             .into_iter()
             .flat_map(|spacing| {
-                (0..4u8).map(move |bits| CalendarOptions {
+                (0..8u8).map(move |bits| CalendarOptions {
                     spacing,
                     hide_today: bits & 1 != 0,
                     hide_selected_day: bits & 2 != 0,
+                    hide_week_numbers: bits & 4 != 0,
                 })
             })
             .collect()
@@ -1216,6 +1243,9 @@ mod tests {
         assert_eq!((layout.size.width, layout.size.height), (302, 344));
         assert_eq!(layout.today_button, Some(ClientRect::new(214, 268, 76, 28)));
         assert_eq!(layout.copy_button, Some(ClientRect::new(226, 302, 64, 28)));
+        assert_eq!(layout.week_header, Some(ClientRect::new(12, 52, 32, 24)));
+        assert_eq!(layout.week_divider, Some(ClientRect::new(48, 52, 1, 208)));
+        assert_eq!(layout.day_cells[0][0], ClientRect::new(52, 80, 34, 30));
         let size = |spacing, hide_today, hide_selected_day| {
             let size = CalendarLayout::new(
                 96,
@@ -1223,6 +1253,7 @@ mod tests {
                     spacing,
                     hide_today,
                     hide_selected_day,
+                    hide_week_numbers: false,
                 },
             )
             .size;
@@ -1240,6 +1271,77 @@ mod tests {
         assert_eq!(size(Large, true, false), (392, 412));
         assert_eq!(size(Large, false, true), (392, 404));
         assert_eq!(size(Large, true, true), (392, 358));
+
+        // Without week numbers, narrower and as high.
+        for (spacing, width, height) in [
+            (Comfortable, 262, 344),
+            (Compact, 240, 298),
+            (Large, 340, 454),
+        ] {
+            let options = CalendarOptions {
+                spacing,
+                hide_week_numbers: true,
+                ..Default::default()
+            };
+            let size = CalendarLayout::new(96, options).size;
+            assert_eq!((size.width, size.height), (width, height), "{spacing:?}");
+        }
+        // What scripts/test-rust-calendar.ps1 clicks without them.
+        let layout = CalendarLayout::new(
+            96,
+            CalendarOptions {
+                hide_week_numbers: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(layout.today_button, Some(ClientRect::new(174, 268, 76, 28)));
+        assert_eq!(layout.day_cells[1][2], ClientRect::new(80, 110, 34, 30));
+    }
+
+    #[test]
+    fn hiding_the_week_numbers_takes_out_their_column_and_nothing_else() {
+        for (dpi, options) in every_layout() {
+            if options.hide_week_numbers {
+                continue;
+            }
+            let shown = CalendarLayout::new(dpi, options);
+            let hidden = CalendarLayout::new(
+                dpi,
+                CalendarOptions {
+                    hide_week_numbers: true,
+                    ..options
+                },
+            );
+            assert!(shown.week_header.is_some() && shown.week_cells.is_some());
+            assert!(shown.week_divider.is_some());
+            assert_eq!(
+                (hidden.week_header, hidden.week_cells, hidden.week_divider),
+                (None, None, None)
+            );
+            // The days start at the left margin, and everything to the right of
+            // the column moves left by its width.
+            let margin = shown.header_title.left;
+            assert_eq!(hidden.day_cells[0][0].left, margin);
+            let column = shown.day_cells[0][0].left - margin;
+            let moved =
+                |r: ClientRect| ClientRect::new(r.left - column, r.top, r.width(), r.height());
+            assert_eq!(hidden.size.width, shown.size.width - column);
+            assert_eq!(hidden.size.height, shown.size.height);
+            assert_eq!(hidden.day_cells, shown.day_cells.map(|row| row.map(moved)));
+            assert_eq!(hidden.weekday_headers, shown.weekday_headers.map(moved));
+            assert_eq!(hidden.prev_button, moved(shown.prev_button));
+            assert_eq!(hidden.next_button, moved(shown.next_button));
+            assert_eq!(hidden.today_button, shown.today_button.map(moved));
+            assert_eq!(hidden.copy_button, shown.copy_button.map(moved));
+            // The title and the selected day keep their left edge and lose width.
+            let narrower = |r: ClientRect| ClientRect {
+                right: r.right - column,
+                ..r
+            };
+            assert_eq!(hidden.header_title, narrower(shown.header_title));
+            assert_eq!(hidden.day_text, shown.day_text.map(narrower));
+            assert_eq!(hidden.footer_divider_y, shown.footer_divider_y);
+        }
     }
 
     #[test]
@@ -1258,6 +1360,7 @@ mod tests {
         assert_eq!(layout.prev_button, ClientRect::new(298, 20, 36, 36));
         assert_eq!(layout.next_button, ClientRect::new(340, 20, 36, 36));
         assert_eq!(layout.header_title, ClientRect::new(16, 16, 276, 44));
+        assert_eq!(layout.week_header, Some(ClientRect::new(16, 68, 42, 30)));
         assert_eq!(layout.day_cells[1][2], ClientRect::new(156, 142, 44, 40));
         for cell in layout.day_cells.iter().flatten() {
             assert!(cell.width() >= 40 && cell.height() >= 40);
@@ -1364,10 +1467,21 @@ mod tests {
             spacing: Large,
             hide_today: true,
             hide_selected_day: true,
+            ..Default::default()
         };
         let work = rect(0, 0, 1000, 370);
         assert_eq!(fitted(short, clock(370), work), Large);
         assert_eq!(fitted(large, clock(370), work), Comfortable);
+        // Without week numbers it is narrower, and so fits beside a side
+        // taskbar where the whole did not.
+        let narrow = CalendarOptions {
+            spacing: Large,
+            hide_week_numbers: true,
+            ..Default::default()
+        };
+        assert_eq!(fitted(narrow, side, rect(64, 0, 348, 600)), Large);
+        assert_eq!(fitted(large, side, rect(64, 0, 348, 600)), Comfortable);
+        assert_eq!(fitted(narrow, side, rect(64, 0, 347, 600)), Comfortable);
     }
 
     #[test]
@@ -1540,13 +1654,11 @@ mod tests {
 
             // Outer padding and week-number column are not interactive targets.
             assert_eq!(layout.hit_test(0, 0), None);
-            assert_eq!(
-                layout.hit_test(
-                    (layout.week_cells[0].left + layout.week_cells[0].right) / 2,
-                    (layout.week_cells[0].top + layout.week_cells[0].bottom) / 2,
-                ),
-                None
-            );
+            assert_eq!(layout.week_cells.is_none(), options.hide_week_numbers);
+            for week in layout.week_cells.iter().flatten() {
+                let (x, y) = ((week.left + week.right) / 2, (week.top + week.bottom) / 2);
+                assert_eq!(layout.hit_test(x, y), None);
+            }
         }
 
         // Higher DPI yields strictly larger dimensions.

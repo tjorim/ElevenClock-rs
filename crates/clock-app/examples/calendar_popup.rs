@@ -16,6 +16,7 @@
 //! --spacing compact|comfortable|large
 //!                                  Spacing (default: comfortable); a smaller one
 //!                                  is used where it does not fit beside the anchor
+//! --hide-week-numbers              Leave out the week-number column
 //! --hide-today                     Leave out the Today button
 //! --hide-selected-day              Leave out the selected day and its Copy button
 //! --apply-after MS                 Start with the default layout and switch to the
@@ -144,6 +145,7 @@ where
                     other => return Err(format!("Unknown --spacing '{other}'")),
                 };
             }
+            "--hide-week-numbers" => options.layout.hide_week_numbers = true,
             "--hide-today" => options.layout.hide_today = true,
             "--hide-selected-day" => options.layout.hide_selected_day = true,
             "--apply-after" => {
@@ -311,6 +313,7 @@ mod tests {
                 "%A\\n%Y",
                 "--spacing",
                 "large",
+                "--hide-week-numbers",
                 "--hide-today",
                 "--hide-selected-day",
                 "--apply-after",
@@ -334,6 +337,7 @@ mod tests {
                     spacing: CalendarSpacing::Large,
                     hide_today: true,
                     hide_selected_day: true,
+                    hide_week_numbers: true,
                 },
                 apply_after: Some(std::time::Duration::from_millis(1500)),
                 no_dismiss: true,
