@@ -1206,8 +1206,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         );
     }
 
-    /// Messages, preview and button states from the draft. Never rewrites an edit
-    /// control the user is typing in.
+    /// Name two chosen colors that are hard to read together, and say it once.
     fn show_color_warning(&self, dialog: HWND) {
         let warning = control(dialog, PAGE_APPEARANCE, ID_COLOR_WARNING);
         let text = self.controller.color_warning().unwrap_or("");
@@ -1216,6 +1215,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
     }
 
+    /// Messages, preview and button states from the draft. Never rewrites an edit
+    /// control the user is typing in.
     fn refresh<P: Platform>(&mut self, dialog: HWND, runtime: &mut Runtime<P>) {
         let now = runtime.platform_mut().local_now();
         let evaluation = self.controller.evaluate(runtime, now);
