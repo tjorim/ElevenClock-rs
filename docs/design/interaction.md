@@ -131,7 +131,7 @@ client.
   cover used when the custom clock is elsewhere is not a second clock element. A second
   clock is one.
 * **Name** = displayed text in reading order (`"12:34, 14/10/2026"`, trimmed, at most 256
-  characters). **ControlType** = Button. **AutomationId** = `ElevenClock.Clock`. Not keyboard focusable.
+  characters). **ControlType** = Button. **AutomationId** = `ElevenClock-rs.Clock`. Not keyboard focusable.
 * **Help text** says what the chosen action does: "Opens the Windows calendar and
   notifications", "Opens the ElevenClock calendar" or "Opens the program or document
   chosen in Settings" (never the path).

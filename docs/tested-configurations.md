@@ -63,11 +63,10 @@ The script cannot see timer-wake or discovery rates.
 - **Narrator speech.** The UIA data and events it relies on are verified; nobody has
   listened to it.
 - **ElevenClock calendar.** CI drives the pop-up window with keys, clicks and a UI
-  Automation client on hosted runners, started without the clock. The choice in
-  Settings, saving it and what a click then does are covered by portable tests only.
-  Not tested: opening it from the real clock by click or screen-reader Invoke, Narrator,
-  high contrast on a real screen, 200% scaling, several displays and a real Windows 11
-  PC.
+  Automation client on hosted runners, started without the clock. The lifecycle check
+  also chooses it in Settings, then opens it from the real clock with a mouse click and
+  with UI Automation Invoke. Not tested: Narrator, high contrast on a real screen, 200%
+  scaling, several displays and a real Windows 11 PC.
 - **Managed ZIP.** The launcher flow (deploy, managed mode, launcher startup entry,
   update on the next launch, installer refusal, uninstall) runs on the hosted Windows
   runner only. Inventory configuration/publication and summary reads were checked over
