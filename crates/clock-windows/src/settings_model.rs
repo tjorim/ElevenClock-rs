@@ -60,6 +60,54 @@ No leading zero: add - after the % in %-d %-m %-j %-H %-I %-M %-S %-V\n\
 %% shows a percent sign. Press Enter for another line. Text automatically shrinks to fit, down to 6 pt. Other \
 text is shown as typed.";
 
+/// The parts of a format offered as buttons, with the token each inserts.
+pub const FORMAT_PARTS: [(&str, &str); 7] = [
+    ("Hour", "%H"),
+    ("Minute", "%M"),
+    ("Weekday", "%a"),
+    ("Day", "%d"),
+    ("Month", "%b"),
+    ("ISO week", "%V"),
+    ("Year", "%Y"),
+];
+
+/// Every token, for the list behind "More…" (a test keeps it in step with the core).
+pub const FORMAT_TOKENS: [(&str, &str); 20] = [
+    ("%H", "Hour, 00 to 23"),
+    ("%I", "Hour, 01 to 12"),
+    ("%p", "AM or PM"),
+    ("%M", "Minute"),
+    ("%S", "Second"),
+    ("%a", "Short weekday"),
+    ("%A", "Weekday"),
+    ("%u", "Weekday number, Monday = 1"),
+    ("%d", "Day of the month"),
+    ("%j", "Day of the year"),
+    ("%m", "Month number"),
+    ("%b", "Short month name"),
+    ("%B", "Month name"),
+    ("%V", "ISO week"),
+    ("%Y", "Year"),
+    ("%y", "Year, two digits"),
+    ("%G", "Year of the ISO week"),
+    ("%g", "Year of the ISO week, two digits"),
+    ("%-d", "No leading zero: - after % on a number"),
+    ("%%", "Percent sign"),
+];
+
+/// What the status line says after Apply, in either window.
+pub const APPLIED_STATUS: &str = "Settings applied.";
+pub const INVALID_STATUS: &str =
+    "Settings were not applied. Fix the message shown next to the highlighted setting.";
+pub const DAMAGED_KEPT_STATUS: &str = "Your damaged saved settings were left as they are.";
+pub const RECOVERY_QUESTION: &str = "Your saved ElevenClock-rs settings are damaged. \
+    ElevenClock-rs will keep a copy of the damaged data and save your new settings. Continue?";
+
+/// The status line after a failed save.
+pub fn not_saved_status(reason: &str) -> String {
+    format!("Settings were not saved. {reason}")
+}
+
 /// The click-action radio buttons. The path is kept apart so that switching
 /// between them does not lose what was typed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -242,6 +290,20 @@ impl Draft {
             }
             && self.pin_to_desktop == other.pin_to_desktop
     }
+}
+
+/// What a preview of the draft draws.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviewClock {
+    pub format: CompiledFormat,
+    pub lines: Vec<String>,
+    pub font_pt: u8,
+    pub style: TextStyle,
+    pub family: Option<String>,
+    pub font_color: Option<FontColor>,
+    pub background_color: Option<FontColor>,
+    pub extra_width_dip: u16,
+    pub clock_on_left: bool,
 }
 
 /// The text does not fit a taskbar's clock slot, measured at that taskbar's DPI.
@@ -489,6 +551,43 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn stage_template(&mut self, template: &clock_core::template::ClockTemplate) {
         self.draft.format = template.format().into();
         self.draft.font_size = template.font_size_pt().to_string();
+    }
+    /// The draft as a clock at `now`; `None` while its format or size is not valid,
+    /// so that a preview can keep showing the last one that was. Half-typed
+    /// offsets count as none.
+    pub fn preview_clock(&self, now: OffsetDateTime) -> Option<PreviewClock> {
+        let format = CompiledFormat::parse(&self.draft.format).ok()?;
+        let lines = format.render(now).ok()?.lines;
+        let family = self.draft.font_family.trim();
+        Some(PreviewClock {
+            lines,
+            format,
+            font_pt: self.draft.font().ok()?,
+            style: self.draft.text_style,
+            family: (!family.is_empty()).then(|| family.to_owned()),
+            font_color: self.draft.font_color,
+            background_color: self.draft.background_color,
+            extra_width_dip: self.draft.extra_width().unwrap_or(0),
+            clock_on_left: self.draft.clock_on_left,
+        })
+    }
+    /// The font size one step up or down, kept in range; unreadable input starts
+    /// from the default.
+    pub fn step_font_size(&mut self, up: bool) {
+        let current = self
+            .draft
+            .font_size
+            .trim()
+            .parse::<i64>()
+            .unwrap_or_else(|_| i64::from(Preferences::default().font_size_pt));
+        let next = current
+            .saturating_add(if up { 1 } else { -1 })
+            .clamp(i64::from(FONT_MIN), i64::from(FONT_MAX));
+        self.draft.font_size = next.to_string();
+    }
+    /// Whether Apply has anything to do and may do it.
+    pub fn can_apply(&self) -> bool {
+        self.is_dirty() && !self.saving_blocked()
     }
     /// Stage a preset's format. Returns false for an unknown index.
     pub fn select_preset(&mut self, index: usize) -> bool {
@@ -938,6 +1037,53 @@ mod tests {
     fn fresh() -> (SettingsController<FakeStore>, Log) {
         let log = Log::default();
         (controller(FakeStore::new(&log)), log)
+    }
+
+    #[test]
+    fn the_token_list_has_every_token_the_format_accepts() {
+        use clock_core::format::DIRECTIVES;
+        for directive in DIRECTIVES.chars() {
+            let token = format!("%{directive}");
+            assert!(
+                FORMAT_TOKENS.iter().any(|(listed, _)| *listed == token),
+                "{token}"
+            );
+        }
+        for (_, token) in FORMAT_PARTS {
+            assert!(CompiledFormat::parse(token).is_ok(), "{token}");
+        }
+        for (token, _) in FORMAT_TOKENS {
+            assert!(CompiledFormat::parse(token).is_ok(), "{token}");
+        }
+    }
+
+    #[test]
+    fn a_preview_exists_only_for_a_readable_format_and_size() {
+        let (mut c, _) = fresh();
+        assert_eq!(c.preview_clock(now()).unwrap().lines, ["09:15", "2642.2"]);
+        c.set_extra_width("wide");
+        assert_eq!(c.preview_clock(now()).unwrap().extra_width_dip, 0);
+        c.set_format("%Q");
+        assert!(c.preview_clock(now()).is_none());
+        c.set_format("%H");
+        c.set_font_size("99");
+        assert!(c.preview_clock(now()).is_none());
+    }
+
+    #[test]
+    fn font_steps_stay_in_range_and_start_from_the_default() {
+        let (mut c, _) = fresh();
+        for (typed, up, expected) in [
+            ("9", true, "10"),
+            ("24", true, "24"),
+            ("6", false, "6"),
+            ("99", false, "24"),
+            ("abc", true, "10"),
+        ] {
+            c.set_font_size(typed);
+            c.step_font_size(up);
+            assert_eq!(c.draft().font_size, expected, "{typed}");
+        }
     }
 
     #[test]

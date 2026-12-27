@@ -486,7 +486,7 @@ impl Renderer {
         .map_err(native("CreateTextLayout"))
     }
 
-    fn metrics(
+    pub(crate) fn metrics(
         &self,
         format: &IDWriteTextFormat,
         text: &str,

@@ -111,6 +111,39 @@ where
     unsafe { UiaRaiseAutomationEvent(provider.param().abi(), event).ok() }
 }
 
+/// Takes over `old` and `new`: a string in either is freed once UI Automation
+/// has its own copy.
+#[inline]
+pub unsafe fn UiaRaiseAutomationPropertyChangedEvent<P0>(
+    provider: P0,
+    property: PROPERTYID,
+    mut old: VARIANT,
+    mut new: VARIANT,
+) -> windows_core::Result<()>
+where
+    P0: windows_core::Param<IRawElementProviderSimple>,
+{
+    windows_core::link!("uiautomationcore.dll" "system" fn UiaRaiseAutomationPropertyChangedEvent(provider: *mut core::ffi::c_void, id: PROPERTYID, old: VARIANT, new: VARIANT) -> windows_core::HRESULT);
+    // SAFETY: the VARIANTs are passed bit for bit; each string is dropped once,
+    // here, after the call.
+    unsafe {
+        let result = UiaRaiseAutomationPropertyChangedEvent(
+            provider.param().abi(),
+            property,
+            std::ptr::read(&old),
+            std::ptr::read(&new),
+        )
+        .ok();
+        for value in [&mut old, &mut new] {
+            let inner = &mut value.Anonymous.Anonymous;
+            if i32::from(inner.vt) == VT_BSTR {
+                core::mem::ManuallyDrop::drop(&mut inner.Anonymous.bstrVal);
+            }
+        }
+        result
+    }
+}
+
 #[inline]
 pub unsafe fn UiaRaiseStructureChangedEvent<P0>(
     provider: P0,

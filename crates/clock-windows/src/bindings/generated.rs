@@ -1,4 +1,15 @@
 #[inline]
+pub unsafe fn AdjustWindowRectExForDpi(
+    lprect: LPRECT,
+    dwstyle: DWORD,
+    bmenu: bool,
+    dwexstyle: DWORD,
+    dpi: UINT,
+) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn AdjustWindowRectExForDpi(lprect : LPRECT, dwstyle : DWORD, bmenu : windows_core::BOOL, dwexstyle : DWORD, dpi : UINT) -> windows_core::BOOL);
+    unsafe { AdjustWindowRectExForDpi(lprect as _, dwstyle, bmenu.into(), dwexstyle, dpi) }
+}
+#[inline]
 pub unsafe fn AllowSetForegroundWindow(dwprocessid: DWORD) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn AllowSetForegroundWindow(dwprocessid : DWORD) -> windows_core::BOOL);
     unsafe { AllowSetForegroundWindow(dwprocessid) }
@@ -60,6 +71,11 @@ pub unsafe fn BitBlt(
 pub unsafe fn ChooseColorW(param0: LPCHOOSECOLORW) -> windows_core::BOOL {
     windows_core::link!("comdlg32.dll" "system" fn ChooseColorW(param0 : LPCHOOSECOLORW) -> windows_core::BOOL);
     unsafe { ChooseColorW(param0 as _) }
+}
+#[inline]
+pub unsafe fn ClientToScreen(hwnd: HWND, lppoint: LPPOINT) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn ClientToScreen(hwnd : HWND, lppoint : LPPOINT) -> windows_core::BOOL);
+    unsafe { ClientToScreen(hwnd, lppoint as _) }
 }
 #[inline]
 pub unsafe fn CloseClipboard() -> windows_core::BOOL {
@@ -179,6 +195,46 @@ where
     }
 }
 #[inline]
+pub unsafe fn CreateFontW<P13>(
+    cheight: i32,
+    cwidth: i32,
+    cescapement: i32,
+    corientation: i32,
+    cweight: i32,
+    bitalic: DWORD,
+    bunderline: DWORD,
+    bstrikeout: DWORD,
+    icharset: DWORD,
+    ioutprecision: DWORD,
+    iclipprecision: DWORD,
+    iquality: DWORD,
+    ipitchandfamily: DWORD,
+    pszfacename: P13,
+) -> HFONT
+where
+    P13: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("gdi32.dll" "system" fn CreateFontW(cheight : i32, cwidth : i32, cescapement : i32, corientation : i32, cweight : i32, bitalic : DWORD, bunderline : DWORD, bstrikeout : DWORD, icharset : DWORD, ioutprecision : DWORD, iclipprecision : DWORD, iquality : DWORD, ipitchandfamily : DWORD, pszfacename : windows_core::PCWSTR) -> HFONT);
+    unsafe {
+        CreateFontW(
+            cheight,
+            cwidth,
+            cescapement,
+            corientation,
+            cweight,
+            bitalic,
+            bunderline,
+            bstrikeout,
+            icharset,
+            ioutprecision,
+            iclipprecision,
+            iquality,
+            ipitchandfamily,
+            pszfacename.param().abi(),
+        )
+    }
+}
+#[inline]
 pub unsafe fn CreateJobObjectW<P1>(
     lpjobattributes: Option<LPSECURITY_ATTRIBUTES>,
     lpname: P1,
@@ -216,6 +272,16 @@ where
 pub unsafe fn CreatePopupMenu() -> HMENU {
     windows_core::link!("user32.dll" "system" fn CreatePopupMenu() -> HMENU);
     unsafe { CreatePopupMenu() }
+}
+#[inline]
+pub unsafe fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> HRGN {
+    windows_core::link!("gdi32.dll" "system" fn CreateRectRgn(x1 : i32, y1 : i32, x2 : i32, y2 : i32) -> HRGN);
+    unsafe { CreateRectRgn(x1, y1, x2, y2) }
+}
+#[inline]
+pub unsafe fn CreateSolidBrush(color: COLORREF) -> HBRUSH {
+    windows_core::link!("gdi32.dll" "system" fn CreateSolidBrush(color : COLORREF) -> HBRUSH);
+    unsafe { CreateSolidBrush(color) }
 }
 #[inline]
 pub unsafe fn CreateToolhelp32Snapshot(dwflags: DWORD, th32processid: DWORD) -> HANDLE {
@@ -501,6 +567,11 @@ pub unsafe fn GetDC(hwnd: Option<HWND>) -> HDC {
 pub unsafe fn GetDlgItem(hdlg: Option<HWND>, niddlgitem: i32) -> HWND {
     windows_core::link!("user32.dll" "system" fn GetDlgItem(hdlg : HWND, niddlgitem : i32) -> HWND);
     unsafe { GetDlgItem(hdlg.unwrap_or(core::mem::zeroed()) as _, niddlgitem) }
+}
+#[inline]
+pub unsafe fn GetDpiForSystem() -> UINT {
+    windows_core::link!("user32.dll" "system" fn GetDpiForSystem() -> UINT);
+    unsafe { GetDpiForSystem() }
 }
 #[inline]
 pub unsafe fn GetDpiForWindow(hwnd: HWND) -> UINT {
@@ -1549,6 +1620,17 @@ pub unsafe fn SetWindowPos(
     }
 }
 #[inline]
+pub unsafe fn SetWindowRgn(hwnd: HWND, hrgn: Option<HRGN>, bredraw: bool) -> i32 {
+    windows_core::link!("user32.dll" "system" fn SetWindowRgn(hwnd : HWND, hrgn : HRGN, bredraw : windows_core::BOOL) -> i32);
+    unsafe {
+        SetWindowRgn(
+            hwnd,
+            hrgn.unwrap_or(core::mem::zeroed()) as _,
+            bredraw.into(),
+        )
+    }
+}
+#[inline]
 pub unsafe fn SetWindowTextW<P1>(hwnd: HWND, lpstring: P1) -> windows_core::BOOL
 where
     P1: windows_core::Param<windows_core::PCWSTR>,
@@ -2040,6 +2122,11 @@ pub const COINIT_APARTMENTTHREADED: COINIT = 2;
 pub const COINIT_DISABLE_OLE1DDE: COINIT = 4;
 pub const COINIT_MULTITHREADED: COINIT = 0;
 pub type COLORREF = u32;
+pub const COLOR_BTNFACE: i32 = 15;
+pub const COLOR_BTNTEXT: i32 = 18;
+pub const COLOR_GRAYTEXT: i32 = 17;
+pub const COLOR_HIGHLIGHT: i32 = 13;
+pub const COLOR_HIGHLIGHTTEXT: i32 = 14;
 pub const COLOR_INFOBK: i32 = 24;
 pub const COLOR_INFOTEXT: i32 = 23;
 pub const COLOR_WINDOW: i32 = 5;
@@ -2079,6 +2166,8 @@ pub struct CY_0 {
 }
 pub type D2D1_ALPHA_MODE = i32;
 pub const D2D1_ALPHA_MODE_IGNORE: D2D1_ALPHA_MODE = 3;
+pub type D2D1_ANTIALIAS_MODE = i32;
+pub const D2D1_ANTIALIAS_MODE_PER_PRIMITIVE: D2D1_ANTIALIAS_MODE = 0;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct D2D1_BRUSH_PROPERTIES {
@@ -2238,6 +2327,7 @@ pub struct DPI_AWARENESS_CONTEXT__ {
 pub const DRIVE_FIXED: i32 = 3;
 pub const DWMSBT_MAINWINDOW: DWM_SYSTEMBACKDROP_TYPE = 2;
 pub const DWMWA_SYSTEMBACKDROP_TYPE: DWMWINDOWATTRIBUTE = 38;
+pub const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = 20;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = 33;
 pub const DWMWCP_ROUND: DWM_WINDOW_CORNER_PREFERENCE = 2;
 pub type DWMWINDOWATTRIBUTE = i32;
@@ -2302,14 +2392,26 @@ pub type DWRITE_TRIMMING_GRANULARITY = i32;
 pub const DWRITE_TRIMMING_GRANULARITY_CHARACTER: DWRITE_TRIMMING_GRANULARITY = 1;
 pub type DWRITE_WORD_WRAPPING = i32;
 pub const DWRITE_WORD_WRAPPING_NO_WRAP: DWRITE_WORD_WRAPPING = 1;
+pub const DWRITE_WORD_WRAPPING_WRAP: DWRITE_WORD_WRAPPING = 0;
 pub type DXGI_FORMAT = i32;
 pub const DXGI_FORMAT_B8G8R8A8_UNORM: DXGI_FORMAT = 87;
+pub const EC_LEFTMARGIN: i32 = 1;
+pub const EC_RIGHTMARGIN: i32 = 2;
 pub const EM_LIMITTEXT: i32 = 197;
+pub const EM_REPLACESEL: i32 = 194;
+pub const EM_SETMARGINS: i32 = 211;
+pub const EM_SETREADONLY: i32 = 207;
 pub const EM_SETSEL: i32 = 177;
+pub const EN_CHANGE: i32 = 768;
+pub const EN_SETFOCUS: i32 = 256;
 pub const ERROR_ALREADY_EXISTS: i32 = 183;
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 pub const ERROR_MORE_DATA: i32 = 234;
 pub const ERROR_PATH_NOT_FOUND: i32 = 3;
+pub const ES_AUTOHSCROLL: i32 = 128;
+pub const ES_AUTOVSCROLL: i32 = 64;
+pub const ES_MULTILINE: i32 = 4;
+pub const ES_WANTRETURN: i32 = 4096;
 pub const EVENT_OBJECT_HIDE: i32 = 32771;
 pub const EVENT_OBJECT_LOCATIONCHANGE: i32 = 32779;
 pub const EVENT_OBJECT_SHOW: i32 = 32770;
@@ -2318,6 +2420,9 @@ pub const EVENT_SYSTEM_FOREGROUND: i32 = 3;
 pub const EVENT_SYSTEM_MINIMIZEEND: i32 = 23;
 pub const EVENT_SYSTEM_MOVESIZEEND: i32 = 11;
 pub const E_POINTER: windows_core::HRESULT = windows_core::HRESULT(0x80004003_u32 as _);
+pub type ExpandCollapseState = i32;
+pub const ExpandCollapseState_Collapsed: ExpandCollapseState = 0;
+pub const ExpandCollapseState_Expanded: ExpandCollapseState = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FILETIME {
@@ -2420,6 +2525,12 @@ pub type HDC = *mut HDC__;
 pub struct HDC__ {
     pub unused: i32,
 }
+pub type HFONT = *mut HFONT__;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HFONT__ {
+    pub unused: i32,
+}
 pub type HGDIOBJ = *mut core::ffi::c_void;
 pub type HGLOBAL = *mut core::ffi::c_void;
 pub type HICON = *mut HICON__;
@@ -2462,6 +2573,12 @@ pub type HMONITOR = *mut HMONITOR__;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HMONITOR__ {
+    pub unused: i32,
+}
+pub type HRGN = *mut HRGN__;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HRGN__ {
     pub unused: i32,
 }
 pub type HWINEVENTHOOK = *mut HWINEVENTHOOK__;
@@ -2620,6 +2737,28 @@ impl ID2D1RenderTarget {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
+    pub unsafe fn DrawLine<P2, P4>(
+        &self,
+        point0: windows_numerics::Vector2,
+        point1: windows_numerics::Vector2,
+        brush: P2,
+        strokewidth: FLOAT,
+        strokestyle: P4,
+    ) where
+        P2: windows_core::Param<ID2D1Brush>,
+        P4: windows_core::Param<ID2D1StrokeStyle>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).DrawLine)(
+                windows_core::Interface::as_raw(self),
+                point0,
+                point1,
+                brush.param().abi(),
+                strokewidth,
+                strokestyle.param().abi(),
+            );
+        }
+    }
     pub unsafe fn DrawRectangle<P1, P3>(
         &self,
         rect: *const D2D1_RECT_F,
@@ -2720,6 +2859,26 @@ impl ID2D1RenderTarget {
             );
         }
     }
+    pub unsafe fn PushAxisAlignedClip(
+        &self,
+        cliprect: *const D2D1_RECT_F,
+        antialiasmode: D2D1_ANTIALIAS_MODE,
+    ) {
+        unsafe {
+            (windows_core::Interface::vtable(self).PushAxisAlignedClip)(
+                windows_core::Interface::as_raw(self),
+                cliprect,
+                antialiasmode,
+            );
+        }
+    }
+    pub unsafe fn PopAxisAlignedClip(&self) {
+        unsafe {
+            (windows_core::Interface::vtable(self).PopAxisAlignedClip)(
+                windows_core::Interface::as_raw(self),
+            );
+        }
+    }
     pub unsafe fn Clear(&self, clearcolor: Option<*const D2D1_COLOR_F>) {
         unsafe {
             (windows_core::Interface::vtable(self).Clear)(
@@ -2778,7 +2937,14 @@ pub struct ID2D1RenderTarget_Vtbl {
     CreateCompatibleRenderTarget: usize,
     CreateLayer: usize,
     CreateMesh: usize,
-    DrawLine: usize,
+    pub DrawLine: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_numerics::Vector2,
+        windows_numerics::Vector2,
+        *mut core::ffi::c_void,
+        FLOAT,
+        *mut core::ffi::c_void,
+    ),
     pub DrawRectangle: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         *const D2D1_RECT_F,
@@ -2836,8 +3002,9 @@ pub struct ID2D1RenderTarget_Vtbl {
     Flush: usize,
     SaveDrawingState: usize,
     RestoreDrawingState: usize,
-    PushAxisAlignedClip: usize,
-    PopAxisAlignedClip: usize,
+    pub PushAxisAlignedClip:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *const D2D1_RECT_F, D2D1_ANTIALIAS_MODE),
+    pub PopAxisAlignedClip: unsafe extern "system" fn(*mut core::ffi::c_void),
     pub Clear: unsafe extern "system" fn(*mut core::ffi::c_void, *const D2D1_COLOR_F),
     pub BeginDraw: unsafe extern "system" fn(*mut core::ffi::c_void),
     pub EndDraw: unsafe extern "system" fn(
@@ -3930,6 +4097,109 @@ pub struct IDispatch_Vtbl {
     Invoke: usize,
 }
 impl windows_core::RuntimeName for IDispatch {}
+windows_core::imp::define_interface!(
+    IExpandCollapseProvider,
+    IExpandCollapseProvider_Vtbl,
+    0xd847d3a5_cab0_4a98_8c32_ecb45c59ad24
+);
+windows_core::imp::interface_hierarchy!(IExpandCollapseProvider, windows_core::IUnknown);
+impl IExpandCollapseProvider {
+    pub unsafe fn Expand(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).Expand)(windows_core::Interface::as_raw(self))
+        }
+    }
+    pub unsafe fn Collapse(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).Collapse)(windows_core::Interface::as_raw(self))
+        }
+    }
+    pub unsafe fn ExpandCollapseState(&self) -> windows_core::Result<ExpandCollapseState> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).ExpandCollapseState)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IExpandCollapseProvider_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub Expand: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub Collapse: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub ExpandCollapseState: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut ExpandCollapseState,
+    ) -> windows_core::HRESULT,
+}
+pub trait IExpandCollapseProvider_Impl: windows_core::IUnknownImpl {
+    fn Expand(&self) -> windows_core::HRESULT;
+    fn Collapse(&self) -> windows_core::HRESULT;
+    fn ExpandCollapseState(&self) -> windows_core::Result<ExpandCollapseState>;
+}
+impl IExpandCollapseProvider_Vtbl {
+    pub const fn new<Identity: IExpandCollapseProvider_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn Expand<
+            Identity: IExpandCollapseProvider_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IExpandCollapseProvider_Impl::Expand(this)
+            }
+        }
+        unsafe extern "system" fn Collapse<
+            Identity: IExpandCollapseProvider_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IExpandCollapseProvider_Impl::Collapse(this)
+            }
+        }
+        unsafe extern "system" fn ExpandCollapseState<
+            Identity: IExpandCollapseProvider_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            pretval: *mut ExpandCollapseState,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                match IExpandCollapseProvider_Impl::ExpandCollapseState(this) {
+                    Ok(ok__) => {
+                        pretval.write(ok__);
+                        windows_core::HRESULT(0)
+                    }
+                    Err(err) => {
+                        pretval.write_bytes(0, 1);
+                        err.into()
+                    }
+                }
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            Expand: Expand::<Identity, OFFSET>,
+            Collapse: Collapse::<Identity, OFFSET>,
+            ExpandCollapseState: ExpandCollapseState::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IExpandCollapseProvider as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IExpandCollapseProvider {}
 windows_core::imp::define_interface!(
     IGridItemProvider,
     IGridItemProvider_Vtbl,
@@ -5508,6 +5778,86 @@ impl ITableProvider_Vtbl {
 }
 impl windows_core::RuntimeName for ITableProvider {}
 windows_core::imp::define_interface!(
+    IToggleProvider,
+    IToggleProvider_Vtbl,
+    0x56d00bd0_c4f4_433c_a836_1a52a57e0892
+);
+windows_core::imp::interface_hierarchy!(IToggleProvider, windows_core::IUnknown);
+impl IToggleProvider {
+    pub unsafe fn Toggle(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).Toggle)(windows_core::Interface::as_raw(self))
+        }
+    }
+    pub unsafe fn ToggleState(&self) -> windows_core::Result<ToggleState> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).ToggleState)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IToggleProvider_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub Toggle: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub ToggleState: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut ToggleState,
+    ) -> windows_core::HRESULT,
+}
+pub trait IToggleProvider_Impl: windows_core::IUnknownImpl {
+    fn Toggle(&self) -> windows_core::HRESULT;
+    fn ToggleState(&self) -> windows_core::Result<ToggleState>;
+}
+impl IToggleProvider_Vtbl {
+    pub const fn new<Identity: IToggleProvider_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn Toggle<Identity: IToggleProvider_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IToggleProvider_Impl::Toggle(this)
+            }
+        }
+        unsafe extern "system" fn ToggleState<
+            Identity: IToggleProvider_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            pretval: *mut ToggleState,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                match IToggleProvider_Impl::ToggleState(this) {
+                    Ok(ok__) => {
+                        pretval.write(ok__);
+                        windows_core::HRESULT(0)
+                    }
+                    Err(err) => {
+                        pretval.write_bytes(0, 1);
+                        err.into()
+                    }
+                }
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            Toggle: Toggle::<Identity, OFFSET>,
+            ToggleState: ToggleState::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IToggleProvider as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IToggleProvider {}
+windows_core::imp::define_interface!(
     IUIAutomation,
     IUIAutomation_Vtbl,
     0x30cbe57d_d9d0_452a_ab13_7ac5ac4825ee
@@ -6124,6 +6474,128 @@ pub struct IUIAutomationTreeWalker_Vtbl {
     Condition: usize,
 }
 impl windows_core::RuntimeName for IUIAutomationTreeWalker {}
+windows_core::imp::define_interface!(
+    IValueProvider,
+    IValueProvider_Vtbl,
+    0xc7935180_6fb3_4201_b174_7df73adbf64a
+);
+windows_core::imp::interface_hierarchy!(IValueProvider, windows_core::IUnknown);
+impl IValueProvider {
+    pub unsafe fn SetValue<P0>(&self, val: P0) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetValue)(
+                windows_core::Interface::as_raw(self),
+                val.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn Value(&self) -> windows_core::Result<windows_core::BSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Value)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub unsafe fn IsReadOnly(&self) -> windows_core::Result<windows_core::BOOL> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).IsReadOnly)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IValueProvider_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub SetValue: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+    ) -> windows_core::HRESULT,
+    pub Value: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub IsReadOnly: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+}
+pub trait IValueProvider_Impl: windows_core::IUnknownImpl {
+    fn SetValue(&self, val: &windows_core::PCWSTR) -> windows_core::HRESULT;
+    fn Value(&self) -> windows_core::Result<windows_core::BSTR>;
+    fn IsReadOnly(&self) -> windows_core::Result<windows_core::BOOL>;
+}
+impl IValueProvider_Vtbl {
+    pub const fn new<Identity: IValueProvider_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn SetValue<Identity: IValueProvider_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            val: windows_core::PCWSTR,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IValueProvider_Impl::SetValue(this, &*(&raw const val).cast())
+            }
+        }
+        unsafe extern "system" fn Value<Identity: IValueProvider_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            pretval: *mut *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                match IValueProvider_Impl::Value(this) {
+                    Ok(ok__) => {
+                        pretval.cast::<windows_core::BSTR>().write(ok__);
+                        windows_core::HRESULT(0)
+                    }
+                    Err(err) => {
+                        pretval.write_bytes(0, 1);
+                        err.into()
+                    }
+                }
+            }
+        }
+        unsafe extern "system" fn IsReadOnly<Identity: IValueProvider_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            pretval: *mut windows_core::BOOL,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                match IValueProvider_Impl::IsReadOnly(this) {
+                    Ok(ok__) => {
+                        pretval.write(ok__);
+                        windows_core::HRESULT(0)
+                    }
+                    Err(err) => {
+                        pretval.write_bytes(0, 1);
+                        err.into()
+                    }
+                }
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            SetValue: SetValue::<Identity, OFFSET>,
+            Value: Value::<Identity, OFFSET>,
+            IsReadOnly: IsReadOnly::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IValueProvider as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IValueProvider {}
 pub type JOBOBJECTINFOCLASS = i32;
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -6276,6 +6748,15 @@ pub const MB_YESNO: i32 = 4;
 pub const MF_STRING: i32 = 0;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MINMAXINFO {
+    pub ptReserved: POINT,
+    pub ptMaxSize: POINT,
+    pub ptMaxPosition: POINT,
+    pub ptMinTrackSize: POINT,
+    pub ptMaxTrackSize: POINT,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MONITORINFO {
     pub cbSize: DWORD,
     pub rcMonitor: RECT,
@@ -6284,6 +6765,7 @@ pub struct MONITORINFO {
 }
 pub const MONITOR_DEFAULTTONEAREST: i32 = 2;
 pub const MONITOR_DEFAULTTONULL: i32 = 0;
+pub const MONITOR_DEFAULTTOPRIMARY: i32 = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MOUSEINPUT {
@@ -6665,6 +7147,7 @@ pub struct RGBQUAD {
 }
 pub const RRF_NOEXPAND: i32 = 268435456;
 pub const RRF_RT_ANY: i32 = 65535;
+pub const RRF_RT_REG_BINARY: i32 = 8;
 pub const RRF_RT_REG_DWORD: i32 = 16;
 pub const RRF_RT_REG_SZ: i32 = 2;
 pub type RowOrColumnMajor = i32;
@@ -6733,6 +7216,7 @@ pub const SPI_SETWORKAREA: i32 = 47;
 pub const SRCCOPY: DWORD = 13369376;
 pub const STILL_ACTIVE: windows_core::NTSTATUS = windows_core::NTSTATUS(0x103_u32 as _);
 pub const SWP_NOACTIVATE: i32 = 16;
+pub const SWP_NOCOPYBITS: i32 = 256;
 pub const SWP_NOMOVE: i32 = 2;
 pub const SWP_NOSIZE: i32 = 1;
 pub const SWP_NOZORDER: i32 = 4;
@@ -6741,6 +7225,7 @@ pub const SW_HIDE: i32 = 0;
 pub const SW_RESTORE: i32 = 9;
 pub const SW_SHOW: i32 = 5;
 pub const SW_SHOWMINNOACTIVE: i32 = 7;
+pub const SW_SHOWNA: i32 = 8;
 pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SW_SHOWNORMAL: i32 = 1;
 pub const SYNCHRONIZE: i32 = 1048576;
@@ -6895,6 +7380,9 @@ impl Default for TRACKMOUSEEVENT {
         unsafe { core::mem::zeroed() }
     }
 }
+pub type ToggleState = i32;
+pub const ToggleState_Off: ToggleState = 0;
+pub const ToggleState_On: ToggleState = 1;
 pub const TokenUser: TOKEN_INFORMATION_CLASS = 1;
 pub type TreeScope = i32;
 pub const TreeScope_Children: TreeScope = 2;
@@ -6933,6 +7421,7 @@ pub const VK_CONTROL: i32 = 17;
 pub const VK_DOWN: i32 = 40;
 pub const VK_END: i32 = 35;
 pub const VK_ESCAPE: i32 = 27;
+pub const VK_F4: i32 = 115;
 pub const VK_HOME: i32 = 36;
 pub const VK_LEFT: i32 = 37;
 pub const VK_LWIN: i32 = 91;
@@ -7030,12 +7519,15 @@ pub const WM_CONTEXTMENU: i32 = 123;
 pub const WM_COPYDATA: i32 = 74;
 pub const WM_CTLCOLORBTN: i32 = 309;
 pub const WM_CTLCOLORDLG: i32 = 310;
+pub const WM_CTLCOLOREDIT: i32 = 307;
 pub const WM_CTLCOLORSTATIC: i32 = 312;
 pub const WM_DISPLAYCHANGE: i32 = 126;
 pub const WM_DPICHANGED: i32 = 736;
 pub const WM_DWMCOLORIZATIONCOLORCHANGED: i32 = 800;
 pub const WM_ENDSESSION: i32 = 22;
 pub const WM_ERASEBKGND: i32 = 20;
+pub const WM_EXITSIZEMOVE: i32 = 562;
+pub const WM_GETMINMAXINFO: i32 = 36;
 pub const WM_GETOBJECT: i32 = 61;
 pub const WM_INITDIALOG: i32 = 272;
 pub const WM_KEYDOWN: i32 = 256;
@@ -7046,7 +7538,9 @@ pub const WM_MOUSEACTIVATE: i32 = 33;
 pub const WM_MOUSELEAVE: i32 = 675;
 pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_MOUSEWHEEL: i32 = 522;
+pub const WM_MOVE: i32 = 3;
 pub const WM_NCDESTROY: i32 = 130;
+pub const WM_NCLBUTTONDOWN: i32 = 161;
 pub const WM_NEXTDLGCTL: i32 = 40;
 pub const WM_NOTIFY: i32 = 78;
 pub const WM_NULL: i32 = 0;
@@ -7055,10 +7549,13 @@ pub const WM_POWERBROADCAST: i32 = 536;
 pub const WM_QUERYENDSESSION: i32 = 17;
 pub const WM_QUIT: i32 = 18;
 pub const WM_SETFOCUS: i32 = 7;
+pub const WM_SETFONT: i32 = 48;
 pub const WM_SETICON: i32 = 128;
 pub const WM_SETTINGCHANGE: i32 = 26;
 pub const WM_SIZE: i32 = 5;
 pub const WM_SYSCOLORCHANGE: i32 = 21;
+pub const WM_SYSKEYDOWN: i32 = 260;
+pub const WM_SYSKEYUP: i32 = 261;
 pub const WM_THEMECHANGED: i32 = 794;
 pub const WM_TIMECHANGE: i32 = 30;
 pub const WM_TIMER: i32 = 275;
@@ -7094,10 +7591,14 @@ pub type WNDPROC = Option<
 >;
 pub type WORD = u16;
 pub type WPARAM = usize;
+pub const WS_CHILD: i32 = 1073741824;
+pub const WS_CLIPCHILDREN: i32 = 33554432;
+pub const WS_CLIPSIBLINGS: i32 = 67108864;
 pub const WS_EX_NOACTIVATE: i32 = 134217728;
 pub const WS_EX_TOOLWINDOW: i32 = 128;
 pub const WS_EX_TOPMOST: i32 = 8;
 pub const WS_OVERLAPPED: i32 = 0;
+pub const WS_OVERLAPPEDWINDOW: i32 = 13565952;
 pub const WS_POPUP: u32 = 2147483648;
 pub const WS_VISIBLE: i32 = 268435456;
 #[repr(C, packed(8))]
