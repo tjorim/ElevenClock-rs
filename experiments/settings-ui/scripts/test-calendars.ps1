@@ -120,7 +120,7 @@ function Get-Use($Process) {
     }
 }
 
-function Get-Named([IntPtr]$Window) {
+function Read-Named([IntPtr]$Window) {
     foreach ($element in $uia::FromHandle($Window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
         try {
             if ($element.Current.Name) {
@@ -128,6 +128,16 @@ function Get-Named([IntPtr]$Window) {
             }
         } catch [Windows.Automation.ElementNotAvailableException] { }
     }
+}
+
+# GPUI builds its accessibility tree only after the first request, so ask until it is there.
+function Get-Named([IntPtr]$Window) {
+    foreach ($i in 1..5) {
+        $found = @(Read-Named $Window)
+        if ($found.Count -gt 3) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $found
 }
 
 # Clicks a control by its accessible name, or, when it has none, at the place the shared
@@ -172,6 +182,17 @@ foreach ($i in 1..10) {
     if ($owner -notmatch 'OOBE|Privacy|WWAHost|CloudExperience') { break }
     if ($i -le 6) { [Windows.Forms.SendKeys]::SendWait('{ENTER}') } else { Stop-Process -Id $ownerId -Force }
     Start-Sleep -Milliseconds 1500
+}
+# Windows opens the Start menu after first-run setup; it would cover every window.
+Start-Sleep -Seconds 3
+foreach ($i in 1..6) {
+    [uint32]$ownerId = 0
+    [Cal]::GetWindowThreadProcessId([Cal]::GetForegroundWindow(), [ref]$ownerId) | Out-Null
+    $owner = (Get-Process -Id $ownerId -ErrorAction SilentlyContinue).ProcessName
+    $setup += "$owner"
+    if ($owner -notmatch 'SearchHost|StartMenu|ShellExperience|ShellHost') { break }
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 1000
 }
 $os = Get-CimInstance Win32_OperatingSystem
 $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
