@@ -64,9 +64,10 @@ Click **Apply** or **OK** to use your changes; **Cancel** discards them, and
 **Reset to defaults** stages the defaults for you to apply. A format that is invalid
 or does not fit the taskbar is explained beside the field and is never applied.
 
-The [website editor](https://tjorim.github.io/ElevenClock-rs/#try) lets you build a
-format with draggable pieces or keyboard controls, preview its appearance and copy
-a share link. Open a compatible link in the app, select **Review template**, then
+[Design your clock](https://tjorim.github.io/ElevenClock-rs/design/) on the website
+previews the clock and the ElevenClock calendar. Build a format with draggable pieces or
+keyboard controls, try the calendar's views and spacing, make your own colors and copy a
+share link. Open a compatible link in the app, select **Review template**, then
 **Apply** when it looks right. The installer and the managed version register these
 links; in the portable version, **Website editor** offers to turn them on. Templates
 include format text, font size and theme; startup and organization settings stay local. See [templates and sharing](docs/design/templates.md)

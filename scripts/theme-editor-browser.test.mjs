@@ -1,22 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve, basename } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { BUILT_INS, parseTheme, themeFileText } from '../site/src/scripts/theme.js';
-
-function browserPath() {
-  if (process.env.CLOCK_TEST_BROWSER) return process.env.CLOCK_TEST_BROWSER;
-  const directories = (process.env.PATH ?? '').split(delimiter);
-  const candidates = process.platform === 'win32'
-    ? [join(process.env['ProgramFiles(x86)'] ?? '', 'Microsoft/Edge/Application/msedge.exe'),
-       join(process.env.ProgramFiles ?? '', 'Microsoft/Edge/Application/msedge.exe'),
-       join(process.env.ProgramFiles ?? '', 'Google/Chrome/Application/chrome.exe')]
-    : directories.flatMap(directory => ['google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge'].map(name => join(directory, name)));
-  return candidates.find(candidate => existsSync(candidate));
-}
+import { runInBrowser, siteScript } from './headless-browser.mjs';
 
 // The page's own markup, without the build: Astro expressions are not needed by
 // the script, which only looks up elements by id.
@@ -34,19 +20,11 @@ function controls() {
 }
 
 test('the theme editor opens files, keeps edits when it refuses one and downloads what it shows', { timeout: 80_000 }, (t) => {
-  const browser = browserPath();
-  if (!browser) {
-    assert.ok(!process.env.CI, 'Install Chromium, Chrome or Edge, or set CLOCK_TEST_BROWSER to its executable.');
-    t.skip('No Chromium, Chrome or Edge found; set CLOCK_TEST_BROWSER to run this test.');
-    return;
-  }
-  const directory = mkdtempSync(join(tmpdir(), 'elevenclock-theme-'));
-  try {
-    const script = pathToFileURL(resolve('site/src/scripts/theme-editor.js')).href;
-    const ocean = { name: 'Ocean <img src=x>', ...BUILT_INS.Forest, font: 'Arial', corner_radius: 0 };
-    const html = `<!doctype html><html><meta charset="utf-8"><body>${controls()}<output id="result" data-status="pending"></output>
+  const ocean = { name: 'Ocean <img src=x>', ...BUILT_INS.Forest, font: 'Arial', corner_radius: 0 };
+  const output = runInBrowser(t, `${controls()}<output id="result" data-status="pending"></output>
       <script type="module">
-        import { setupThemeEditor } from ${JSON.stringify(script)};
+        import { setupThemeEditor } from ${siteScript('theme-editor.js')};
+        import { paintLook } from ${siteScript('calendar-view.js')};
         const result = document.getElementById('result');
         const $ = id => document.getElementById(id);
         const check = (actual, expected, label) => {
@@ -54,7 +32,7 @@ test('the theme editor opens files, keeps edits when it refuses one and download
         };
         const type = (id, value) => { $(id).value = value; $(id).dispatchEvent(new Event('input', { bubbles: true })); };
         const settle = async done => {
-          for (let tries = 0; tries < 200; tries++) { if (done()) return; await new Promise(r => setTimeout(r, 10)); }
+          for (let tries = 0; tries < 3000; tries++) { if (done()) return; await new Promise(r => setTimeout(r, 10)); }
           throw Error('nothing happened; message: ' + $('theme-message').textContent);
         };
         const open = async (name, content) => {
@@ -73,7 +51,7 @@ test('the theme editor opens files, keeps edits when it refuses one and download
         let prompts = 0, answer = false;
         window.confirm = () => { prompts++; return answer; };
         try {
-          setupThemeEditor();
+          const themes = setupThemeEditor({ onLook: look => paintLook($('theme-preview'), look) });
           check($('theme-name').value, 'My Harbor', 'the first theme');
           check($('theme-live').textContent, '', 'nothing is announced on load');
 
@@ -129,39 +107,29 @@ test('the theme editor opens files, keeps edits when it refuses one and download
           $('theme-reset').click();
           check(prompts, 4, 'Reset asks');
           check($('color-today').value, ${JSON.stringify(BUILT_INS.Paper.today)}, 'and returns to the start');
+
+          // Choosing own colors starts from the theme chosen before, unless
+          // that would lose an edit.
+          themes.startFrom('Harbor');
+          check($('theme-name').value, 'My Harbor', 'an untouched theme follows the chosen one');
+          type('color-today', '#000000');
+          themes.startFrom('Paper');
+          check($('theme-name').value, 'My Harbor', 'an edited one stays');
+          check(prompts, 4, 'without asking');
           result.dataset.status = 'passed';
         } catch (error) { result.dataset.status = 'failed'; result.textContent = error.stack; }
-      </script></body></html>`;
-    const fixture = join(directory, 'editor.html');
-    writeFileSync(fixture, html);
-    // Headless browsers occasionally hang on startup on shared CI runners; retry a
-    // timeout once with a fresh profile. Any other failure is reported as is.
-    const args = attempt => ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-      '--allow-file-access-from-files', `--user-data-dir=${join(directory, `profile${attempt}`)}`,
-      '--dump-dom', '--virtual-time-budget=10000', pathToFileURL(fixture).href];
-    let run;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      run = spawnSync(browser, args(attempt), { encoding: 'utf8', timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-      if (run.error?.code !== 'ETIMEDOUT') break;
-    }
-    assert.ifError(run.error);
-    assert.equal(run.status, 0, run.stderr);
-    const output = run.stdout.match(/<output id="result" data-status="passed" data-download="([^"]*)">/);
-    assert.ok(output, run.stdout.slice(run.stdout.indexOf('<output')));
-    const written = new TextEncoder().encode(decodeURIComponent(output[1]));
-    assert.deepEqual(parseTheme(written),
-      { name: 'Deep Sea', ...BUILT_INS.Forest, text: '#14261D', corner_radius: 0 });
+      </script>`, { budget: 120_000 });
+  if (output === undefined) return;
+  const passed = output.match(/<output id="result" data-status="passed" data-download="([^"]*)">/);
+  assert.ok(passed, output.slice(output.indexOf('<output')));
+  const written = new TextEncoder().encode(decodeURIComponent(passed[1]));
+  assert.deepEqual(parseTheme(written),
+    { name: 'Deep Sea', ...BUILT_INS.Forest, text: '#14261D', corner_radius: 0 });
 
-    // The real page has every element the script looks for.
-    const page = readFileSync('site/src/pages/theme-editor.astro', 'utf8');
-    for (const [, id] of controls().matchAll(/ id="([^"]+)"/g)) {
-      const written = page.includes(`id="${id}"`) || /^(pick|color|error)-/.test(id) && page.includes(`id={\`${id.split('-')[0]}-\${field}\`}`);
-      assert.ok(written, `the page has no #${id}`);
-    }
-  } finally {
-    // Verify the exact disposable directory before recursive cleanup on Windows.
-    assert.equal(dirname(resolve(directory)), resolve(tmpdir()));
-    assert.ok(basename(directory).startsWith('elevenclock-theme-'));
-    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  // The real page has every element the script looks for.
+  const page = readFileSync('site/src/pages/design.astro', 'utf8');
+  for (const [, id] of controls().replace('id="theme-preview"', '').matchAll(/ id="([^"]+)"/g)) {
+    const written = page.includes(`id="${id}"`) || /^(pick|color|error)-/.test(id) && page.includes(`id={\`${id.split('-')[0]}-\${field}\`}`);
+    assert.ok(written, `the page has no #${id}`);
   }
 });

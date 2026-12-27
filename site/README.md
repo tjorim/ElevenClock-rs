@@ -32,8 +32,8 @@ pnpm run preview
 
 Preview serves the same URL and repository prefix. `pnpm test` runs the routing,
 link-rewriting, template and theme tests, including headless browser checks of initial
-template hashes, hash navigation and draft confirmation, and of the theme editor's
-files and download. Install Chromium, Chrome
+template hashes, hash navigation and draft confirmation, of the theme editor's files and
+download, and of the calendar preview, the tabs and the forwarding of template links. Install Chromium, Chrome
 or Edge first. The tests detect Edge/Chrome on Windows or a browser on `PATH` on
 Linux; `CLOCK_TEST_BROWSER` can specify its executable. It uses a disposable browser
 profile and local fixture without adding a JavaScript DOM dependency.
@@ -43,19 +43,29 @@ assets and redirect targets must resolve under `/ElevenClock-rs/`.
 
 ## Project structure
 
-- `site/src/pages/index.astro`: the landing page.
-- `site/src/pages/theme-editor.astro`: the calendar theme editor, with its preview of
-  the calendar at the app's 100% sizes.
-- `site/src/scripts/theme.js`: the theme file rules, derived colors and contrast
-  warnings, a JavaScript copy of the app's
-  [`themes.rs`](../crates/clock-windows/src/calendar/themes.rs). `theme-editor.js` is
-  the page's controls. The app and the website are tested against the same
-  [examples](../crates/clock-windows/tests/fixtures/theme-vectors.json); keep them in
-  step when a rule or a built-in theme changes.
+- `site/src/pages/index.astro`: the landing page. `home.js` runs its live clock and the
+  *Try a format* box, and sends a template link on to the design page.
+- `site/src/pages/design.astro`: **Design your clock**. `design.js` connects the preview
+  and the tabs.
+  - `editor.js` is the format editor and `share.js` the links. A link that carries more
+    than the clock is added in `share.js` and `template.js`.
+  - `calendar-dates.js` says which days each calendar view shows and `calendar-layout.js`
+    where they are, both without a DOM. `calendar-view.js` draws them and takes the keys,
+    clicks and wheel. They follow the app's
+    [calendar](../crates/clock-windows/src/calendar.rs); the dates are tested against
+    [shared examples](../crates/clock-core/tests/fixtures/calendar-vectors.json), which
+    [a Rust test](../crates/clock-core/tests/calendar_vectors.rs) writes.
+  - `theme.js`: the theme file rules, derived colors and contrast warnings, a JavaScript
+    copy of the app's [`themes.rs`](../crates/clock-windows/src/calendar/themes.rs).
+    `theme-editor.js` is its controls. The app and the website are tested against the same
+    [examples](../crates/clock-windows/tests/fixtures/theme-vectors.json); keep them in
+    step when a rule or a built-in theme changes.
+- `site/src/pages/theme-editor.astro`: keeps the old address of the theme editor and
+  forwards to the **Colors** tab.
 - `site/src/pages/404.astro`: the not-found page GitHub Pages serves for unknown URLs.
 - `site/lib/describe.mjs`: derives each documentation page's meta description from its
   first paragraph.
-- `site/src/scripts/clock.js`: the format preview and hero clock. It is a small
+- `site/src/scripts/format.js`: the text of the previews. It is a small
   JavaScript copy of the format language in
   [`FORMAT.md`](../crates/clock-core/FORMAT.md); keep the tokens in sync when the
   language changes.

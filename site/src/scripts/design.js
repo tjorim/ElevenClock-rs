@@ -1,0 +1,125 @@
+// The Design your clock page: one preview, and settings in three tabs.
+import { setupEditor } from './editor.js';
+import { setupShare } from './share.js';
+import { setupThemeEditor } from './theme-editor.js';
+import { createCalendar, todayNumber } from './calendar-view.js';
+import { BUILT_INS, CLOCK_COLORS, derivedColors, cssFontFamily } from './theme.js';
+import { render } from './format.js';
+
+const TABS = ['clock', 'calendar', 'colors'];
+
+// Tabs with an address each, in the query so that a template in the fragment
+// stays. Hidden panels keep what is in them.
+export function setupTabs() {
+  const tabs = TABS.map(name => document.getElementById(`tab-${name}`));
+  function select(name, { focus = false, address = true } = {}) {
+    for (const [at, tab] of tabs.entries()) {
+      const chosen = TABS[at] === name;
+      tab.setAttribute('aria-selected', String(chosen));
+      tab.tabIndex = chosen ? 0 : -1;
+      document.getElementById(`panel-${TABS[at]}`).hidden = !chosen;
+      if (chosen && focus) tab.focus();
+    }
+    if (!address) return;
+    const url = new URL(location.href);
+    url.searchParams.set('tab', name);
+    history.replaceState(history.state, '', url);
+  }
+  tabs.forEach((tab, at) => {
+    tab.addEventListener('click', () => select(TABS[at]));
+    tab.addEventListener('keydown', event => {
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: TABS.length - 1 }[event.key];
+      if (to === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      select(TABS[(to + TABS.length) % TABS.length], { focus: true });
+    });
+  });
+  const wanted = new URLSearchParams(location.search).get('tab');
+  select(TABS.includes(wanted) ? wanted : 'clock', { address: false });
+  return select;
+}
+
+export function setupDesign() {
+  const byId = id => document.getElementById(id);
+  const select = setupTabs();
+  const dark = window.matchMedia('(prefers-color-scheme: dark)');
+
+  // The clock on the taskbar keeps the last format, size and theme that worked.
+  let clock = { format: byId('format').value, font: 9, theme: 'system' };
+  const clockText = byId('preview-clock');
+  function drawClock(now = new Date()) {
+    clockText.textContent = render(clock.format, now);
+    clockText.style.fontSize = `${clock.font}pt`;
+    clockText.closest('.taskbar').dataset.theme = clock.theme;
+  }
+
+  const view = byId('calendar-view'), spacing = byId('calendar-spacing');
+  const parts = {
+    weekNumbers: byId('calendar-weeks'), todayButton: byId('calendar-today'), selectedDay: byId('calendar-selected'),
+  };
+  const options = () => ({
+    view: view.value, spacing: spacing.value,
+    ...Object.fromEntries(Object.entries(parts).map(([name, box]) => [name, box.checked])),
+  });
+  const calendar = createCalendar(byId('calendar'), { stage: byId('stage'), format: clock.format, options: options() });
+  for (const control of [view, spacing, ...Object.values(parts)]) {
+    control.addEventListener('change', () => calendar.setOptions(options()));
+  }
+
+  // Colors: those of the clock, a built-in theme or your own.
+  const source = () => document.querySelector('input[name="calendar-theme"]:checked').value;
+  const ownPanel = byId('theme-own');
+  let own, builtIn = 'Harbor';
+  function paint() {
+    const chosen = source();
+    ownPanel.hidden = chosen !== 'custom';
+    if (chosen === 'custom') { calendar.paint(own); return; }
+    let colors;
+    if (chosen === 'follow') {
+      // *System* and *Match taskbar* go by the light or dark mode of Windows.
+      const mode = clock.theme === 'light' || clock.theme === 'dark' ? clock.theme : dark.matches ? 'dark' : 'light';
+      colors = CLOCK_COLORS[mode];
+    } else {
+      colors = { ...BUILT_INS[chosen], ...derivedColors(BUILT_INS[chosen]) };
+    }
+    calendar.paint({ colors, font: cssFontFamily() });
+  }
+  const themes = setupThemeEditor({
+    onLook: look => { own = look; if (source() === 'custom') calendar.paint(own); },
+  });
+  for (const radio of document.querySelectorAll('input[name="calendar-theme"]')) {
+    radio.addEventListener('change', () => {
+      if (radio.value === 'custom') themes.startFrom(builtIn);
+      else if (radio.value !== 'follow') builtIn = radio.value;
+      paint();
+    });
+  }
+  if (new URLSearchParams(location.search).get('theme') === 'custom') {
+    document.querySelector('input[name="calendar-theme"][value="custom"]').checked = true;
+  }
+  dark.addEventListener('change', paint);
+
+  let share, last;
+  function changed(value) {
+    last = value;
+    share?.update(value && { clock: value });
+    if (!value) return;
+    const themed = value.theme !== clock.theme;
+    clock = value;
+    drawClock();
+    calendar.setFormat(clock.format);
+    if (themed) paint();
+  }
+  const editor = setupEditor(changed);
+  share = setupShare(editor, () => select('clock'));
+  share.update(last && { clock: last });
+  paint();
+  share.loadHash();
+
+  drawClock();
+  setInterval(() => {
+    const now = new Date();
+    drawClock(now);
+    calendar.setToday(todayNumber(now));
+  }, 1000);
+}
