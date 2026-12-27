@@ -59,6 +59,20 @@ BEGIN
     PUSHBUTTON "&Apply", 1105, 284, 328, 48, 14, WS_TABSTOP
 END
 
+// The banner of an update, placed over the introduction line and shown only while an
+// update is announced. No access keys: its buttons are beside every page, and no
+// letter of their names is free on all of them. No DS_CONTROL, which would drop the
+// border.
+118 DIALOGEX 0, 0, 324, 24
+STYLE DS_SETFONT | WS_CHILD | WS_BORDER
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Segoe UI Variable Text"
+BEGIN
+    LTEXT "", 1120, 8, 5, 186, 14, SS_CENTERIMAGE | SS_NOPREFIX
+    PUSHBUTTON "What's new", 1121, 198, 5, 66, 14, WS_TABSTOP
+    PUSHBUTTON "Dismiss", 1122, 268, 5, 48, 14, WS_TABSTOP
+END
+
 // Page 1: Date and time.
 111 DIALOGEX 0, 0, 324, 208
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
@@ -226,7 +240,9 @@ BEGIN
     PUSHBUTTON "Re&port a problem", 1506, 90, 175, 85, 14, WS_TABSTOP
     LTEXT "Share diagnostics with your IT administrator.", 1507, 90, 176, 230, 12, NOT WS_VISIBLE
     LTEXT "", 1505, 4, 192, 316, 14
-    LTEXT "", 1107, 4, 212, 316, 10
+    LTEXT "", 1107, 4, 212, 228, 10
+    // Shown in every mode, unlike the update controls below it.
+    PUSHBUTTON "&What's new", 1510, 236, 209, 84, 14, WS_TABSTOP
     PUSHBUTTON "GitH&ub Releases", 1108, 4, 226, 90, 14, WS_TABSTOP
     PUSHBUTTON "Check &now", 1109, 98, 226, 66, 14, WS_TABSTOP
     AUTOCHECKBOX "Check for updates auto&matically", 1110, 170, 227, 150, 12, WS_TABSTOP

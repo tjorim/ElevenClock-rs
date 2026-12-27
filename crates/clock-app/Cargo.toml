@@ -11,6 +11,10 @@ license.workspace = true
 name = "elevenclock-rs"
 path = "src/main.rs"
 
+[features]
+# See `clock-windows`; never in a release build.
+whats-new-test = ["clock-windows/whats-new-test"]
+
 [target.'cfg(windows)'.dependencies]
 clock-core.workspace = true
 clock-windows.workspace = true

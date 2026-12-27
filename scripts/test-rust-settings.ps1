@@ -304,7 +304,7 @@ try {
     $fileVersion = $app.MainModule.FileVersionInfo.ProductVersion
     Assert ([SettingsNative]::Text((Control $window $PAGE.Support 1107)) -eq "ElevenClock-rs $fileVersion") 'Settings version must match the executable product version'
     # The version and update controls belong to the Support page alone.
-    foreach ($id in 1107, 1108, 1109, 1110) {
+    foreach ($id in 1107, 1108, 1109, 1110, 1510) {
         Assert ((Control $window 0 $id) -eq [IntPtr]::Zero) "Control $id must not sit below every tab"
         Assert ((Control $window $PAGE.Support $id) -ne [IntPtr]::Zero) "Missing Support control $id"
         Assert (-not [SettingsNative]::IsWindowVisible((Control $window $PAGE.Support $id))) "Control $id must be hidden on other tabs"
@@ -377,6 +377,9 @@ try {
     Assert ([SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%y%V.%u') 'Saved format must be shown after reopening'
     Assert ([SettingsNative]::Text((Control $window 0 1101)) -like 'ElevenClock-rs keeps running*') 'Welcome text must only show once'
     Assert ([SettingsNative]::GetForegroundWindow() -eq $window) 'The second launch must bring Settings to the front'
+    # A new installation starts at its own version and announces nothing.
+    Assert-Saved ('"last_seen_version"\s*:\s*"' + [regex]::Escape($fileVersion) + '"') 'The first run did not store the running version'
+    Assert (-not [SettingsNative]::IsWindowVisible((Control $window 0 118))) 'A new installation must not show the banner of an update'
     $steps.cancel = 'Cancel discarded the draft, the clock kept running and a second launch refocused Settings'
 
     # 8-theme. The calendar theme: the folder is read only when the list is reached,
@@ -786,7 +789,7 @@ try {
     $pageRect = New-Object SettingsNative+Rect
     [SettingsNative]::GetWindowRect((Control $window 0 $PAGE.Support), [ref]$pageRect) | Out-Null
     $rects = @{}
-    foreach ($id in 1501, 1502, 1503, 1504, 1505, 1506, 1509, 1107, 1108, 1109, 1110) {
+    foreach ($id in 1501, 1502, 1503, 1504, 1505, 1506, 1509, 1510, 1107, 1108, 1109, 1110) {
         $r = New-Object SettingsNative+Rect
         [SettingsNative]::GetWindowRect((Control $window $PAGE.Support $id), [ref]$r) | Out-Null
         Assert (($r.Left -ge $pageRect.Left) -and ($r.Top -ge $pageRect.Top) -and ($r.Right -le $pageRect.Right) -and ($r.Bottom -le $pageRect.Bottom)) "Support control $id lies outside its page"
@@ -802,7 +805,7 @@ try {
     # What a screen reader is given: a name, a role and keyboard focusability. Edits are
     # named by the label before them; this is the data Narrator speaks, not its speech.
     $names = [ordered]@{}
-    foreach ($entry in @(@(1501, 'status', 'Status*'), @(1502, 'refresh', 'Refresh status'), @(1503, 'report', 'Report text*'), @(1504, 'copy', 'Copy diagnostics'), @(1506, 'fileIssue', 'Report a problem'), @(1509, 'logs', 'Open log folder'), @(1108, 'releases', 'GitHub Releases'), @(1109, 'checkNow', 'Check now'), @(1110, 'automatic', 'Check for updates automatically'))) {
+    foreach ($entry in @(@(1501, 'status', 'Status*'), @(1502, 'refresh', 'Refresh status'), @(1503, 'report', 'Report text*'), @(1504, 'copy', 'Copy diagnostics'), @(1506, 'fileIssue', 'Report a problem'), @(1509, 'logs', 'Open log folder'), @(1510, 'whatsNew', "What's new"), @(1108, 'releases', 'GitHub Releases'), @(1109, 'checkNow', 'Check now'), @(1110, 'automatic', 'Check for updates automatically'))) {
         $handle = Control $window $PAGE.Support $entry[0]
         $names[$entry[1]] = [SettingsNative]::AccessibleName($handle)
         Assert ($names[$entry[1]] -like $entry[2]) "Support $($entry[1]) accessible name was '$($names[$entry[1]])', expected '$($entry[2])'"
@@ -812,8 +815,8 @@ try {
     # Refresh status answers within the bound and never leaves the dialog busy.
     $feedback = Control $window $PAGE.Support 1505
     # Keyboard only: Tab walks status, Refresh, Open log folder, report, Copy, Report a problem and the
-    # update controls, then leaves the page; Alt+M toggles the checkbox and Alt+F presses Refresh.
-    $supportOrder = 1501, 1502, 1509, 1503, 1504, 1506, 1108, 1109, 1110, 1003
+    # What's new and the update controls, then leaves the page; Alt+M toggles the checkbox and Alt+F presses Refresh.
+    $supportOrder = 1501, 1502, 1509, 1503, 1504, 1506, 1510, 1108, 1109, 1110, 1003
     $actual = @()
     1..$supportOrder.Count | ForEach-Object { Press 9; $actual += Focused-Id $window }
     Assert (($actual -join ',') -eq ($supportOrder -join ',')) "Support tab order was $($actual -join ',') but expected $($supportOrder -join ',')"

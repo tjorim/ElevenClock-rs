@@ -48,7 +48,9 @@ find the silent commands, detection and exit codes in the
 
 ## Use
 
-The first launch opens **Settings**. Closing Settings keeps the clock running.
+The first launch opens **Settings**. Closing Settings keeps the clock running. After an
+update with something new, Settings and the clock's menu offer **What's new** until you
+have seen it; it opens in your browser.
 
 | Settings page | What you can change |
 | --- | --- |
@@ -57,7 +59,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md), spacing, view and parts for the ElevenClock calendar |
 | Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
-| Support | Status, **Copy diagnostics**, the app version and update checks |
+| Support | Status, **Copy diagnostics**, the app version, **What's new** and update checks |
 | Templates | Review shared format-and-appearance links, copy your own template link, save/load/delete local presets, and enable `elevenclock://` links for your Windows account |
 
 Click **Apply** or **OK** to use your changes; **Cancel** discards them, and

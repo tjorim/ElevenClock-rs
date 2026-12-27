@@ -9,7 +9,12 @@ are in [product name](product-name.md).
 
 ## Publishing a release
 
-1. Set `version` in the root `Cargo.toml` and merge that change to `main`.
+1. Set `version` in the root `Cargo.toml` and merge that change to `main`. In the same
+   change, decide what [users hear of it](design/settings.md#whats-new-after-an-update)
+   in `crates/clock-windows/src/whats_new.rs`: set `NOTES_VERSION` to this version if it
+   has changes worth listing, and `HIGHLIGHT_VERSION` too if they are worth a Windows
+   notification; otherwise leave them. A version they name needs its own
+   `## Version X.Y.Z` entry on the What's new page.
 2. Tag the merge commit `v<version>` and push the tag:
 
    ```sh

@@ -1,7 +1,11 @@
 # Development-only UI feasibility checks on an ephemeral Windows CI desktop.
 # Uses supported high-contrast APIs and Windows Settings UI for display scaling.
 # Does not use private DPI APIs, alter the product or ship with the executable.
-param([string]$OutputDirectory = 'native-evidence/matrix')
+param(
+    [string]$OutputDirectory = 'native-evidence/matrix',
+    # A debug build with something to announce, to also capture the banner of an update.
+    [string]$NewsExecutable = ''
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -119,6 +123,10 @@ $results = [ordered]@{highContrast = 'not run'; scaling = 'not run'; displayCont
 function Run-Prototype([string]$Case, [int]$Dpi = 0, [string]$Close = 'Window') {
     & pwsh -NoProfile -File scripts/test-rust-settings.ps1 -OutputDirectory (Join-Path $OutputDirectory $Case) -ExpectedDpi $Dpi -CloseGesture $Close
     if ($LASTEXITCODE -ne 0) { throw "Native prototype failed in $Case" }
+    if ($NewsExecutable -and $Case -notlike 'keyboard-*') {
+        & pwsh -NoProfile -File scripts/test-rust-whats-new.ps1 -Executable $NewsExecutable -LayoutOnly -OutputDirectory (Join-Path $OutputDirectory $Case) -ExpectedDpi $Dpi
+        if ($LASTEXITCODE -ne 0) { throw "The banner of an update failed in $Case" }
+    }
 }
 try {
     [UiEnvironment]::Apply(($original.Flags -bor 1), 'High Contrast Black')
