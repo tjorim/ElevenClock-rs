@@ -39,9 +39,9 @@ reviewed set and on missing LICENSE, COPYING or NOTICE text.
   LGPL is an alternative, MIT is selected. **Do not add a dependency whose license requires
   source distribution** (MPL-2.0, or (L)GPL without a permissive alternative) without
   revisiting this decision.
-- Where an OR expression offers MIT, this project selects MIT. That does not approve
-  standalone BSD-2-Clause, the LLVM exception or any arbitrary expression containing MIT:
-  each accepted expression is listed in the checker.
+- Where a reviewed OR expression also offers LGPL, BSD-2-Clause or the LLVM exception, this
+  project selects MIT. That approves none of those on their own, nor any other expression
+  containing MIT: each accepted expression is listed in the checker.
 - Original notices that a crate does not publish are retained in the
   [supplemental notice manifest](dependency-notices/README.md). These are not exemptions.
 

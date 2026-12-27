@@ -13,8 +13,8 @@ case-insensitive, so ours differs by more than case. `--startup` starts the cloc
 and does nothing when an instance already runs.
 
 Startup is never turned on for the user, and a stale or moved entry is never rewritten
-silently: launching the app, opening the page and clearing an unchecked box leave it
-alone. Installed and portable copies share the value name on purpose: only one of them can
+silently: launching the app and opening the page leave it alone, and only **Repair** points
+it at this executable (clearing the checkbox removes it). Installed and portable copies share the value name on purpose: only one of them can
 start at sign-in, and the page says which.
 
 ## Managed mode: the launcher is the registered program
