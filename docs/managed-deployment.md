@@ -278,7 +278,8 @@ launcher, its `source.txt`, `template-links.txt` and staged copies, and starts t
 Login startup stays as the user had it, but starts the app directly. Preferences, presets,
 logs and the inventory folder stay. As every installation does, setup registers the
 `elevenclock:` links, also for a user who had turned them off. The same command replaces a portable copy. Exit codes
-and details are in [Replacing a managed or portable copy](releasing.md#replacing-a-managed-or-portable-copy).
+and details are in
+[Switch from a managed or portable copy](installer-deployment.md#switch-from-a-managed-or-portable-copy).
 
 - **Keep the share until every account has moved.** Accounts that have not still update
   from it. Setup does not touch the share or its reports, and a switched account

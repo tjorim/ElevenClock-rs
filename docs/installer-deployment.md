@@ -86,8 +86,7 @@ clock does not exit in time, setup stops with code 7 and changes no files. A clo
 was not running is not started.
 
 A running portable copy is closed too, and that same copy is started again unless you use
-`/REPLACEOTHER`, which starts the installed copy instead. The full rules are in
-[Installing while the clock runs](releasing.md#installing-while-the-clock-runs).
+`/REPLACEOTHER`, which starts the installed copy instead.
 
 If you wrap the command in PowerShell, do not use `Start-Process -Wait`. It also waits for
 the clock that setup starts. Wait for the setup process only:
@@ -273,9 +272,6 @@ What can go wrong:
   Tell the user to start it from the Start menu.
 - **The user starts the clock while setup is working,** by hand or by signing in. That clock
   does not stay open. The user starts it again afterwards.
-
-The exact rules are in
-[Replacing a managed or portable copy](releasing.md#replacing-a-managed-or-portable-copy).
 
 ## Replace the original ElevenClock
 

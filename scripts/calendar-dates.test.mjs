@@ -81,7 +81,7 @@ test('the range and the ISO week are the app’s', () => {
   assert.deepEqual(isoWeek(day('2025-12-29')), { year: 2026, week: 1 });
 });
 
-// The sizes in docs/design/interaction.md, which the app's own tests hold to.
+// The app's own sizes, which its tests in calendar.rs hold to.
 test('the calendar is as large as the app’s in every view and spacing', () => {
   const sizes = {
     month: [[280, 298], [302, 344], [392, 454], [240, 262, 340]],

@@ -8,7 +8,8 @@ contracts to keep.
 
 ## Design
 
-How each part behaves and why: the interfaces, states and limits a reader needs.
+Why each part behaves as it does: the reasons, the limits and what is surprising about
+Windows. What the code and tests already say is not repeated.
 
 | Topic | File |
 | --- | --- |
