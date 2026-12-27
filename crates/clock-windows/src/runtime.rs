@@ -468,6 +468,16 @@ pub trait Platform {
     fn set_update_announced(&mut self, _announced: bool) {}
     /// Ask the application to open the changes (Settings owns the preferences).
     fn open_release_notes(&mut self) {}
+    /// Whether a notification would reach the user now: the tray icon is there to
+    /// carry it, and the user is at the screen.
+    fn can_notify(&mut self) -> bool {
+        false
+    }
+    /// Show the notification about an update's changes. True when Windows accepted
+    /// it.
+    fn show_update_notification(&mut self) -> bool {
+        false
+    }
     /// (Re-)register the notification-area icon. Called at start, from the shell
     /// replacement path and, while [`Platform::tray_missing`], from the recovery
     /// poll. Failure is expected while Explorer starts or is too busy to answer.
@@ -821,6 +831,18 @@ impl<P: Platform> Runtime<P> {
     }
     pub fn platform_mut(&mut self) -> &mut P {
         &mut self.platform
+    }
+    /// Whether it is the moment for the notification about an update: a clock is up,
+    /// the session is not known to be locked and the platform can notify. The caller
+    /// asks again after later messages until then; nothing is scheduled for it.
+    pub fn update_notification_due(&mut self) -> bool {
+        !self.finished
+            && !self.state().is_locked()
+            && self
+                .taskbar_diagnostics()
+                .iter()
+                .any(|bar| bar.state == OverlayState::Visible)
+            && self.platform.can_notify()
     }
     pub fn state(&self) -> &State {
         self.state.as_ref().expect("state is restored after reduce")

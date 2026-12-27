@@ -82,19 +82,17 @@ impl MenuCommand {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MenuItem {
+pub struct MenuItem<'a> {
     pub command: MenuCommand,
-    pub label: &'static str,
+    pub label: &'a str,
     /// Drawn bold and chosen by Enter on the menu's first item.
     pub default: bool,
 }
-/// The menu item that opens the changes of this version.
-pub const WHATS_NEW_LABEL: &str = concat!("What's new in ", env!("CARGO_PKG_VERSION"));
-
 /// The menu for the current state. The pause item names the action it performs.
-/// `announced` adds the changes of an update below Settings. No label carries an
-/// ampersand, so Windows takes each first letter as its key; they all differ.
-pub fn menu_items(paused: bool, announced: bool) -> Vec<MenuItem> {
+/// `news`, the label of an announced update's changes, adds them below Settings. No
+/// label carries an ampersand, so Windows takes each first letter as its key; they
+/// all differ.
+pub fn menu_items(paused: bool, news: Option<&str>) -> Vec<MenuItem<'_>> {
     let mut items = vec![
         MenuItem {
             command: MenuCommand::Settings,
@@ -121,12 +119,12 @@ pub fn menu_items(paused: bool, announced: bool) -> Vec<MenuItem> {
             default: false,
         },
     ];
-    if announced {
+    if let Some(label) = news {
         items.insert(
             1,
             MenuItem {
                 command: MenuCommand::WhatsNew,
-                label: WHATS_NEW_LABEL,
+                label,
                 default: false,
             },
         );
@@ -343,8 +341,8 @@ mod tests {
 
     #[test]
     fn menu_includes_retry_and_state_aware_pause_label() {
-        let running = menu_items(false, false);
-        let paused = menu_items(true, false);
+        let running = menu_items(false, None);
+        let paused = menu_items(true, None);
         assert_eq!(
             running.iter().map(|item| item.command).collect::<Vec<_>>(),
             [
@@ -368,13 +366,10 @@ mod tests {
     #[test]
     fn an_announced_update_adds_its_changes_below_settings() {
         for paused in [false, true] {
-            let mut items = menu_items(paused, true);
+            let mut items = menu_items(paused, Some("What's new in 0.6.0"));
             assert_eq!(items[1].command, MenuCommand::WhatsNew);
             assert!(!items[1].default);
-            assert_eq!(
-                items[1].label,
-                format!("What's new in {}", env!("CARGO_PKG_VERSION"))
-            );
+            assert_eq!(items[1].label, "What's new in 0.6.0");
             assert_eq!(
                 MenuCommand::from_id(items[1].command.id()),
                 Some(items[1].command)
@@ -385,7 +380,7 @@ mod tests {
             keys.dedup();
             assert_eq!(keys.len(), items.len());
             items.remove(1);
-            assert_eq!(items, menu_items(paused, false));
+            assert_eq!(items, menu_items(paused, None));
         }
     }
 

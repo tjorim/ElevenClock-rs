@@ -94,6 +94,7 @@ struct Fake {
     /// Every family override handed to the renderer.
     families: Vec<Option<String>>,
     inventory_changed: bool,
+    user_away: bool,
     shell: Option<ShellIdentity>,
     observations: BTreeMap<u64, Observation>,
     overlays: HashSet<TaskbarKey>,
@@ -137,6 +138,7 @@ impl Fake {
             font_changed: false,
             families: Vec::new(),
             inventory_changed: false,
+            user_away: false,
             shell: shell(10, 1),
             observations: BTreeMap::new(),
             overlays: HashSet::new(),
@@ -323,6 +325,9 @@ impl Platform for Fake {
     }
     fn open_release_notes(&mut self) {
         self.calls.push(Call::OpenReleaseNotes);
+    }
+    fn can_notify(&mut self) -> bool {
+        !self.user_away
     }
     fn restore_tray(&mut self) {
         self.calls.push(Call::RestoreTray);
@@ -1723,6 +1728,29 @@ fn the_menu_reports_the_current_mode_and_dispatches_exactly_the_chosen_command()
         take(&mut runtime),
         vec![Call::ShowMenu(at, false), Call::OpenReleaseNotes]
     );
+}
+
+#[test]
+fn an_update_is_notified_only_with_a_clock_up_and_the_user_there() {
+    let mut runtime = runtime(Monitors::All);
+    assert!(!runtime.update_notification_due(), "no clock yet");
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    assert!(runtime.update_notification_due());
+    runtime.platform.user_away = true;
+    assert!(
+        !runtime.update_notification_due(),
+        "locked before the start"
+    );
+    runtime.platform.user_away = false;
+    runtime.handle(Input::Signal(Signal::SessionLocked));
+    assert!(!runtime.update_notification_due());
+    runtime.handle(Input::Signal(Signal::SessionUnlocked));
+    // Unlocking looks at the taskbars again before a clock returns.
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    assert!(runtime.update_notification_due());
+    runtime.platform.menu_choice = Some(MenuCommand::TogglePause);
+    runtime.handle(Input::Action(UserAction::ShowMenu(None)));
+    assert!(!runtime.update_notification_due(), "paused: no clock up");
 }
 
 #[test]

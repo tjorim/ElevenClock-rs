@@ -79,6 +79,8 @@ pub struct StoredPreferences {
     template_links_declined: bool,
     /// The version whose changes the user has seen; see [`crate::whats_new`].
     last_seen_version: Option<String>,
+    /// The version the user was last notified about.
+    last_notified_notes_version: Option<String>,
     needs_migration: bool,
 }
 impl Default for StoredPreferences {
@@ -91,6 +93,7 @@ impl Default for StoredPreferences {
             updates: UpdateHistory::default(),
             template_links_declined: false,
             last_seen_version: None,
+            last_notified_notes_version: None,
             needs_migration: false,
         }
     }
@@ -119,6 +122,8 @@ pub struct PreferenceSession<S> {
     declined_unsaved: bool,
     /// The notes were opened in this run, saved or not.
     notes_opened: Option<String>,
+    /// The version notified about in this run, saved or not.
+    notified: Option<String>,
 }
 impl<S: PreferencesStore> PreferenceSession<S> {
     pub fn open(mut store: S) -> Self {
@@ -142,6 +147,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             load_error,
             declined_unsaved: false,
             notes_opened: None,
+            notified: None,
         }
     }
     pub fn update_history(&self) -> &UpdateHistory {
@@ -178,26 +184,55 @@ impl<S: PreferencesStore> PreferenceSession<S> {
         self.active = next;
         Ok(())
     }
-    /// Whether to say that the app was updated to `running`.
-    pub fn announces_update(&self, running: &str) -> bool {
-        self.notes_opened.is_none()
-            && whats_new::announces(
-                running,
-                self.active.last_seen_version.as_deref(),
-                self.active.first_run_completed,
-                self.load_error.is_none(),
-            )
+    /// What [`whats_new::Release`] decides on.
+    fn seen(&self) -> whats_new::Seen<'_> {
+        whats_new::Seen {
+            last_seen: self
+                .notes_opened
+                .as_deref()
+                .or(self.active.last_seen_version.as_deref()),
+            last_notified: self
+                .notified
+                .as_deref()
+                .or(self.active.last_notified_notes_version.as_deref()),
+            first_run_completed: self.active.first_run_completed,
+            loaded: self.load_error.is_none(),
+        }
     }
-    /// The notes about `running` were opened. Only an announced update is stored, so
-    /// that a patch version writes nothing and a downgrade leaves the value alone.
-    /// The announcement ends for this run even when saving fails.
-    pub fn release_notes_opened(&mut self, running: &str) -> Result<(), StoreError> {
-        if !self.announces_update(running) {
+    /// Whether to show the banner and the menu item of an update.
+    pub fn announces_update(&self, release: &whats_new::Release) -> bool {
+        release.announces(&self.seen())
+    }
+    /// Whether to show the Windows notification of an update.
+    pub fn notifies_update(&self, release: &whats_new::Release) -> bool {
+        release.notifies(&self.seen())
+    }
+    /// The changes were opened or dismissed. Only when something was announced is
+    /// the running version stored, so that other updates write nothing and a
+    /// downgrade leaves the value alone. It ends for this run even when saving fails.
+    pub fn release_notes_seen(&mut self, release: &whats_new::Release) -> Result<(), StoreError> {
+        let unnotified = whats_new::Seen {
+            last_notified: None,
+            ..self.seen()
+        };
+        if !release.announces(&unnotified) && !release.notifies(&unnotified) {
             return Ok(());
         }
-        self.notes_opened = Some(running.to_owned());
+        self.notes_opened = Some(release.running.to_owned());
         let mut next = self.active.clone();
         next.last_seen_version = self.notes_opened.clone();
+        self.store.save(&next)?;
+        self.active = next;
+        Ok(())
+    }
+    /// The notification was shown. It is not repeated, also when saving fails.
+    pub fn update_notified(&mut self, release: &whats_new::Release) -> Result<(), StoreError> {
+        if !self.notifies_update(release) {
+            return Ok(());
+        }
+        self.notified = Some(release.highlight.to_owned());
+        let mut next = self.active.clone();
+        next.last_notified_notes_version = self.notified.clone();
         self.store.save(&next)?;
         self.active = next;
         Ok(())
@@ -250,12 +285,16 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             template_links_declined: self.template_links_declined(),
             // A new installation starts at the version it was set up with.
             last_seen_version: if first_run_completed && !self.active.first_run_completed {
-                Some(whats_new::RUNNING.to_owned())
+                Some(whats_new::RELEASE.running.to_owned())
             } else {
                 self.notes_opened
                     .clone()
                     .or_else(|| self.active.last_seen_version.clone())
             },
+            last_notified_notes_version: self
+                .notified
+                .clone()
+                .or_else(|| self.active.last_notified_notes_version.clone()),
             needs_migration: false,
         };
         self.store.save(&next)?;
@@ -391,6 +430,9 @@ struct Document {
     // value, so that anything else than text costs only this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_seen_version: Option<serde_json::Value>,
+    // Also version 14: the version the user was notified about; read like the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_notified_notes_version: Option<serde_json::Value>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -508,6 +550,11 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             .as_ref()
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
+        last_notified_notes_version: doc
+            .last_notified_notes_version
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
         needs_migration: version != VERSION,
     })
 }
@@ -570,6 +617,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         calendar_view: p.calendar_options().view.stored().map(Into::into),
         template_links_declined: value.template_links_declined.then_some(true),
         last_seen_version: value.last_seen_version.clone().map(Into::into),
+        last_notified_notes_version: value.last_notified_notes_version.clone().map(Into::into),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -1141,17 +1189,30 @@ mod tests {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     }
 
-    /// A completed first run as 0.5.0 left it: no stored version.
+    /// A completed first run as 0.5.0 left it: version 10, without a stored version.
     fn updated_from_0_5() -> (tempfile::TempDir, PathBuf) {
         let (dir, store) = temporary();
         let path = store.path.clone();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            &path,
-            br#"{"version":14,"format":"%H:%M","monitors":"all","font_size_pt":9,"theme":"system","first_run_completed":true,"update_check_enabled":false,"bold":false,"italic":false,"cover_windows_clock":false}"#,
-        )
+        let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../tests/fixtures/preferences/v10-defaults.json"
+        ))
         .unwrap();
+        document["first_run_completed"] = true.into();
+        fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
         (dir, path)
+    }
+
+    /// A release with changes in 0.6.0 that are worth a notification.
+    fn release(running: &str) -> whats_new::Release<'_> {
+        whats_new::Release {
+            running,
+            notes: "0.6.0",
+            highlight: "0.6.0",
+        }
+    }
+    fn open(path: &Path) -> PreferenceSession<LocalPreferencesStore> {
+        PreferenceSession::open(LocalPreferencesStore::temporary(path.to_path_buf()))
     }
 
     #[test]
@@ -1159,58 +1220,87 @@ mod tests {
         let (_dir, store) = temporary();
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
-        assert!(!session.announces_update("99.0.0"));
+        assert!(!session.announces_update(&release("99.0.0")));
         // Applying during the first run is not the end of it.
         session.apply(changed()).unwrap();
         assert_eq!(written(&path).get("last_seen_version"), None);
-        assert!(!session.announces_update("99.0.0"));
+        assert!(!session.announces_update(&release("99.0.0")));
         session.complete_first_run().unwrap();
-        assert_eq!(written(&path)["last_seen_version"], whats_new::RUNNING);
-        assert!(!session.announces_update(whats_new::RUNNING));
+        assert_eq!(
+            written(&path)["last_seen_version"],
+            whats_new::RELEASE.running
+        );
     }
 
     #[test]
-    fn an_update_is_announced_until_the_notes_are_opened() {
+    fn an_update_is_announced_until_the_changes_are_seen() {
         let (_dir, path) = updated_from_0_5();
+        let mut session = open(&path);
+        // Opening migrated the file; asking writes nothing more.
         let before = fs::read(&path).unwrap();
-        let mut session = PreferenceSession::open(LocalPreferencesStore::temporary(path.clone()));
-        assert!(session.announces_update("0.6.0"));
-        // Asking writes nothing, and other saves neither end nor store it.
+        let release = release("0.6.0");
+        assert!(session.announces_update(&release));
+        assert!(session.notifies_update(&release));
         assert_eq!(fs::read(&path).unwrap(), before);
+        // Other saves neither end nor store it.
         session.apply(changed()).unwrap();
         session.decline_template_links().unwrap();
         assert_eq!(written(&path).get("last_seen_version"), None);
-        assert!(session.announces_update("0.6.0"));
+        assert!(session.announces_update(&release));
 
         let mut expected = written(&path);
-        session.release_notes_opened("0.6.0").unwrap();
+        session.release_notes_seen(&release).unwrap();
         expected["last_seen_version"] = "0.6.0".into();
         assert_eq!(written(&path), expected);
-        assert!(!session.announces_update("0.6.0"));
+        assert!(!session.announces_update(&release));
+        assert!(!session.notifies_update(&release));
         // Reset and later saves keep it.
         session.apply(session.reset_draft()).unwrap();
         session
             .save_update_history(UpdateHistory::default())
             .unwrap();
         assert_eq!(written(&path)["last_seen_version"], "0.6.0");
-        let reopened = PreferenceSession::open(LocalPreferencesStore::temporary(path));
-        assert!(!reopened.announces_update("0.6.0"));
-        assert!(!reopened.announces_update("0.6.1"));
-        assert!(reopened.announces_update("0.7.0"));
+        assert!(!open(&path).announces_update(&release));
     }
 
     #[test]
-    fn a_patch_update_and_a_downgrade_write_nothing() {
+    fn the_notification_is_stored_once_and_leaves_the_menu_item() {
         let (_dir, path) = updated_from_0_5();
+        let mut session = open(&path);
+        let release = release("0.6.0");
+        let mut expected = written(&path);
+        session.update_notified(&release).unwrap();
+        expected["last_notified_notes_version"] = "0.6.0".into();
+        assert_eq!(written(&path), expected);
+        assert!(!session.notifies_update(&release));
+        assert!(session.announces_update(&release));
+        session.apply(changed()).unwrap();
+        let mut session = open(&path);
+        assert!(!session.notifies_update(&release));
+        assert!(session.announces_update(&release));
+        // Nothing more to write, and seeing the changes keeps the mark.
+        let before = fs::read(&path).unwrap();
+        session.update_notified(&release).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        session.release_notes_seen(&release).unwrap();
+        assert_eq!(written(&path)["last_notified_notes_version"], "0.6.0");
+    }
+
+    #[test]
+    fn nothing_new_writes_nothing() {
+        let (_dir, path) = updated_from_0_5();
+        drop(open(&path));
         let mut document = written(&path);
         document["last_seen_version"] = "0.7.0".into();
         fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
         let before = fs::read(&path).unwrap();
+        // A patch update and a downgrade.
         for running in ["0.7.1", "0.6.0"] {
-            let mut session =
-                PreferenceSession::open(LocalPreferencesStore::temporary(path.clone()));
-            assert!(!session.announces_update(running));
-            session.release_notes_opened(running).unwrap();
+            let mut session = open(&path);
+            assert!(!session.announces_update(&release(running)));
+            assert!(!session.notifies_update(&release(running)));
+            session.release_notes_seen(&release(running)).unwrap();
+            session.update_notified(&release(running)).unwrap();
             assert_eq!(fs::read(&path).unwrap(), before);
             session.apply(changed()).unwrap();
             assert_eq!(written(&path)["last_seen_version"], "0.7.0");
@@ -1226,29 +1316,34 @@ mod tests {
             serde_json::json!({"major": 1}),
         ] {
             let (_dir, path) = updated_from_0_5();
+            drop(open(&path));
             let mut document = written(&path);
-            document["last_seen_version"] = value;
+            document["last_seen_version"] = value.clone();
+            document["last_notified_notes_version"] = value;
             fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
-            let mut session =
-                PreferenceSession::open(LocalPreferencesStore::temporary(path.clone()));
+            let mut session = open(&path);
             assert!(session.load_error().is_none());
-            assert_eq!(session.active().format_source(), "%H:%M");
-            assert!(session.announces_update("0.6.0"));
-            session.release_notes_opened("0.6.0").unwrap();
+            assert_eq!(session.active().format_source(), "%H:%M\n%g%V.%u");
+            assert!(session.announces_update(&release("0.6.0")));
+            assert!(session.notifies_update(&release("0.6.0")));
+            session.release_notes_seen(&release("0.6.0")).unwrap();
             assert_eq!(written(&path)["last_seen_version"], "0.6.0");
         }
     }
 
     #[test]
     fn unusable_preferences_announce_nothing_and_a_failed_save_ends_it() {
+        let release = release("0.6.0");
         for source in [&br#"{"version":999}"#[..], b"damaged"] {
             let (_dir, store) = temporary();
             fs::create_dir_all(store.path.parent().unwrap()).unwrap();
             fs::write(&store.path, source).unwrap();
             let path = store.path.clone();
             let mut session = PreferenceSession::open(store);
-            assert!(!session.announces_update("99.0.0"));
-            session.release_notes_opened("99.0.0").unwrap();
+            assert!(!session.announces_update(&release));
+            assert!(!session.notifies_update(&release));
+            session.release_notes_seen(&release).unwrap();
+            session.update_notified(&release).unwrap();
             assert_eq!(fs::read(&path).unwrap(), source);
         }
         let mut stored = MemoryPreferencesStore::default();
@@ -1259,9 +1354,12 @@ mod tests {
             })
             .unwrap();
         let mut failed = PreferenceSession::open(FailingStore(stored));
-        assert!(failed.announces_update("0.6.0"));
-        assert!(failed.release_notes_opened("0.6.0").is_err());
-        assert!(!failed.announces_update("0.6.0"));
+        assert!(failed.notifies_update(&release));
+        assert!(failed.update_notified(&release).is_err());
+        assert!(!failed.notifies_update(&release));
+        assert!(failed.announces_update(&release));
+        assert!(failed.release_notes_seen(&release).is_err());
+        assert!(!failed.announces_update(&release));
     }
 
     #[test]
@@ -1943,6 +2041,7 @@ mod tests {
             updates: UpdateHistory::default(),
             template_links_declined: false,
             last_seen_version: None,
+            last_notified_notes_version: None,
             needs_migration: false,
         };
         assert!(

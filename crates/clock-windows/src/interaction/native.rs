@@ -128,14 +128,14 @@ pub(crate) fn show_menu(
     host: HWND,
     anchor: Option<ScreenPoint>,
     paused: bool,
-    announced: bool,
+    news: Option<&str>,
 ) -> Option<MenuCommand> {
     // SAFETY: creates, uses and destroys one menu on this thread; every string
     // outlives its call; the host window is ours.
     unsafe {
         let menu = CreatePopupMenu().valid()?;
         let mut built = true;
-        for item in menu_items(paused, announced) {
+        for item in menu_items(paused, news) {
             built &= AppendMenuW(
                 menu,
                 MF_STRING as u32,

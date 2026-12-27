@@ -38,7 +38,7 @@ use crate::{
     },
     theme::{self, SystemAppearance},
     tray::{Tray, WM_TRAYICON, interaction_for_message},
-    ui_guard,
+    ui_guard, whats_new,
 };
 use clock_core::{
     ClickAction, ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
@@ -59,7 +59,7 @@ const TIMER_POLL: usize = 2;
 const TIMER_UPDATE: usize = 3;
 
 thread_local! {
-    static UPDATE_CLICK: Cell<bool> = const { Cell::new(false) };
+    static BALLOON_CLICK: Cell<bool> = const { Cell::new(false) };
     static UPDATE_TIMER: Cell<bool> = const { Cell::new(false) };
     static CLOCK_TIMER: Cell<bool> = const { Cell::new(false) };
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
@@ -920,7 +920,10 @@ impl Platform for NativePlatform {
         ok
     }
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand> {
-        interaction::show_menu(self.host, anchor, paused, self.update_announced)
+        let news = self
+            .update_announced
+            .then(|| format!("What's new in {}", whats_new::NOTES_VERSION));
+        interaction::show_menu(self.host, anchor, paused, news.as_deref())
     }
     fn open_settings(&mut self) {
         // Handled by the loop after the current input, which owns the window.
@@ -931,6 +934,14 @@ impl Platform for NativePlatform {
     }
     fn open_release_notes(&mut self) {
         SHOW_RELEASE_NOTES.set(true);
+    }
+    fn can_notify(&mut self) -> bool {
+        self.tray.as_ref().is_some_and(Tray::is_registered) && user_present()
+    }
+    fn show_update_notification(&mut self) -> bool {
+        self.tray
+            .as_mut()
+            .is_some_and(|tray| tray.notify_whats_new(whats_new::RELEASE.running))
     }
     fn restore_tray(&mut self) {
         if let Some(tray) = &mut self.tray {
@@ -1116,7 +1127,7 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         // selection and the context-menu key all queue the same fixed menu.
         WM_TRAYICON => {
             if crate::tray::notification_clicked(lparam) {
-                UPDATE_CLICK.set(true);
+                BALLOON_CLICK.set(true);
             }
             if let Some(menu) = interaction_for_message(wparam, lparam) {
                 interaction::post_interaction(menu);
@@ -1231,6 +1242,16 @@ fn tray_icon() -> HICON {
 
 fn start_error(error: windows_core::Error) -> PlatformError {
     PlatformError::new("ElevenClock-rs could not start its clock", error)
+}
+
+/// False while the screen is locked, a screen saver runs or another user is active.
+/// The session may have been locked before this process started, which no message
+/// tells.
+fn user_present() -> bool {
+    let mut state = 0;
+    // SAFETY: fills one live integer.
+    let known = unsafe { SHQueryUserNotificationState(&mut state) }.is_ok();
+    !known || state != QUNS_NOT_PRESENT
 }
 
 /// Run the application until Exit. Returns after every overlay, hook, timer,
@@ -1414,10 +1435,14 @@ fn pump<S: PreferencesStore>(
         settings.update_timer_fired();
     }
     settings.service_updates(runtime);
-    if UPDATE_CLICK.take()
-        && let Some(tray) = &runtime.platform().tray
+    if BALLOON_CLICK.take()
+        && runtime
+            .platform()
+            .tray
+            .as_ref()
+            .is_some_and(Tray::notification_clicked)
     {
-        tray.open_update();
+        SHOW_RELEASE_NOTES.set(true);
     }
     runtime.platform_mut().repaint_invalidated();
     runtime.sync_overlay_failures();
@@ -1431,6 +1456,8 @@ fn pump<S: PreferencesStore>(
     if SHOW_RELEASE_NOTES.take() {
         settings.open_release_notes(runtime)?;
     }
+    // Once a clock is up after an update worth it.
+    settings.service_update_notification(runtime);
     // Last, so the Support page shows what the work above just changed.
     settings.refresh_support(runtime);
     Ok(())

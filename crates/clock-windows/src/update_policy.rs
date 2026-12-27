@@ -1,4 +1,5 @@
-//! The machine policy that turns update checks off (ADR 0003).
+//! The machine policies: the one that turns update checks off (ADR 0003) and the one
+//! that turns off the notification about an update's changes.
 //!
 //! An administrator sets the `REG_DWORD` value `DisableUpdateChecks` under
 //! `HKLM\Software\Policies\ElevenClock-rs`. The app only ever reads it. A missing key or
@@ -7,7 +8,8 @@
 //! a mistake never allows network traffic.
 //!
 //! The policy is separate from managed mode ([`crate::managed`]): it changes nothing but
-//! update checks.
+//! update checks. `DisableWhatsNewNotification` follows the same rules and turns off only
+//! the Windows notification after an update ([`crate::whats_new`]).
 
 /// The registry's `REG_DWORD` type number.
 const REG_DWORD: u32 = 4;
@@ -24,7 +26,7 @@ pub enum PolicyValue<'a> {
 }
 
 impl PolicyValue<'_> {
-    pub fn disables_update_checks(self) -> bool {
+    pub fn disables(self) -> bool {
         match self {
             Self::Missing => false,
             Self::Present { kind, data } => kind != REG_DWORD || data != [0; 4],
@@ -44,6 +46,16 @@ pub fn disables_update_checks() -> bool {
     )
 }
 
+/// Whether the policy turns off the notification about an update's changes.
+#[cfg(windows)]
+pub fn disables_whats_new_notification() -> bool {
+    native::read(
+        crate::bindings::HKEY_LOCAL_MACHINE,
+        native::SUBKEY,
+        native::NOTIFICATION_VALUE,
+    )
+}
+
 #[cfg(windows)]
 mod native {
     use super::PolicyValue;
@@ -55,6 +67,7 @@ mod native {
 
     pub(super) const SUBKEY: PCWSTR = w!(r"Software\Policies\ElevenClock-rs");
     pub(super) const VALUE: PCWSTR = w!("DisableUpdateChecks");
+    pub(super) const NOTIFICATION_VALUE: PCWSTR = w!("DisableWhatsNewNotification");
 
     /// Reads one value and applies the policy rules to it.
     pub(super) fn read(root: HKEY, subkey: PCWSTR, value: PCWSTR) -> bool {
@@ -84,7 +97,7 @@ mod native {
             ERROR_MORE_DATA => PolicyValue::Present { kind, data: &[] },
             _ => PolicyValue::Unreadable,
         };
-        found.disables_update_checks()
+        found.disables()
     }
 
     #[cfg(test)]
@@ -189,12 +202,12 @@ mod tests {
     use super::*;
 
     fn present(kind: u32, data: &[u8]) -> bool {
-        PolicyValue::Present { kind, data }.disables_update_checks()
+        PolicyValue::Present { kind, data }.disables()
     }
 
     #[test]
     fn only_a_missing_or_zero_dword_allows_update_checks() {
-        assert!(!PolicyValue::Missing.disables_update_checks());
+        assert!(!PolicyValue::Missing.disables());
         assert!(!present(REG_DWORD, &0u32.to_le_bytes()));
         for number in [1, 2, 256, 1 << 31, u32::MAX] {
             assert!(present(REG_DWORD, &number.to_le_bytes()), "{number}");
@@ -211,6 +224,6 @@ mod tests {
         assert!(present(REG_DWORD, &[]));
         assert!(present(REG_DWORD, &[0; 3]));
         assert!(present(REG_DWORD, &[0; 8]));
-        assert!(PolicyValue::Unreadable.disables_update_checks());
+        assert!(PolicyValue::Unreadable.disables());
     }
 }

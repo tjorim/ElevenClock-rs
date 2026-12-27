@@ -47,6 +47,11 @@ const PAGE_SUPPORT: i32 = 114;
 const PAGE_TEMPLATES: i32 = 115;
 const PAGE_INTERACTION: i32 = 116;
 const PAGE_POSITION: i32 = 117;
+/// The banner of an update: a child dialog over the introduction line.
+const BANNER: i32 = 118;
+const ID_BANNER_TEXT: i32 = 1120;
+const ID_BANNER_WHATS_NEW: i32 = 1121;
+const ID_BANNER_DISMISS: i32 = 1122;
 const PAGES: [i32; 7] = [
     PAGE_DATE,
     PAGE_APPEARANCE,
@@ -403,9 +408,16 @@ fn click_choice(dialog: HWND) -> ClickChoice {
     }
 }
 
-/// Place every page over the (hidden) anchor of the template, in client pixels.
+/// Place every page over the (hidden) anchor of the template and the banner over the
+/// introduction line, in client pixels.
 fn layout_pages(dialog: HWND) {
-    let anchor = item(dialog, ID_ANCHOR);
+    place(dialog, ID_INTRO, &[BANNER]);
+    place(dialog, ID_ANCHOR, &PAGES);
+}
+
+/// Put child dialogs exactly over the control `anchor`.
+fn place(dialog: HWND, anchor: i32, ids: &[i32]) {
+    let anchor = item(dialog, anchor);
     let mut rect = RECT::default();
     // SAFETY: reads a live child's rectangle and converts its corner.
     unsafe {
@@ -419,7 +431,7 @@ fn layout_pages(dialog: HWND) {
         if !ScreenToClient(dialog, &mut corner).as_bool() {
             return;
         }
-        for id in PAGES {
+        for &id in ids {
             let _ = SetWindowPos(
                 page(dialog, id),
                 None,
@@ -536,6 +548,30 @@ fn page_proc_body(message: u32, wparam: WPARAM) -> isize {
     }
 }
 
+/// The banner's own procedure: its buttons are queued like a page's, and it is
+/// filled with the system's info colors, which high contrast themes set too. The
+/// outline is its window border, so nothing is painted here.
+unsafe extern "system" fn banner_proc(
+    _hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    _lparam: LPARAM,
+) -> isize {
+    crate::ui_guard::run(0, || match message as i32 {
+        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            // SAFETY: for these messages wparam is the live device context to paint
+            // with; system brushes are never deleted.
+            unsafe {
+                let hdc = wparam as HDC;
+                SetTextColor(hdc, GetSysColor(COLOR_INFOTEXT));
+                SetBkColor(hdc, GetSysColor(COLOR_INFOBK));
+                GetSysColorBrush(COLOR_INFOBK) as isize
+            }
+        }
+        _ => page_proc_body(message, wparam),
+    })
+}
+
 /// The Settings window and its draft. Modeless: closing it only destroys the
 /// window, so the clock keeps running. `Exit` asks the host to quit instead.
 pub struct SettingsWindow<S> {
@@ -546,6 +582,10 @@ pub struct SettingsWindow<S> {
     status: String,
     /// Whether this window opened as the first-run welcome.
     welcome: bool,
+    /// An update's notification has not been shown yet.
+    notification_waiting: bool,
+    /// Its attempts that Windows refused.
+    notification_refused: u8,
     support: SupportPage,
     startup: StartupPage,
     updates: UpdateRuntime,
@@ -597,10 +637,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             if !InitCommonControlsEx(&controls).as_bool() {
                 return Err(windows_core::Error::from_thread().into());
             }
+            let controller = SettingsController::new(session);
             Ok(Self {
                 module,
                 icon: icon as isize,
-                controller: SettingsController::new(session),
+                notification_waiting: controller.notifies_update(),
+                notification_refused: 0,
+                controller,
                 status: String::new(),
                 updates: UpdateRuntime::default(),
                 update_due: None,
@@ -714,6 +757,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         unsafe {
             let _ = ShowWindow(dialog, SW_SHOW);
             let _ = SetForegroundWindow(dialog);
+        }
+        // Said once for each opening, like a status message.
+        if self.controller.announces_update() {
+            announce(control(dialog, BANNER, ID_BANNER_TEXT));
         }
         Ok(())
     }
@@ -1030,6 +1077,37 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 &entry as *const TCITEMW as isize,
             );
         }
+        // SAFETY: a child dialog of our window from a compiled template, given its id
+        // and put first in z-order, so its buttons come before the tabs.
+        let banner = unsafe {
+            CreateDialogParamW(
+                Some(self.module),
+                PCWSTR(BANNER as usize as *const u16),
+                Some(dialog),
+                Some(banner_proc),
+                0,
+            )
+        }
+        .ok()?;
+        unsafe {
+            SetWindowLongPtrW(banner, GWLP_ID, BANNER as isize);
+            let _ = SetWindowPos(
+                banner,
+                None,
+                0,
+                0,
+                0,
+                0,
+                (SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) as u32,
+            );
+        }
+        set_text(
+            control(dialog, BANNER, ID_BANNER_TEXT),
+            &format!(
+                "ElevenClock-rs was updated to {}.",
+                whats_new::RELEASE.running
+            ),
+        );
         // The strip's accessible name; the intro text above it is a paragraph.
         let _ = set_text(tab, "Settings sections");
         layout_pages(dialog);
@@ -1086,27 +1164,40 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         set_text(control(dialog, PAGE_DATE, ID_TOKENS), TOKEN_HELP);
         // The Startup controls are filled by `show_startup` from the registry.
         // The Support controls are filled by `update_support` from live diagnostics.
-        self.show_intro(dialog);
-        Ok(())
-    }
-
-    /// The paragraph at the top: the welcome, the news of an update or the usual one.
-    fn show_intro(&self, dialog: HWND) {
-        let updated = format!(
-            "ElevenClock-rs was updated to {}. Select What's new on the Support page to see \
-             what changed.",
-            whats_new::RUNNING
-        );
         let intro = if self.welcome {
             "Welcome to ElevenClock-rs. Choose how the clock looks, then select OK. ElevenClock-rs \
              keeps running when you close this window; use its clock or tray menu to exit."
-        } else if self.controller.announces_update() {
-            &updated
         } else {
             "ElevenClock-rs keeps running after you close this window. Choose Exit to stop it; \
              the Windows clock is never changed."
         };
         set_text(item(dialog, ID_INTRO), intro);
+        self.show_banner(dialog);
+        Ok(())
+    }
+
+    /// The banner takes the introduction's place while an update is announced. A
+    /// first run announces nothing, so the welcome text is never replaced.
+    fn show_banner(&self, dialog: HWND) {
+        let announced = self.controller.announces_update();
+        let banner = item(dialog, BANNER);
+        // SAFETY: shows or hides our own child windows. A hidden control cannot keep
+        // the keyboard, so focus moves to the tabs, where a window starts.
+        unsafe {
+            if !announced && IsChild(banner, GetFocus()).as_bool() {
+                send(
+                    dialog,
+                    WM_NEXTDLGCTL as u32,
+                    item(dialog, ID_TAB) as usize,
+                    1,
+                );
+            }
+            let _ = ShowWindow(banner, if announced { SW_SHOW } else { SW_HIDE });
+            let _ = ShowWindow(
+                item(dialog, ID_INTRO),
+                if announced { SW_HIDE } else { SW_SHOW },
+            );
+        }
     }
 
     /// Whether an update is announced.
@@ -1114,14 +1205,47 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.announces_update()
     }
 
-    /// Open the changes of this version in the default browser, from the Support page
-    /// or the menu. No request is made by this app. Opened counts as seen; a failure
-    /// keeps the announcement and is told in Settings.
+    /// Show the update's notification when the moment has come. Cheap once it has
+    /// been shown, and for every start without one.
+    pub fn service_update_notification<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        if !self.notification_waiting {
+            return;
+        }
+        // Seen meanwhile, from the menu or Settings.
+        if !self.controller.notifies_update() {
+            self.notification_waiting = false;
+        } else if runtime.update_notification_due() {
+            if update_policy::disables_whats_new_notification() {
+                self.notification_waiting = false;
+            } else if runtime.platform_mut().show_update_notification() {
+                self.notification_waiting = false;
+                self.controller.update_notified();
+            } else {
+                self.notification_refused = self.notification_refused.saturating_add(1);
+                self.notification_waiting = self.notification_refused < 20;
+            }
+        }
+    }
+
+    /// The changes were seen: end the banner and the menu item.
+    fn end_announcement<P: Platform>(&mut self, dialog: Option<HWND>, runtime: &mut Runtime<P>) {
+        self.controller.release_notes_seen();
+        runtime
+            .platform_mut()
+            .set_update_announced(self.controller.announces_update());
+        if let Some(dialog) = dialog {
+            self.show_banner(dialog);
+        }
+    }
+
+    /// Open the page of changes in the default browser, from the banner, the Support
+    /// page, the menu or the notification. No request is made by this app. Opened
+    /// counts as seen; a failure keeps the announcement and is told in Settings.
     pub fn open_release_notes<P: Platform>(
         &mut self,
         runtime: &mut Runtime<P>,
     ) -> Result<(), PlatformError> {
-        let url = wide(&whats_new::page(whats_new::RUNNING));
+        let url = wide(&whats_new::RELEASE.page());
         let _com = crate::apartment::Apartment::enter();
         // SAFETY: a fixed HTTPS address as a live NUL-terminated string; no borrowed
         // state crosses the shell call, which runs outside window callbacks.
@@ -1137,17 +1261,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         };
         let opened = result as isize > 32;
         if opened {
-            self.controller.release_notes_opened();
-            runtime
-                .platform_mut()
-                .set_update_announced(self.controller.announces_update());
+            self.end_announcement(open_dialog(), runtime);
         } else {
             logging::log("the What's new page could not be opened");
             // From the menu there may be no window to say so in.
             self.show_or_focus(runtime)?;
         }
         if let Some(dialog) = open_dialog() {
-            self.show_intro(dialog);
             self.status = if opened {
                 "Opened What's new in your default browser."
             } else {
@@ -2547,7 +2667,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_theme(theme);
                     edited(self, runtime);
                 }
-                (ID_SUPPORT_WHATS_NEW, 0) => self.open_release_notes(runtime)?,
+                (ID_SUPPORT_WHATS_NEW | ID_BANNER_WHATS_NEW, 0) => {
+                    self.open_release_notes(runtime)?
+                }
+                (ID_BANNER_DISMISS, 0) => self.end_announcement(Some(dialog), runtime),
                 _ => {}
             },
         }
