@@ -202,6 +202,7 @@ function Test-Keyboard($Run) {
     $result.typing = $result.previewText -match 'Now: \d{4}-\d\d'
 
     $order = @()
+    $fonts = @()
     $result.fontBeforeTab = & $getFont
     $before = Get-Text $editor.Element
     for ($i = 0; $i -lt 14; $i++) {
@@ -209,8 +210,10 @@ function Test-Keyboard($Run) {
         Start-Sleep -Milliseconds 120
         $focused = $uia::FocusedElement
         $order += "$($focused.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''): $($focused.Current.Name)"
+        $fonts += "$(& $getFont)"
     }
     $result.tabOrder = $order
+    $result.fontAfterEachTab = $fonts # shows which step changes the font
     $result.fontAfterTab = & $getFont
     $result.foregroundKept = [Desk]::GetForegroundWindow() -eq $Run.Window
     $result.tabLeavesEditor = @($order | Where-Object { $_ -notlike '*: Format*' }).Count -gt 0 -and (Get-Text $editor.Element) -eq $before

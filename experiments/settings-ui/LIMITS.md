@@ -2,7 +2,11 @@
 
 Issue #249 asks that limits be agreed **before** the numbers are collected, so the
 result decides. The agent wrote these from the issue's suggestions before measuring.
-The maintainer has not agreed to them yet.
+The maintainer has since replaced the download limit; see below.
+
+**Changed by the maintainer after the first run:** about 10 MB for the portable ZIP with
+the new Settings window included, instead of the 0.5.0 installer size. Users may be asked
+to install the Windows App Runtime once; it does not count towards that size.
 
 | Limit | Rule |
 | --- | --- |

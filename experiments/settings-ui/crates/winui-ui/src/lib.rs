@@ -18,6 +18,8 @@ struct SettingsPage {
     options: LaunchOptions,
     format: String,
     font_family: String,
+    /// The same field without suggestions, to find out what clears `font_family`.
+    font_without_list: String,
     preview: String,
     error: String,
     calendar_open: bool,
@@ -31,6 +33,7 @@ enum Message {
     Format(String),
     Preset(Option<usize>),
     Font(String),
+    FontWithoutList(String),
     ToggleCalendar,
     PrevMonth,
     NextMonth,
@@ -51,6 +54,7 @@ impl Component for SettingsPage {
             options: input.clone(),
             format,
             font_family: "Segoe UI".into(),
+            font_without_list: "Segoe UI".into(),
             preview: eval.preview,
             error: eval.error.unwrap_or_default(),
             calendar_open: input.calendar,
@@ -74,6 +78,7 @@ impl Component for SettingsPage {
             }
             Message::Preset(None) => {}
             Message::Font(text) => self.font_family = text,
+            Message::FontWithoutList(text) => self.font_without_list = text,
             Message::ToggleCalendar => self.calendar_open = !self.calendar_open,
             Message::CloseCalendar => self.calendar_open = false,
             Message::OpenDialog => self.dialog_open = true,
@@ -93,7 +98,8 @@ impl Component for SettingsPage {
 
         let presets = preset_labels();
         let preset_index = exp_model::preset_index(&self.format);
-        let fonts = sample_font_families();
+        let mut fonts = sample_font_families();
+        fonts.retain(|family| !family.is_empty());
 
         let mut children: Vec<View> = vec![
             "Preset".into(),
@@ -138,10 +144,19 @@ impl Component for SettingsPage {
             AutoSuggestBox::new()
                 .text(self.font_family.clone())
                 .automation_name("Font family")
-                // An editable ComboBox cannot bind its text (windows-rs#5617), and with one
-                // on this page Tab cleared the font, so this box stands alone.
+                // Tab through the page clears this box; the cause is not known yet. It is
+                // not the blank entry for the system font, which is left out here.
                 .items_source(fonts)
+                .placeholder_text("System font")
                 .on_text_changed(context.callback(|text: Rc<str>| Message::Font(text.to_string())))
+                .into(),
+            "Font family without suggestions (for comparison)".into(),
+            AutoSuggestBox::new()
+                .text(self.font_without_list.clone())
+                .automation_name("Font family without suggestions")
+                .on_text_changed(
+                    context.callback(|text: Rc<str>| Message::FontWithoutList(text.to_string())),
+                )
                 .into(),
             Button::new()
                 .content(if self.calendar_open {
