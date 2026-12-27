@@ -2036,6 +2036,7 @@ pub struct D2D1_BRUSH_PROPERTIES {
 pub type D2D1_COLOR_F = D3DCOLORVALUE;
 pub type D2D1_DEBUG_LEVEL = i32;
 pub type D2D1_DRAW_TEXT_OPTIONS = i32;
+pub const D2D1_DRAW_TEXT_OPTIONS_CLIP: D2D1_DRAW_TEXT_OPTIONS = 2;
 pub const D2D1_DRAW_TEXT_OPTIONS_NONE: D2D1_DRAW_TEXT_OPTIONS = 0;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2190,6 +2191,7 @@ pub type DWM_SYSTEMBACKDROP_TYPE = i32;
 pub type DWM_WINDOW_CORNER_PREFERENCE = i32;
 pub type DWORD = u32;
 pub type DWORD_PTR = usize;
+pub type DWRITE_BREAK_CONDITION = i32;
 pub type DWRITE_FACTORY_TYPE = i32;
 pub const DWRITE_FACTORY_TYPE_SHARED: DWRITE_FACTORY_TYPE = 0;
 pub type DWRITE_FONT_STRETCH = i32;
@@ -2200,6 +2202,22 @@ pub const DWRITE_FONT_STYLE_OBLIQUE: DWRITE_FONT_STYLE = 1;
 pub type DWRITE_FONT_WEIGHT = i32;
 pub const DWRITE_FONT_WEIGHT_BOLD: DWRITE_FONT_WEIGHT = 700;
 pub const DWRITE_FONT_WEIGHT_NORMAL: DWRITE_FONT_WEIGHT = 400;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DWRITE_INLINE_OBJECT_METRICS {
+    pub width: FLOAT,
+    pub height: FLOAT,
+    pub baseline: FLOAT,
+    pub supportsSideways: windows_core::BOOL,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DWRITE_OVERHANG_METRICS {
+    pub left: FLOAT,
+    pub top: FLOAT,
+    pub right: FLOAT,
+    pub bottom: FLOAT,
+}
 pub type DWRITE_PARAGRAPH_ALIGNMENT = i32;
 pub const DWRITE_PARAGRAPH_ALIGNMENT_CENTER: DWRITE_PARAGRAPH_ALIGNMENT = 2;
 pub type DWRITE_TEXT_ALIGNMENT = i32;
@@ -2219,6 +2237,15 @@ pub struct DWRITE_TEXT_METRICS {
     pub maxBidiReorderingDepth: UINT32,
     pub lineCount: UINT32,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DWRITE_TRIMMING {
+    pub granularity: DWRITE_TRIMMING_GRANULARITY,
+    pub delimiter: UINT32,
+    pub delimiterCount: UINT32,
+}
+pub type DWRITE_TRIMMING_GRANULARITY = i32;
+pub const DWRITE_TRIMMING_GRANULARITY_CHARACTER: DWRITE_TRIMMING_GRANULARITY = 1;
 pub type DWRITE_WORD_WRAPPING = i32;
 pub const DWRITE_WORD_WRAPPING_NO_WRAP: DWRITE_WORD_WRAPPING = 1;
 pub type DXGI_FORMAT = i32;
@@ -2947,6 +2974,23 @@ impl IDWriteFactory {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
+    pub unsafe fn CreateEllipsisTrimmingSign<P0>(
+        &self,
+        textformat: P0,
+    ) -> windows_core::Result<IDWriteInlineObject>
+    where
+        P0: windows_core::Param<IDWriteTextFormat>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CreateEllipsisTrimmingSign)(
+                windows_core::Interface::as_raw(self),
+                textformat.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
 }
 #[repr(C)]
 pub struct IDWriteFactory_Vtbl {
@@ -2990,7 +3034,11 @@ pub struct IDWriteFactory_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
     CreateGdiCompatibleTextLayout: usize,
-    CreateEllipsisTrimmingSign: usize,
+    pub CreateEllipsisTrimmingSign: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     CreateTextAnalyzer: usize,
     CreateNumberSubstitution: usize,
     CreateGlyphRunAnalysis: usize,
@@ -3104,6 +3152,209 @@ pub struct IDWriteFontList_Vtbl {
     GetFont: usize,
 }
 impl windows_core::RuntimeName for IDWriteFontList {}
+windows_core::imp::define_interface!(
+    IDWriteInlineObject,
+    IDWriteInlineObject_Vtbl,
+    0x8339fde3_106f_47ab_8373_1c6295eb10b3
+);
+windows_core::imp::interface_hierarchy!(IDWriteInlineObject, windows_core::IUnknown);
+impl IDWriteInlineObject {
+    pub unsafe fn Draw<P1, P6>(
+        &self,
+        clientdrawingcontext: Option<*const core::ffi::c_void>,
+        renderer: P1,
+        originx: FLOAT,
+        originy: FLOAT,
+        issideways: bool,
+        isrighttoleft: bool,
+        clientdrawingeffect: P6,
+    ) -> windows_core::HRESULT
+    where
+        P1: windows_core::Param<IDWriteTextRenderer>,
+        P6: windows_core::Param<windows_core::IUnknown>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).Draw)(
+                windows_core::Interface::as_raw(self),
+                clientdrawingcontext.unwrap_or(core::mem::zeroed()) as _,
+                renderer.param().abi(),
+                originx,
+                originy,
+                issideways.into(),
+                isrighttoleft.into(),
+                clientdrawingeffect.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn GetMetrics(
+        &self,
+        metrics: *mut DWRITE_INLINE_OBJECT_METRICS,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMetrics)(
+                windows_core::Interface::as_raw(self),
+                metrics as _,
+            )
+        }
+    }
+    pub unsafe fn GetOverhangMetrics(
+        &self,
+        overhangs: *mut DWRITE_OVERHANG_METRICS,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetOverhangMetrics)(
+                windows_core::Interface::as_raw(self),
+                overhangs as _,
+            )
+        }
+    }
+    pub unsafe fn GetBreakConditions(
+        &self,
+        breakconditionbefore: *mut DWRITE_BREAK_CONDITION,
+        breakconditionafter: *mut DWRITE_BREAK_CONDITION,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetBreakConditions)(
+                windows_core::Interface::as_raw(self),
+                breakconditionbefore as _,
+                breakconditionafter as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IDWriteInlineObject_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub Draw: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const core::ffi::c_void,
+        *mut core::ffi::c_void,
+        FLOAT,
+        FLOAT,
+        windows_core::BOOL,
+        windows_core::BOOL,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetMetrics: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut DWRITE_INLINE_OBJECT_METRICS,
+    ) -> windows_core::HRESULT,
+    pub GetOverhangMetrics: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut DWRITE_OVERHANG_METRICS,
+    ) -> windows_core::HRESULT,
+    pub GetBreakConditions: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut DWRITE_BREAK_CONDITION,
+        *mut DWRITE_BREAK_CONDITION,
+    ) -> windows_core::HRESULT,
+}
+pub trait IDWriteInlineObject_Impl: windows_core::IUnknownImpl {
+    fn Draw(
+        &self,
+        clientdrawingcontext: *const core::ffi::c_void,
+        renderer: windows_core::Ref<IDWriteTextRenderer>,
+        originx: FLOAT,
+        originy: FLOAT,
+        issideways: windows_core::BOOL,
+        isrighttoleft: windows_core::BOOL,
+        clientdrawingeffect: windows_core::Ref<windows_core::IUnknown>,
+    ) -> windows_core::HRESULT;
+    fn GetMetrics(&self, metrics: *mut DWRITE_INLINE_OBJECT_METRICS) -> windows_core::HRESULT;
+    fn GetOverhangMetrics(&self, overhangs: *mut DWRITE_OVERHANG_METRICS) -> windows_core::HRESULT;
+    fn GetBreakConditions(
+        &self,
+        breakconditionbefore: *mut DWRITE_BREAK_CONDITION,
+        breakconditionafter: *mut DWRITE_BREAK_CONDITION,
+    ) -> windows_core::HRESULT;
+}
+impl IDWriteInlineObject_Vtbl {
+    pub const fn new<Identity: IDWriteInlineObject_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn Draw<Identity: IDWriteInlineObject_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            clientdrawingcontext: *const core::ffi::c_void,
+            renderer: *mut core::ffi::c_void,
+            originx: FLOAT,
+            originy: FLOAT,
+            issideways: windows_core::BOOL,
+            isrighttoleft: windows_core::BOOL,
+            clientdrawingeffect: *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteInlineObject_Impl::Draw(
+                    this,
+                    core::mem::transmute_copy(&clientdrawingcontext),
+                    core::mem::transmute_copy(&renderer),
+                    core::mem::transmute_copy(&originx),
+                    core::mem::transmute_copy(&originy),
+                    core::mem::transmute_copy(&issideways),
+                    core::mem::transmute_copy(&isrighttoleft),
+                    core::mem::transmute_copy(&clientdrawingeffect),
+                )
+            }
+        }
+        unsafe extern "system" fn GetMetrics<
+            Identity: IDWriteInlineObject_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            metrics: *mut DWRITE_INLINE_OBJECT_METRICS,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteInlineObject_Impl::GetMetrics(this, core::mem::transmute_copy(&metrics))
+            }
+        }
+        unsafe extern "system" fn GetOverhangMetrics<
+            Identity: IDWriteInlineObject_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            overhangs: *mut DWRITE_OVERHANG_METRICS,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteInlineObject_Impl::GetOverhangMetrics(
+                    this,
+                    core::mem::transmute_copy(&overhangs),
+                )
+            }
+        }
+        unsafe extern "system" fn GetBreakConditions<
+            Identity: IDWriteInlineObject_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            breakconditionbefore: *mut DWRITE_BREAK_CONDITION,
+            breakconditionafter: *mut DWRITE_BREAK_CONDITION,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IDWriteInlineObject_Impl::GetBreakConditions(
+                    this,
+                    core::mem::transmute_copy(&breakconditionbefore),
+                    core::mem::transmute_copy(&breakconditionafter),
+                )
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            Draw: Draw::<Identity, OFFSET>,
+            GetMetrics: GetMetrics::<Identity, OFFSET>,
+            GetOverhangMetrics: GetOverhangMetrics::<Identity, OFFSET>,
+            GetBreakConditions: GetBreakConditions::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IDWriteInlineObject as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IDWriteInlineObject {}
 windows_core::imp::define_interface!(
     IDWriteLocalizedStrings,
     IDWriteLocalizedStrings_Vtbl,
@@ -3370,6 +3621,20 @@ impl IDWriteLocalizedStrings_Vtbl {
 }
 impl windows_core::RuntimeName for IDWriteLocalizedStrings {}
 windows_core::imp::define_interface!(
+    IDWritePixelSnapping,
+    IDWritePixelSnapping_Vtbl,
+    0xeaf3a2da_ecf4_4d24_b644_b34f6842024b
+);
+windows_core::imp::interface_hierarchy!(IDWritePixelSnapping, windows_core::IUnknown);
+#[repr(C)]
+pub struct IDWritePixelSnapping_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    IsPixelSnappingDisabled: usize,
+    GetCurrentTransform: usize,
+    GetPixelsPerDip: usize,
+}
+impl windows_core::RuntimeName for IDWritePixelSnapping {}
+windows_core::imp::define_interface!(
     IDWriteTextFormat,
     IDWriteTextFormat_Vtbl,
     0x9c906818_31d7_4fd3_a151_7c5e225db55a
@@ -3409,6 +3674,22 @@ impl IDWriteTextFormat {
             )
         }
     }
+    pub unsafe fn SetTrimming<P1>(
+        &self,
+        trimmingoptions: *const DWRITE_TRIMMING,
+        trimmingsign: P1,
+    ) -> windows_core::HRESULT
+    where
+        P1: windows_core::Param<IDWriteInlineObject>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTrimming)(
+                windows_core::Interface::as_raw(self),
+                trimmingoptions,
+                trimmingsign.param().abi(),
+            )
+        }
+    }
 }
 #[repr(C)]
 pub struct IDWriteTextFormat_Vtbl {
@@ -3428,7 +3709,11 @@ pub struct IDWriteTextFormat_Vtbl {
     SetReadingDirection: usize,
     SetFlowDirection: usize,
     SetIncrementalTabStop: usize,
-    SetTrimming: usize,
+    pub SetTrimming: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const DWRITE_TRIMMING,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     SetLineSpacing: usize,
     GetTextAlignment: usize,
     GetParagraphAlignment: usize,
@@ -3525,6 +3810,31 @@ pub struct IDWriteTextLayout_Vtbl {
     HitTestTextRange: usize,
 }
 impl windows_core::RuntimeName for IDWriteTextLayout {}
+windows_core::imp::define_interface!(
+    IDWriteTextRenderer,
+    IDWriteTextRenderer_Vtbl,
+    0xef8a8135_5cc6_45fe_8825_c5a0724eb819
+);
+impl core::ops::Deref for IDWriteTextRenderer {
+    type Target = IDWritePixelSnapping;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    IDWriteTextRenderer,
+    windows_core::IUnknown,
+    IDWritePixelSnapping
+);
+#[repr(C)]
+pub struct IDWriteTextRenderer_Vtbl {
+    pub base__: IDWritePixelSnapping_Vtbl,
+    DrawGlyphRun: usize,
+    DrawUnderline: usize,
+    DrawStrikethrough: usize,
+    DrawInlineObject: usize,
+}
+impl windows_core::RuntimeName for IDWriteTextRenderer {}
 pub const IDYES: i32 = 6;
 windows_core::imp::define_interface!(
     IDispatch,

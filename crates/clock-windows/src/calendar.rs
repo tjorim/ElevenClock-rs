@@ -10,13 +10,16 @@ pub mod tree;
 
 use crate::{
     render::{BASE_DPI, PixelSize, scale_dip},
+    support::{Clipboard, ClipboardError, ClipboardFault},
     theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
 };
 use clock_core::{
-    PhysicalRect, Theme,
+    CompiledFormat, PhysicalRect, Theme,
     calendar::{CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, YearMonth},
     format::{month_name, weekday_abbreviation},
 };
+use std::{borrow::Cow, sync::Arc};
+use time::Date;
 
 /// Default gap between the pop-up window and its anchor rectangle, in 96-DPI DIPs.
 pub const POPUP_GAP_DIP: i32 = 8;
@@ -36,6 +39,12 @@ const FOOTER_GAP_DIP: i32 = 8;
 const FOOTER_HEIGHT_DIP: i32 = 28;
 const TODAY_BUTTON_WIDTH_DIP: i32 = 76;
 const CORNER_RADIUS_DIP: i32 = 4;
+const DAY_ROW_GAP_DIP: i32 = 4;
+/// Room for two lines of the selected day.
+const DAY_ROW_HEIGHT_DIP: i32 = 32;
+const COPY_BUTTON_WIDTH_DIP: i32 = 64;
+/// How many lines of the selected day the pop-up shows.
+const DAY_LINES_SHOWN: usize = 2;
 
 /// The one named set of opaque colors the pop-up is drawn from. Drawing code uses
 /// nothing else, so another theme is another value of this struct.
@@ -183,6 +192,7 @@ pub enum HitTarget {
     PrevMonth,
     NextMonth,
     Today,
+    Copy,
     Day { row: usize, col: usize },
 }
 
@@ -203,6 +213,9 @@ pub struct CalendarLayout {
     pub day_cells: [[ClientRect; DAYS_PER_WEEK]; GRID_WEEKS],
     pub footer_divider_y: i32,
     pub today_button: ClientRect,
+    /// The selected day in the user's format, under the footer.
+    pub day_text: ClientRect,
+    pub copy_button: ClientRect,
     pub border_px: i32,
     pub focus_px: i32,
     pub corner_radius_px: i32,
@@ -285,7 +298,23 @@ impl CalendarLayout {
         let footer_divider_y = grid_bottom + footer_gap / 2;
         let footer_top = grid_bottom + footer_gap;
         let today_button = ClientRect::new(content_right - today_w, footer_top, today_w, footer_h);
-        let total_h = footer_top + footer_h + pad;
+        // The selected day and its Copy button.
+        let day_row_top = footer_top + footer_h + px(DAY_ROW_GAP_DIP);
+        let day_row_h = px(DAY_ROW_HEIGHT_DIP);
+        let copy_w = px(COPY_BUTTON_WIDTH_DIP);
+        let copy_button = ClientRect::new(
+            content_right - copy_w,
+            day_row_top + (day_row_h - footer_h) / 2,
+            copy_w,
+            footer_h,
+        );
+        let day_text = ClientRect::new(
+            content_left,
+            day_row_top,
+            copy_button.left - footer_gap - content_left,
+            day_row_h,
+        );
+        let total_h = day_row_top + day_row_h + pad;
 
         Self {
             dpi,
@@ -305,6 +334,8 @@ impl CalendarLayout {
             day_cells,
             footer_divider_y,
             today_button,
+            day_text,
+            copy_button,
             border_px: px(1).max(1),
             focus_px: px(2).max(2),
             corner_radius_px: px(CORNER_RADIUS_DIP).max(2),
@@ -321,6 +352,9 @@ impl CalendarLayout {
         }
         if self.today_button.contains(x, y) {
             return Some(HitTarget::Today);
+        }
+        if self.copy_button.contains(x, y) {
+            return Some(HitTarget::Copy);
         }
         for (row, cells) in self.day_cells.iter().enumerate() {
             for (col, rect) in cells.iter().enumerate() {
@@ -344,6 +378,103 @@ pub fn weekday_header_label(weekday: time::Weekday) -> &'static str {
     &weekday_abbreviation(weekday)[..2]
 }
 
+/// How the last copy of the selected day went.
+pub type CopyResult = Result<(), ClipboardError>;
+
+/// The selected day in the user's clock format, and how copying it went.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DayLine {
+    date: Date,
+    /// All its lines, joined by `\n`: what Copy takes and a screen reader reads.
+    text: Arc<str>,
+    copied: Option<CopyResult>,
+    /// How often a copy was tried, so that each one is announced.
+    attempts: u32,
+}
+impl DayLine {
+    pub fn new(format: &CompiledFormat, date: Date) -> Self {
+        Self {
+            date,
+            text: format.render_day(date).lines.join("\n").into(),
+            copied: None,
+            attempts: 0,
+        }
+    }
+
+    /// Show another day. What was said about a copy goes with the old one.
+    pub fn follow(&mut self, format: &CompiledFormat, date: Date) {
+        if date != self.date {
+            *self = Self {
+                attempts: self.attempts,
+                ..Self::new(format, date)
+            };
+        }
+    }
+
+    /// The clock format changed.
+    pub fn reformat(&mut self, format: &CompiledFormat) {
+        let text = Self::new(format, self.date).text;
+        if text != self.text {
+            self.text = text;
+            self.copied = None;
+        }
+    }
+
+    /// Put the whole text on the clipboard, with Windows line ends.
+    pub fn copy(&mut self, clipboard: &mut impl Clipboard) {
+        self.copied = Some(clipboard.set_text(&self.text.replace('\n', "\r\n")));
+        self.attempts = self.attempts.wrapping_add(1);
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub const fn copied(&self) -> Option<CopyResult> {
+        self.copied
+    }
+
+    pub const fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    /// The result of the last copy in words, on at most two lines; empty before one.
+    pub fn status(&self) -> &'static str {
+        match self.copied {
+            None => "",
+            Some(Ok(())) => "Copied to the clipboard.",
+            Some(Err(ClipboardError {
+                fault: ClipboardFault::Busy,
+                ..
+            })) => "The clipboard is in use.\nNothing was copied.",
+            Some(Err(ClipboardError { replaced: true, .. })) => {
+                "Copying failed.\nThe clipboard was cleared."
+            }
+            Some(Err(_)) => "Copying failed.\nThe clipboard is unchanged.",
+        }
+    }
+
+    pub fn button_label(&self) -> &'static str {
+        match self.copied {
+            Some(Ok(())) => "Copied",
+            _ => "Copy",
+        }
+    }
+
+    /// What the box beside the button shows: why a copy failed, or the first two
+    /// lines of the text, with an ellipsis when there are more. A line too wide
+    /// for the box is cut with an ellipsis when drawn. Copy takes all of it.
+    pub fn shown(&self) -> Cow<'_, str> {
+        if let Some(Err(_)) = self.copied {
+            return self.status().into();
+        }
+        match self.text.match_indices('\n').nth(DAY_LINES_SHOWN - 1) {
+            Some((end, _)) => format!("{} \u{2026}", &self.text[..end]).into(),
+            None => Cow::Borrowed(&*self.text),
+        }
+    }
+}
+
 /// The controls that can have the keyboard, in Tab order (reading order).
 ///
 /// The grid is one stop. Its focused day is always the selected day, so moving
@@ -356,13 +487,15 @@ pub enum Focus {
     #[default]
     Grid,
     Today,
+    Copy,
 }
 impl Focus {
-    pub const ORDER: [Self; 4] = [
+    pub const ORDER: [Self; 5] = [
         Self::PreviousMonth,
         Self::NextMonth,
         Self::Grid,
         Self::Today,
+        Self::Copy,
     ];
 
     /// The control Tab (or, `backwards`, Shift+Tab) moves to; it wraps around.
@@ -379,6 +512,7 @@ impl Focus {
             Self::PreviousMonth => Some(HitTarget::PrevMonth),
             Self::NextMonth => Some(HitTarget::NextMonth),
             Self::Today => Some(HitTarget::Today),
+            Self::Copy => Some(HitTarget::Copy),
             Self::Grid => None,
         }
     }
@@ -389,6 +523,7 @@ impl Focus {
             HitTarget::PrevMonth => Self::PreviousMonth,
             HitTarget::NextMonth => Self::NextMonth,
             HitTarget::Today => Self::Today,
+            HitTarget::Copy => Self::Copy,
             HitTarget::Day { .. } => Self::Grid,
         }
     }
@@ -408,6 +543,8 @@ pub enum Key {
     Escape,
     /// The T key.
     Today,
+    /// Ctrl+C.
+    Copy,
     Tab,
     /// Shift+Tab.
     BackTab,
@@ -420,6 +557,8 @@ pub enum Key {
 pub enum PopupOutcome {
     Ignored,
     Repaint,
+    /// Copy the selected day; only the window can.
+    Copy,
     Close,
 }
 
@@ -427,8 +566,8 @@ pub enum PopupOutcome {
 ///
 /// As in the ARIA date-grid pattern, the keys that move through dates (arrows,
 /// Home, End, Page Up and Page Down) act only while the grid has the keyboard,
-/// and Enter and Space press the focused button. Escape and T act everywhere:
-/// they belong to the window, not to a control.
+/// and Enter and Space press the focused button. Escape, T and Ctrl+C act
+/// everywhere: they belong to the window, not to a control.
 pub fn handle_key(
     state: &mut CalendarState,
     focus: &mut Focus,
@@ -437,6 +576,7 @@ pub fn handle_key(
 ) -> PopupOutcome {
     let action = match key {
         Key::Escape => return PopupOutcome::Close,
+        Key::Copy => return PopupOutcome::Copy,
         Key::Tab | Key::BackTab => {
             *focus = focus.step(key == Key::BackTab);
             return PopupOutcome::Repaint;
@@ -472,6 +612,7 @@ pub fn handle_click(state: &mut CalendarState, target: HitTarget) -> PopupOutcom
         HitTarget::PrevMonth => state.apply(CalendarMove::PrevMonth),
         HitTarget::NextMonth => state.apply(CalendarMove::NextMonth),
         HitTarget::Today => state.apply(CalendarMove::Today),
+        HitTarget::Copy => return PopupOutcome::Copy,
         HitTarget::Day { row, col } => {
             let grid = state.grid();
             grid.weeks
@@ -637,7 +778,7 @@ mod tests {
     use super::*;
     use crate::render::font_size_px;
     use clock_core::calendar::max_date;
-    use time::{Date, Month};
+    use time::Month;
 
     fn rect(left: i32, top: i32, width: i32, height: i32) -> PhysicalRect {
         PhysicalRect::new(left, top, width, height).unwrap()
@@ -746,6 +887,9 @@ mod tests {
                 (layout.prev_button, BUTTON_FONT_PT, "<"),
                 (layout.next_button, BUTTON_FONT_PT, ">"),
                 (layout.today_button, BUTTON_FONT_PT, "Today"),
+                (layout.copy_button, BUTTON_FONT_PT, "Copied"),
+                // The longest message about a failed copy.
+                (layout.day_text, DAY_FONT_PT, "The clipboard is unchanged."),
                 (layout.week_header, CAPTION_FONT_PT, "Wk"),
                 (layout.week_cells[5], CAPTION_FONT_PT, "53"),
                 (layout.day_cells[5][6], DAY_FONT_PT, "31"),
@@ -784,6 +928,7 @@ mod tests {
                 (HitTarget::PrevMonth, layout.prev_button),
                 (HitTarget::NextMonth, layout.next_button),
                 (HitTarget::Today, layout.today_button),
+                (HitTarget::Copy, layout.copy_button),
             ];
             for (row, cells) in layout.day_cells.iter().enumerate() {
                 for (col, cell) in cells.iter().enumerate() {
@@ -813,6 +958,17 @@ mod tests {
                     assert!(!overlap, "dpi={dpi}: {target:?} overlaps {other_target:?}");
                 }
             }
+
+            // The selected day is inside the window, clear of the buttons, is
+            // not a button itself and has room for two lines.
+            let text = layout.day_text;
+            assert!(text.left >= 0 && text.right <= layout.copy_button.left);
+            assert!(text.top >= layout.today_button.bottom);
+            assert!(text.bottom <= bounds.bottom);
+            assert!(layout.copy_button.right <= bounds.right);
+            assert_eq!(layout.hit_test(text.left + 1, text.top + 1), None);
+            let font = font_size_px(DAY_FONT_PT, layout.dpi).unwrap();
+            assert!(text.height() as f32 >= 2.0 * font * 1.33, "dpi={dpi}");
 
             // Outer padding and week-number column are not interactive targets.
             assert_eq!(layout.hit_test(0, 0), None);
@@ -955,11 +1111,11 @@ mod tests {
             );
             *focus
         };
-        use Focus::{Grid, NextMonth, PreviousMonth, Today};
-        for expected in [Today, PreviousMonth, NextMonth, Grid] {
+        use Focus::{Copy, Grid, NextMonth, PreviousMonth, Today};
+        for expected in [Today, Copy, PreviousMonth, NextMonth, Grid] {
             assert_eq!(press(&mut focus, Key::Tab), expected);
         }
-        for expected in [NextMonth, PreviousMonth, Today, Grid] {
+        for expected in [NextMonth, PreviousMonth, Copy, Today, Grid] {
             assert_eq!(press(&mut focus, Key::BackTab), expected);
         }
         assert_eq!(state, before);
@@ -974,7 +1130,12 @@ mod tests {
             (outcome, state.selected(), focus)
         };
         use Key::{Down, End, Enter, Home, Left, PageDown, PageUp, Right, Space, Up};
-        for focus in [Focus::PreviousMonth, Focus::NextMonth, Focus::Today] {
+        for focus in [
+            Focus::PreviousMonth,
+            Focus::NextMonth,
+            Focus::Today,
+            Focus::Copy,
+        ] {
             for key in [Left, Right, Up, Down, Home, End, PageUp, PageDown] {
                 assert_eq!(
                     press(focus, key),
@@ -1009,6 +1170,145 @@ mod tests {
             let mut now = focus;
             handle_key(&mut state, &mut now, Key::Today, false);
             assert_eq!((state.selected(), now), (d(2026, 12, 27), focus));
+        }
+    }
+
+    /// Keeps what it is given, or refuses.
+    #[derive(Default)]
+    struct FakeClipboard {
+        texts: Vec<String>,
+        refuse: Option<ClipboardError>,
+    }
+    impl Clipboard for FakeClipboard {
+        fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+            match self.refuse {
+                Some(error) => Err(error),
+                None => {
+                    self.texts.push(text.into());
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn format(source: &str) -> CompiledFormat {
+        CompiledFormat::parse(source).unwrap()
+    }
+
+    #[test]
+    fn only_ctrl_c_and_the_copy_button_ask_for_a_copy() {
+        let start = CalendarState::new(d(2026, 12, 9));
+        for focus in Focus::ORDER {
+            let (mut state, mut now) = (start, focus);
+            assert_eq!(
+                handle_key(&mut state, &mut now, Key::Copy, true),
+                PopupOutcome::Copy
+            );
+            assert_eq!((state, now), (start, focus), "nothing moves");
+            for key in [Key::Enter, Key::Space] {
+                let (mut state, mut now) = (start, focus);
+                let copies = handle_key(&mut state, &mut now, key, false) == PopupOutcome::Copy;
+                assert_eq!(copies, focus == Focus::Copy, "{focus:?} {key:?}");
+            }
+        }
+        let mut state = start;
+        assert_eq!(
+            handle_click(&mut state, HitTarget::Copy),
+            PopupOutcome::Copy
+        );
+        // Selecting a day, by key or click, only selects it.
+        let mut focus = Focus::Grid;
+        for outcome in [
+            handle_key(&mut state, &mut focus, Key::Right, false),
+            handle_click(&mut state, HitTarget::Day { row: 2, col: 2 }),
+        ] {
+            assert_eq!(outcome, PopupOutcome::Repaint);
+        }
+    }
+
+    #[test]
+    fn what_is_shown_is_what_every_preset_copies() {
+        for preset in clock_core::format::PRESETS {
+            let mut day = DayLine::new(&format(preset.format), d(2026, 10, 13));
+            let mut clipboard = FakeClipboard::default();
+            assert_eq!((day.status(), day.button_label()), ("", "Copy"));
+            day.copy(&mut clipboard);
+            assert_eq!(clipboard.texts, ["2642.2"], "{}", preset.name);
+            assert_eq!(day.shown(), "2642.2", "{}", preset.name);
+            assert_eq!(
+                (day.status(), day.button_label()),
+                ("Copied to the clipboard.", "Copied")
+            );
+        }
+    }
+
+    #[test]
+    fn long_text_is_cut_in_the_box_only() {
+        let long = format("%A\n%d %B\n%Y\nweek %V");
+        let mut day = DayLine::new(&long, d(2026, 10, 13));
+        assert_eq!(day.shown(), "Tuesday\n13 October \u{2026}");
+        let mut clipboard = FakeClipboard::default();
+        day.copy(&mut clipboard);
+        assert_eq!(
+            clipboard.texts,
+            ["Tuesday\r\n13 October\r\n2026\r\nweek 42"]
+        );
+        // Two lines fit as they are.
+        let day = DayLine::new(&format("%A\n%Y"), d(2026, 10, 13));
+        assert_eq!(day.shown(), "Tuesday\n2026");
+        // A line too wide for the box is left to the drawing, whole here.
+        let wide = "%A ".repeat(85);
+        let day = DayLine::new(&format(&wide), d(2026, 10, 13));
+        assert_eq!(day.shown(), day.text());
+    }
+
+    #[test]
+    fn a_copy_result_lasts_until_the_text_changes() {
+        let iso = format("%g%V.%u");
+        let mut day = DayLine::new(&iso, d(2026, 10, 13));
+        let mut clipboard = FakeClipboard::default();
+        day.copy(&mut clipboard);
+        // Same day, or another format with the same text: still copied.
+        day.follow(&iso, d(2026, 10, 13));
+        day.reformat(&format("%g%V.%u\n%H:%M"));
+        assert_eq!(day.button_label(), "Copied");
+        day.reformat(&format("%A"));
+        assert_eq!((day.text(), day.button_label()), ("Tuesday", "Copy"));
+        day.copy(&mut clipboard);
+        day.follow(&iso, d(2026, 10, 14));
+        assert_eq!((day.text(), day.copied()), ("2642.3", None));
+        assert_eq!(day.attempts(), 2, "so the next copy is announced too");
+    }
+
+    #[test]
+    fn a_failed_copy_says_why_and_what_became_of_the_clipboard() {
+        for (fault, replaced, message) in [
+            (
+                ClipboardFault::Busy,
+                false,
+                "The clipboard is in use.\nNothing was copied.",
+            ),
+            (
+                ClipboardFault::OutOfMemory,
+                false,
+                "Copying failed.\nThe clipboard is unchanged.",
+            ),
+            (
+                ClipboardFault::Rejected,
+                true,
+                "Copying failed.\nThe clipboard was cleared.",
+            ),
+        ] {
+            let mut day = DayLine::new(&format("%g%V.%u"), d(2026, 10, 13));
+            day.copy(&mut FakeClipboard {
+                refuse: Some(ClipboardError { fault, replaced }),
+                ..Default::default()
+            });
+            assert_eq!((day.status(), &*day.shown()), (message, message));
+            assert_eq!(day.button_label(), "Copy");
+            // Trying again can succeed, and shows the day again.
+            day.copy(&mut FakeClipboard::default());
+            assert_eq!(&*day.shown(), "2642.2");
         }
     }
 

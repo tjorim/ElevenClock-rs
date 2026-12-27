@@ -32,6 +32,8 @@ public static class CalendarEvidence {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint code);
+    [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool CloseClipboard();
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
     public static IntPtr Find(int process, string title) {
         IntPtr found = IntPtr.Zero;
@@ -65,9 +67,11 @@ $title = 'ElevenClock-rs Calendar'
 $today = '2026-12-27' # a Sunday in ISO week 52, with week 53 on the next row
 # 96-DPI client units, from CalendarLayout in clock-windows/src/calendar.rs.
 $layout = @{
-    width = 302; height = 308
+    width = 302; height = 344
     day9December = @(137, 125); previousMonth = @(244, 28); nextMonth = @(276, 28); todayButton = @(252, 282)
+    copyButton = @(258, 316)
     todayEdges = @{ left = 214; top = 268; right = 290; bottom = 296 }
+    copyEdges = @{ left = 226; top = 302; right = 290; bottom = 330 }
 }
 # A leak of one object per open adds 20 between 2 and 22 opens, so these tolerances still
 # catch it. Kernel handles also move with system thread pools; GDI and USER objects do not.
@@ -229,7 +233,20 @@ function Assert-Closed($Run, [string]$CloseCheck, [string]$DateCheck, [string]$E
     Assert-Check $DateCheck ($text -eq "selected=$Expected") "expected selected=$Expected, got '$text'"
 }
 
-# Whether the Today button's outline is complete: along each side, away from the rounded
+# Stands for whatever the user had copied before.
+$untouched = 'untouched by the calendar'
+# Copies are posted to the window, so they arrive shortly after the input.
+function Assert-Clipboard([string]$Name, [string]$Expected) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(3)
+    do {
+        $text = Get-Clipboard -Raw
+        if ($text -ceq $Expected) { break }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Assert-Check $Name ($text -ceq $Expected) "expected '$Expected', got '$text'"
+}
+
+# Whether a button's outline is complete: along each side, away from the rounded
 # corners, a pixel within one step of the edge must differ from the window's background.
 # Returns the sides with gaps, which means a cut off or misplaced button.
 function Get-BrokenEdges($Bitmap, $Edges, [double]$Scale) {
@@ -275,8 +292,10 @@ function Assert-Painted($Run, [string]$Theme) {
         $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
         $brightness = $bitmap.GetPixel([int](6 * $scale), [int]($bitmap.Height / 2)).GetBrightness()
         Assert-Check "$Theme theme is drawn" $(if ($Theme -eq 'light') { $brightness -gt 0.5 } else { $brightness -lt 0.5 }) "background brightness $brightness"
-        $broken = @(Get-BrokenEdges $bitmap $layout.todayEdges $scale)
-        Assert-Check "$Theme Today button is not cut off" (!$broken.Count) "no outline along: $($broken -join ', ')"
+        foreach ($button in 'Today', 'Copy') {
+            $broken = @(Get-BrokenEdges $bitmap $layout["$($button.ToLower())Edges"] $scale)
+            Assert-Check "$Theme $button button is not cut off" (!$broken.Count) "no outline along: $($broken -join ', ')"
+        }
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
 
@@ -392,6 +411,40 @@ try {
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after Today with exit code 0' 'clicks on Today and Previous month select the expected date' '2026-11-27'
     }
+    # The example's format is the app's default, "%H:%M\n%g%V.%u": the time is left out.
+    Invoke-Scenario 'copy by click and keys' {
+        $run = Open-Calendar 'copy' @('--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        Set-Clipboard -Value $untouched
+        Send-Click $run $layout.day9December '9 December'
+        Assert-Check 'selecting a day copies nothing' ((Get-Clipboard -Raw) -ceq $untouched) "$(Get-Clipboard -Raw)"
+        Send-Click $run $layout.copyButton 'Copy'
+        Assert-Clipboard 'a click on Copy copies the selected day' '2650.3'
+        # The click left the keyboard on Copy; a click on the day returns it to the grid.
+        Send-Click $run $layout.day9December '9 December'
+        Set-Clipboard -Value $untouched
+        Send-Key $run '{RIGHT}'
+        Assert-Check 'the arrow keys copy nothing' ((Get-Clipboard -Raw) -ceq $untouched) "$(Get-Clipboard -Raw)"
+        Send-Key $run '^c'
+        Assert-Clipboard 'Ctrl+C copies the selected day' '2650.4'
+        foreach ($key in 'Enter', 'Space') {
+            Set-Clipboard -Value $untouched
+            if ($key -eq 'Enter') { Send-Key $run '{TAB}'; Send-Key $run '{TAB}'; Send-Key $run '{ENTER}' }
+            else { Send-Key $run ' ' }
+            Assert-Clipboard "$key on Copy copies the selected day" '2650.4'
+        }
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after copying with exit code 0' 'copying keeps the date' '2026-12-10'
+    }
+    Invoke-Scenario 'copy several lines' {
+        $run = Open-Calendar 'copy-lines' @('--no-dismiss', '--format', '"%A\n%d %B\n%H:%M\n%Y"')
+        Start-Sleep -Milliseconds 500
+        Set-Clipboard -Value $untouched
+        Send-Key $run '^c'
+        # All of it, although the pop-up shows two lines.
+        Assert-Clipboard 'every line without a time is copied' "Sunday`r`n27 December`r`n2026"
+        Capture-Desktop 'copy-lines'
+    }
     Invoke-Scenario 'click elsewhere' {
         $run = Open-Calendar 'elsewhere'
         Start-Sleep -Milliseconds 500
@@ -468,7 +521,7 @@ try {
         Assert-Check 'days are named by date and week' ($ends -eq 'Monday 30 November 2026, week 49; Sunday 10 January 2027, week 1') $ends
         Assert-Check 'the selected day has the focus' ((Get-FocusedName) -eq $selected) (Get-FocusedName)
         foreach ($step in @(
-                @('{TAB}', 'Today'), @('{TAB}', 'Previous month'), @('{TAB}', 'Next month'),
+                @('{TAB}', 'Today'), @('{TAB}', 'Copy'), @('{TAB}', 'Previous month'), @('{TAB}', 'Next month'),
                 @('{TAB}', $selected), @('+{TAB}', 'Next month'))) {
             Send-Key $run $step[0]
             Assert-Check "$($step[0]) reaches '$($step[1])'" ((Get-FocusedName) -eq $step[1]) (Get-FocusedName)
@@ -492,6 +545,29 @@ try {
         # The client does this: by default UI Automation calls SetFocus before Invoke
         # (IUIAutomation2::AutoSetFocus). The pop-up's own Invoke leaves the focus alone.
         Assert-Check 'the client focuses the button it invokes' ((Get-FocusedName) -eq 'Next month') (Get-FocusedName)
+        function Find-Id([string]$Id) {
+            $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+            $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+        }
+        $day = (Find-Id 'SelectedDay').Current.Name
+        Assert-Check 'the selected day is read in the clock format' ($day -eq '2704.3') $day
+        Assert-Check 'no copy status before a copy' ($null -eq (Find-Id 'CopyStatus')) 'it is listed'
+        $copy = Get-Pattern (Find-Id 'Copy') ([Windows.Automation.InvokePattern])
+        Set-Clipboard -Value $untouched
+        $copy.Invoke()
+        Assert-Clipboard 'Invoke on Copy copies what is read' $day
+        $status = (Find-Id 'CopyStatus').Current.Name
+        Assert-Check 'the copy is confirmed' ($status -eq 'Copied to the clipboard.') $status
+        # Held by this script, the clipboard cannot be opened by the calendar.
+        Set-Clipboard -Value $untouched
+        if (![CalendarEvidence]::OpenClipboard([IntPtr]::Zero)) { throw 'The harness could not hold the clipboard' }
+        try {
+            $copy.Invoke()
+            $status = Wait-Name (Find-Id 'CopyStatus') 'The clipboard is in use. Nothing was copied.'
+            Assert-Check 'a busy clipboard is reported' ($status -eq 'The clipboard is in use. Nothing was copied.') $status
+            Capture-Desktop 'copy-busy'
+        } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }
+        Assert-Clipboard 'a busy clipboard is left as it was' $untouched
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
     }
