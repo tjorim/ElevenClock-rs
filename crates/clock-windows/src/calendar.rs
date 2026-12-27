@@ -15,8 +15,10 @@ use crate::{
     theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CompiledFormat, PhysicalRect, Theme,
-    calendar::{CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, MAX_MONTHS, YearMonth},
+    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect, Theme,
+    calendar::{
+        CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, MAX_MONTHS, TALL_WEEKS, YearMonth,
+    },
     format::{month_name, weekday_abbreviation},
 };
 use std::{borrow::Cow, sync::Arc};
@@ -52,6 +54,12 @@ struct Metrics {
     copy_gap: i32,
     /// Borders between today's marker bar and the bottom of its cell.
     today_bar_borders: i32,
+    /// The strip that names the months in the continuous view, and the gap
+    /// after it.
+    strip_width: i32,
+    strip_gap: i32,
+    /// A month's heading row in the stacked view.
+    heading_height: i32,
 }
 const COMFORTABLE: Metrics = Metrics {
     fonts: CalendarFonts {
@@ -79,6 +87,9 @@ const COMFORTABLE: Metrics = Metrics {
     copy_button_width: 64,
     copy_gap: 8,
     today_bar_borders: 2,
+    strip_width: 18,
+    strip_gap: 6,
+    heading_height: 26,
 };
 /// Days and buttons stay at least 24 DIPs each way. The header keeps its height:
 /// a failed copy is said there, on two lines, when the selected day is hidden.
@@ -103,6 +114,9 @@ const COMPACT: Metrics = Metrics {
     copy_button_width: 56,
     copy_gap: 6,
     today_bar_borders: 1,
+    strip_width: 16,
+    strip_gap: 4,
+    heading_height: 22,
 };
 /// About a third larger than comfortable, with days of at least 40 by 40 and
 /// buttons at least 32 high.
@@ -132,6 +146,9 @@ const LARGE: Metrics = Metrics {
     copy_button_width: 80,
     copy_gap: 10,
     today_bar_borders: 3,
+    strip_width: 24,
+    strip_gap: 6,
+    heading_height: 34,
 };
 const CORNER_RADIUS_DIP: i32 = 4;
 /// How many lines of the selected day the pop-up shows.
@@ -302,7 +319,7 @@ pub enum HitTarget {
     NextMonth,
     Today,
     Copy,
-    /// A cell of the grid of the month in place `month`, counted from the left.
+    /// A cell of the grid in place `month`, counted from the left or the top.
     Day {
         month: usize,
         row: usize,
@@ -324,6 +341,9 @@ impl HitTarget {
 ///
 /// The fields of a month (its title, column headers, week numbers and days) are
 /// those of the leftmost one; [`Self::in_month`] places them for the others.
+/// Week numbers and days are given for the first six rows of one grid at the
+/// top; [`Self::week_rect`] and [`Self::day_rect`] place every row of a state's
+/// grids.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarLayout {
     pub dpi: u32,
@@ -342,6 +362,10 @@ pub struct CalendarLayout {
     pub week_divider: Option<ClientRect>,
     pub week_cells: Option<[ClientRect; GRID_WEEKS]>,
     pub day_cells: [[ClientRect; DAYS_PER_WEEK]; GRID_WEEKS],
+    /// Where the continuous view names its months, beside all ten rows.
+    pub strip: Option<ClientRect>,
+    /// Height of a month's heading row in the stacked view; zero otherwise.
+    pub heading_height: i32,
     /// Absent when nothing is below the grid.
     pub footer_divider_y: Option<i32>,
     pub today_button: Option<ClientRect>,
@@ -362,24 +386,24 @@ impl CalendarLayout {
     }
 
     /// The layout for a pop-up opened beside `anchor` on a display with
-    /// `work_area`. Three months are shown only where they fit in the chosen
-    /// spacing. Otherwise it is one month, in the chosen spacing or the largest
-    /// smaller one that fits there, and compact when none does. `options` of the
-    /// result says which it is.
+    /// `work_area`. A view of more than one month is shown only where it fits in
+    /// the chosen spacing. Otherwise it is one month, in the chosen spacing or
+    /// the largest smaller one that fits there, and compact when none does.
+    /// `options` of the result says which it is.
     pub fn fitting(
         dpi: u32,
         options: CalendarOptions,
         anchor: PhysicalRect,
         work_area: PhysicalRect,
     ) -> Self {
-        if options.three_months {
+        if options.view != CalendarView::Month {
             let layout = Self::new(dpi, options);
             if layout.fits_beside(anchor, work_area) {
                 return layout;
             }
         }
         let options = CalendarOptions {
-            three_months: false,
+            view: CalendarView::Month,
             ..options
         };
         CalendarSpacing::ALL
@@ -431,10 +455,28 @@ impl CalendarLayout {
         let footer_gap = px(metrics.footer_gap);
         let footer_h = px(metrics.footer_height);
 
-        let content_w = week_w + week_div_gap + day_w * DAYS_PER_WEEK as i32;
+        let view = options.view;
+        let (strip_w, strip_gap) = if view == CalendarView::Continuous {
+            (px(metrics.strip_width), px(metrics.strip_gap))
+        } else {
+            (0, 0)
+        };
+        let heading_height = if view == CalendarView::Stacked {
+            px(metrics.heading_height)
+        } else {
+            0
+        };
+        let rows = if view.is_tall() {
+            TALL_WEEKS
+        } else {
+            GRID_WEEKS
+        };
+
+        let column = strip_w + strip_gap;
+        let content_w = column + week_w + week_div_gap + day_w * DAYS_PER_WEEK as i32;
         // Months stand side by side, two margins apart. The buttons and the
         // footer end at the right edge of the last one.
-        let (month_pitch, further) = if options.three_months {
+        let (month_pitch, further) = if view == CalendarView::SideBySide {
             let pitch = content_w + pad * 2;
             (pitch, pitch * i32::from(MAX_MONTHS - 1))
         } else {
@@ -461,9 +503,10 @@ impl CalendarLayout {
         // Weekday header row + week-number column.
         let weeks_shown = !options.hide_week_numbers;
         let weekday_top = header_top + header_h + header_gap;
+        let week_left = content_left + column;
         let week_header =
-            weeks_shown.then(|| ClientRect::new(content_left, weekday_top, week_w, weekday_h));
-        let days_left = content_left + week_w + week_div_gap;
+            weeks_shown.then(|| ClientRect::new(week_left, weekday_top, week_w, weekday_h));
+        let days_left = week_left + week_w + week_div_gap;
         let weekday_headers = std::array::from_fn(|col| {
             ClientRect::new(
                 days_left + col as i32 * day_w,
@@ -473,11 +516,11 @@ impl CalendarLayout {
             )
         });
 
-        // Six rows of ISO week numbers and days.
+        // Rows of ISO week numbers and days.
         let grid_top = weekday_top + weekday_h + weekday_gap;
         let week_cells = weeks_shown.then(|| {
             std::array::from_fn(|row| {
-                ClientRect::new(content_left, grid_top + row as i32 * day_h, week_w, day_h)
+                ClientRect::new(week_left, grid_top + row as i32 * day_h, week_w, day_h)
             })
         });
         let day_cells = std::array::from_fn(|row| {
@@ -490,11 +533,14 @@ impl CalendarLayout {
                 )
             })
         });
-        let grid_bottom = grid_top + day_h * GRID_WEEKS as i32;
+        let headings = heading_height * i32::from(MAX_MONTHS);
+        let grid_bottom = grid_top + day_h * rows as i32 + headings;
+        let strip = (view == CalendarView::Continuous)
+            .then(|| ClientRect::new(content_left, grid_top, strip_w, grid_bottom - grid_top));
 
         let week_divider = weeks_shown.then(|| {
             ClientRect::new(
-                content_left + week_w + week_div_gap / 2,
+                week_left + week_w + week_div_gap / 2,
                 weekday_top,
                 px(1).max(1),
                 grid_bottom - weekday_top,
@@ -554,6 +600,8 @@ impl CalendarLayout {
             week_divider,
             week_cells,
             day_cells,
+            strip,
+            heading_height,
             footer_divider_y,
             today_button,
             day_text,
@@ -573,15 +621,6 @@ impl CalendarLayout {
         self
     }
 
-    /// How many months stand side by side.
-    pub const fn months(&self) -> u8 {
-        if self.options.three_months {
-            MAX_MONTHS
-        } else {
-            1
-        }
-    }
-
     /// `rect`, which is one of the leftmost month's, for the month in place
     /// `slot`.
     pub const fn in_month(&self, slot: usize, rect: ClientRect) -> ClientRect {
@@ -592,6 +631,70 @@ impl CalendarLayout {
             right: rect.right + by,
             bottom: rect.bottom,
         }
+    }
+
+    /// The top of the first row of the grid in place `slot`. Stacked, each grid
+    /// follows its heading and the grids above it.
+    fn grid_top(&self, state: &CalendarState, slot: usize) -> i32 {
+        let first = self.day_cells[0][0];
+        if self.heading_height == 0 {
+            return first.top;
+        }
+        let above: usize = (0..slot).map(|slot| state.grid_rows(slot)).sum();
+        first.top + self.heading_height * (slot as i32 + 1) + first.height() * above as i32
+    }
+
+    /// A cell of the leftmost or top grid, in row `row` of the grid in `slot`.
+    fn in_row(
+        &self,
+        state: &CalendarState,
+        slot: usize,
+        row: usize,
+        cell: ClientRect,
+    ) -> ClientRect {
+        let top = self.grid_top(state, slot) + row as i32 * cell.height();
+        let cell = self.in_month(slot, cell);
+        ClientRect::new(cell.left, top, cell.width(), cell.height())
+    }
+
+    /// The day cell in row `row` and column `col` of the grid in place `slot`.
+    pub fn day_rect(
+        &self,
+        state: &CalendarState,
+        slot: usize,
+        row: usize,
+        col: usize,
+    ) -> ClientRect {
+        self.in_row(state, slot, row, self.day_cells[0][col])
+    }
+
+    /// The week number of row `row` of the grid in place `slot`, if shown.
+    pub fn week_rect(&self, state: &CalendarState, slot: usize, row: usize) -> Option<ClientRect> {
+        self.week_cells
+            .map(|cells| self.in_row(state, slot, row, cells[0]))
+    }
+
+    /// The heading row of the grid in place `slot` of the stacked view.
+    pub fn heading_rect(&self, state: &CalendarState, slot: usize) -> ClientRect {
+        ClientRect::new(
+            self.header_title.left,
+            self.grid_top(state, slot) - self.heading_height,
+            self.next_button.right - self.header_title.left,
+            self.heading_height,
+        )
+    }
+
+    /// The part of the continuous view's strip beside `rows` rows from `row`.
+    pub fn span_rect(&self, row: usize, rows: usize) -> Option<ClientRect> {
+        let height = self.day_cells[0][0].height();
+        self.strip.map(|strip| {
+            ClientRect::new(
+                strip.left,
+                strip.top + row as i32 * height,
+                strip.width(),
+                rows as i32 * height,
+            )
+        })
     }
 
     /// Where a screen reader is told the copy status is. Without the selected
@@ -605,18 +708,18 @@ impl CalendarLayout {
     /// The target under `(x, y)` that can be pointed at: not a blank cell
     /// beside a month.
     pub fn target_at(&self, state: &CalendarState, x: i32, y: i32) -> Option<HitTarget> {
-        self.hit_test(x, y).filter(|target| match *target {
-            // The only month has no blank cells.
-            HitTarget::Day { month, row, col } if state.months() > 1 => state
+        self.hit_test(state, x, y).filter(|target| match *target {
+            // One grid alone has no blank cells.
+            HitTarget::Day { month, row, col } if state.grids() > 1 => state
                 .grid_at(month)
-                .is_some_and(|grid| state.shows(&grid.weeks[row].days[col])),
+                .is_some_and(|grid| state.shows(&grid.weeks()[row].days[col])),
             _ => true,
         })
     }
 
     /// Return the interactive cell or button under client-space point `(x, y)`,
     /// if any.
-    pub fn hit_test(&self, x: i32, y: i32) -> Option<HitTarget> {
+    pub fn hit_test(&self, state: &CalendarState, x: i32, y: i32) -> Option<HitTarget> {
         if self.prev_button.contains(x, y) {
             return Some(HitTarget::PrevMonth);
         }
@@ -629,17 +732,77 @@ impl CalendarLayout {
         if self.copy_button.is_some_and(|rect| rect.contains(x, y)) {
             return Some(HitTarget::Copy);
         }
-        for month in 0..usize::from(self.months()) {
-            for (row, cells) in self.day_cells.iter().enumerate() {
-                for (col, rect) in cells.iter().enumerate() {
-                    if self.in_month(month, *rect).contains(x, y) {
-                        return Some(HitTarget::Day { month, row, col });
-                    }
+        for month in 0..state.grids() {
+            let top = self.grid_top(state, month);
+            for row in 0..state.grid_rows(month) {
+                let col = self.day_cells[0].iter().position(|cell| {
+                    let cell = self.in_month(month, *cell);
+                    let top = top + row as i32 * cell.height();
+                    ClientRect::new(cell.left, top, cell.width(), cell.height()).contains(x, y)
+                });
+                if let Some(col) = col {
+                    return Some(HitTarget::Day { month, row, col });
                 }
             }
         }
         None
     }
+}
+
+/// What the continuous view's strip can call a month: in full, and short for
+/// where that does not fit. January always has its year.
+pub fn span_labels(month: YearMonth) -> [String; 2] {
+    let name = month_name(month.month());
+    let short = &name[..3];
+    [
+        header_title(month),
+        if month.month() == time::Month::January {
+            format!("{short} {}", month.year())
+        } else {
+            short.into()
+        },
+    ]
+}
+
+/// The turns of the mouse wheel not yet used: a precision touchpad sends a
+/// notch in small parts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Wheel {
+    part: i32,
+}
+impl Wheel {
+    /// One notch, `WHEEL_DELTA`.
+    pub const NOTCH: i32 = 120;
+
+    /// Take one message's `delta`, positive away from the user, and return the
+    /// months to move: negative for earlier ones, as turning away is. What is
+    /// left of a notch is kept, until the wheel turns the other way.
+    pub fn turn(&mut self, delta: i32) -> i32 {
+        if delta.signum() == -self.part.signum() {
+            self.part = 0;
+        }
+        let total = self.part.saturating_add(delta);
+        self.part = total % Self::NOTCH;
+        -(total / Self::NOTCH)
+    }
+}
+
+/// Move `months` months, as that many presses of a month button do.
+pub fn handle_wheel(state: &mut CalendarState, months: i32) -> PopupOutcome {
+    let target = if months < 0 {
+        HitTarget::PrevMonth
+    } else {
+        HitTarget::NextMonth
+    };
+    let mut outcome = PopupOutcome::Ignored;
+    // A message holds a signed 16-bit delta, so this is at most 273 steps.
+    for _ in 0..months.unsigned_abs() {
+        if handle_click(state, target) != PopupOutcome::Repaint {
+            break;
+        }
+        outcome = PopupOutcome::Repaint;
+    }
+    outcome
 }
 
 /// Format `"Month YYYY"` using the same English month names as the clock.
@@ -914,7 +1077,7 @@ pub fn handle_click(state: &mut CalendarState, target: HitTarget) -> PopupOutcom
         HitTarget::Copy => return PopupOutcome::Copy,
         HitTarget::Day { month, row, col } => state
             .grid_at(month)
-            .and_then(|grid| grid.weeks.get(row).and_then(|w| w.days.get(col)).copied())
+            .and_then(|grid| grid.weeks().get(row).and_then(|w| w.days.get(col)).copied())
             .filter(|day| day.in_range && state.shows(day))
             .is_some_and(|day| state.select(day.date)),
     };
@@ -1278,17 +1441,24 @@ mod tests {
         }
     }
 
-    /// Every spacing and choice of parts.
+    /// A state of `today` as `layout` shows it.
+    fn state_of(layout: &CalendarLayout, today: Date) -> CalendarState {
+        let mut state = CalendarState::new(today);
+        state.set_view(layout.options.view);
+        state
+    }
+
+    /// Every spacing and choice of parts, in every view.
     fn every_options() -> Vec<CalendarOptions> {
         CalendarSpacing::ALL
             .into_iter()
             .flat_map(|spacing| {
-                (0..16u8).map(move |bits| CalendarOptions {
+                (0..32u8).map(move |bits| CalendarOptions {
                     spacing,
                     hide_today: bits & 1 != 0,
                     hide_selected_day: bits & 2 != 0,
                     hide_week_numbers: bits & 4 != 0,
-                    three_months: bits & 8 != 0,
+                    view: CalendarView::ALL[usize::from(bits / 8)],
                 })
             })
             .collect()
@@ -1320,7 +1490,7 @@ mod tests {
                     hide_today,
                     hide_selected_day,
                     hide_week_numbers: false,
-                    three_months: false,
+                    view: CalendarView::Month,
                 },
             )
             .size;
@@ -1385,15 +1555,21 @@ mod tests {
                 (hidden.week_header, hidden.week_cells, hidden.week_divider),
                 (None, None, None)
             );
-            // The days start at the left margin, and everything to the right of
-            // the column moves left by its width.
-            let margin = shown.header_title.left;
-            assert_eq!(hidden.day_cells[0][0].left, margin);
-            let column = shown.day_cells[0][0].left - margin;
+            // The days take the column's place, at the left margin or beside
+            // the strip, and everything to the right of it moves left by its
+            // width.
+            let start = shown.week_header.unwrap().left;
+            assert_eq!(hidden.day_cells[0][0].left, start);
+            assert_eq!(hidden.strip, shown.strip);
+            let column = shown.day_cells[0][0].left - start;
             let moved =
                 |r: ClientRect| ClientRect::new(r.left - column, r.top, r.width(), r.height());
             // Each month loses one; what ends at the right edge moves by all.
-            let months = i32::from(shown.months());
+            let months = if options.view == CalendarView::SideBySide {
+                3
+            } else {
+                1
+            };
             let all = column * months;
             let moved_all =
                 |r: ClientRect| ClientRect::new(r.left - all, r.top, r.width(), r.height());
@@ -1425,18 +1601,17 @@ mod tests {
     #[test]
     fn three_months_stand_side_by_side_under_one_header_row_and_footer() {
         for (dpi, options) in every_layout() {
-            if options.three_months {
+            if options.view != CalendarView::Month {
                 continue;
             }
             let one = CalendarLayout::new(dpi, options);
             let three = CalendarLayout::new(
                 dpi,
                 CalendarOptions {
-                    three_months: true,
+                    view: CalendarView::SideBySide,
                     ..options
                 },
             );
-            assert_eq!((one.months(), three.months()), (1, 3));
             let pitch = three.month_pitch;
             // Two margins between a month and the next.
             assert_eq!(pitch, one.size.width, "{dpi} {options:?}");
@@ -1482,7 +1657,7 @@ mod tests {
             let options = CalendarOptions {
                 spacing,
                 hide_week_numbers,
-                three_months: true,
+                view: CalendarView::SideBySide,
                 ..Default::default()
             };
             let size = CalendarLayout::new(96, options).size;
@@ -1490,7 +1665,7 @@ mod tests {
         }
         // What scripts/test-rust-calendar.ps1 clicks.
         let options = CalendarOptions {
-            three_months: true,
+            view: CalendarView::SideBySide,
             ..Default::default()
         };
         let layout = CalendarLayout::new(96, options);
@@ -1503,12 +1678,11 @@ mod tests {
     #[test]
     fn blank_cells_beside_a_month_cannot_be_pointed_at_or_clicked() {
         let options = CalendarOptions {
-            three_months: true,
+            view: CalendarView::SideBySide,
             ..Default::default()
         };
         let layout = CalendarLayout::new(96, options);
-        let mut state = CalendarState::new(d(2026, 12, 27));
-        state.set_months(layout.months());
+        let state = state_of(&layout, d(2026, 12, 27));
         let mut dates = Vec::new();
         for month in 0..3 {
             for row in 0..GRID_WEEKS {
@@ -1516,7 +1690,7 @@ mod tests {
                     let cell = layout.in_month(month, layout.day_cells[row][col]);
                     let (x, y) = (cell.left + 1, cell.top + 1);
                     let target = HitTarget::Day { month, row, col };
-                    assert_eq!(layout.hit_test(x, y), Some(target));
+                    assert_eq!(layout.hit_test(&state, x, y), Some(target));
                     let mut after = state;
                     let outcome = handle_click(&mut after, target);
                     if layout.target_at(&state, x, y).is_some() {
@@ -1560,12 +1734,16 @@ mod tests {
             let clock = rect(width - 2 * bar, height - bar, 2 * bar, bar);
             let options = CalendarOptions {
                 spacing: chosen,
-                three_months: true,
+                view: CalendarView::SideBySide,
                 ..Default::default()
             };
             let layout = CalendarLayout::fitting(dpi, options, clock, work);
+            let shown = match layout.options.view {
+                CalendarView::SideBySide => 3,
+                _ => 1,
+            };
             assert_eq!(
-                (layout.options.spacing, layout.months()),
+                (layout.options.spacing, shown),
                 (spacing, months),
                 "{width}x{height} at {dpi}, {chosen:?}"
             );
@@ -1574,13 +1752,19 @@ mod tests {
         }
         // Beside a side taskbar, to the pixel: 906 and the gap of 8.
         let options = CalendarOptions {
-            three_months: true,
+            view: CalendarView::SideBySide,
             ..Default::default()
         };
         let side = rect(0, 500, 64, 48);
-        let months =
-            |width| CalendarLayout::fitting(96, options, side, rect(64, 0, width, 600)).months();
-        assert_eq!((months(914), months(913)), (3, 1));
+        let view = |width| {
+            CalendarLayout::fitting(96, options, side, rect(64, 0, width, 600))
+                .options
+                .view
+        };
+        assert_eq!(
+            (view(914), view(913)),
+            (CalendarView::SideBySide, CalendarView::Month)
+        );
     }
 
     #[test]
@@ -1808,10 +1992,13 @@ mod tests {
             assert_eq!(layout.today_button.is_none(), options.hide_today);
             assert_eq!(layout.copy_button.is_none(), options.hide_selected_day);
             assert_eq!(layout.day_text.is_none(), options.hide_selected_day);
-            for month in 0..usize::from(layout.months()) {
-                for (row, cells) in layout.day_cells.iter().enumerate() {
-                    for (col, cell) in cells.iter().enumerate() {
-                        let cell = layout.in_month(month, *cell);
+            let state = state_of(&layout, d(2026, 12, 27));
+            let mut lowest_cell = 0;
+            for month in 0..state.grids() {
+                for row in 0..state.grid_rows(month) {
+                    for col in 0..DAYS_PER_WEEK {
+                        let cell = layout.day_rect(&state, month, row, col);
+                        lowest_cell = lowest_cell.max(cell.bottom);
                         rects.push((HitTarget::Day { month, row, col }, cell));
                     }
                 }
@@ -1828,7 +2015,7 @@ mod tests {
                 );
                 let cx = (r.left + r.right) / 2;
                 let cy = (r.top + r.bottom) / 2;
-                assert_eq!(layout.hit_test(cx, cy), Some(*target), "dpi={dpi}");
+                assert_eq!(layout.hit_test(&state, cx, cy), Some(*target), "dpi={dpi}");
 
                 // No pair of interactive rects overlaps.
                 for (other_target, other) in &rects[i + 1..] {
@@ -1866,7 +2053,7 @@ mod tests {
 
             // The footer is as tall as what is in it: the window ends one margin
             // below the last thing shown, and the divider is there only above it.
-            let grid_bottom = layout.day_cells[GRID_WEEKS - 1][0].bottom;
+            let grid_bottom = lowest_cell;
             let lowest = [layout.today_button, layout.day_text]
                 .into_iter()
                 .flatten()
@@ -1886,7 +2073,7 @@ mod tests {
                 assert!(text.top >= layout.today_button.map_or(grid_bottom, |r| r.bottom));
                 assert!(text.bottom <= bounds.bottom);
                 assert!(copy.right <= bounds.right);
-                assert_eq!(layout.hit_test(text.left + 1, text.top + 1), None);
+                assert_eq!(layout.hit_test(&state, text.left + 1, text.top + 1), None);
                 let font = font_size_px(calendar_fonts(options.spacing).day, layout.dpi).unwrap();
                 assert!(text.height() as f32 >= 2.0 * font * 1.33, "dpi={dpi}");
             }
@@ -1895,11 +2082,11 @@ mod tests {
             assert!(layout.status_rect(0).height() as f32 >= 2.0 * font * 1.33);
 
             // Outer padding and week-number column are not interactive targets.
-            assert_eq!(layout.hit_test(0, 0), None);
+            assert_eq!(layout.hit_test(&state, 0, 0), None);
             assert_eq!(layout.week_cells.is_none(), options.hide_week_numbers);
             for week in layout.week_cells.iter().flatten() {
                 let (x, y) = ((week.left + week.right) / 2, (week.top + week.bottom) / 2);
-                assert_eq!(layout.hit_test(x, y), None);
+                assert_eq!(layout.hit_test(&state, x, y), None);
             }
         }
 
@@ -2383,5 +2570,203 @@ mod tests {
             PopupOutcome::Ignored
         );
         assert_eq!(at_end.selected(), max_date());
+    }
+
+    #[test]
+    fn the_tall_views_have_their_size_whatever_month_they_show() {
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        use CalendarView::{Continuous, Stacked};
+        // The sizes at 100%, as the documentation and the desktop checks have them.
+        for (view, spacing, hide_week_numbers, width, height) in [
+            (Continuous, Compact, false, 300, 402),
+            (Continuous, Comfortable, false, 326, 464),
+            (Continuous, Large, false, 422, 614),
+            (Continuous, Compact, true, 260, 402),
+            (Continuous, Comfortable, true, 286, 464),
+            (Continuous, Large, true, 370, 614),
+            (Stacked, Compact, false, 280, 468),
+            (Stacked, Comfortable, false, 302, 542),
+            (Stacked, Large, false, 392, 716),
+            (Stacked, Compact, true, 240, 468),
+            (Stacked, Comfortable, true, 262, 542),
+            (Stacked, Large, true, 340, 716),
+        ] {
+            let options = CalendarOptions {
+                spacing,
+                hide_week_numbers,
+                view,
+                ..Default::default()
+            };
+            let size = CalendarLayout::new(96, options).size;
+            assert_eq!((size.width, size.height), (width, height), "{view:?}");
+        }
+        // Without the other parts, as they are screenshotted.
+        for (view, width, height) in [(Continuous, 260, 334), (Stacked, 240, 400)] {
+            let options = CalendarOptions {
+                spacing: Compact,
+                hide_week_numbers: true,
+                hide_today: true,
+                hide_selected_day: true,
+                view,
+            };
+            let size = CalendarLayout::new(96, options).size;
+            assert_eq!((size.width, size.height), (width, height), "{view:?}");
+        }
+    }
+
+    #[test]
+    fn rows_and_headings_fill_ten_rows_without_overlap_in_every_month() {
+        for (dpi, options) in every_layout() {
+            if !options.view.is_tall() {
+                continue;
+            }
+            let layout = CalendarLayout::new(dpi, options);
+            // Months of four, five and six rows, and the ends of the range.
+            for today in [
+                d(2027, 2, 10),
+                d(2026, 12, 27),
+                d(2026, 8, 15),
+                clock_core::calendar::min_date(),
+                max_date(),
+            ] {
+                let state = state_of(&layout, today);
+                let mut bottom = layout.weekday_headers[0].bottom;
+                for slot in 0..state.grids() {
+                    if options.view == CalendarView::Stacked {
+                        let heading = layout.heading_rect(&state, slot);
+                        assert!(heading.top >= bottom, "{dpi} {options:?} {today}");
+                        assert!(heading.right <= layout.size.width);
+                        bottom = heading.bottom;
+                    }
+                    for row in 0..state.grid_rows(slot) {
+                        let cell = layout.day_rect(&state, slot, row, 0);
+                        assert!(cell.top >= bottom, "{dpi} {options:?} {today}");
+                        assert_eq!(
+                            layout.week_rect(&state, slot, row).map(|week| week.top),
+                            (!options.hide_week_numbers).then_some(cell.top)
+                        );
+                        bottom = cell.bottom;
+                    }
+                }
+                // The same place for the last row in every month.
+                let below = layout
+                    .footer_divider_y
+                    .unwrap_or(layout.size.height - layout.header_title.top);
+                assert!(bottom <= below && below - bottom <= layout.header_title.top);
+            }
+            // The strip is beside the days, clear of the week numbers.
+            if let Some(strip) = layout.strip {
+                let first = layout.week_header.unwrap_or(layout.weekday_headers[0]);
+                assert!(strip.right < first.left, "{dpi} {options:?}");
+                assert_eq!(strip.left, layout.header_title.left);
+                assert_eq!(strip.top, layout.day_cells[0][0].top);
+                assert_eq!(strip.height(), 10 * layout.day_cells[0][0].height());
+            } else {
+                assert_eq!(options.view, CalendarView::Stacked);
+            }
+        }
+    }
+
+    /// An estimate for any host; `native` measures with DirectWrite on Windows.
+    #[test]
+    fn the_short_month_names_fit_two_rows_of_the_strip() {
+        for (dpi, options) in every_layout() {
+            if options.view != CalendarView::Continuous {
+                continue;
+            }
+            let layout = CalendarLayout::new(dpi, options);
+            let font = font_size_px(calendar_fonts(options.spacing).caption, dpi).unwrap();
+            // The shortest part, less the insets it is drawn with.
+            let rect = layout.span_rect(0, 2).unwrap();
+            let length = (rect.height() - 4 * layout.border_px) as f32;
+            assert!(rect.width() as f32 >= font * 1.34, "{dpi} {options:?}");
+            // "Jan 2027" is the longest: in Selawik, which has Segoe UI's widths,
+            // 0.49 em a character, more when bold.
+            assert!(length >= 8.0 * font * 0.52, "{dpi} {options:?}: {length}");
+        }
+        let month = |year, month| YearMonth::of(d(year, month, 1));
+        assert_eq!(span_labels(month(2026, 12)), ["December 2026", "Dec"]);
+        assert_eq!(span_labels(month(2027, 1)), ["January 2027", "Jan 2027"]);
+        assert_eq!(span_labels(month(1899, 12)), ["December 1899", "Dec"]);
+    }
+
+    #[test]
+    fn a_tall_view_that_does_not_fit_becomes_one_month_then_smaller() {
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        use CalendarView::{Continuous, Month, Stacked};
+        let fitted = |view, spacing, dpi: u32, height| {
+            let options = CalendarOptions {
+                spacing,
+                view,
+                ..Default::default()
+            };
+            let bar = scale_dip(48, dpi);
+            let work = rect(0, 0, 1920, height);
+            let clock = rect(1800, height, 100, bar);
+            let layout = CalendarLayout::fitting(dpi, options, clock, work);
+            (layout.options.view, layout.options.spacing)
+        };
+        // The window and the gap of 8, to the pixel.
+        assert_eq!(
+            fitted(Stacked, Comfortable, 96, 550),
+            (Stacked, Comfortable)
+        );
+        assert_eq!(fitted(Stacked, Comfortable, 96, 549), (Month, Comfortable));
+        assert_eq!(
+            fitted(Continuous, Comfortable, 96, 472),
+            (Continuous, Comfortable)
+        );
+        assert_eq!(
+            fitted(Continuous, Comfortable, 96, 471),
+            (Month, Comfortable)
+        );
+        // A Full HD display at 100% and 200%, above a taskbar.
+        assert_eq!(fitted(Stacked, Large, 96, 1032), (Stacked, Large));
+        assert_eq!(fitted(Stacked, Comfortable, 192, 984), (Month, Comfortable));
+        assert_eq!(
+            fitted(Continuous, Comfortable, 192, 984),
+            (Continuous, Comfortable)
+        );
+        assert_eq!(fitted(Stacked, Compact, 192, 984), (Stacked, Compact));
+        // Not even one large month: the chosen view is gone before the spacing.
+        assert_eq!(fitted(Stacked, Large, 96, 460), (Month, Comfortable));
+    }
+
+    #[test]
+    fn a_wheel_notch_is_a_month_and_parts_of_one_add_up() {
+        let mut wheel = Wheel::default();
+        // Turned away: the previous month.
+        assert_eq!(wheel.turn(120), -1);
+        assert_eq!(wheel.turn(-120), 1);
+        assert_eq!(wheel.turn(-360), 3);
+        // A touchpad's parts, to the next notch.
+        assert_eq!([50, 50, 19, 1].map(|d| wheel.turn(d)), [0, 0, 0, -1]);
+        assert_eq!(wheel.turn(100), 0);
+        assert_eq!(wheel.turn(150), -2);
+        assert_eq!(wheel.turn(0), 0);
+        // The other way starts anew.
+        assert_eq!(wheel.turn(100), 0);
+        assert_eq!(wheel.turn(-30), 0);
+        assert_eq!(wheel.turn(-89), 0);
+        assert_eq!(wheel.turn(-1), 1);
+        // The largest a message can hold.
+        assert_eq!(wheel.turn(i32::from(i16::MIN)), 273);
+    }
+
+    #[test]
+    fn the_wheel_moves_months_and_leaves_the_keyboard() {
+        for view in CalendarView::ALL {
+            let mut state = CalendarState::new(d(2026, 12, 27));
+            state.set_view(view);
+            assert_eq!(handle_wheel(&mut state, 3), PopupOutcome::Repaint);
+            assert_eq!(state.selected(), d(2027, 3, 27), "{view:?}");
+            assert_eq!(handle_wheel(&mut state, -4), PopupOutcome::Repaint);
+            assert_eq!(state.selected(), d(2026, 11, 27), "{view:?}");
+            assert_eq!(handle_wheel(&mut state, 0), PopupOutcome::Ignored);
+        }
+        let mut state = CalendarState::new(max_date());
+        assert_eq!(handle_wheel(&mut state, 2), PopupOutcome::Ignored);
+        let mut state = CalendarState::new(clock_core::calendar::min_date());
+        assert_eq!(handle_wheel(&mut state, -1), PopupOutcome::Ignored);
     }
 }

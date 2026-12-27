@@ -51,6 +51,12 @@ public static class CalendarEvidence {
         if (SendInput(1, new [] { new Input { Mouse = new Mouse { Flags = flags } } }, Marshal.SizeOf(typeof(Input))) != 1)
             throw new InvalidOperationException("Harness click failed");
     }
+    // One message of the wheel; positive is away from the user.
+    public static void Wheel(int delta) {
+        var input = new Input { Mouse = new Mouse { Data = unchecked((uint)delta), Flags = 0x0800 } };
+        if (SendInput(1, new [] { input }, Marshal.SizeOf(typeof(Input))) != 1)
+            throw new InvalidOperationException("Harness wheel failed");
+    }
     public static void Press() {
         Button(2);
         System.Threading.Thread.Sleep(40);
@@ -142,10 +148,38 @@ function New-Three([string]$Spacing, [bool]$Bare = $false) {
     $new.width += 2 * $pitch
     $new
 }
-function Get-Expected([string]$Spacing, [bool]$Bare, [double]$Scale) {
-    $three = New-Three $Spacing $Bare
+# The tall views have ten rows. Continuous weeks have a strip for the month names at the
+# left and two rows above the month's six; stacked months have three heading rows, and
+# the 9th of December 2026 is below two of them and November's three rows.
+function New-Tall([string]$View, [string]$Spacing, [bool]$Bare = $false) {
+    $new = New-Layout $Spacing $Bare $Bare $Bare
+    $day, $heading, $strip = @{ compact = @(26, 22, 20); comfortable = @(30, 26, 24); large = @(40, 34, 30) }[$Spacing]
+    if ($View -eq 'continuous') {
+        $right = $strip; $down = 4 * $day; $cell = 2 * $day
+    } else {
+        $right = 0; $down = 4 * $day + 3 * $heading; $cell = 3 * $day + 2 * $heading
+    }
+    $new.width += $right
+    $new.height += $down
+    $new.title.right += $right
+    $new.day9December = @(($new.day9December[0] + $right), ($new.day9December[1] + $cell))
+    foreach ($point in 'previousMonth', 'nextMonth') { $new[$point] = @(($new[$point][0] + $right), $new[$point][1]) }
+    foreach ($point in 'todayButton', 'copyButton') {
+        if ($new[$point]) { $new[$point] = @(($new[$point][0] + $right), ($new[$point][1] + $down)) }
+    }
+    foreach ($edges in 'todayEdges', 'copyEdges') {
+        if (!$new[$edges]) { continue }
+        $new[$edges].left += $right; $new[$edges].right += $right
+        $new[$edges].top += $down; $new[$edges].bottom += $down
+    }
+    $new
+}
+# What a view opens as: itself where it fits above a clock on the taskbar, one month
+# where not.
+function Get-Expected([string]$View, [string]$Spacing, [bool]$Bare, [double]$Scale) {
+    $parts = if ($View -eq 'side-by-side') { New-Three $Spacing $Bare } else { New-Tall $View $Spacing $Bare }
     $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    if ($three.width * $scale -le $work.Width -and ($three.height + 8) * $scale -le $work.Height) { return $three }
+    if ($parts.width * $scale -le $work.Width -and ($parts.height + 8) * $scale -le $work.Height) { return $parts }
     New-Layout $Spacing $Bare $Bare $Bare
 }
 # A leak of one object per open adds 20 between 2 and 22 opens, so these tolerances still
@@ -298,6 +332,25 @@ function Send-Click($Run, [int[]]$At, [string]$What, [switch]$Unfocused) {
     [CalendarEvidence]::Press()
     Start-Sleep -Milliseconds 250
 }
+# Turns the wheel over the month title. Ctrl+C after it, queued behind the turn, tells
+# which day it left selected.
+function Send-Wheel($Run, [int]$Delta) {
+    Assert-InFront $Run "the wheel"
+    $rect = Get-WindowRectangle $Run.Window
+    $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
+    $x = [int]($rect.Left + 40 * $scale); $y = [int]($rect.Top + 24 * $scale)
+    if (![CalendarEvidence]::SetCursorPos($x, $y)) { throw 'Cursor failed' }
+    Start-Sleep -Milliseconds 80
+    if (![CalendarEvidence]::Hits($x, $y, $Run.Window)) { throw 'another window covers the calendar' }
+    [CalendarEvidence]::Wheel($Delta)
+    Start-Sleep -Milliseconds 100
+}
+function Assert-Selected($Run, [string]$Name, [string]$Expected) {
+    Set-Clipboard -Value $untouched
+    Send-Key $Run '^c'
+    Assert-Clipboard $Name $Expected
+}
+
 # The process must end by itself with code 0 and report the expected day.
 function Assert-Closed($Run, [string]$CloseCheck, [string]$DateCheck, [string]$Expected) {
     $closed = $Run.Process.WaitForExit(5000)
@@ -588,13 +641,27 @@ try {
     $screenScale = [CalendarEvidence]::GetDpiForWindow($fixture.Handle) / 96
     foreach ($case in @(@('compact', $false), @('comfortable', $false), @('large', $false), @('compact', $true))) {
         $spacing, $bare = $case
-        $flags = @('--three-months') + @(if ($bare) { '--hide-week-numbers'; '--hide-today'; '--hide-selected-day' })
+        $flags = @('--view', 'side-by-side') + @(if ($bare) { '--hide-week-numbers'; '--hide-today'; '--hide-selected-day' })
         $name = "three-$spacing$(if ($bare) { '-bare' })"
         Invoke-Scenario $name {
-            $parts = Get-Expected $spacing $bare $screenScale
+            $parts = Get-Expected 'side-by-side' $spacing $bare $screenScale
             $run = Open-Calendar $name (@('--no-dismiss', '--spacing', $spacing) + $flags)
             Assert-Placed $run $parts $name
             Assert-Painted $run 'dark' '' $parts $name
+        }
+    }
+    # The tall views in the same way, and each with everything hidden.
+    foreach ($view in 'continuous', 'stacked') {
+        foreach ($case in @(@('compact', $false), @('comfortable', $false), @('large', $false), @('compact', $true))) {
+            $spacing, $bare = $case
+            $flags = @('--view', $view) + @(if ($bare) { '--hide-week-numbers'; '--hide-today'; '--hide-selected-day' })
+            $name = "$view-$spacing$(if ($bare) { '-bare' })"
+            Invoke-Scenario $name {
+                $parts = Get-Expected $view $spacing $bare $screenScale
+                $run = Open-Calendar $name (@('--no-dismiss', '--spacing', $spacing) + $flags)
+                Assert-Placed $run $parts $name
+                Assert-Painted $run 'dark' '' $parts $name
+            }
         }
     }
     # A clock that leaves 850 pixels to its left and nothing elsewhere: room for one
@@ -603,7 +670,7 @@ try {
     $narrowLeft = $work.Left + [int](850 * $screenScale)
     Invoke-Scenario 'three months do not fit' {
         $narrow = "$narrowLeft,$($work.Top),$($work.Right - $narrowLeft),$($work.Height)"
-        $run = Open-Calendar 'three-fallback' @('--no-dismiss', '--three-months', '--anchor', $narrow)
+        $run = Open-Calendar 'three-fallback' @('--no-dismiss', '--view', 'side-by-side', '--anchor', $narrow)
         $scale = [CalendarEvidence]::GetDpiForWindow($run.Window) / 96
         $rect = Get-WindowRectangle $run.Window
         $width = $rect.Right - $rect.Left
@@ -611,10 +678,10 @@ try {
         Stop-Calendar $run.Process
     }
     # Three comfortable months fit the 1024 pixel wide test display.
-    $sideBySide = Get-Expected 'comfortable' $false $screenScale
+    $sideBySide = Get-Expected 'side-by-side' 'comfortable' $false $screenScale
     if ($sideBySide.width -gt $layout.width) {
         Invoke-Scenario 'three months' {
-            $run = Open-Calendar 'three-months' @('--no-dismiss', '--three-months')
+            $run = Open-Calendar 'three-months' @('--no-dismiss', '--view', 'side-by-side')
             Start-Sleep -Milliseconds 500
             $grids = @(Find-Elements ([Windows.Automation.AutomationElement]::FromHandle($run.Window)) ([Windows.Automation.ControlType]::Calendar))
             $names = @($grids | ForEach-Object { $_.Current.Name }) -join ', '
@@ -635,6 +702,69 @@ try {
             Assert-Check 'Next month moves all three by one' ((Get-PartIds $run) -like 'Month-2026-11 *') (Get-PartIds $run)
             Send-Key $run '{ESC}'
             Assert-Closed $run 'three months close with exit code 0' 'keys and clicks across months select the expected date' '2026-11-30'
+        }
+    }
+    # A notch is a month, away from the user the previous one; parts of a notch add up.
+    Invoke-Scenario 'wheel' {
+        $run = Open-Calendar 'wheel' @('--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        Send-Wheel $run -120
+        Assert-Selected $run 'a notch towards the user is the next month' '2704.3'
+        Send-Wheel $run 120
+        Send-Wheel $run 120
+        Assert-Selected $run 'two notches away are two months back' '2648.5'
+        Send-Wheel $run -60
+        Assert-Selected $run 'half a notch moves nothing' '2648.5'
+        Send-Wheel $run -60
+        Assert-Selected $run 'two halves are a notch' '2652.7'
+        Send-Wheel $run -240
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after the wheel with exit code 0' 'two notches in one message move two months' '2027-02-27'
+    }
+    # Each tall view where comfortable fits: its grids, clicks on a day of the current
+    # month and of another, the buttons and the wheel.
+    foreach ($view in 'continuous', 'stacked') {
+        $tall = Get-Expected $view 'comfortable' $false $screenScale
+        if ($tall.height -le $layout.height) { continue }
+        Invoke-Scenario "$view grids and clicks" {
+            $run = Open-Calendar "$view-clicks" @('--no-dismiss', '--view', $view)
+            Start-Sleep -Milliseconds 500
+            $root = [Windows.Automation.AutomationElement]::FromHandle($run.Window)
+            $grids = @(Find-Elements $root ([Windows.Automation.ControlType]::Calendar))
+            $names = @($grids | ForEach-Object { $_.Current.Name }) -join ', '
+            $rows = @($grids | ForEach-Object { (Get-Pattern $_ ([Windows.Automation.GridPattern])).Current.RowCount }) -join ' '
+            $days = @($grids | ForEach-Object { Find-Elements $_ ([Windows.Automation.ControlType]::DataItem) })
+            $unique = @($days | ForEach-Object { $_.Current.Name } | Sort-Object -Unique).Count
+            if ($view -eq 'continuous') {
+                Assert-Check "${view}: one grid of ten rows" ($names -eq 'December 2026' -and $rows -eq '10') "$names; rows $rows"
+                Assert-Check "${view}: 70 days, each once" ($days.Count -eq 70 -and $unique -eq 70) "$($days.Count) days"
+                $months = @(Find-Elements $grids[0] ([Windows.Automation.ControlType]::Text) | ForEach-Object { $_.Current.Name }) -join ', '
+                Assert-Check "${view}: the strip names its months" ($months -eq 'November 2026, December 2026, January 2027') $months
+                # Monday 23 November, in the second row.
+                $november = @(93, 125)
+            } else {
+                Assert-Check "${view}: a grid for each of three months" ($names -eq 'November 2026, December 2026, January 2027' -and $rows -eq '3 5 2') "$names; rows $rows"
+                Assert-Check "${view}: 56 days, each once" ($days.Count -eq 56 -and $unique -eq 56) "$($days.Count) days"
+                # Monday 23 November, in the second row under November's heading.
+                $november = @(69, 151)
+            }
+            Send-Click $run $tall.day9December '9 December'
+            Set-Clipboard -Value $untouched
+            Send-Click $run $tall.copyButton 'Copy'
+            Assert-Clipboard "${view}: Copy copies the clicked day" '2650.3'
+            Send-Click $run $november '23 November'
+            Assert-Selected $run "${view}: a day of another month is selected" '2648.1'
+            $title = (Find-Id $run 'Month').Current.Name
+            Assert-Check "${view}: its month becomes the current one" ($title -eq 'November 2026') $title
+            Send-Click $run $tall.nextMonth 'Next month'
+            Assert-Selected $run "${view}: Next month" '2652.3'
+            Send-Click $run $tall.previousMonth 'Previous month'
+            Assert-Selected $run "${view}: Previous month" '2648.1'
+            Send-Click $run $tall.todayButton 'Today'
+            Assert-Selected $run "${view}: Today" '2652.7'
+            Send-Wheel $run -120
+            Send-Key $run '{ESC}'
+            Assert-Closed $run "$view calendar closes with exit code 0" "${view}: the wheel moves a month" '2027-01-27'
         }
     }
     foreach ($spacing in 'compact', 'large') {
@@ -1098,7 +1228,9 @@ try {
         # Comfortable, then Large, which draws more pixels.
         # And three comfortable months, which are three times as many days.
         $cases = @(@('openMilliseconds', 'comfortable'), @('openMillisecondsLarge', 'large'),
-            @('openMillisecondsThreeMonths', 'comfortable', '--three-months'))
+            @('openMillisecondsThreeMonths', 'comfortable', '--view', 'side-by-side'),
+            @('openMillisecondsContinuous', 'comfortable', '--view', 'continuous'),
+            @('openMillisecondsStacked', 'comfortable', '--view', 'stacked'))
         foreach ($case in $cases) {
             $times = @(foreach ($i in 1..5) {
                 $run = Open-Calendar 'timing' (@('--no-dismiss', '--spacing', $case[1]) + @($case | Select-Object -Skip 2))
@@ -1116,6 +1248,8 @@ try {
 
 $summary = "Calendar pop-up: open median $($context.results.openMilliseconds.median) ms (process start to visible window), " +
     "three months $($context.results.openMillisecondsThreeMonths.median) ms, " +
+    "continuous weeks $($context.results.openMillisecondsContinuous.median) ms, " +
+    "stacked months $($context.results.openMillisecondsStacked.median) ms, " +
     "closed after 22 opens $($context.results.closedAfter22.privateWorkingSetMiB) MiB private working set, " +
     "idle CPU $($context.results.idleCpuPercentOfOneCore)%, $($context.failed.Count) failed checks."
 Write-Host $summary

@@ -1,7 +1,8 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarTheme, ClickAction, ClockLocation, FontColor,
-    Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction, ClockLocation,
+    FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
+    ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -341,8 +342,9 @@ struct Document {
     calendar_hide_selected_day: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_hide_week_numbers: Option<bool>,
+    // "continuous", "stacked" or "side_by_side"; read like the spacing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    calendar_three_months: Option<bool>,
+    calendar_view: Option<serde_json::Value>,
     // Also version 14: the user declined template links. Stored only when so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template_links_declined: Option<bool>,
@@ -424,7 +426,12 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 hide_today: doc.calendar_hide_today.unwrap_or(false),
                 hide_selected_day: doc.calendar_hide_selected_day.unwrap_or(false),
                 hide_week_numbers: doc.calendar_hide_week_numbers.unwrap_or(false),
-                three_months: doc.calendar_three_months.unwrap_or(false),
+                view: doc
+                    .calendar_view
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(CalendarView::from_stored)
+                    .unwrap_or_default(),
             },
             extra_width_dip: doc.extra_width_dip.unwrap_or(0),
             x_offset_dip: doc.x_offset_dip.unwrap_or(0),
@@ -512,7 +519,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         calendar_hide_today: p.calendar_options().hide_today.then_some(true),
         calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
         calendar_hide_week_numbers: p.calendar_options().hide_week_numbers.then_some(true),
-        calendar_three_months: p.calendar_options().three_months.then_some(true),
+        calendar_view: p.calendar_options().view.stored().map(Into::into),
         template_links_declined: value.template_links_declined.then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
@@ -1499,7 +1506,7 @@ mod tests {
                 hide_today: true,
                 hide_selected_day: true,
                 hide_week_numbers: true,
-                three_months: true,
+                view: CalendarView::SideBySide,
             }
         );
         assert_eq!(
@@ -1526,6 +1533,37 @@ mod tests {
                 "{spacing:?}"
             );
         }
+        for view in CalendarView::ALL {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            if let Some(name) = view.stored() {
+                doc["calendar_view"] = name.into();
+            }
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(one.preferences.calendar_options().view, view);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{view:?}"
+            );
+        }
+        // An unknown view is one month, and everything else stays.
+        for bad in [
+            serde_json::json!("sideways"),
+            serde_json::json!("month "),
+            serde_json::json!(true),
+            serde_json::json!(["stacked"]),
+            serde_json::Value::Null,
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            doc["calendar_view"] = bad.clone();
+            let options = decode(&serde_json::to_vec(&doc).unwrap())
+                .unwrap()
+                .preferences
+                .calendar_options();
+            assert_eq!(options.view, CalendarView::Month, "{bad}");
+            assert_eq!(options.spacing, CalendarSpacing::Compact, "{bad}");
+            assert!(options.hide_today && options.hide_week_numbers, "{bad}");
+        }
         // Unknown names and other kinds of value: the spacing is dropped and
         // everything else stays.
         for bad in [
@@ -1545,7 +1583,7 @@ mod tests {
                     hide_today: true,
                     hide_selected_day: true,
                     hide_week_numbers: true,
-                    three_months: true,
+                    view: CalendarView::SideBySide,
                 },
                 "{bad}"
             );
@@ -1555,7 +1593,6 @@ mod tests {
             "calendar_hide_today",
             "calendar_hide_selected_day",
             "calendar_hide_week_numbers",
-            "calendar_three_months",
         ] {
             let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
             doc[field] = true.into();
