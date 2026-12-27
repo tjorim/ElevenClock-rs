@@ -29,3 +29,8 @@ windows-core.workspace = true
 name = "overlay_evidence"
 path = "examples/overlay_evidence/main.rs"
 test = true
+
+[[example]]
+name = "calendar_popup"
+path = "examples/calendar_popup.rs"
+test = true
