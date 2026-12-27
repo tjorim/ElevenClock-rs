@@ -40,10 +40,11 @@ hand-written in `clock-windows/src/bindings.rs`. The `core` job fails when the
 checked-in bindings differ from a fresh generation.
 
 The [desktop workflow](../.github/workflows/runtime-lifecycle.yml) shares one
-runner per architecture/target between the taskbar discovery, lifecycle/UIA and
-overlay checks. All three combinations (native x64, native ARM64 and x64 on
-ARM64) are covered. The overlay checks run last because they change display
-scaling; their output is included in the `runtime-lifecycle-*` artifacts. Packaging keeps
+runner per architecture/target between the taskbar discovery, lifecycle/UIA,
+calendar pop-up and overlay checks. All three combinations (native x64, native ARM64
+and x64 on ARM64) are covered. The overlay checks run last because they change display
+scaling; their output is included in the `runtime-lifecycle-*` artifacts. The calendar
+screenshots and measurements are also uploaded after a pass, as `calendar-*`. Packaging keeps
 its separate static-runtime build and installer checks, without repeating the
 foundation checks. Run the foundation workflow as well when manually validating
 a packaging candidate.
