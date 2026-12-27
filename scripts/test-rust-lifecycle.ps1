@@ -33,7 +33,7 @@ public static class Lifecycle {
     public delegate bool EnumProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int count);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string className, string title);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
@@ -182,13 +182,34 @@ function Set-ClickAction([Diagnostics.Process]$P, [int]$Radio) {
     Wait-Until { !(Settings-Open $P) } 10 'OK to save and close Settings'
 }
 function Calendar([Diagnostics.Process]$P) { [Lifecycle]::Find([uint32]$P.Id, 'ElevenClock-rs Calendar') }
-function Click-Clock([Diagnostics.Process]$P) {
+function Get-ForegroundName {
+    [uint32]$owner = 0
+    [Lifecycle]::GetWindowThreadProcessId([Lifecycle]::GetForegroundWindow(), [ref]$owner) | Out-Null
+    "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName)"
+}
+# Windows 11 can open Start by itself after an Explorer restart. While it is open, Windows
+# keeps the taskbar above the clock. Escape goes only to those shell panels.
+function Close-Start {
+    foreach ($attempt in 1..5) {
+        if ((Get-ForegroundName) -notin 'StartMenuExperienceHost', 'SearchHost', 'ShellExperienceHost') { return }
+        [Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Start-Sleep -Milliseconds 700
+    }
+    throw "Could not close the shell panel of $(Get-ForegroundName)"
+}
+function Click-Clock([Diagnostics.Process]$P, [Diagnostics.Stopwatch]$Since) {
     $clock = [Lifecycle]::Find([uint32]$P.Id, 'ElevenClock-rs.Overlay')
     $rect = New-Object Lifecycle+Rect
     if (![Lifecycle]::GetWindowRect($clock, [ref]$rect)) { throw 'No visible clock to click' }
     $x = [int](($rect.Left + $rect.Right) / 2); $y = [int](($rect.Top + $rect.Bottom) / 2)
-    if (![Lifecycle]::Hits($x, $y, $clock)) { throw "Another window covers the clock at $x,$y" }
+    # The clock takes its place above the taskbar again on a later poll.
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (![Lifecycle]::Hits($x, $y, $clock)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Another window covers the clock at $x,$y; foreground process: '$(Get-ForegroundName)'" }
+        Start-Sleep -Milliseconds 100
+    }
     [Lifecycle]::SetCursorPos($x, $y) | Out-Null
+    if ($Since) { $Since.Start() }
     [Lifecycle]::Press()
 }
 
@@ -294,11 +315,12 @@ try {
         $results.steps.calendar = $steps
         try {
             Wait-Until { (Overlay-Count $app) -gt 0 } 20 'a visible clock'
+            Close-Start
             Set-ClickAction $app 1318
             if ((Get-Content $preferences -Raw) -notmatch '"app_calendar"\s*:\s*true') { throw 'The chosen calendar was not saved' }
 
-            $since = [Diagnostics.Stopwatch]::StartNew()
-            Click-Clock $app
+            $since = [Diagnostics.Stopwatch]::new()
+            Click-Clock $app $since
             # Includes 40 ms with the button down and polling: evidence, not a limit.
             while ((Calendar $app) -eq [IntPtr]::Zero -and $since.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 5 }
             $steps.clickToWindowMs = $since.ElapsedMilliseconds
@@ -330,6 +352,7 @@ try {
             if ($element.Current.HelpText -ne 'Opens the Windows calendar and notifications') { throw "Help text is '$($element.Current.HelpText)' after going back" }
         } catch {
             $steps.windows = @([Lifecycle]::Describe([uint32]$app.Id))
+            Capture-Desktop 'calendar-failure'
             throw
         }
         Write-Host "Calendar from the clock: $($steps.clickToWindowMs) ms from click to window, focus after Invoke: $($steps.focusAfterInvoke)"
