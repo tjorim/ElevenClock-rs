@@ -27,6 +27,7 @@ use time::Date;
 use windows_core::{PCWSTR, w};
 
 const CLASS_NAME: PCWSTR = w!("ElevenClock-rs.CalendarPopup");
+const CYCLE_TIMER_ID: usize = 1;
 const HEADER_FONT_PT: u8 = 11;
 const BUTTON_FONT_PT: u8 = 10;
 const DAY_FONT_PT: u8 = 9;
@@ -592,7 +593,7 @@ impl Drop for OwnedHwnd {
     }
 }
 
-fn monitor_work_area(anchor: PhysicalRect) -> Result<PhysicalRect, RenderError> {
+pub fn monitor_work_area(anchor: PhysicalRect) -> Result<PhysicalRect, RenderError> {
     let rect = RECT {
         left: anchor.left(),
         top: anchor.top(),
@@ -673,6 +674,7 @@ pub struct CalendarPopup {
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     focused: bool,
+    dismiss_on_focus_loss: bool,
     open: bool,
 }
 impl CalendarPopup {
@@ -682,6 +684,18 @@ impl CalendarPopup {
         anchor: PhysicalRect,
         today: Date,
         colors: CalendarColors,
+    ) -> Result<Self, RenderError> {
+        Self::open_with_dismiss(renderer, anchor, today, colors, true)
+    }
+
+    /// Create, place, paint and show the pop-up beside `anchor`, optionally
+    /// keeping it open on focus loss (for screenshots and automated harnesses).
+    pub fn open_with_dismiss(
+        renderer: &Renderer,
+        anchor: PhysicalRect,
+        today: Date,
+        colors: CalendarColors,
+        dismiss_on_focus_loss: bool,
     ) -> Result<Self, RenderError> {
         reset_callback_state();
         let work_area = monitor_work_area(anchor)?;
@@ -794,10 +808,10 @@ impl CalendarPopup {
         let pending = drain_events();
         let mut open = true;
         for event in pending {
-            if matches!(
-                event,
-                PopupEvent::Deactivated | PopupEvent::FocusLost | PopupEvent::CloseRequested
-            ) {
+            if matches!(event, PopupEvent::CloseRequested)
+                || (dismiss_on_focus_loss
+                    && matches!(event, PopupEvent::Deactivated | PopupEvent::FocusLost))
+            {
                 open = false;
             }
         }
@@ -818,6 +832,7 @@ impl CalendarPopup {
             hover: None,
             pressed: None,
             focused,
+            dismiss_on_focus_loss,
             open,
         })
     }
@@ -907,7 +922,13 @@ impl CalendarPopup {
                         PopupOutcome::Ignored => {}
                     }
                 }
-                PopupEvent::Deactivated | PopupEvent::FocusLost | PopupEvent::CloseRequested => {
+                PopupEvent::Deactivated | PopupEvent::FocusLost => {
+                    if self.dismiss_on_focus_loss {
+                        self.open = false;
+                        break;
+                    }
+                }
+                PopupEvent::CloseRequested => {
                     self.open = false;
                     break;
                 }
@@ -927,6 +948,26 @@ impl CalendarPopup {
             )?;
         }
         Ok(true)
+    }
+
+    /// Run a blocking Win32 message loop for at most `duration`, then mark the
+    /// pop-up closed. Used by cycle harnesses to exercise open/paint/close.
+    pub fn run_for(
+        &mut self,
+        renderer: &Renderer,
+        duration: std::time::Duration,
+    ) -> Result<(), RenderError> {
+        let ms = duration.as_millis().clamp(1, u128::from(u32::MAX)) as u32;
+        // SAFETY: arms a one-shot wakeup timer on our own window and kills it below.
+        unsafe {
+            let _ = SetTimer(Some(self.window.0), CYCLE_TIMER_ID, ms, None);
+        }
+        let result = self.run_until_closed(renderer);
+        // SAFETY: cancels the timer on our own window before returning.
+        unsafe {
+            let _ = KillTimer(Some(self.window.0), CYCLE_TIMER_ID);
+        }
+        result
     }
 
     /// Run a blocking Win32 message loop until the pop-up closes (Escape, loss
@@ -1065,6 +1106,10 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_KILLFOCUS => {
                 push_event(PopupEvent::FocusLost);
                 DefWindowProcW(hwnd, message, wp, lp)
+            }
+            WM_TIMER if wp == CYCLE_TIMER_ID => {
+                push_event(PopupEvent::CloseRequested);
+                0
             }
             WM_CLOSE | WM_DPICHANGED => {
                 push_event(PopupEvent::CloseRequested);
