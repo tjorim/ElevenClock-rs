@@ -492,15 +492,23 @@ try {
         Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
     }
     # A frame drawn right after the window is shown can be lost while other windows appear,
-    # which leaves the calendar open, focused and invisible.
+    # which leaves the calendar open, focused and invisible. The terminal of wsl.exe and a
+    # busy desktop are both needed: without the DwmFlush in CalendarPopup, Windows 11 ARM64
+    # lost 13 of 90 calendars this way, and none without the constant screen copies.
     Invoke-Scenario 'drawn while other windows appear' {
-        $fixture.Hide()
-        [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
+        $b = [Windows.Forms.SystemInformation]::VirtualScreen
+        $desktop = New-Object Drawing.Bitmap $b.Width, $b.Height
+        $copier = [Drawing.Graphics]::FromImage($desktop)
         $opened = 0; $missing = 0
+        $other = if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { 'wsl.exe' } else { 'cmd.exe' }
         foreach ($round in 1..10) {
-            $terminal = $null
+            # The click also closes a Start menu, which would cover the calendars.
+            $fixture.Show()
+            Click-Fixture
+            $fixture.Hide()
+            [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
             $runs = @(foreach ($place in 0..5) {
-                    if ($place -eq $round % 6) { $terminal = Start-Process cmd.exe -ArgumentList '/c ping -n 3 127.0.0.1 >nul' -PassThru }
+                    if ($place -eq $round % 6) { $terminal = Start-Process $other -PassThru }
                     # Three open downwards from the top edge, three upwards from the taskbar.
                     $anchor = "$(5 + 335 * ($place % 3)),$(if ($place -lt 3) { 5 } else { 714 }),302,4"
                     $name = "crowd-$round-$place"
@@ -511,12 +519,17 @@ try {
                 })
             $watch = [Diagnostics.Stopwatch]::StartNew()
             do {
-                Start-Sleep -Milliseconds 20
+                $copier.CopyFromScreen($b.Left, $b.Top, 0, 0, $desktop.Size)
+                Start-Sleep -Milliseconds 10
                 foreach ($run in $runs) { if ($run.Window -eq [IntPtr]::Zero) { $run.Window = [CalendarEvidence]::Find($run.Process.Id, $title) } }
                 $waiting = @($runs | Where-Object { $_.Window -eq [IntPtr]::Zero }).Count
             } while ($waiting -and $watch.Elapsed.TotalSeconds -lt 20)
             if ($waiting) { throw "$waiting of 6 calendars did not open" }
-            Start-Sleep -Milliseconds 1000
+            $watch.Restart()
+            while ($watch.ElapsedMilliseconds -lt 1400) {
+                $copier.CopyFromScreen($b.Left, $b.Top, 0, 0, $desktop.Size)
+                Start-Sleep -Milliseconds 10
+            }
             $areas = @(foreach ($run in $runs) {
                     $rect = Get-WindowRectangle $run.Window
                     [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
@@ -529,14 +542,21 @@ try {
                 try {
                     $graphics.CopyFromScreen($areas[$i].Location, [Drawing.Point]::Empty, $bitmap.Size)
                     $scale = [CalendarEvidence]::GetDpiForWindow($runs[$i].Window) / 96
+                    # The window takes the hit even when nothing of it was drawn.
+                    foreach ($point in @(20, 20), $layout.nextMonth, $layout.todayButton) {
+                        $x = [int]($areas[$i].Left + $point[0] * $scale); $y = [int]($areas[$i].Top + $point[1] * $scale)
+                        if (![CalendarEvidence]::Hits($x, $y, $runs[$i].Window)) { throw 'another window covers a calendar' }
+                    }
                     $opened++
                     if (@(Get-BrokenEdges $bitmap $layout.todayEdges $scale).Count) { $missing++ }
                 } finally { $graphics.Dispose(); $bitmap.Dispose() }
             }
             if ($missing -gt $before) { Capture-Desktop "crowd-$round" }
             foreach ($run in $runs) { Stop-Calendar $run.Process; Remove-Item (Join-Path $output "$($run.Name).stderr.txt") -ErrorAction SilentlyContinue }
-            $terminal.WaitForExit(5000) | Out-Null
+            if (!$terminal.HasExited) { Stop-Process -InputObject $terminal -Force -ErrorAction SilentlyContinue }
+            Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         }
+        $copier.Dispose(); $desktop.Dispose()
         $fixture.Show()
         Assert-Check 'every calendar is drawn while other windows appear' ($missing -eq 0) "$missing of $opened were invisible"
     }
