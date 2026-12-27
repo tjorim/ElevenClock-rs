@@ -16,7 +16,8 @@ From the [first comparison run](https://github.com/tjorim/ElevenClock-rs/actions
 | Packages in the build | 28 | 396 | 37 |
 | Window code, lines | about 1,040 | about 610 | about 750 |
 
-- The windows-reactor version cut off the "Today" button and the arrows. No check caught this; the screenshots did. The layout is fixed after this run.
+- The windows-reactor version cut off the "Today" button and the arrows. No check caught this; the screenshots did. Fixed since, and confirmed by the screenshots of the [second run](https://github.com/tjorim/ElevenClock-rs/actions/runs/52076762893).
+- The second run gave the same ranking. All versions opened faster (40, 103 and 86 ms on ARM64), and GPUI's memory after 22 opens was 20 MiB on both machines.
 - windows-reactor gained 40 handles in 20 opens on both machines. The cause was not investigated.
 - Its event loop ends when its last window closes, so its "closed" memory is not measured in the same state as the other two.
 
