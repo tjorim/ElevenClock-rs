@@ -31,6 +31,34 @@ thread, needs no COM and cannot block the message loop; UIA is not used to *disc
 *invoke* the native clock from the click path. If a later build proves a supported UIA
 invoke, only `Platform::open_calendar` changes.
 
+## Built-in calendar pop-up (not offered yet)
+
+The app has its own month pop-up with ISO week numbers
+(`clock-windows::calendar`). No setting reaches it: `Runtime` keeps
+`CalendarKind::Windows`, so a click behaves as in the table above. It still lacks the
+keyboard focus order and screen-reader support needed before it can be offered.
+With `CalendarKind::Popup`:
+
+| Event | Result |
+| --- | --- |
+| Calendar click | The pop-up opens beside the clicked window (clock, second clock or Windows-clock cover), inside that monitor's work area, and takes the focus |
+| Second click on the same window | Closes it; it does not reopen |
+| Click on another clock window | Closes it and opens beside that one |
+| Escape, or focus going elsewhere | Closes it. A click that arrives within 400 ms of a focus loss is ignored |
+| Menu, notification-area strip | Closes it first |
+| Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
+| Auto-hide taskbar sliding away | Stays open |
+| Midnight, clock or appearance change | Redrawn by the existing clock and signal wake-ups |
+| It cannot be created, drawn or given the focus | Logged, and the Windows calendar opens instead. The overlays stay |
+
+The window, its class and its Direct2D surface exist only while it is open, and it
+has no timer. Its colors are one set (`CalendarColors`): the two system colors under
+high contrast, otherwise the light or dark set that matches the clock's text,
+including *Match taskbar*.
+
+The development example `calendar_popup` in `clock-app` opens the window without the
+clock, for desktop tests; its flags are listed at the top of the source.
+
 ## UI Automation provider
 
 * One element per visible clock window (`accessibility.rs`, `IRawElementProviderSimple` +

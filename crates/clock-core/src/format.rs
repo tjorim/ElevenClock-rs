@@ -147,6 +147,10 @@ fn weekday_index(weekday: time::Weekday) -> usize {
 pub fn weekday_abbreviation(weekday: time::Weekday) -> &'static str {
     &WEEKDAYS[weekday_index(weekday)][..3]
 }
+/// English full month name, as `%B` renders it.
+pub fn month_name(month: time::Month) -> &'static str {
+    MONTHS[month as usize - 1]
+}
 /// English three-letter month name, as `%b` renders it.
 pub fn month_abbreviation(month: time::Month) -> &'static str {
     &MONTHS[month as usize - 1][..3]

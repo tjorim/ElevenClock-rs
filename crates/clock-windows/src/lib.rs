@@ -42,6 +42,7 @@ pub(crate) mod ui_guard;
 
 #[cfg(windows)]
 pub(crate) mod accessibility;
+pub mod calendar;
 pub mod clock_time;
 pub mod events;
 pub mod instance;

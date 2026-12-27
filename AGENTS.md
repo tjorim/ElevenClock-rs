@@ -71,7 +71,8 @@ Crates (dependency direction app → windows → core, app → core):
   any host) plus a `native.rs` (Windows-only). `runtime::Runtime` is generic over a
   `Platform` trait and tested on Linux with a scripted platform; `runtime::native` is the
   real message loop, host window, timers and overlay windows. Other areas: `taskbar`
-  (discovery), `render` (DirectWrite/Direct2D), `settings` (Win32 dialog, rules in
+  (discovery), `render` (DirectWrite/Direct2D), `calendar` (the month pop-up, not yet
+  offered in Settings), `settings` (Win32 dialog, rules in
   `settings_model`), `accessibility` (UIA provider), `startup` (HKCU Run value),
   `support`/`logging` (diagnostics), `instance` (single instance and process roles).
 - **`clock-app`**: thin `#![forbid(unsafe_code)]` entry point and the linked resources

@@ -255,13 +255,18 @@ function Invoke-Setup([string]$file, [string]$label, [string]$directory = '', [s
     $code = Run-Setup $file $label $extra
     Assert ($code -eq 0) "Installer failed: $label ($code)"
 }
+# Reads the folder listing: Test-Path fails with "Access is denied" while Windows is
+# still deleting the file.
+function Test-Uninstaller([string]$directory) {
+    [bool](Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue | Where-Object Name -eq 'unins000.exe')
+}
 function Uninstall([string]$directory, [string]$label, [string[]]$extra = @()) {
     Invoke-Setup (Join-Path $directory 'unins000.exe') $label -extra $extra
     Assert (!(Test-Path (Join-Path $directory 'elevenclock-rs.exe'))) 'Uninstall left the executable'
     Assert (!(Test-Path $shortcut)) 'Uninstall left the Start menu shortcut'
     # The uninstaller deletes itself just after this process returns. A setup started
     # before that would name its own uninstaller unins001.exe.
-    Wait-Until { !(Test-Path (Join-Path $directory 'unins000.exe')) } 'Uninstall left its own executable'
+    Wait-Until { !(Test-Uninstaller $directory) } 'Uninstall left its own executable'
 }
 function Wait-App {
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -624,7 +629,7 @@ try {
         Assert ($clock.WaitForExit(1000)) 'Uninstall did not close the clock'
         Assert (Test-Log 'uninstall-accept' 'closed: ') 'Uninstall did not log the closed clock'
         Assert (!(Test-Path $exe) -and !(Test-Path $shortcut)) 'Accepted uninstall left files'
-        Wait-Until { !(Test-Path (Join-Path $install 'unins000.exe')) } 'Uninstall left its own executable'
+        Wait-Until { !(Test-Uninstaller $install) } 'Uninstall left its own executable'
         Assert-NoClock 'A clock runs after uninstall'
     }
     Invoke-Case 'uninstallSilent' 'refused without /CLOSEAPP; closed and removed with it, no restart' {

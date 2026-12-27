@@ -7,6 +7,7 @@ on:
       - 'Cargo.lock'
       - 'crates/**'
       - 'assets/**'
+      - 'scripts/test-rust-calendar.ps1'
       - 'scripts/test-rust-lifecycle.ps1'
       - 'scripts/test-rust-taskbar.ps1'
       - 'scripts/test-rust-overlay*.ps1'
@@ -46,6 +47,7 @@ jobs:
       # development example separately; experimental FFI is private to that target.
       - run: cargo +stable build -p clock-app -p clock-windows --bins --example taskbar_probe --target ${{ matrix.target }} --locked
       - run: cargo +stable build -p clock-app --example overlay_evidence --target ${{ matrix.target }} --locked
+      - run: cargo +stable build -p clock-app --example calendar_popup --target ${{ matrix.target }} --locked
       # Taskbar discovery evidence: prepares the hosted desktop, then
       # real shell discovery, screenshots, Explorer restart and helper lifetime.
       - name: Actual shell discovery, screenshots, restart and helper lifetime
@@ -65,6 +67,20 @@ jobs:
           ELEVENCLOCK_RS_UIA_EXPLORER: '1'
           ELEVENCLOCK_RS_EVIDENCE_DIR: native-evidence/uia
         run: cargo +stable test -p clock-windows --test uia_lifetime --target ${{ matrix.target }} --locked
+      # Real keys and clicks on the calendar pop-up. Before the overlay checks, so their
+      # display scaling changes cannot affect it.
+      - name: Calendar pop-up keys, clicks, closing and resource use
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/test-rust-calendar.ps1 -Executable 'target/${{ matrix.target }}/debug/examples/calendar_popup.exe' -OutputDirectory 'native-evidence/calendar'
+      # Kept after a pass too: the screenshots need a look, and timings are only recorded.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: calendar-${{ matrix.runner }}-${{ matrix.target }}
+          retention-days: 14
+          path: native-evidence/calendar/
+          if-no-files-found: warn
       # Run last because the overlay harness changes display scaling. Still collect
       # overlay evidence if an earlier desktop check fails; the job remains failed.
       - name: Overlay, hit targets, calendar, visibility and recovery
