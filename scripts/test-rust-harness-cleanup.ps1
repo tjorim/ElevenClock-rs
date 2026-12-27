@@ -16,16 +16,14 @@ if (!$Case) {
     exit 0
 }
 if ($Case -eq 'EmptyClipboard') {
-    $harness = Get-Content (Join-Path $PSScriptRoot 'test-rust-settings.ps1') -Raw
-    $definition = [regex]::Match($harness, "(?s)Add-Type @'\r?\n(.*?)\r?\n'@")
-    Add-Type -TypeDefinition $definition.Groups[1].Value
+    . (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
     $clipboard = Get-Clipboard -Raw
     try {
         Set-Clipboard -Value 'clipboard cleanup regression'
-        [SettingsNative]::ClearClipboard()
+        [SettingsUi]::ClearClipboard()
         if (![string]::IsNullOrEmpty((Get-Clipboard -Raw))) { throw 'Empty clipboard restoration failed' }
     } finally {
-        if ([string]::IsNullOrEmpty($clipboard)) { [SettingsNative]::ClearClipboard() } else { Set-Clipboard -Value $clipboard }
+        if ([string]::IsNullOrEmpty($clipboard)) { [SettingsUi]::ClearClipboard() } else { Set-Clipboard -Value $clipboard }
     }
     Write-Output 'PASS: restoring an empty clipboard on Windows PowerShell 5.1'
     exit 0
