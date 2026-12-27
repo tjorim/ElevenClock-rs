@@ -328,16 +328,25 @@ function Measure-Closed([int]$Cycles) {
     $use
 }
 
+# Closes the terminals of wsl.exe. Only on Windows 11: a hosted Windows Server 2025 runner
+# shut down when every Windows Terminal was closed, probably because it runs in one.
+$isWindows11 = (Get-CimInstance Win32_OperatingSystem).ProductType -eq 1
+function Stop-Terminals {
+    if (!$isWindows11) { return }
+    Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 # Hosted Windows 11 runners sometimes open a terminal of their own (an offer to install
 # WSL) that takes the focus. Closes it and returns whether there was one.
 function Close-RunnerTerminal {
+    if (!$isWindows11) { return $false }
     $wsl = @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'")
     if (!$wsl.Count) { return $false }
     foreach ($process in $wsl) {
         $parent = (Get-Process -Id $process.ParentProcessId -ErrorAction SilentlyContinue).ProcessName
         Write-Host "The runner's own terminal is open: $($process.CommandLine), started by '$parent'"
     }
-    Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-Terminals
     Start-Sleep -Milliseconds 500
     $true
 }
@@ -503,7 +512,6 @@ try {
         $desktop = New-Object Drawing.Bitmap $b.Width, $b.Height
         $copier = [Drawing.Graphics]::FromImage($desktop)
         $opened = 0; $missing = 0
-        $other = if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { 'wsl.exe' } else { 'cmd.exe' }
         foreach ($round in 1..10) {
             # The click also closes a Start menu, which would cover the calendars.
             $fixture.Show()
@@ -511,7 +519,10 @@ try {
             $fixture.Hide()
             [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
             $runs = @(foreach ($place in 0..5) {
-                    if ($place -eq $round % 6) { $terminal = Start-Process $other -PassThru }
+                    if ($place -eq $round % 6) {
+                        if ($isWindows11) { Start-Process wsl.exe }
+                        else { Start-Process cmd.exe -ArgumentList '/c ping -n 3 127.0.0.1 >nul' }
+                    }
                     # Three open downwards from the top edge, three upwards from the taskbar.
                     $anchor = "$(5 + 335 * ($place % 3)),$(if ($place -lt 3) { 5 } else { 714 }),302,4"
                     $name = "crowd-$round-$place"
@@ -556,8 +567,7 @@ try {
             }
             if ($missing -gt $before) { Capture-Desktop "crowd-$round" }
             foreach ($run in $runs) { Stop-Calendar $run.Process; Remove-Item (Join-Path $output "$($run.Name).stderr.txt") -ErrorAction SilentlyContinue }
-            if (!$terminal.HasExited) { Stop-Process -InputObject $terminal -Force -ErrorAction SilentlyContinue }
-            Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Stop-Terminals
         }
         $copier.Dispose(); $desktop.Dispose()
         $fixture.Show()
