@@ -111,7 +111,7 @@ pub(super) fn page(b: &mut Builder<'_>, data: &GeneralData, x: i32, mut y: i32, 
         );
     }
 
-    y += b.px(8);
+    let card = open_card(b, x, &mut y, width);
     let tall = b.measure.block(RUNNING_TEXT, Font::Small, inner);
     b.add(
         Id::Label(b.widgets.len() as u16),
@@ -122,5 +122,7 @@ pub(super) fn page(b: &mut Builder<'_>, data: &GeneralData, x: i32, mut y: i32, 
         ClientRect::new(x + pad, y, inner, tall),
         RUNNING_TEXT,
     );
-    y + tall
+    y += tall;
+    close_card(b, card, &mut y);
+    y
 }

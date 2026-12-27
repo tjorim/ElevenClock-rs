@@ -383,7 +383,11 @@ mod app {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let store = Store {
-            memory: MemoryPreferencesStore::default(),
+            memory: if options.update_banner {
+                MemoryPreferencesStore::used_before()
+            } else {
+                MemoryPreferencesStore::default()
+            },
             damaged: options.damaged,
         };
         // Saved before the window opens, which starts from what is saved.
