@@ -51,12 +51,29 @@ does a click on the covered notification area. It has keyboard and screen-reader
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock, appearance or clock format change | Redrawn by the existing clock and signal wake-ups |
+| Another theme or [layout](#layout) is applied in Settings | Redrawn; if its size changed, placed beside the same clock again |
 | Windows refuses it the focus | Logged, and it stays open without the keyboard. A click on it gives it the keyboard; until then only a second click on the clock closes it |
 | It cannot be created or drawn | Logged, and the Windows calendar opens instead. The overlays stay |
 
+### Layout
+
+Settings → Interaction has three choices for the pop-up. The default is comfortable
+spacing with every part shown.
+
+| Choice | Effect |
+| --- | --- |
+| Compact spacing | Smaller cells and margins: the window is 280 by 298 pixels at 100% scaling instead of 302 by 344, and days are 32 by 26 |
+| Show Today button off | The button is left out. **T** still goes to today |
+| Show selected day and Copy off | Both are left out. **Ctrl+C** still copies the selected day |
+
+The window ends below the last part shown; without both there is no footer or divider.
+A hidden part is not drawn, cannot be clicked, is passed over by Tab and is not in the UI
+Automation tree. If it had the keyboard when the choice was applied, the keyboard moves to
+the selected day.
+
 ### The selected day
 
-Below **Today** the pop-up shows the selected day in the clock format, with a **Copy**
+Unless it is [hidden](#layout), below **Today** the pop-up shows the selected day in the clock format, with a **Copy**
 button. The [format rule](../../crates/clock-core/FORMAT.md#a-day-without-a-time) leaves
 out lines with a time. Only **Copy** and Ctrl+C copy; selecting a day never does.
 
@@ -68,6 +85,10 @@ out lines with a time. Only **Copy** and Ctrl+C copy; selecting a day never does
 | It worked | The button reads **Copied** until another day is selected or the text changes |
 | It failed | The box says why, and whether the clipboard was cleared, instead of the day, until then |
 
+With the selected day hidden, a copy that worked shows nothing; the copy status still
+tells a screen reader. A failed copy is also written in place of the month title, until
+another day is selected.
+
 There is no timer behind the confirmation. Copying uses the same clipboard code as
 **Copy diagnostics**: it waits at most about 40 ms for another program to let go.
 
@@ -75,7 +96,7 @@ There is no timer behind the confirmation. Copying uses the same clipboard code 
 
 The keyboard starts on the grid, at today. Tab and Shift+Tab go around previous month,
 next month, the grid, **Today** and **Copy**, in that order; moving between them does not change the
-date. One of them always shows a frame: around the focused button, or around the selected
+date. Hidden ones are passed over. One of them always shows a frame: around the focused button, or around the selected
 day when the grid has the keyboard. A mouse press moves the keyboard to what was pressed.
 
 | Key | Result |
@@ -112,7 +133,8 @@ The pop-up has its own UI Automation provider (`calendar/tree.rs` says what ther
 
 The window, the month title and both month buttons come before the grid. After it come
 **Today**, the selected day, **Copy** and the copy status, so the buttons are in the order
-of Tab. Keyboard focus is reported on the focused button or, for the grid, on
+of Tab. [Hidden parts](#layout) are not listed; the copy status stays, because it says how
+Ctrl+C went. Keyboard focus is reported on the focused button or, for the grid, on
 the selected day. A day or week header is identified by its date, so another month is made
 of other elements; days past the supported range are disabled.
 
@@ -125,6 +147,7 @@ One change raises one announcement:
 | Another month while a button has the keyboard | LiveRegionChanged on the month title |
 | Another day of the same month while a button has the keyboard | ElementSelected |
 | A copy, successful or not, each time | LiveRegionChanged on the copy status |
+| Parts hidden or shown while open | StructureChanged on the window, and focus changed if the focused part went |
 
 Another month also raises StructureChanged on the grid, and a client's Invoke raises
 Invoked. Events are raised only while `UiaClientsAreListening`, and the provider is
@@ -162,8 +185,8 @@ choice is one checked file name, so it cannot point anywhere else. There is no f
 watcher, polling or timer.
 
 The development example `calendar_popup` in `clock-app` opens the window without the
-clock, for desktop tests; its flags, including `--theme` and `--theme-file`, are listed
-at the top of the source.
+clock, for desktop tests; its flags, including those for the theme and the layout, are
+listed at the top of the source.
 `scripts/test-rust-calendar.ps1` drives it in CI with keys, clicks and a UI Automation
 client.
 

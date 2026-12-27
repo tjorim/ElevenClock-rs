@@ -125,9 +125,9 @@ BEGIN
     COMBOBOX 1329, 88, 60, 140, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Open themes &folder", 1330, 234, 60, 82, 14, WS_TABSTOP
     LTEXT "", 1331, 24, 77, 292, 18, SS_NOPREFIX
-    AUTOCHECKBOX "Compact spacin&g", 1340, 24, 97, 74, 12, WS_TABSTOP
-    AUTOCHECKBOX "Show Toda&y button", 1341, 100, 97, 86, 12, WS_TABSTOP
-    AUTOCHECKBOX "Show selecte&d day and Copy", 1342, 188, 97, 128, 12, WS_TABSTOP
+    AUTOCHECKBOX "Compact spacin&g", 1350, 24, 97, 74, 12, WS_TABSTOP
+    AUTOCHECKBOX "Show Toda&y button", 1351, 100, 97, 86, 12, WS_TABSTOP
+    AUTOCHECKBOX "Show selecte&d day and Copy", 1352, 188, 97, 128, 12, WS_TABSTOP
     LTEXT "Program or document pat&h:", -1, 4, 136, 150, 10
     EDITTEXT 1314, 4, 147, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
     PUSHBUTTON "&Browse…", 1315, 276, 146, 44, 16, WS_TABSTOP
