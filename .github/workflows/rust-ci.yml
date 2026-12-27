@@ -150,9 +150,9 @@ jobs:
           path: target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: ${{ !cancelled() }}
         with:
-          # Settings/UI smoke captures, for diagnosing a failed run.
+          # Settings/UI captures, for reviewing a change and diagnosing a failed run.
           name: windows-ui-evidence
           retention-days: 14
           path: native-evidence/
