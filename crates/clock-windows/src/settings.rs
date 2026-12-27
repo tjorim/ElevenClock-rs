@@ -914,7 +914,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         unsafe {
                             let _ = SetFocus(Some(control(dialog, PAGE_DATE, ID_FORMAT)));
                         }
-                        self.status = "Template staged. Review the format and appearance, then Apply to change the clock.".into();
+                        self.status = settings_model::TEMPLATE_STAGED.into();
                     }
                     Ok(_) => self.status = settings_model::TEMPLATE_BLOCKED.into(),
                     Err(error) => self.status = error.to_string(),

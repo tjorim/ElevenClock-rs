@@ -53,6 +53,10 @@ pub enum Act {
     Toggle(Id),
     Align(TextAlignment),
     PickColor(Id),
+    /// A letter typed on a closed drop-down, at the given time in milliseconds.
+    Type(Id, char, u64),
+    /// A button that does something of its own.
+    Press(Id),
     Reset,
     Ok,
     Cancel,
@@ -95,6 +99,43 @@ impl Popup {
 /// How long letters typed into a list count as one word.
 const TYPE_AHEAD_MS: u64 = 1000;
 
+/// The letters typed so far, as a Windows combo box collects them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TypeAhead {
+    letters: String,
+    at_ms: u64,
+}
+impl TypeAhead {
+    /// The entry the letters now lead to, searching from the chosen one.
+    pub fn find(
+        &mut self,
+        items: &[String],
+        from: Option<usize>,
+        letter: char,
+        now_ms: u64,
+    ) -> Option<usize> {
+        if now_ms.saturating_sub(self.at_ms) > TYPE_AHEAD_MS {
+            self.letters.clear();
+        }
+        self.at_ms = now_ms;
+        self.letters.extend(letter.to_lowercase());
+        // The same letter again walks the entries that start with it.
+        let first = self.letters.chars().next()?;
+        let repeated = self.letters.chars().all(|c| c == first);
+        let (wanted, start) = if repeated {
+            (first.to_string(), from.map_or(0, |at| at + 1))
+        } else {
+            (self.letters.clone(), from.unwrap_or(0))
+        };
+        (0..items.len())
+            .map(|step| (start + step) % items.len())
+            .find(|&at| items[at].to_lowercase().starts_with(&wanted))
+    }
+    pub fn clear(&mut self) {
+        self.letters.clear();
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct View {
     pub page: Page,
@@ -108,7 +149,7 @@ pub struct View {
     wheel: Wheel,
     /// The part button that Tab comes back to.
     part: u8,
-    typed: (String, u64),
+    typed: TypeAhead,
 }
 impl Default for View {
     fn default() -> Self {
@@ -122,7 +163,7 @@ impl Default for View {
             popup: None,
             wheel: Wheel::default(),
             part: 0,
-            typed: (String::new(), 0),
+            typed: TypeAhead::default(),
         }
     }
 }
@@ -255,15 +296,14 @@ impl View {
             (_, Kind::DropDown) => Act::Open(id),
             (Id::SizeUp, _) => Act::StepSize(true),
             (Id::SizeDown, _) => Act::StepSize(false),
-            (Id::Bold | Id::Italic | Id::TextColorSwitch | Id::BackgroundSwitch, _) => {
-                Act::Toggle(id)
-            }
+            (_, Kind::Check | Kind::Switch) => Act::Toggle(id),
             (Id::Align(alignment), _) => Act::Align(alignment),
             (Id::TextColor | Id::Background, _) => Act::PickColor(id),
             (Id::Reset, _) => Act::Reset,
             (Id::Ok, _) => Act::Ok,
             (Id::Cancel, _) => Act::Cancel,
             (Id::Apply, _) => Act::Apply,
+            (_, Kind::Button) => Act::Press(id),
             _ => return Vec::new(),
         };
         vec![act]
@@ -286,7 +326,7 @@ impl View {
         popup.first = popup.active.saturating_sub(popup.rows / 2);
         popup.show_active();
         self.popup = Some(popup);
-        self.typed.0.clear();
+        self.typed.clear();
     }
 
     pub fn close_popup(&mut self) -> bool {
@@ -304,32 +344,6 @@ impl View {
             Id::More => vec![Act::InsertToken(index)],
             owner => vec![Act::Choose(owner, index)],
         }
-    }
-
-    /// The entry that the letters typed so far lead to, searching from `from`.
-    fn typed_entry(
-        &mut self,
-        items: &[String],
-        from: usize,
-        letter: char,
-        now_ms: u64,
-    ) -> Option<usize> {
-        if now_ms.saturating_sub(self.typed.1) > TYPE_AHEAD_MS {
-            self.typed.0.clear();
-        }
-        self.typed.1 = now_ms;
-        self.typed.0.extend(letter.to_lowercase());
-        // The same letter again walks the entries that start with it.
-        let first = self.typed.0.chars().next()?;
-        let repeated = self.typed.0.chars().all(|c| c == first);
-        let (wanted, start) = if repeated {
-            (first.to_string(), from + 1)
-        } else {
-            (self.typed.0.clone(), from)
-        };
-        (0..items.len())
-            .map(|step| (start + step) % items.len())
-            .find(|&at| items[at].to_lowercase().starts_with(&wanted))
     }
 
     fn popup_key(&mut self, key: Key, modifiers: Modifiers, now_ms: u64) -> Vec<Act> {
@@ -356,7 +370,8 @@ impl View {
             Key::Home => popup.go(0),
             Key::End => popup.go(usize::MAX),
             Key::Char(letter) => {
-                if let Some(at) = self.typed_entry(&popup.items, popup.active, letter, now_ms) {
+                let from = Some(popup.active);
+                if let Some(at) = self.typed.find(&popup.items, from, letter, now_ms) {
                     popup.go(at);
                 }
             }
@@ -466,6 +481,9 @@ impl View {
             Key::Escape => used(vec![Act::Cancel]),
             // Enter is a new line in the multi-line editor.
             Key::Enter if kind == Some(Kind::Edit { multiline: true }) => (Vec::new(), false),
+            // Enter in these fields does what their button does.
+            Key::Enter if self.focus == Id::SaveName => used(self.activate(scene, Id::Save)),
+            Key::Enter if self.focus == Id::Link => used(self.activate(scene, Id::Review)),
             Key::Enter => match kind {
                 // Enter on a button presses it; elsewhere it is OK.
                 Some(
@@ -536,6 +554,15 @@ impl View {
                 used(Vec::new())
             }
             Key::F4 => (Vec::new(), false),
+            // A letter picks an entry of a closed list, as in a combo box.
+            Key::Char(letter)
+                if kind == Some(Kind::DropDown)
+                    && group(self.focus).is_none()
+                    && !modifiers.ctrl =>
+            {
+                self.keyboard = true;
+                used(vec![Act::Type(self.focus, letter, now_ms)])
+            }
             Key::Char(_) => (Vec::new(), false),
         }
     }

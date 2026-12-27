@@ -30,6 +30,12 @@ pub const SPACINGS: [(CalendarSpacing, &str); 3] = [
     (CalendarSpacing::Large, "Large"),
 ];
 
+pub const CLICKS: [(ClickChoice, &str); 3] = [
+    (ClickChoice::Calendar, "Windows calendar"),
+    (ClickChoice::AppCalendar, "ElevenClock calendar"),
+    (ClickChoice::Launch, "A program or document"),
+];
+
 /// Where the clock goes, as a preview of the draft shows it. Offsets that are not
 /// valid count as none, and a choice that does not apply counts as off.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -209,12 +215,16 @@ pub fn link_change_status(done: Option<bool>, now: Option<Links>) -> &'static st
 
 pub const TEMPLATE_RECEIVED: &str = "Template received. Select Review template to stage it; \
     your current edits are unchanged.";
+pub const TEMPLATE_STAGED: &str =
+    "Template staged. Review the format and appearance, then Apply to change the clock.";
 pub const TEMPLATE_BLOCKED: &str =
     "Templates cannot be applied while saved settings are from a newer version.";
 pub const LIBRARY_BACK: &str = "Saved templates are available again.";
 pub const LIBRARY_UNREADABLE: &str = "Saved templates could not be read. Existing data was \
     preserved; sharing and reviewing links are still available.";
 pub const SAVED_CLOCK: &str = "Local preset saved. The running clock is unchanged until Apply.";
+pub const REPLACED_CLOCK: &str =
+    "Saved clock replaced. The running clock is unchanged until Apply.";
 pub const SAVE_NEEDS_VALID: &str = "Fix the format and font size before saving a preset. Saved \
     templates must also be readable.";
 pub const DELETED_CLOCK: &str = "Local preset deleted. Your current clock and draft are unchanged.";

@@ -2,7 +2,7 @@
 //! write them out as SVG. Equal commands mean an unchanged frame.
 use super::{
     Font, Id,
-    scene::{Icon, Kind, Measure, Scene, Widget},
+    scene::{Icon, Kind, Measure, PreviewData, Scene, Widget, field_of, taskbar_height},
     theme::Chrome,
     view::{Popup, View},
 };
@@ -393,20 +393,7 @@ impl Painter<'_> {
                 self.boxed(face, small, fill, edge);
                 self.caption(widget, Font::Body, color, false);
             }
-            Kind::Swatch(color) => match color {
-                Some(color) => self.boxed(r, small, *color, c.control_under),
-                None => {
-                    self.boxed(r, small, face, edge);
-                    // No color of its own: struck through.
-                    let inset = self.px(8);
-                    self.line(
-                        (r.left + inset, r.bottom - inset),
-                        (r.right - inset, r.top + inset),
-                        self.hairline(),
-                        c.dim,
-                    );
-                }
-            },
+            Kind::Swatch(color) => self.boxed(r, small, *color, c.control_under),
             Kind::Edit { multiline } => {
                 let fill = if widget.enabled { c.control } else { c.window };
                 self.boxed(r, small, fill, edge);
@@ -426,11 +413,16 @@ impl Painter<'_> {
                 } else {
                     self.under(r, small, widget.enabled);
                 }
-                let inner = edit_rect(r, *multiline, self.measure.line(Font::Mono), self.dpi);
+                let font = if field_of(widget.id).is_some_and(|field| field.mono) {
+                    Font::Mono
+                } else {
+                    Font::Body
+                };
+                let inner = edit_rect(r, *multiline, self.measure.line(font), self.dpi);
                 self.out.push(Cmd::EditText {
                     rect: inner,
                     text: widget.text.clone(),
-                    font: if *multiline { Font::Mono } else { Font::Body },
+                    font,
                     color: text,
                 });
             }
@@ -517,7 +509,7 @@ pub fn paint(
     scene: &Scene,
     view: &View,
     chrome: Chrome,
-    preview: &super::scene::PreviewData,
+    preview: &PreviewData,
     measure: &dyn Measure,
 ) -> Vec<Cmd> {
     let mut p = Painter {
@@ -538,8 +530,8 @@ pub fn paint(
             .iter()
             .filter(|w| w.scrolls == pass && scene.visible(w).is_some())
         {
-            if widget.kind == Kind::Preview {
-                p.preview(widget, preview);
+            if widget.id == Id::Preview {
+                p.preview(scene, widget, preview);
             } else {
                 p.widget(scene, widget, view);
             }
@@ -569,11 +561,11 @@ pub fn paint(
 
 impl Painter<'_> {
     /// A strip of desktop and taskbar. The clock itself is not drawn here.
-    fn preview(&mut self, widget: &Widget, data: &super::scene::PreviewData) {
+    fn preview(&mut self, scene: &Scene, widget: &Widget, data: &PreviewData) {
         let c = self.chrome;
         let r = widget.rect;
         let radius = self.px(6);
-        let taskbar = super::scene::taskbar_height(self.dpi).min(r.height());
+        let taskbar = taskbar_height(self.dpi).min(r.height());
         let desk = ClientRect {
             bottom: r.bottom - taskbar,
             ..r
@@ -625,28 +617,71 @@ impl Painter<'_> {
             }
             self.outline(r, radius, c.line, self.hairline());
         }
-        // Four places for apps.
+        // Four places for apps, left of whatever is at the right.
         let (size, gap) = (self.px(20), self.px(10));
-        let mut x = r.left + (r.width() - size * 4 - gap * 3) / 2;
+        let apps = size * 4 + gap * 3;
+        let mut x = r.left + (r.width() - apps) / 2;
+        let taken = scene.clock.left.min(scene.tray.left) - gap;
+        x = x.min(taken - apps);
+        if let Some(second) = scene.second_clock {
+            x = x.max(second.right + gap);
+        }
         let y = r.bottom - taskbar + (taskbar - size) / 2;
         for _ in 0..4 {
-            if c.high_contrast {
-                self.outline(
-                    ClientRect::new(x, y, size, size),
-                    self.px(4),
-                    c.line,
-                    self.hairline(),
-                );
-            } else {
-                let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
-                let color = Rgb::new(
-                    mix(data.taskbar.r, c.accent.r),
-                    mix(data.taskbar.g, c.accent.g),
-                    mix(data.taskbar.b, c.accent.b),
-                );
-                self.fill(ClientRect::new(x, y, size, size), self.px(4), color);
+            // Where a clock leaves no room, fewer apps.
+            let under = |clock: ClientRect| x < clock.right && x + size > clock.left;
+            let hidden =
+                x + size > taken || under(scene.clock) || scene.second_clock.is_some_and(under);
+            if !hidden {
+                if c.high_contrast {
+                    self.outline(
+                        ClientRect::new(x, y, size, size),
+                        self.px(4),
+                        c.line,
+                        self.hairline(),
+                    );
+                } else {
+                    let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+                    let color = Rgb::new(
+                        mix(data.taskbar.r, c.accent.r),
+                        mix(data.taskbar.g, c.accent.g),
+                        mix(data.taskbar.b, c.accent.b),
+                    );
+                    self.fill(ClientRect::new(x, y, size, size), self.px(4), color);
+                }
             }
             x += size + gap;
+        }
+        self.windows_corner(scene, data);
+    }
+
+    /// The notification icons and, where the app leaves it, the Windows clock.
+    fn windows_corner(&mut self, scene: &Scene, data: &PreviewData) {
+        let c = self.chrome;
+        let color = if c.high_contrast { c.text } else { data.text };
+        // The preview has no text color of its own for this; the clock's taskbar
+        // gives it.
+        let tray = scene.tray;
+        let covered = |x: i32| {
+            (x >= scene.clock.left && x < scene.clock.right)
+                && scene.clock.top < tray.bottom
+                && scene.clock.bottom > tray.top
+        };
+        let dot = self.px(8);
+        for index in 0..3 {
+            let x = tray.left + self.px(6) + index * self.px(15);
+            if !covered(x + dot / 2) {
+                let y = (tray.top + tray.bottom - dot) / 2;
+                self.fill(ClientRect::new(x, y, dot, dot), dot / 2, color);
+            }
+        }
+        if let Some(r) = scene.windows_clock {
+            let line = self.measure.line(Font::Small);
+            let top = r.top + (r.height() - line * 2) / 2;
+            for (at, text) in data.windows_clock.iter().enumerate() {
+                let rect = ClientRect::new(r.left, top + line * at as i32, r.width(), line);
+                self.text(rect, text, Font::Small, color, Align::Center, false);
+            }
         }
     }
 }

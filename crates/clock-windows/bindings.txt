@@ -662,3 +662,4 @@ Windows.Win32.SetWindowTheme
 Windows.Win32.ES_NUMBER
 Windows.Win32.ES_READONLY
 Windows.Win32.WS_VSCROLL
+Windows.Win32.UiaClientsAreListening

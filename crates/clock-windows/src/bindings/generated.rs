@@ -1761,6 +1761,11 @@ pub unsafe fn TranslateMessage(lpmsg: *const MSG) -> windows_core::BOOL {
     unsafe { TranslateMessage(lpmsg) }
 }
 #[inline]
+pub unsafe fn UiaClientsAreListening() -> windows_core::BOOL {
+    windows_core::link!("uiautomationcore.dll" "system" fn UiaClientsAreListening() -> windows_core::BOOL);
+    unsafe { UiaClientsAreListening() }
+}
+#[inline]
 pub unsafe fn UnhookWinEvent(hwineventhook: HWINEVENTHOOK) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn UnhookWinEvent(hwineventhook : HWINEVENTHOOK) -> windows_core::BOOL);
     unsafe { UnhookWinEvent(hwineventhook) }

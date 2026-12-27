@@ -1152,6 +1152,8 @@ pub fn place_popup(
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
+pub(crate) use native::CalendarPictureSurface;
+#[cfg(windows)]
 mod provider;
 #[cfg(windows)]
 pub use native::{CalendarPopup, default_anchor, monitor_work_area};

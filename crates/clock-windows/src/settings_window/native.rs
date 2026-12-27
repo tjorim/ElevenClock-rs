@@ -1,24 +1,28 @@
 //! The Settings window on Windows (UI thread only): the window and its drawing,
-//! the two edit controls, the preview's own window and the open list.
+//! the edit controls, the preview's own windows and the open list.
 //!
 //! Everything exists only while the window is open. It has no timer or thread.
 //! Window procedures queue [`Event`]s, or repaint from the state they own when
 //! Windows runs a loop of its own, as while the window is being sized;
 //! [`SettingsWindow::service`] acts on the queue outside the callbacks.
 use super::{
-    Font, Id, TITLE,
+    Font, Id, Page, TITLE,
     paint::{Align, Cmd, edit_rect, list_metrics, paint, paint_popup},
     provider::{
         ENTRY, Element, LIST, Request, Role, SettingsAccessible, Snapshot, WM_SETTINGS_AUTOMATION,
+        picture_object,
     },
-    scene::{Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE, PageData, Scene, Widget, layout},
-    session::{Effect, Host, PreviewTaskbar, Session, dimmed},
+    scene::{
+        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE, PageData, Scene, Widget, layout,
+    },
+    session::{Effect, Host, Open, PreviewTaskbar, Session, dimmed},
     theme::{Appearance, Chrome, SystemColors},
     view::{Act, Key, Modifiers, View, place_list},
 };
 use crate::{
     accessibility::{is_root_object, return_object},
     bindings::*,
+    calendar::CalendarPictureSurface,
     matching,
     preferences_store::PreferencesStore,
     render::{
@@ -26,14 +30,22 @@ use crate::{
         native::{ClockSurface, RECREATE_TARGET, color, native},
         scale_dip,
     },
-    settings_model::{PreviewClock, SettingsController},
+    settings_model::{
+        LINKS_QUESTION, PROBLEM_URL, PreviewClock, RECOVERY_QUESTION, SettingsController,
+        delete_question,
+    },
+    support::{Clipboard, ClipboardError, WindowsClipboard},
     theme::{self, Rgb, SystemAppearance, TaskbarColors, clock_palette},
     ui::{
-        ClientRect,
+        ClientRect, dialogs,
         native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
     },
+    update_check, whats_new,
 };
-use clock_core::{ClockText, CompiledFormat, FontColor, PhysicalRect, TextAlignment, TextStyle};
+use clock_core::{
+    ClockText, CompiledFormat, FontColor, PhysicalRect, TextAlignment, TextStyle,
+    template::ClockTemplate,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -48,8 +60,8 @@ const LIST_CLASS: PCWSTR = w!("ElevenClock-rs.SettingsList");
 /// Posted to our own window so that a loop blocked in `GetMessageW` returns
 /// after a *sent* message queued an event.
 const WM_SETTINGS_WAKE: u32 = WM_APP as u32 + 1;
-const FORMAT_CONTROL: isize = 101;
-const SIZE_CONTROL: isize = 102;
+/// The control id of the first of [`FIELDS`]; the others follow.
+const FIRST_FIELD: isize = 100;
 /// Far past any line the window draws.
 const MEASURE_BOX: f32 = 16_384.0;
 
@@ -577,14 +589,35 @@ struct ListWindow {
     bounds: ClientRect,
 }
 
-/// What draws the preview's clock, with the code that draws the real one.
-struct Preview {
+/// What draws one clock of the preview, with the code that draws the real one.
+struct ClockPreview {
     child: Child,
-    renderer: Renderer,
     surface: ClockSurface,
+}
+
+/// The preview's own windows: a clock, a second one and the calendar.
+struct Preview {
+    renderer: Renderer,
+    clocks: [ClockPreview; 2],
+    calendar: Child,
+    calendar_surface: CalendarPictureSurface,
     clock: Option<PreviewClock>,
     /// The worst case of the format it was built for.
     worst_case: Option<(CompiledFormat, WorstCase)>,
+}
+impl Preview {
+    fn mark_dirty(&mut self) {
+        for clock in &mut self.clocks {
+            clock.surface.mark_dirty();
+        }
+        self.calendar_surface.mark_dirty();
+    }
+}
+
+/// One edit control; made when its page is first shown.
+struct Edit {
+    field: &'static Field,
+    child: Child,
 }
 
 struct Surface {
@@ -598,8 +631,7 @@ struct Surface {
     appearance: Appearance,
     chrome: Chrome,
     taskbar: PreviewTaskbar,
-    format_edit: Child,
-    size_edit: Child,
+    edits: Vec<Edit>,
     /// The fonts of the edit controls, and the DPI they are for.
     edit_fonts: Option<(u32, HFONT, HFONT)>,
     preview: Preview,
@@ -626,6 +658,7 @@ impl Surface {
         self.scene = layout(&self.data, size, dpi, self.view.scroll, &self.text);
         self.view.settle(&self.scene);
         self.place_controls(dpi);
+        self.place_previews();
         let cmds = paint(
             &self.scene,
             &self.view,
@@ -640,7 +673,7 @@ impl Surface {
             &mut self.painted,
             cmds,
         )?;
-        self.paint_preview(dpi, false)?;
+        self.paint_preview(false)?;
         self.paint_list()?;
         self.publish();
         Ok(())
@@ -667,9 +700,25 @@ impl Surface {
                 std::ptr::from_ref(&dark).cast(),
                 std::mem::size_of_val(&dark) as u32,
             );
-            for child in [self.format_edit.hwnd, self.size_edit.hwnd] {
-                let _ = InvalidateRect(Some(child), None, true);
+        }
+        for edit in &self.edits {
+            self.dress_colors(edit);
+        }
+    }
+
+    /// The scroll bars of the long texts follow the window's colors.
+    fn dress_colors(&self, edit: &Edit) {
+        let theme = if self.chrome.dark {
+            w!("DarkMode_Explorer")
+        } else {
+            w!("Explorer")
+        };
+        // SAFETY: our own control; the theme names are static.
+        unsafe {
+            if edit.field.multiline {
+                let _ = SetWindowTheme(edit.child.hwnd, theme, PCWSTR::null());
             }
+            let _ = InvalidateRect(Some(edit.child.hwnd), None, true);
         }
     }
 
@@ -701,19 +750,11 @@ impl Surface {
             }
         };
         let (mono, body) = (create(Font::Mono), create(Font::Body));
-        for (edit, font) in [(self.format_edit.hwnd, mono), (self.size_edit.hwnd, body)] {
-            // SAFETY: messages to our own controls; the font outlives its use.
-            unsafe {
-                SendMessageW(edit, WM_SETFONT as u32, font as usize, 1);
-                SendMessageW(
-                    edit,
-                    EM_SETMARGINS as u32,
-                    (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
-                    0,
-                );
-            }
+        let old = self.edit_fonts.replace((dpi, mono, body));
+        for edit in &self.edits {
+            self.dress_font(edit);
         }
-        if let Some((_, old_mono, old_body)) = self.edit_fonts.replace((dpi, mono, body)) {
+        if let Some((_, old_mono, old_body)) = old {
             // SAFETY: no control uses these any longer.
             unsafe {
                 let _ = DeleteObject(old_mono as HGDIOBJ);
@@ -722,51 +763,118 @@ impl Surface {
         }
     }
 
-    fn place_controls(&mut self, dpi: u32) {
-        self.fonts_for(dpi);
-        let line = self.text.line(Font::Mono);
-        for (id, multiline) in [(Id::Format, true), (Id::Size, false)] {
-            let place = self.scene.widget(id).map(|widget| {
-                let rect = edit_rect(widget.rect, multiline, line, dpi);
-                let clip = self.scene.visible(widget).unwrap_or_default();
-                (rect, clip)
-            });
-            let enabled = self.scene.widget(id).is_some_and(|w| w.enabled);
-            let child = if multiline {
-                &mut self.format_edit
-            } else {
-                &mut self.size_edit
-            };
-            if child.place(place) {
-                // What it uncovered.
-                self.painted.clear();
-                self.preview.surface.mark_dirty();
-            }
-            // SAFETY: our own control.
-            unsafe {
-                SendMessageW(child.hwnd, EM_SETREADONLY as u32, usize::from(!enabled), 0);
-            }
+    fn dress_font(&self, edit: &Edit) {
+        let Some((_, mono, body)) = self.edit_fonts else {
+            return;
+        };
+        let font = if edit.field.mono { mono } else { body };
+        // SAFETY: messages to our own control; the font outlives its use.
+        unsafe {
+            SendMessageW(edit.child.hwnd, WM_SETFONT as u32, font as usize, 1);
+            SendMessageW(
+                edit.child.hwnd,
+                EM_SETMARGINS as u32,
+                (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                0,
+            );
         }
     }
 
-    /// The clock in the preview strip.
-    fn paint_preview(&mut self, dpi: u32, again: bool) -> Result<(), RenderError> {
-        let shown = self.preview.clock.as_ref().filter(|_| {
+    /// Take a newly made edit control.
+    fn adopt(&mut self, field: &'static Field, hwnd: HWND) {
+        let edit = Edit {
+            field,
+            child: Child::new(hwnd),
+        };
+        if field.limit > 0 {
+            // SAFETY: our own control.
+            unsafe { SendMessageW(hwnd, EM_LIMITTEXT as u32, field.limit, 0) };
+        }
+        self.dress_font(&edit);
+        self.dress_colors(&edit);
+        self.edits.push(edit);
+    }
+
+    fn place_controls(&mut self, dpi: u32) {
+        self.fonts_for(dpi);
+        let lines = [self.text.line(Font::Body), self.text.line(Font::Mono)];
+        let mut moved = false;
+        for edit in &mut self.edits {
+            let field = edit.field;
+            let widget = self.scene.widget(field.id);
+            let place = widget.map(|widget| {
+                let line = lines[usize::from(field.mono)];
+                let rect = edit_rect(widget.rect, field.multiline, line, dpi);
+                let clip = self.scene.visible(widget).unwrap_or_default();
+                (rect, clip)
+            });
+            let readonly = field.readonly || !widget.is_some_and(|w| w.enabled);
+            moved |= edit.child.place(place);
+            // SAFETY: our own control.
+            unsafe {
+                SendMessageW(
+                    edit.child.hwnd,
+                    EM_SETREADONLY as u32,
+                    usize::from(readonly),
+                    0,
+                );
+            }
+        }
+        if moved {
+            // What was uncovered.
+            self.painted.clear();
+            self.preview.mark_dirty();
+        }
+    }
+
+    /// Move the preview's windows before the window is drawn around them.
+    fn place_previews(&mut self) {
+        let visible = |id| {
             self.scene
-                .widget(Id::Preview)
-                .is_some_and(|w| self.scene.visible(w).is_some())
-        });
-        let Some(clock) = shown else {
-            self.preview.child.place(None);
+                .widget(id)
+                .and_then(|widget| self.scene.visible(widget))
+        };
+        let strip = visible(Id::Preview);
+        let mut moved = false;
+        let rects = [Some(self.scene.clock), self.scene.second_clock];
+        let drawn = self.preview.clock.is_some();
+        for (clock, rect) in self.preview.clocks.iter_mut().zip(rects) {
+            let place = rect.zip(strip).filter(|_| drawn);
+            moved |= clock.child.place(place);
+        }
+        let calendar = self
+            .scene
+            .calendar
+            .map(|(rect, _)| rect)
+            .zip(visible(Id::CalendarPreview));
+        moved |= self.preview.calendar.place(calendar);
+        if moved {
+            self.painted.clear();
+            self.preview.mark_dirty();
+        }
+    }
+
+    /// The clocks and the calendar of the preview.
+    fn paint_preview(&mut self, again: bool) -> Result<(), RenderError> {
+        if again {
+            self.preview.mark_dirty();
+        }
+        if let (Some((_, scaled)), Some(picture)) =
+            (self.scene.calendar, self.data.preview.calendar.as_deref())
+            && self.preview.calendar.placed.is_some()
+        {
+            self.preview.calendar_surface.paint(
+                &self.text.renderer,
+                picture.options,
+                &picture.style,
+                &picture.format,
+                picture.today,
+                scaled,
+            )?;
+        }
+        let Some(clock) = &self.preview.clock else {
             return Ok(());
         };
-        let rect = self.scene.clock;
-        let clip = if self.scene.widget(Id::Preview).is_some_and(|w| w.scrolls) {
-            self.scene.viewport
-        } else {
-            rect
-        };
-        self.preview.child.place(Some((rect, clip)));
         if self
             .preview
             .worst_case
@@ -785,8 +893,7 @@ impl Surface {
         let background = clock.background_color.map(Rgb::from);
         let (palette, edge) = clock_palette(self.taskbar.system, self.taskbar.colors, background);
         // A clock that is no longer the draft's is dimmed.
-        let stale = self.data.preview.stale;
-        let font_color = if stale {
+        let font_color = if self.data.preview.stale {
             let from = self.data.preview.text;
             let faint = if matches!(self.appearance, Appearance::HighContrast(_)) {
                 self.chrome.disabled
@@ -797,31 +904,37 @@ impl Surface {
         } else {
             clock.font_color
         };
-        if again {
-            self.preview.surface.mark_dirty();
-        }
         let text = ClockText {
             lines: clock.lines.clone(),
         };
-        let outcome = self.preview.surface.paint(
-            &self.preview.renderer,
-            &PaintRequest {
-                text: &text,
-                worst_case,
-                dpi,
-                font_pt: clock.font_pt,
-                style: clock.style,
-                font_color,
-                palette,
-                edge,
-                text_area: None,
-                divider: None,
-                vertical: false,
-            },
-        )?;
-        // Too large for this taskbar: the message at the editor says so.
-        if matches!(outcome, PaintOutcome::Overflow(_)) {
-            self.preview.child.place(None);
+        let request = PaintRequest {
+            text: &text,
+            worst_case,
+            dpi: self.text.dpi.get(),
+            font_pt: clock.font_pt,
+            style: clock.style,
+            font_color,
+            palette,
+            edge,
+            text_area: None,
+            divider: None,
+            vertical: false,
+        };
+        let mut hidden = false;
+        for slot in &mut self.preview.clocks {
+            if slot.child.placed.is_none() {
+                continue;
+            }
+            let outcome = slot.surface.paint(&self.preview.renderer, &request)?;
+            // Too large for this taskbar: the message at the editor says so.
+            if matches!(outcome, PaintOutcome::Overflow(_)) {
+                hidden |= slot.child.place(None);
+            }
+        }
+        if hidden {
+            self.painted.clear();
+            // SAFETY: our own window, to draw what the clock covered.
+            let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
         }
         Ok(())
     }
@@ -996,10 +1109,8 @@ impl Surface {
             Kind::Link | Kind::Button | Kind::Primary | Kind::Chip | Kind::Step { .. } => {
                 Role::Button
             }
-            Kind::Swatch(current) => {
-                if let Some(c) = current {
-                    name = format!("{name}, now #{:02x}{:02x}{:02x}", c.r, c.g, c.b);
-                }
+            Kind::Swatch(c) => {
+                name = format!("{name}, now #{:02x}{:02x}{:02x}", c.r, c.g, c.b);
                 Role::Button
             }
             Kind::Check | Kind::Switch => Role::CheckBox,
@@ -1009,6 +1120,8 @@ impl Surface {
                 on = open == Some(widget.id);
                 Role::ComboBox
             }
+            // Said once, when it appears.
+            Kind::Text { .. } if widget.id == Id::Banner => Role::Live,
             Kind::Text { .. } => Role::Text,
             Kind::Heading => Role::Heading,
             Kind::Message { .. } | Kind::Status => Role::Live,
@@ -1046,12 +1159,30 @@ impl Surface {
             .map(|w| w.id)
     }
 
-    /// The edit control that the view's focus is on.
+    /// The edit control of `id`, if it is one.
     fn edit_of(&self, id: Id) -> Option<HWND> {
-        match id {
-            Id::Format => Some(self.format_edit.hwnd),
-            Id::Size => Some(self.size_edit.hwnd),
-            _ => None,
+        self.edits
+            .iter()
+            .find(|edit| edit.field.id == id)
+            .map(|edit| edit.child.hwnd)
+    }
+
+    /// Put the page's texts into its edit controls: all of them, or only those
+    /// nobody types in.
+    fn fill_edits(&self, all: bool) {
+        for edit in &self.edits {
+            let Some(value) = self.data.field_text(edit.field.id) else {
+                continue;
+            };
+            if !all && !edit.field.readonly {
+                continue;
+            }
+            let value = value.replace("\r\n", "\n").replace('\n', "\r\n");
+            if window_text(edit.child.hwnd) != value {
+                let text = wide(&value);
+                // SAFETY: `text` is NUL-terminated and outlives the call.
+                let _ = unsafe { SetWindowTextW(edit.child.hwnd, PCWSTR(text.as_ptr())) };
+            }
         }
     }
 }
@@ -1088,6 +1219,60 @@ fn code(id: Id) -> u32 {
         Id::Heading(n) => (27, u32::from(n)),
         Id::Card(n) => (28, u32::from(n)),
         Id::Label(n) => (29, u32::from(n)),
+        Id::CalendarPreview => (30, 0),
+        Id::Banner => (31, 0),
+        Id::BannerWhatsNew => (32, 0),
+        Id::BannerDismiss => (33, 0),
+        Id::SaveName => (34, 0),
+        Id::Save => (35, 0),
+        Id::SavedList => (36, 0),
+        Id::Delete => (37, 0),
+        Id::Share => (38, 0),
+        Id::Website => (39, 0),
+        Id::Link => (40, 0),
+        Id::Review => (41, 0),
+        Id::Displays => (42, 0),
+        Id::OnLeft => (43, 0),
+        Id::SecondClock => (44, 0),
+        Id::CoverClock => (45, 0),
+        Id::CoverNotifications => (46, 0),
+        Id::Location => (47, 0),
+        Id::Pin => (48, 0),
+        Id::ExtraWidth => (49, 0),
+        Id::ExtraWidthMessage => (50, 0),
+        Id::Offset => (51, 0),
+        Id::OffsetMessage => (52, 0),
+        Id::VerticalOffset => (53, 0),
+        Id::VerticalOffsetMessage => (54, 0),
+        Id::Click => (55, 0),
+        Id::Path => (56, 0),
+        Id::PathMessage => (57, 0),
+        Id::Browse => (58, 0),
+        Id::View => (59, 0),
+        Id::Spacing => (60, 0),
+        Id::Theme => (61, 0),
+        Id::ThemesFolder => (62, 0),
+        Id::ThemeMessage => (63, 0),
+        Id::WeekNumbers => (64, 0),
+        Id::TodayButton => (65, 0),
+        Id::SelectedDay => (66, 0),
+        Id::Startup => (67, 0),
+        Id::StartupInfo => (68, 0),
+        Id::Repair => (69, 0),
+        Id::StartupMessage => (70, 0),
+        Id::TemplateLinks => (71, 0),
+        Id::WhatsNew => (72, 0),
+        Id::AutoUpdate => (73, 0),
+        Id::StatusInfo => (74, 0),
+        Id::Refresh => (75, 0),
+        Id::Restart => (76, 0),
+        Id::Report => (77, 0),
+        Id::Copy => (78, 0),
+        Id::Problem => (79, 0),
+        Id::LogFolder => (80, 0),
+        Id::CheckNow => (81, 0),
+        Id::Releases => (82, 0),
+        Id::SupportMessage => (83, 0),
     };
     kind << 16 | value
 }
@@ -1191,23 +1376,26 @@ impl Drop for Window {
     }
 }
 
-/// The open Settings window.
-pub struct SettingsWindow<S: PreferencesStore, H: Host> {
+/// The open Settings window. It holds the draft; everything else it asks the
+/// [`Host`] that is lent to each call.
+pub struct SettingsWindow<S: PreferencesStore> {
     // Drop order: the window, then its classes.
     window: Window,
     _classes: Classes,
     session: Session<S>,
-    host: H,
     open: bool,
     /// An access key was used while Alt is still down.
     alt_used: bool,
     started: Instant,
 }
 
-impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
+impl<S: PreferencesStore> SettingsWindow<S> {
     /// Create, place, draw and show the window on the monitor of the pointer.
     /// The thread has one at a time.
-    pub fn open(controller: SettingsController<S>, mut host: H) -> Result<Self, RenderError> {
+    pub fn open(
+        controller: SettingsController<S>,
+        host: &mut dyn Host,
+    ) -> Result<Self, RenderError> {
         if !main_window().is_null() {
             return Err(native("Settings is open")(windows_core::Error::empty()));
         }
@@ -1265,51 +1453,20 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
         .ok()
         .map_err(native("SetWindowPos"))?;
 
-        let child = |class: PCWSTR, text: PCWSTR, style: i32, id: isize| {
-            // SAFETY: a child of our own window.
-            unsafe {
-                CreateWindowExW(
-                    0,
-                    class,
-                    text,
-                    (WS_CHILD | WS_CLIPSIBLINGS | style) as u32,
-                    0,
-                    0,
-                    0,
-                    0,
-                    Some(hwnd),
-                    Some(id as HMENU),
-                    Some(classes.0),
-                    None,
-                )
-            }
-            .ok()
-            .map_err(native("CreateWindowExW"))
-        };
-        // A label before each field names it for a screen reader; neither shows.
-        child(w!("STATIC"), w!("Format"), WS_VISIBLE, 0)?;
-        let format_edit = child(
-            w!("EDIT"),
-            w!(""),
-            ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL,
-            FORMAT_CONTROL,
-        )?;
-        child(
-            w!("STATIC"),
-            w!("Maximum font size in points"),
-            WS_VISIBLE,
-            0,
-        )?;
-        let size_edit = child(w!("EDIT"), w!(""), ES_AUTOHSCROLL, SIZE_CONTROL)?;
-        let preview_window = child(PREVIEW_CLASS, w!(""), 0, 0)?;
+        let picture = || create_child(hwnd, classes.0, PREVIEW_CLASS, w!(""), 0, 0);
+        let (first, second, calendar) = (picture()?, picture()?, picture()?);
 
-        let session = Session::new(controller, &mut host);
+        let session = Session::new(controller, host);
         let view = View::default();
-        let data = session.data(&mut host, view.page, dpi);
+        let data = session.data(host, dpi);
         let appearance = system_appearance();
         let renderer = Renderer::new()?;
         let preview_renderer = Renderer::new()?;
-        let preview_surface = preview_renderer.create_surface(preview_window);
+        let clock = |window| ClockPreview {
+            child: Child::new(window),
+            surface: preview_renderer.create_surface(window),
+        };
+        let clocks = [clock(first), clock(second)];
         let text = Text {
             renderer,
             formats: RefCell::new(HashMap::new()),
@@ -1327,13 +1484,13 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             appearance,
             chrome: Chrome::new(appearance),
             taskbar: host.preview_taskbar(),
-            format_edit: Child::new(format_edit),
-            size_edit: Child::new(size_edit),
+            edits: Vec::new(),
             edit_fonts: None,
             preview: Preview {
-                child: Child::new(preview_window),
                 renderer: preview_renderer,
-                surface: preview_surface,
+                clocks,
+                calendar: Child::new(calendar),
+                calendar_surface: CalendarPictureSurface::new(calendar),
                 clock: session.preview_clock().cloned(),
                 worst_case: None,
             },
@@ -1341,12 +1498,19 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             failure: None,
         };
         surface.set_appearance(appearance);
-        set_edit_texts(&surface, &session);
-        surface.render();
-        if let Some(error) = surface.failure.take() {
+        SURFACE.set(Some(surface));
+        let mut this = Self {
+            window,
+            _classes: classes,
+            session,
+            open: true,
+            alt_used: false,
+            started: Instant::now(),
+        };
+        this.refresh(host, false, true);
+        if let Some(error) = with_surface(|s| s.failure.take()).flatten() {
             return Err(error);
         }
-        SURFACE.set(Some(surface));
 
         // SAFETY: shows and activates our own window.
         unsafe {
@@ -1360,24 +1524,86 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             surface.preview.surface.mark_dirty();
             surface.render();
         });
-        Ok(Self {
-            window,
-            _classes: classes,
-            session,
-            host,
-            open: true,
-            alt_used: false,
-            started: Instant::now(),
-        })
+        announce_banner(hwnd);
+        Ok(this)
     }
 
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// The preferences session, for what the app does with it while the window
+    /// is open.
+    pub fn controller(&mut self) -> &mut SettingsController<S> {
+        &mut self.session.controller
+    }
+
+    /// Close the window and take the preferences session back.
+    pub fn into_controller(self) -> SettingsController<S> {
+        let Self { session, .. } = self;
+        session.controller
+    }
+
+    /// Restore the window and bring it forward.
+    pub fn focus(&self) {
+        let hwnd = self.window.0;
+        // SAFETY: our own window.
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+
+    /// Show `page`, with the keyboard on it in the page list.
+    pub fn show_page(&mut self, host: &mut dyn Host, page: Page) {
+        self.pull_edits(host);
+        self.session.enter(host, page);
+        self.apply(
+            host,
+            vec![Effect::Focus {
+                page,
+                id: Id::Nav(page),
+                selection: None,
+            }],
+        );
+    }
+
+    /// A template from outside (`--template`, a second instance): put it where
+    /// it is reviewed, and bring the window forward.
+    pub fn receive_template(&mut self, host: &mut dyn Host, template: &ClockTemplate) {
+        self.pull_edits(host);
+        with_surface(|surface| {
+            surface.view.close_popup();
+            surface.sync_list();
+        });
+        let effects = self.session.receive_template(host, template);
+        self.focus();
+        self.apply(host, effects);
+    }
+
+    /// The runtime handled something that the window may show.
+    pub fn runtime_changed(&mut self, host: &mut dyn Host) {
+        self.session.runtime_changed(host);
+        self.refresh(host, false, false);
+    }
+
+    /// An update check ended, with what to say about it.
+    pub fn update_check_ended(&mut self, host: &mut dyn Host, message: Option<String>) {
+        self.session.update_check_ended(message);
+        self.runtime_changed(host);
+    }
+
+    /// The page of changes was opened from the menu or the notification.
+    pub fn release_notes_opened(&mut self, host: &mut dyn Host, opened: bool) {
+        self.session.release_notes_opened(opened);
+        self.refresh(host, false, false);
+    }
+
     /// Keys and the wheel, before the message is translated and dispatched:
     /// true if it was used.
-    pub fn handle_message(&mut self, message: &MSG) -> bool {
+    pub fn handle_message(&mut self, host: &mut dyn Host, message: &MSG) -> bool {
         let hwnd = self.window.0;
         // SAFETY: plain queries.
         let ours = unsafe {
@@ -1393,16 +1619,25 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             WM_MOUSEWHEEL => {
                 let delta = i32::from((message.wParam >> 16) as u16 as i16);
                 with_surface(|surface| {
+                    // A long text scrolls itself.
+                    let long = surface
+                        .edits
+                        .iter()
+                        .any(|edit| edit.field.readonly && edit.child.hwnd == message.hwnd);
+                    if long && surface.view.popup.is_none() {
+                        return false;
+                    }
                     surface.view.wheel(&surface.scene, delta);
                     if surface.view.popup.is_none() {
                         surface.sync_list();
                     }
                     surface.render();
-                });
-                true
+                    true
+                })
+                .unwrap_or(false)
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
-                let used = self.key(message);
+                let used = self.key(host, message);
                 if used && message.message == WM_SYSKEYDOWN as u32 {
                     self.alt_used = true;
                 }
@@ -1415,7 +1650,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
         }
     }
 
-    fn key(&mut self, message: &MSG) -> bool {
+    fn key(&mut self, host: &mut dyn Host, message: &MSG) -> bool {
         let system = message.message == WM_SYSKEYDOWN as u32;
         if system && message.wParam == VK_MENU as usize {
             // Alt shows the access keys.
@@ -1437,12 +1672,19 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             return false;
         }
         let now = self.started.elapsed().as_millis() as u64;
-        let typing = with_surface(|surface| surface.view.popup.is_some()) == Some(true);
-        if matches!(key, Key::Char(_)) && !alt && !typing {
+        // A letter alone is for an open list, or a closed one with the keyboard.
+        let listening = with_surface(|surface| {
+            surface.view.popup.is_some()
+                || surface
+                    .scene
+                    .widget(surface.view.focus)
+                    .is_some_and(|w| w.kind == Kind::DropDown)
+        }) == Some(true);
+        if matches!(key, Key::Char(_)) && !alt && !listening {
             return false;
         }
         // What was typed last counts before the key does.
-        self.pull_edits();
+        self.pull_edits(host);
         let Some((acts, used)) = with_surface(|surface| {
             let modifiers = Modifiers { shift, ctrl, alt };
             let result = surface.view.key(&surface.scene, key, modifiers, now);
@@ -1452,24 +1694,30 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             return false;
         };
         if used {
-            self.run(acts);
-            self.refresh(true);
+            self.run(host, acts);
+            self.refresh(host, true, false);
         }
         used
     }
 
     /// Take the edit controls' text into the draft.
-    fn pull_edits(&mut self) {
-        let Some((format, size)) = with_surface(|s| (s.format_edit.hwnd, s.size_edit.hwnd)) else {
-            return;
-        };
-        self.session
-            .set_format(&mut self.host, &window_text(format));
-        self.session
-            .set_font_size(&mut self.host, &window_text(size));
+    fn pull_edits(&mut self, host: &mut dyn Host) {
+        // Only the fields of the page on screen: the others are out of date.
+        let edits: Option<Vec<(Id, HWND)>> = with_surface(|surface| {
+            surface
+                .edits
+                .iter()
+                .filter(|edit| !edit.field.readonly)
+                .filter(|edit| surface.data.field_text(edit.field.id).is_some())
+                .map(|edit| (edit.field.id, edit.child.hwnd))
+                .collect()
+        });
+        for (id, hwnd) in edits.unwrap_or_default() {
+            self.session.set_field(host, id, &window_text(hwnd));
+        }
     }
 
-    fn run(&mut self, acts: Vec<Act>) {
+    fn run(&mut self, host: &mut dyn Host, acts: Vec<Act>) {
         for act in acts {
             if !self.open {
                 return;
@@ -1477,28 +1725,26 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             let Some(view) = with_surface(|s| s.view.clone()) else {
                 return;
             };
-            let effects = self.session.perform(&mut self.host, &view, act);
-            self.apply(effects);
+            let effects = self.session.perform(host, &view, act);
+            self.apply(host, effects);
         }
     }
 
-    fn apply(&mut self, effects: Vec<Effect>) {
+    fn apply(&mut self, host: &mut dyn Host, effects: Vec<Effect>) {
         let hwnd = self.window.0;
         for effect in effects {
             match effect {
-                Effect::Reload => {
-                    with_surface(|surface| set_edit_texts(surface, &self.session));
-                }
+                Effect::Reload => self.refresh(host, false, true),
                 Effect::Insert(part) => {
                     let text = wide(&part);
-                    if let Some(edit) = with_surface(|s| s.format_edit.hwnd) {
+                    if let Some(edit) = with_surface(|s| s.edit_of(Id::Format)).flatten() {
                         // SAFETY: `text` is NUL-terminated and outlives the call;
                         // the replacement can be undone.
                         unsafe {
                             SendMessageW(edit, EM_REPLACESEL as u32, 1, text.as_ptr() as isize);
                         }
                     }
-                    self.pull_edits();
+                    self.pull_edits(host);
                 }
                 Effect::OpenList {
                     owner,
@@ -1513,21 +1759,48 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                     });
                 }
                 Effect::PickColor(id, start) => {
-                    if let Some(color) = choose_color(hwnd, start) {
-                        self.session.set_color(&mut self.host, id, color);
+                    if let Some(color) = dialogs::choose_color(hwnd, start) {
+                        self.session.set_color(host, id, color);
                     }
                 }
                 Effect::ConfirmRecovery { close } => {
-                    let yes = confirm_recovery(hwnd);
+                    let yes = dialogs::confirm(hwnd, RECOVERY_QUESTION);
                     let Some(view) = with_surface(|s| s.view.clone()) else {
                         continue;
                     };
-                    let effects = self.session.apply(&mut self.host, &view, close, Some(yes));
-                    self.apply(effects);
+                    let effects = self.session.apply(host, &view, close, Some(yes));
+                    self.apply(host, effects);
                 }
-                Effect::Focus(id, selection) => {
-                    // The layout has to know about the message first.
-                    self.refresh(false);
+                Effect::ConfirmDelete(name) => {
+                    if dialogs::confirm(hwnd, &delete_question(&name)) {
+                        self.session.delete(host, &name);
+                        self.refresh(host, false, true);
+                    }
+                }
+                Effect::AskTemplateLinks => {
+                    let answer = dialogs::ask_template_links(hwnd, LINKS_QUESTION);
+                    self.session.answer_links(host, answer);
+                    self.refresh(host, false, true);
+                }
+                Effect::Browse => {
+                    if let Some(path) = dialogs::browse_program(hwnd) {
+                        self.session.set_field(host, Id::Path, &path);
+                        self.refresh(host, false, true);
+                    }
+                }
+                Effect::Focus {
+                    page,
+                    id,
+                    selection,
+                } => {
+                    with_surface(|surface| {
+                        if surface.view.page != page {
+                            surface.view.page = page;
+                            surface.view.scroll = 0;
+                        }
+                    });
+                    // The layout has to know about the page and the message first.
+                    self.refresh(host, false, true);
                     let edit = with_surface(|surface| {
                         surface.view.keyboard = true;
                         surface.view.set_focus(&surface.scene, id);
@@ -1542,16 +1815,11 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                                 );
                             }
                         }
-                        surface.edit_of(id)
+                        surface.render();
+                        surface.edit_of(id).unwrap_or(surface.hwnd)
                     });
-                    if let Some(edit) = edit.flatten() {
-                        // SAFETY: moves the keyboard between our own windows,
-                        // only while this window has it.
-                        unsafe {
-                            if GetForegroundWindow() == hwnd {
-                                let _ = SetFocus(Some(edit));
-                            }
-                        }
+                    if let Some(target) = edit {
+                        take_focus(hwnd, target);
                     }
                 }
                 Effect::Close => self.open = false,
@@ -1559,42 +1827,63 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
         }
     }
 
-    /// Show the session's current values; `focus` also moves the keyboard to
-    /// where the view has it.
-    fn refresh(&mut self, focus: bool) {
+    /// Show the session's current values. `focus` also moves the keyboard to
+    /// where the view has it; `reload` puts the texts into all edit controls.
+    fn refresh(&mut self, host: &mut dyn Host, focus: bool, reload: bool) {
         if !self.open {
             return;
         }
-        let Some(page) = with_surface(|s| s.view.page) else {
-            return;
-        };
-        let dpi = dpi_of(self.window.0);
-        let data = self.session.data(&mut self.host, page, dpi);
+        let hwnd = self.window.0;
+        let data = self.session.data(host, dpi_of(hwnd));
         let clock = self.session.preview_clock().cloned();
+        // Controls of a page that is shown for the first time. Made with nothing
+        // borrowed: creating a window sends messages.
+        let missing: Vec<&'static Field> = with_surface(|surface| {
+            FIELDS
+                .iter()
+                .filter(|field| data.field_text(field.id).is_some())
+                .filter(|field| surface.edit_of(field.id).is_none())
+                .collect()
+        })
+        .unwrap_or_default();
+        let mut made = Vec::new();
+        for field in missing {
+            match create_edit(hwnd, field) {
+                Ok(edit) => made.push((field, edit)),
+                Err(error) => {
+                    with_surface(|surface| surface.failure = Some(error));
+                }
+            }
+        }
         let target = with_surface(|surface| {
+            let fill = reload || !made.is_empty();
+            for (field, edit) in made {
+                surface.adopt(field, edit);
+            }
             surface.data = data;
             surface.preview.clock = clock;
+            surface.fill_edits(fill);
             surface.sync_list();
             surface.render();
             surface.edit_of(surface.view.focus).unwrap_or(surface.hwnd)
         });
-        if let Some(target) = target
-            && focus
-        {
-            // SAFETY: moves the keyboard between our own windows, only while
-            // this window has it.
-            unsafe {
-                if GetForegroundWindow() == self.window.0 && GetFocus() != target {
-                    let _ = SetFocus(Some(target));
-                    with_surface(|surface| surface.publish());
-                }
-            }
+        let Some(target) = target else {
+            return;
+        };
+        // A field that went with its page cannot keep the keyboard.
+        // SAFETY: plain queries.
+        let lost = unsafe {
+            let at = GetFocus();
+            !at.is_null() && at != hwnd && !IsWindowVisible(at).as_bool()
+        };
+        if focus || lost {
+            take_focus(hwnd, target);
         }
     }
 
     /// Act on what the window procedures queued. Returns whether the window is
     /// still open.
-    pub fn service(&mut self) -> Result<bool, RenderError> {
+    pub fn service(&mut self, host: &mut dyn Host) -> Result<bool, RenderError> {
         // Whether the values may have changed, or only what is under the pointer.
         let mut changed = false;
         let mut pointed = false;
@@ -1615,29 +1904,29 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                 changed = true;
             }
             match event {
-                Event::Edited => self.pull_edits(),
+                Event::Edited => self.pull_edits(host),
                 Event::Close => {
                     let effects = self.session.close();
-                    self.apply(effects);
+                    self.apply(host, effects);
                 }
                 Event::Refresh => {
                     TASKBAR.set(None);
-                    let taskbar = self.host.preview_taskbar();
+                    let taskbar = host.preview_taskbar();
                     let appearance = system_appearance();
                     with_surface(|surface| {
                         surface.taskbar = taskbar;
                         surface.set_appearance(appearance);
                         surface.text.formats.borrow_mut().clear();
                         surface.painted.clear();
-                        surface.preview.surface.mark_dirty();
+                        surface.preview.mark_dirty();
                         surface.preview.renderer.refresh_system_font();
                     });
-                    self.session.evaluate(&mut self.host);
+                    self.session.evaluate(host);
                 }
                 Event::Paint => {
                     with_surface(|surface| {
                         surface.painted.clear();
-                        surface.preview.surface.mark_dirty();
+                        surface.preview.mark_dirty();
                         if let Some(list) = &mut surface.list {
                             list.painted.clear();
                         }
@@ -1675,10 +1964,10 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                     });
                 }
                 Event::PointerUp(x, y) => {
-                    self.pull_edits();
+                    self.pull_edits(host);
                     let acts =
                         with_surface(|surface| surface.view.pointer_up(&surface.scene, x, y));
-                    self.run(acts.unwrap_or_default());
+                    self.run(host, acts.unwrap_or_default());
                 }
                 Event::ListHover(line) => {
                     with_surface(|surface| {
@@ -1694,22 +1983,22 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                         surface.sync_list();
                         acts
                     });
-                    self.run(acts.unwrap_or_default());
+                    self.run(host, acts.unwrap_or_default());
                 }
                 Event::Automation(request) => {
                     focus = true;
-                    self.pull_edits();
+                    self.pull_edits(host);
                     let acts = with_surface(|surface| {
                         let acts = automate(surface, request);
                         surface.sync_list();
                         acts
                     });
-                    self.run(acts.unwrap_or_default());
+                    self.run(host, acts.unwrap_or_default());
                 }
             }
         }
         if changed {
-            self.refresh(focus);
+            self.refresh(host, focus, false);
         } else if pointed {
             with_surface(Surface::render);
         }
@@ -1721,7 +2010,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
     }
 
     /// Run a message loop until the window closes. For the development example.
-    pub fn run_until_closed(&mut self) -> Result<(), RenderError> {
+    pub fn run_until_closed(&mut self, host: &mut dyn Host) -> Result<(), RenderError> {
         let mut message = MSG::default();
         while self.open {
             // SAFETY: a standard UI-thread message loop.
@@ -1730,7 +2019,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                 self.open = false;
                 break;
             }
-            if !self.handle_message(&message) {
+            if !self.handle_message(host, &message) {
                 // SAFETY: dispatches the message received above.
                 unsafe {
                     let _ = TranslateMessage(&message);
@@ -1744,10 +2033,130 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                     code: 0x8000_4005u32 as i32,
                 });
             }
-            self.service()?;
+            self.service(host)?;
         }
         Ok(())
     }
+}
+
+/// Move the keyboard between our own windows, only while this window has it.
+fn take_focus(window: HWND, target: HWND) {
+    // SAFETY: plain queries and a focus change within the thread's windows.
+    unsafe {
+        if GetForegroundWindow() == window && GetFocus() != target {
+            let _ = SetFocus(Some(target));
+            with_surface(|surface| surface.publish());
+        }
+    }
+}
+
+/// A banner is said once for each opening, like a status message.
+fn announce_banner(window: HWND) {
+    let announce = with_surface(|surface| surface.data.banner.is_some()) == Some(true);
+    // SAFETY: a plain query.
+    if !announce || !unsafe { UiaClientsAreListening() } {
+        return;
+    }
+    let accessible = ACCESSIBLE.with_borrow_mut(|slot| {
+        slot.get_or_insert_with(|| Rc::new(SettingsAccessible::new(window, Snapshot::default())))
+            .clone()
+    });
+    accessible.set(SNAPSHOT.with_borrow(Clone::clone));
+}
+
+/// The colors and clock size of the taskbar are read by `preview_taskbar`; this
+/// is the rest of what [`Host::copy`] and [`Host::open`] need Windows for.
+pub fn copy_to_clipboard(text: &str) -> Result<(), ClipboardError> {
+    WindowsClipboard::new(main_window()).set_text(text)
+}
+
+/// Open `what` with Windows; false if it would not. `Open::Releases` opens the
+/// latest release; an app that knows the page an update check found opens that.
+pub fn open_in_windows(what: &Open) -> bool {
+    let window = main_window();
+    let owner = (!window.is_null()).then_some(window);
+    match what {
+        Open::Releases => dialogs::open_url(owner, update_check::RELEASES_URL),
+        Open::ReleaseNotes => dialogs::open_url(owner, &whats_new::RELEASE.page()),
+        Open::ProblemForm => dialogs::open_url(owner, PROBLEM_URL),
+        Open::Website(url) => dialogs::open_url(owner, url),
+        Open::LogFolder => dialogs::open_log_folder(owner),
+        Open::ThemesFolder => dialogs::open_themes_folder(owner),
+    }
+}
+
+fn create_child(
+    parent: HWND,
+    module: HINSTANCE,
+    class: PCWSTR,
+    text: PCWSTR,
+    style: i32,
+    id: isize,
+) -> Result<HWND, RenderError> {
+    // SAFETY: a child of our own window.
+    unsafe {
+        CreateWindowExW(
+            0,
+            class,
+            text,
+            (WS_CHILD | WS_CLIPSIBLINGS | style) as u32,
+            0,
+            0,
+            0,
+            0,
+            Some(parent),
+            Some(id as HMENU),
+            Some(module),
+            None,
+        )
+    }
+    .ok()
+    .map_err(native("CreateWindowExW"))
+}
+
+/// An edit control, after the label that names it for a screen reader. The
+/// label does not show.
+fn create_edit(parent: HWND, field: &'static Field) -> Result<HWND, RenderError> {
+    // SAFETY: this executable's own module.
+    let module = unsafe { GetModuleHandleW(None) }
+        .ok()
+        .map_err(native("GetModuleHandleW"))?;
+    let label = wide(field.label);
+    create_child(
+        parent,
+        module,
+        w!("STATIC"),
+        PCWSTR(label.as_ptr()),
+        WS_VISIBLE,
+        0,
+    )?;
+    let mut style = 0;
+    if field.multiline {
+        style |= ES_MULTILINE | ES_AUTOVSCROLL;
+        if field.readonly {
+            style |= ES_READONLY;
+            // A short text such as the startup status needs no bar.
+            if field.id != Id::StartupInfo {
+                style |= WS_VSCROLL;
+            }
+        } else {
+            style |= ES_WANTRETURN;
+        }
+    } else {
+        style |= ES_AUTOHSCROLL;
+    }
+    if field.digits {
+        style |= ES_NUMBER;
+    }
+    let index = FIELDS.iter().position(|f| f.id == field.id).unwrap_or(0);
+    create_child(
+        parent,
+        module,
+        w!("EDIT"),
+        w!(""),
+        style,
+        FIRST_FIELD + index as isize,
+    )
 }
 
 /// What the app holds while Settings is closed: its renderer and a window that
@@ -1822,23 +2231,6 @@ fn automate(surface: &mut Surface, request: Request) -> Vec<Act> {
     }
 }
 
-fn set_edit_texts<S: PreferencesStore>(surface: &Surface, session: &Session<S>) {
-    let draft = session.controller.draft();
-    for (edit, value) in [
-        (
-            surface.format_edit.hwnd,
-            draft.format.replace("\r\n", "\n").replace('\n', "\r\n"),
-        ),
-        (surface.size_edit.hwnd, draft.font_size.clone()),
-    ] {
-        if window_text(edit) != value {
-            let text = wide(&value);
-            // SAFETY: `text` is NUL-terminated and outlives the call.
-            let _ = unsafe { SetWindowTextW(edit, PCWSTR(text.as_ptr())) };
-        }
-    }
-}
-
 fn window_text(hwnd: HWND) -> String {
     // SAFETY: the buffer holds the length asked for and the terminator.
     unsafe {
@@ -1846,37 +2238,6 @@ fn window_text(hwnd: HWND) -> String {
         let mut buffer = vec![0u16; length as usize + 1];
         let copied = GetWindowTextW(hwnd, windows_core::PWSTR(buffer.as_mut_ptr()), length + 1);
         String::from_utf16_lossy(&buffer[..copied.max(0) as usize])
-    }
-}
-
-/// The Windows color dialog; `None` on cancel.
-fn choose_color(owner: HWND, start: Option<FontColor>) -> Option<FontColor> {
-    let mut custom = [0 as COLORREF; 16];
-    let mut dialog = CHOOSECOLORW {
-        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: owner,
-        rgbResult: start.map_or(0, |c| colorref(c.into())),
-        lpCustColors: custom.as_mut_ptr(),
-        Flags: (CC_FULLOPEN | CC_RGBINIT) as u32,
-        ..Default::default()
-    };
-    // SAFETY: the structure and its 16 custom colors outlive the modal call.
-    unsafe { ChooseColorW(&mut dialog) }.as_bool().then(|| {
-        let value = dialog.rgbResult;
-        FontColor::new(value as u8, (value >> 8) as u8, (value >> 16) as u8)
-    })
-}
-
-fn confirm_recovery(owner: HWND) -> bool {
-    let text = wide(crate::settings_model::RECOVERY_QUESTION);
-    // SAFETY: a modal box owned by our window; `text` outlives the call.
-    unsafe {
-        MessageBoxW(
-            Some(owner),
-            PCWSTR(text.as_ptr()),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION) as u32,
-        ) == IDYES
     }
 }
 
@@ -2019,11 +2380,10 @@ unsafe fn window_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             WM_COMMAND => {
                 let code = (wp >> 16) as i32;
-                let id = match (wp & 0xFFFF) as isize {
-                    FORMAT_CONTROL => Some(Id::Format),
-                    SIZE_CONTROL => Some(Id::Size),
-                    _ => None,
-                };
+                let id = usize::try_from((wp & 0xFFFF) as isize - FIRST_FIELD)
+                    .ok()
+                    .and_then(|index| FIELDS.get(index))
+                    .map(|field| field.id);
                 if let Some(id) = id {
                     if code == EN_CHANGE {
                         push(Event::Edited);
@@ -2071,11 +2431,12 @@ unsafe extern "system" fn preview_proc(
         unsafe {
             match message as i32 {
                 WM_ERASEBKGND => 1,
+                // The window lists what these show.
+                WM_GETOBJECT if is_root_object(lp) => picture_object(hwnd, wp, lp),
                 WM_PAINT => {
                     let _ = ValidateRect(Some(hwnd), None);
                     let painted = with_surface(|surface| {
-                        let dpi = surface.text.dpi.get();
-                        if let Err(error) = surface.paint_preview(dpi, true) {
+                        if let Err(error) = surface.paint_preview(true) {
                             surface.failure = Some(error);
                         }
                     });
