@@ -34,6 +34,7 @@ const icon = (name) => siteUrl(`assets/${name}`);
   <link rel="icon" type="image/svg+xml" href={icon('icon.svg')}>
   <link rel="alternate icon" href={icon('icon.ico')}>
   <link rel="apple-touch-icon" href={icon('icon.png')}>
+  <slot name="head" />
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -42,7 +43,7 @@ const icon = (name) => siteUrl(`assets/${name}`);
       <a class="brand" href={siteUrl()}><img src={siteUrl('assets/icon.svg')} alt="" width="32" height="32"> ElevenClock-rs</a>
       <div class="links">
         <a href={siteUrl('#features')}>Features</a>
-        <a href={siteUrl('#try')}>Try a format</a>
+        <a href={siteUrl('design/')} aria-current={Astro.url.pathname === siteUrl('design/') ? 'page' : undefined}>Design your clock</a>
         <a href={siteUrl('#install')}>Install</a>
         <a href={siteUrl('#faq')}>FAQ</a>
         <a href={siteUrl('docs/')} aria-current={documentation ? 'true' : undefined}>Documentation</a>

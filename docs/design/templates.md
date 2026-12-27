@@ -8,19 +8,30 @@ contain personal text; both the website and Settings explain this before sharing
 
 ## Website editor
 
-The landing page's **Try a format** editor has a token palette and an ordered list
-of clock pieces. Click a token to add it, add literal text or a new line, and drag
-pieces into order. Selecting a piece exposes **Move earlier**, **Move later** and
+The website's [Design your clock](https://tjorim.github.io/ElevenClock-rs/design/) page
+shows the clock on a taskbar with the calendar above it. Its settings are in three tabs:
+**Clock**, **Calendar** and **Colors**.
+
+The **Clock** tab starts from a preset or your own format and shows its pieces in order.
+Drag pieces into order, click a token below them to add it, and add literal text or a new
+line. Selecting a piece exposes **Move earlier**, **Move later** and
 **Remove selected**, so dragging is optional and the same work is possible with a
 keyboard or on a touch device. Literal percent signs are escaped automatically.
 The plain format editor remains available and synchronizes the pieces.
 
 The live browser preview shows the chosen size and theme; a browser cannot sample the
 taskbar, so *Match taskbar* previews like system. Invalid inputs explain
-the problem and disable copy/open actions. **Copy format** copies only the format;
+the problem and disable copy/open actions; the preview keeps the last valid clock. **Copy format** copies only the format;
 **Copy share link** includes appearance too. **Open in ElevenClock-rs** opens the
 app for review when a compatible handler is registered. The app still measures fit
 against real taskbar slots and DPI before Apply; the browser cannot establish fit.
+
+A link carries the clock only. The calendar's layout is set in the app's Settings, and
+your own colors go into a [theme file](../calendar-themes.md). In the website's code,
+`site/src/scripts/share.js` is the one place that knows what a link carries.
+
+The home page has a small **Try a format** box. Its button opens the design page with the
+typed format (`design/#format=…`). `/theme-editor/` forwards to the **Colors** tab.
 
 ## Links and import behavior
 
@@ -31,7 +42,8 @@ https://tjorim.github.io/ElevenClock-rs/#template=1&format=%25H%3A%25M&font=9&th
 elevenclock://template?v=1&format=%25H%3A%25M&font=9&theme=system
 ```
 
-The website fragment is interpreted locally by JavaScript; its template contents
+Links name the home page. It sends a usable one on to the design page with the same
+fragment. The website fragment is interpreted locally by JavaScript; its template contents
 are not part of the HTTP request and there is no upload service or template fetch.
 Sharing from the app copies the website form to the clipboard. It sends nothing
 until the user shares that link through their chosen service. Opening **Website

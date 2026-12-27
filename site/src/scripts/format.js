@@ -1,7 +1,8 @@
 // A small JavaScript copy of the app's format language (crates/clock-core/FORMAT.md),
-// used only to preview formats on the website. Token names are in template.js.
+// without any DOM, used only to preview formats on this website. Token names are in
+// template.js.
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+export const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
   "August", "September", "October", "November", "December"];
 const pad = (n, digits = 2) => String(n).padStart(digits, "0");
 // The directives that also accept `-`, which drops the leading zeros.
@@ -41,4 +42,17 @@ export function render(format, date) {
     if (!modifier) return tokens[token];
     return modifier === "-" && UNPADDED.includes(token) ? String(Number(tokens[token])) : match;
   });
+}
+
+const TIME = new Set(['H', 'I', 'M', 'S', 'p']);
+
+// The lines for a whole day picked in the calendar, as `render_day` of the app:
+// those with a time are left out, and without a date it is the ISO week date.
+export function renderDay(format, date) {
+  const lines = format.replace(/\r\n/g, '\n').split('\n').map(line => {
+    const tokens = (line.match(/%-?./g) ?? []).map(token => token.at(-1)).filter(token => token !== '%');
+    return { line, timed: tokens.some(token => TIME.has(token)), dated: tokens.some(token => !TIME.has(token)) };
+  }).filter(line => !line.timed);
+  const kept = lines.some(line => line.dated) ? lines.map(line => line.line) : ['%g%V.%u'];
+  return kept.map(line => render(line, date));
 }

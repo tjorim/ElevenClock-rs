@@ -3,9 +3,12 @@ import {
   derivedColors, hardToRead, cssFontFamily, checkName, checkColor, checkFont, trim,
 } from './theme.js';
 
-export function setupThemeEditor() {
+// `onLook` gets what a preview shows after every change: the colors, with the
+// derived ones, the font and the corner radius. A field that cannot be used
+// keeps what was shown before it.
+export function setupThemeEditor({ onLook = () => {} } = {}) {
   const byId = id => document.getElementById(id);
-  const preview = byId('theme-preview'), name = byId('theme-name'), font = byId('theme-font'), radius = byId('theme-radius');
+  const name = byId('theme-name'), font = byId('theme-font'), radius = byId('theme-radius');
   const file = byId('theme-file'), text = byId('theme-text'), message = byId('theme-message'), live = byId('theme-live');
   const contrast = byId('theme-contrast'), problem = byId('theme-error');
   const download = byId('theme-download'), copy = byId('theme-copy');
@@ -74,18 +77,11 @@ export function setupThemeEditor() {
     download.textContent = theme ? `Download ${downloadName(theme.name)}` : 'Download theme';
     problem.textContent = theme ? '' : 'Correct the marked fields to download the theme.';
 
-    const derived = derivedColors(shown);
-    for (const [key, value] of Object.entries({ ...shown, ...derived })) {
-      preview.style.setProperty(`--cal-${key.replace('_', '-')}`, value);
-    }
-    preview.classList.toggle('cal-outline-hover', derived.hover === shown.background.toUpperCase());
-    const corners = next.corner_radius ?? 4;
-    preview.style.setProperty('--cal-radius', `${corners}px`);
-    // Today's ring is drawn around its radius, so its outside is a pixel rounder;
-    // a square corner stays square.
-    preview.style.setProperty('--cal-ring-radius', `${corners && corners + 1}px`);
-    // Set through the style API with a quoted name, so that it stays a name.
-    preview.style.fontFamily = cssFontFamily(fontFailure ? '' : family);
+    onLook({
+      colors: { ...shown, ...derivedColors(shown) },
+      font: cssFontFamily(fontFailure ? '' : family),
+      radius: next.corner_radius,
+    });
 
     const hard = hardToRead(shown);
     contrast.textContent = hard.length
@@ -194,4 +190,14 @@ export function setupThemeEditor() {
   // Nothing is announced for how the page starts.
   clearTimeout(timer);
   spoken = contrast.textContent;
+
+  return {
+    // Start from a built-in theme where that loses nothing.
+    startFrom(builtIn) {
+      if (dirty()) return;
+      opening++;
+      load(fromBuiltIn(builtIn));
+      clearTimeout(timer);
+    },
+  };
 }

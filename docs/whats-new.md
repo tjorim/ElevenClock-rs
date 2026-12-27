@@ -19,9 +19,14 @@ in **Settings > Interaction**. There you can also set:
 - **Spacing**: compact, comfortable or large, with larger text.
 - **Parts**: hide the week numbers, the **Today** button or the selected day.
 - **Theme**: follow the clock, or pick Harbor, Paper, Forest or Plum. You can also make your
-  own in the [theme editor](https://tjorim.github.io/ElevenClock-rs/theme-editor/).
+  own.
 
 It works with the mouse, the wheel and the keyboard, and with screen readers.
+
+### Design your clock
+
+The website has one page to [design your clock](https://tjorim.github.io/ElevenClock-rs/design/):
+the format, the calendar's views and spacing, and your own colors, with a live preview.
 
 ### More places for the clock
 

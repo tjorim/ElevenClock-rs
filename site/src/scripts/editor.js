@@ -1,18 +1,19 @@
-import { TOKENS, WEB_PREFIX, MAX_FORMAT_CHARS, splitFormat, validateTemplate, templateLinks, createTemplateLoader } from './template.js';
+// The clock format editor: the pieces, the plain field, the size and the theme.
+import { TOKENS, MAX_FORMAT_CHARS, splitFormat, validateTemplate } from './template.js';
 
-export function setupEditor(updatePreview) {
+// `onChange(value)` gets the checked { format, font, theme }, or `undefined`
+// while a field cannot be used; the error field says why.
+export function setupEditor(onChange) {
   const input = document.getElementById('format');
+  const preset = document.getElementById('format-preset');
   const parts = document.getElementById('format-parts');
   const font = document.getElementById('template-font');
   const theme = document.getElementById('template-theme');
   const error = document.getElementById('template-error');
-  const status = document.getElementById('template-status');
-  const shared = document.getElementById('template-share');
-  const open = document.getElementById('template-open');
+  const status = document.getElementById('editor-status');
   // Oversized input is left to validateTemplate to reject; it is never split into chips.
   const piecesOf = text => [...text].length > MAX_FORMAT_CHARS ? [] : splitFormat(text);
   let pieces = piecesOf(input.value), selected = -1;
-  let links;
   const describe = piece => piece === '\n' ? 'New line' : piece.startsWith('%') ? `${TOKENS[piece.slice(1)] ?? 'Token'} ${piece}` : `Text: ${piece}`;
   function draw() {
     parts.replaceChildren();
@@ -34,16 +35,16 @@ export function setupEditor(updatePreview) {
   function refresh(fromInput = false) {
     if (fromInput) { pieces = piecesOf(input.value); selected = -1; }
     else input.value = pieces.join('');
-    draw(); error.textContent = ''; links = undefined;
+    draw(); error.textContent = '';
+    // The last option, which cannot be chosen, stands for any other format.
+    preset.value = [...preset.options].some(option => option.value === input.value) ? input.value : '';
+    let value;
     try {
-      const value = validateTemplate({ format: input.value, font: font.value, theme: theme.value });
-      links = templateLinks(value); shared.value = links.web; open.href = links.app;
+      value = validateTemplate({ format: input.value, font: font.value, theme: theme.value });
       input.removeAttribute('aria-invalid');
-    } catch (failure) { error.textContent = failure.message; shared.value = ''; open.removeAttribute('href'); input.setAttribute('aria-invalid', 'true'); }
-    open.setAttribute('aria-disabled', String(!links));
-    document.getElementById('copy-format').disabled = !links;
-    document.getElementById('copy-template').disabled = !links;
-    updatePreview();
+    } catch (failure) { error.textContent = failure.message; input.setAttribute('aria-invalid', 'true'); }
+    document.getElementById('copy-format').disabled = !value;
+    onChange(value);
   }
   function add(piece) {
     const index = selected < 0 ? pieces.length : selected + 1;
@@ -66,12 +67,13 @@ export function setupEditor(updatePreview) {
     } catch { /* Ignore external or malformed drag payloads. */ }
   }
   const palette = document.getElementById('token-palette');
+  const shortPalette = document.getElementById('token-palette-short');
   for (const [token, label] of Object.entries(TOKENS)) {
     const button = document.createElement('button');
     button.type = 'button'; button.draggable = true; button.textContent = `${label} %${token}`;
     button.addEventListener('click', () => add(`%${token}`));
     button.addEventListener('dragstart', event => event.dataTransfer.setData('application/x-elevenclock-piece', JSON.stringify({ token })));
-    palette.append(button);
+    (token.startsWith('-') ? shortPalette : palette).append(button);
   }
   parts.addEventListener('dragover', event => event.preventDefault());
   parts.addEventListener('drop', event => drop(event, pieces.length));
@@ -97,35 +99,21 @@ export function setupEditor(updatePreview) {
   });
   input.addEventListener('input', () => refresh(true));
   font.addEventListener('input', () => refresh()); theme.addEventListener('change', () => refresh());
-  document.querySelectorAll('.presets button').forEach(button => button.addEventListener('click', () => {
-    input.value = button.dataset.format; refresh(true);
-  }));
-  async function copy(text, message) {
-    try { await navigator.clipboard.writeText(text); status.textContent = message; }
-    catch { status.textContent = 'Clipboard unavailable. Select the text and copy it manually.'; (text === input.value ? input : shared).focus(); (text === input.value ? input : shared).select(); }
-  }
-  document.getElementById('copy-format').addEventListener('click', () => copy(input.value, 'Format copied. Paste it into the app’s format editor.'));
-  document.getElementById('copy-template').addEventListener('click', () => links && copy(links.web, 'Template link copied. It includes your format text, font size and theme.'));
-  // The browser does not say whether anything opened, so always say what to do if not.
-  open.addEventListener('click', () => {
-    if (links) status.textContent = 'If the app did not open, choose Enable template links in its Settings → Templates, then try again.';
+  preset.addEventListener('change', () => { input.value = preset.value; refresh(true); });
+  document.getElementById('copy-format').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(input.value); status.textContent = 'Format copied. Paste it into the app’s format editor.'; }
+    catch { status.textContent = 'Clipboard unavailable. Select the text and copy it manually.'; input.focus(); input.select(); }
   });
-  const loadTemplate = createTemplateLoader(
-    () => ({ format: input.value, font: font.value, theme: theme.value }),
-    template => { input.value = template.format; font.value = String(template.font); theme.value = template.theme; refresh(true); },
-    () => window.confirm('Replace your current format and appearance edits with this shared template?'),
-  );
-  function loadHash() {
-    if (!location.hash.startsWith('#template=')) return;
-    try {
-      if (!loadTemplate(WEB_PREFIX + location.hash.slice(1))) {
-        status.textContent = 'Shared template not loaded. Your current edits were kept.';
-        return;
-      }
-      document.getElementById('try').scrollIntoView();
-      status.textContent = 'Shared template loaded. Review it here or open it in the app.';
-    } catch (failure) { status.textContent = failure.message; }
-  }
-  window.addEventListener('hashchange', loadHash);
-  refresh(true); loadHash();
+  refresh(true);
+
+  return {
+    // What is in the fields, checked or not.
+    read: () => ({ format: input.value, font: font.value, theme: theme.value }),
+    write(value) {
+      input.value = value.format;
+      if (value.font !== undefined) font.value = String(value.font);
+      if (value.theme !== undefined) theme.value = value.theme;
+      refresh(true);
+    },
+  };
 }
