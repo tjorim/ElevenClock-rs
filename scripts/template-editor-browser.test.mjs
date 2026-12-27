@@ -1,49 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve, basename } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { templateLinks } from '../site/src/scripts/template.js';
-
-function browserPath() {
-  if (process.env.CLOCK_TEST_BROWSER) return process.env.CLOCK_TEST_BROWSER;
-  const directories = (process.env.PATH ?? '').split(delimiter);
-  const candidates = process.platform === 'win32'
-    ? [join(process.env['ProgramFiles(x86)'] ?? '', 'Microsoft/Edge/Application/msedge.exe'),
-       join(process.env.ProgramFiles ?? '', 'Microsoft/Edge/Application/msedge.exe'),
-       join(process.env.ProgramFiles ?? '', 'Google/Chrome/Application/chrome.exe')]
-    : directories.flatMap(directory => ['google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge'].map(name => join(directory, name)));
-  return candidates.find(candidate => existsSync(candidate));
-}
+import { runInBrowser, siteScript } from './headless-browser.mjs';
 
 test('editor loads initial template hashes and handles real hashchange events without discarding dirty edits', { timeout: 80_000 }, (t) => {
-  const browser = browserPath();
-  if (!browser) {
-    assert.ok(!process.env.CI, 'Install Chromium, Chrome or Edge, or set CLOCK_TEST_BROWSER to its executable.');
-    t.skip('No Chromium, Chrome or Edge found; set CLOCK_TEST_BROWSER to run this test.');
-    return;
-  }
-  const directory = mkdtempSync(join(tmpdir(), 'elevenclock-editor-'));
-  try {
-    const first = { format: '%H:%M', font: 12, theme: 'dark' };
-    const second = { format: '%g%V.%u', font: 11, theme: 'light' };
-    const third = { format: '%d', font: 9, theme: 'taskbar' };
-    const editor = pathToFileURL(resolve('site/src/scripts/editor.js')).href;
-    // Actual browser elements/events exercise setupEditor itself. The preview
-    // callback is irrelevant to template loading and does not replace DOM APIs.
-    const html = `<!doctype html><html><body>
-      <section id="try"><textarea id="format">%H</textarea>
+  const first = { format: '%H:%M', font: 12, theme: 'dark' };
+  const second = { format: '%g%V.%u', font: 11, theme: 'light' };
+  const third = { format: '%d', font: 9, theme: 'taskbar' };
+  // Actual browser elements and events exercise the editor and the links
+  // themselves, without replacing DOM APIs.
+  const output = runInBrowser(t, `<section><textarea id="format">%H</textarea>
       <input id="template-font" type="number" value="9">
       <select id="template-theme"><option>system</option><option>light</option><option>dark</option><option>taskbar</option></select>
-      <ol id="format-parts"></ol><div id="token-palette"></div>
-      <span id="template-error"></span><span id="template-status"></span>
+      <ol id="format-parts"></ol><div id="token-palette"></div><div id="token-palette-short"></div>
+      <select id="format-preset"><option value="%g%V.%u">Week</option><option value="%H:%M&#10;%g%V.%u">Time and week</option><option value="" disabled>Your own format</option></select>
+      <span id="template-error"></span><span id="template-status"></span><span id="editor-status"></span>
+      <span id="share-unavailable"></span>
       <input id="template-share"><a id="template-open"></a><input id="literal-text">
       ${['piece-left', 'piece-right', 'piece-remove', 'add-line', 'add-literal', 'copy-format', 'copy-template'].map(id => `<button id="${id}"></button>`).join('')}
       </section><output id="result" data-status="pending"></output>
       <script type="module">
-        import { setupEditor } from ${JSON.stringify(editor)};
+        import { setupEditor } from ${siteScript('editor.js')};
+        import { setupShare } from ${siteScript('share.js')};
         const result = document.getElementById('result');
         const first = ${JSON.stringify(first)}, second = ${JSON.stringify(second)}, third = ${JSON.stringify(third)};
         const secondHash = ${JSON.stringify(new URL(templateLinks(second).web).hash)};
@@ -57,8 +35,16 @@ test('editor loads initial template hashes and handles real hashchange events wi
           location.hash = hash;
         });
         try {
-          setupEditor(() => {});
+          let share, last;
+          const editor = setupEditor(value => { last = value; share?.update(value && { clock: value }); });
+          share = setupShare(editor);
+          share.update(last && { clock: last });
+          share.loadHash();
+          const shared = () => document.getElementById('template-share').value;
+          const open = document.getElementById('template-open');
           check(first, 'initial template hash was not loaded');
+          if (shared() !== ${JSON.stringify(templateLinks(first).web)}) throw Error('share link: ' + shared());
+          if (open.href !== ${JSON.stringify(templateLinks(first).app)}) throw Error('app link: ' + open.href);
           await navigate(secondHash);
           check(second, 'hashchange did not load the next template');
           document.getElementById('format').value = '%M';
@@ -72,28 +58,30 @@ test('editor loads initial template hashes and handles real hashchange events wi
           await navigate(secondHash);
           check(second, 'confirmed replacement did not load the template');
           if (prompts !== 2) throw Error('confirmed hashchange did not ask for confirmation');
+          const type = value => {
+            document.getElementById('format').value = value;
+            document.getElementById('format').dispatchEvent(new Event('input', { bubbles: true }));
+          };
+          // The drop-down fills in its format and says when it is another one.
+          const preset = document.getElementById('format-preset');
+          if (preset.value !== second.format) throw Error('the loaded format is not the chosen one');
+          preset.selectedIndex = 1;
+          preset.dispatchEvent(new Event('change', { bubbles: true }));
+          check({ ...second, format: '%H:%M\\n%g%V.%u' }, 'choosing a format did not fill it in');
+          if (document.getElementById('format-parts').children.length !== 8) throw Error('its pieces are not shown');
+          document.querySelector('#token-palette-short button').click();
+          if (document.getElementById('format').value !== '%H:%M\\n%g%V.%u%-H') throw Error('a piece was not added');
+          if (preset.selectedIndex !== 2) throw Error('an own format is shown as a preset');
+          type('%Q');
+          if (shared() || open.hasAttribute('href') || !document.getElementById('copy-template').disabled) throw Error('an invalid format still has a link');
+          if (!document.getElementById('share-unavailable').textContent) throw Error('no reason for the missing link');
+          // The home page's link fills in the format, also one no template holds.
+          await navigate('#format=%25a%0A%25b%0A%25d');
+          if (document.getElementById('format').value !== '%a\\n%b\\n%d') throw Error('format from the home page: ' + document.getElementById('format').value);
+          if (document.getElementById('template-error').textContent !== 'Use at most two lines.') throw Error('three lines are not explained');
           result.dataset.status = 'passed';
         } catch (error) { result.dataset.status = 'failed'; result.textContent = error.stack; }
-      </script></body></html>`;
-    const fixture = join(directory, 'editor.html');
-    writeFileSync(fixture, html);
-    // Headless browsers occasionally hang on startup on shared CI runners; retry a
-    // timeout once with a fresh profile. Any other failure is reported as is.
-    const args = attempt => ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-      '--allow-file-access-from-files', `--user-data-dir=${join(directory, `profile${attempt}`)}`,
-      '--dump-dom', '--virtual-time-budget=5000', pathToFileURL(fixture).href + new URL(templateLinks(first).web).hash];
-    let run;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      run = spawnSync(browser, args(attempt), { encoding: 'utf8', timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-      if (run.error?.code !== 'ETIMEDOUT') break;
-    }
-    assert.ifError(run.error);
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /<output id="result" data-status="passed">/, run.stdout);
-  } finally {
-    // Verify the exact disposable directory before recursive cleanup on Windows.
-    assert.equal(dirname(resolve(directory)), resolve(tmpdir()));
-    assert.ok(basename(directory).startsWith('elevenclock-editor-'));
-    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
-  }
+      </script>  `, { hash: new URL(templateLinks(first).web).hash });
+  if (output === undefined) return;
+  assert.match(output, /<output id="result" data-status="passed">/, output);
 });

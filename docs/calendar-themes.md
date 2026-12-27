@@ -16,9 +16,9 @@ is chosen.
 
 ## Your own themes
 
-The [theme editor](https://tjorim.github.io/ElevenClock-rs/theme-editor/) on the website
-previews your colors, warns about hard-to-read ones and downloads a theme file. It can
-also open a file you have. Or write the file by hand.
+[Design your clock](https://tjorim.github.io/ElevenClock-rs/design/?tab=colors&theme=custom)
+on the website previews your colors, warns about hard-to-read ones and downloads a theme
+file. It can also open a file you have. Or write the file by hand.
 
 Put theme files in `%LOCALAPPDATA%\ElevenClock-rs\themes`. **Open themes folder** creates
 the folder if needed and opens it. One file is one theme:

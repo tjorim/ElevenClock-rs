@@ -1,137 +1,17 @@
 ---
+// The theme editor is the Colors tab of the design page. This address stays.
 import SiteLayout from '../layouts/SiteLayout.astro';
 import { siteUrl } from '../../lib/paths.mjs';
-import { BUILT_INS, CORNER_RADIUS_MAX } from '../scripts/theme.js';
 
-const colors = [
-  ['background', 'Background', 'The calendar’s background.'],
-  ['text', 'Text', 'Month, days of the month, buttons, the selected day under Today and the frame around it in the grid.'],
-  ['muted_text', 'Muted text', 'Weekday names, days of other months and the line between months.'],
-  ['week_numbers', 'Week numbers', 'ISO week numbers.'],
-  ['today', 'Today', 'The mark and text of today.'],
-  ['selected', 'Selected day', 'The fill of the selected day.'],
-  ['border', 'Border', 'Outlines of the calendar, its buttons and the current month’s name strip, and the dividing lines.'],
-];
-
-// The preview shows December 2026 as the app lays it out at 100% scaling (see
-// CalendarLayout), with a fixed today and a selected day so that both can be seen.
-const at = (left, top, width, height) => `left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
-const weekdays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-const weeks = ['49', '50', '51', '52', '53', '01'];
-const days = Array.from({ length: 42 }, (_, i) => {
-  const date = new Date(Date.UTC(2026, 10, 30 + i));
-  const month = date.getUTCMonth(), day = date.getUTCDate();
-  return {
-    day,
-    style: at(52 + (i % 7) * 34, 80 + Math.floor(i / 7) * 30, 34, 30),
-    kind: month !== 11 ? 'muted' : day === 16 ? 'today' : day === 27 ? 'selected' : undefined,
-  };
-});
+const colors = siteUrl('design/?tab=colors&theme=custom');
 ---
 <SiteLayout title="Calendar theme editor – ElevenClock-rs"
-            description="Make your own colors for the ElevenClock-rs calendar: preview them in the browser, check that they are easy to read and download the theme file.">
+            description="The ElevenClock-rs calendar theme editor is now the Colors tab of Design your clock." noindex>
+  <meta slot="head" http-equiv="refresh" content={`0; url=${colors}`} />
   <main id="main" tabindex="-1">
-    <section class="try theme-editor">
+    <section class="not-found">
       <h1>Calendar theme editor</h1>
-      <p>Choose the colors of the <a href={siteUrl('docs/design/interaction/#elevenclock-calendar')}>ElevenClock
-        calendar</a> and download them as a theme file. Everything happens in your browser; nothing is uploaded.
-        The <a href={siteUrl('docs/calendar-themes/')}>theme guide</a> describes the file.</p>
-      <noscript><p>The editor needs JavaScript.</p></noscript>
-
-      <div class="theme-workbench">
-        <div class="theme-start">
-          <h2>Start</h2>
-          <div class="presets" role="group" aria-label="Start from a built-in theme">
-            {Object.keys(BUILT_INS).map(name => <button type="button" data-theme-name={name}>{name}</button>)}
-          </div>
-          <label for="theme-file">Or open your own theme file</label>
-          <input id="theme-file" type="file" accept=".json,application/json" />
-          <p id="theme-message" role="status"></p>
-        </div>
-
-        <div class="theme-result">
-          <h2>Preview</h2>
-          <div id="theme-preview" class="cal" role="img"
-               aria-label="Preview of the calendar in your colors: December 2026 with ISO week numbers, today is 16 December and 27 December is selected">
-            <span class="cal-title" style={at(12, 12, 214, 32)}>December 2026</span>
-            <span class="cal-button" style={at(230, 14, 28, 28)}>‹</span>
-            <span class="cal-button" style={at(262, 14, 28, 28)}>›</span>
-            <span class="cal-week cal-caption" style={at(12, 52, 32, 24)}>Wk</span>
-            {weekdays.map((name, i) => <span class="cal-weekday cal-caption" style={at(52 + i * 34, 52, 34, 24)}>{name}</span>)}
-            {weeks.map((week, i) => <span class="cal-week cal-caption" style={at(12, 80 + i * 30, 32, 30)}>{week}</span>)}
-            {days.map(({ day, style, kind }) => <span class:list={['cal-day', kind && `cal-${kind}`]} style={style}>{day}</span>)}
-            <span class="cal-line" style={at(48, 52, 1, 208)}></span>
-            <span class="cal-line" style={at(12, 264, 278, 1)}></span>
-            <span class="cal-button" style={at(214, 268, 76, 28)}>Today</span>
-            <span class="cal-value" style={at(12, 300, 206, 32)}>2652.7</span>
-            <span class="cal-button" style={at(226, 302, 64, 28)}>Copy</span>
-          </div>
-          <p id="theme-contrast"></p>
-          <p class="theme-note">An illustration: the calendar on your PC can differ a little, for example in its font.</p>
-        </div>
-
-        <form class="theme-fields" novalidate>
-          <h2>Edit</h2>
-          <div class="theme-field">
-            <label for="theme-name">Name</label>
-            <input id="theme-name" type="text" autocomplete="off" aria-describedby="theme-name-error" />
-            <p id="theme-name-error" class="theme-field-error"></p>
-          </div>
-          {colors.map(([field, label, help]) => (
-            <div class="theme-field theme-color">
-              <label for={`color-${field}`}>{label}</label>
-              <input id={`pick-${field}`} type="color" aria-label={`${label}: pick a color`} />
-              <input id={`color-${field}`} type="text" spellcheck="false" autocomplete="off" size="9"
-                     aria-describedby={`help-${field} error-${field}`} />
-              <p id={`help-${field}`} class="theme-help">{help}</p>
-              <p id={`error-${field}`} class="theme-field-error"></p>
-            </div>
-          ))}
-          <div class="theme-field">
-            <label for="theme-font">Font <span class="hint">(optional)</span></label>
-            <input id="theme-font" type="text" autocomplete="off" placeholder="Usual font" aria-describedby="theme-font-help theme-font-error" />
-            <p id="theme-font-help" class="theme-help">The family name of an installed font. The preview shows it only if
-              your computer has it; the calendar uses the system font where it is missing. A wide font can be cut off.</p>
-            <p id="theme-font-error" class="theme-field-error"></p>
-          </div>
-          <div class="theme-field">
-            <label for="theme-radius">Corner rounding <span class="hint">(optional)</span></label>
-            <select id="theme-radius" aria-describedby="theme-radius-help">
-              <option value="">Usual corners</option>
-              {Array.from({ length: CORNER_RADIUS_MAX + 1 }, (_, radius) => <option value={radius}>{radius === 0 ? '0 (square)' : radius}</option>)}
-            </select>
-            <p id="theme-radius-help" class="theme-help">Of highlights and buttons, in pixels at 100% scaling.</p>
-          </div>
-          <div class="editor-actions">
-            <button id="theme-reset" type="button">Reset</button>
-          </div>
-        </form>
-
-        <div class="theme-save">
-          <h2>Use it</h2>
-          <p id="theme-error"></p>
-          <div class="editor-actions">
-            <button id="theme-download" type="button">Download theme</button>
-            <button id="theme-copy" type="button">Copy text</button>
-          </div>
-          <label class="share-label" for="theme-text">Theme file</label>
-          <textarea id="theme-text" readonly rows="14" spellcheck="false"></textarea>
-          <ol>
-            <li>In the app, open <strong>Settings &gt; Interaction</strong> and choose <strong>Open the ElevenClock
-              calendar, with ISO week numbers</strong>.</li>
-            <li>Click <strong>Open themes folder</strong> and put the file there:
-              <code>%LOCALAPPDATA%\ElevenClock-rs\themes</code>. If you copied the text, save it there as a file
-              whose name ends in <code>.json</code>, in UTF-8.</li>
-            <li>Choose your theme under <strong>Calendar theme</strong> and click <strong>Apply</strong>.</li>
-          </ol>
-        </div>
-      </div>
-      <p id="theme-live" class="visually-hidden" role="status"></p>
+      <p>The theme editor is now part of <a href={colors}>Design your clock, on the Colors tab</a>.</p>
     </section>
   </main>
-
-  <script>
-    import { setupThemeEditor } from '../scripts/theme-editor.js';
-    setupThemeEditor();
-  </script>
 </SiteLayout>

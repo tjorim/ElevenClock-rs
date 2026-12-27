@@ -230,6 +230,22 @@ touchpad sends, add up to a notch; turning back drops what was left, and so does
 Several notches in one message move several months and draw once. The keyboard stays
 where it is.
 
+### Website preview
+
+[Design your clock](https://tjorim.github.io/ElevenClock-rs/design/?tab=calendar) draws the
+calendar again in HTML. Its dates are tested against the app's: a test makes
+`crates/clock-core/tests/fixtures/calendar-vectors.json` from the calendar's state, and the
+website's tests read it. Sizes, colors and input rules are a copy and are changed by hand.
+
+The preview differs in these ways:
+
+- The browser draws the text, so it can look a little different.
+- It stays open: there is no Escape, placement or focus handling of a window.
+- A view that does not fit is scaled down, or scrolls sideways. The app shows one month.
+- *Follow the clock* goes by the clock theme, or the browser's light or dark mode. It
+  cannot sample the taskbar, and there is no custom clock background.
+- The wheel is left to the page when a scroll only passes over the calendar.
+
 ### Screen reader
 
 The pop-up has its own UI Automation provider (`calendar/tree.rs` says what there is,
