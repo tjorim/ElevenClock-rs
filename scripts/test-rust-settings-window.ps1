@@ -217,6 +217,8 @@ function Assert-Closed($Window, [string]$How) {
     Assert-Check "$How ends the window cleanly" ($exited -and $Window.Process.ExitCode -eq 0 -and (Read-Report $Window) -contains 'closed') `
         "exited=$exited report=$((Read-Report $Window) -join '; ')"
 }
+# -match on a single line gives true or false, not the line: keep it a list.
+function Get-Applied($Window) { @(Read-Report $Window) -match '^applied ' }
 
 function Get-Elements($Window) {
     $root = [Windows.Automation.AutomationElement]::FromHandle($Window.Handle)
@@ -258,6 +260,13 @@ function Get-Edits($Window) {
     @{ Format = $format; Size = $size }
 }
 function Get-EditText([IntPtr]$Edit) { [SettingsEvidence]::ControlText($Edit) }
+# The window of an open drop-down list, and which window has the keyboard.
+function Get-ListState($Window) {
+    $list = [SettingsEvidence]::FindWindowW('ElevenClock-rs.SettingsList', [NullString]::Value)
+    $front = [SettingsEvidence]::GetForegroundWindow()
+    $where = if ($list -eq [IntPtr]::Zero) { 'closed' } else { $r = Get-Rect $list; "open at $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)" }
+    "$where front=$(if ($front -eq $Window.Handle) { 'Settings' } else { [SettingsEvidence]::ControlText($front) })"
+}
 function Click-Edit($Window, [string]$Name) {
     $edit = (Get-Edits $Window)[$Name]
     # UI Automation in PowerShell cannot focus a standard text field, so walk to it
@@ -350,8 +359,8 @@ function Test-Keyboard {
         Type-Text '%d'
         Press 'Alt+B'
         Press 'Alt+A'
-        Wait-Until { (Read-Report $window) -match '^applied ' } 'Apply'
-        $applied = @((Read-Report $window) -match '^applied ')[-1]
+        Wait-Until { @(Get-Applied $window).Count -gt 0 } 'Apply'
+        $applied = @(Get-Applied $window)[-1]
         Assert-Check 'typed text, Enter as a new line, Alt+B and Alt+A are applied' ($applied -like 'applied format=%H:%M\n%d size=*bold=true*') $applied
 
         Click-Edit $window 'Size'
@@ -371,9 +380,16 @@ function Test-Keyboard {
         Assert-Check 'arrows move the alignment' $right.Current.IsSelected
 
         Click-Element $window 'Font family'
-        $items = @(Get-Elements $window | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem })
-        Assert-Check 'a drop-down opens a list' ($items.Count -gt 3) $items.Count
+        $state = @(Get-ListState $window)
         Capture $window 'light-open-list' | Out-Null
+        $state += Get-ListState $window
+        $items = @(Get-Elements $window | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem })
+        $state += Get-ListState $window
+        Capture $window 'light-open-list-after-reading' | Out-Null
+        $state += Get-ListState $window
+        $context.observed.openList = $state
+        Assert-Check 'a drop-down opens a list' ($state[0] -like 'open*' -and $items.Count -gt 3) "$($items.Count) entries, $($state[0])"
+        Assert-Check 'the list stays open while a screen reader reads the window' ($state[3] -like 'open*') ($state -join ' | ')
         Press 'Down'
         Press 'Enter'
         $font = (Get-Element $window 'Font family').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -386,10 +402,10 @@ function Test-Keyboard {
         $message = @(Get-Elements $window | Where-Object { $_.Current.Name -like '*not a supported token*' })
         Assert-Check 'a format error reaches a screen reader' ($message.Count -ge 1)
         Capture $window 'light-invalid-format' | Out-Null
-        $count = @((Read-Report $window) -match '^applied ').Count
+        $count = @(Get-Applied $window).Count
         Press 'Tab'
         Press 'Alt+A'
-        Assert-Check 'an invalid draft is not applied and the keyboard goes to it' (@((Read-Report $window) -match '^applied ').Count -eq $count -and (Get-Focused) -eq 'Format') (Get-Focused)
+        Assert-Check 'an invalid draft is not applied and the keyboard goes to it' (@(Get-Applied $window).Count -eq $count -and (Get-Focused) -eq 'Format') (Get-Focused)
 
         Press 'Ctrl+Tab'
         Assert-Check 'Ctrl+Tab turns the page' ((Get-Focused) -eq 'Position') (Get-Focused)
@@ -407,9 +423,10 @@ function Test-Keyboard {
         Press 'Enter'
         Assert-Check 'Enter on a drop-down opens its list' ([bool](Find-Element $window 'Choices'))
         Press 'Escape'
+        Press 'Alt+B'
         Click-Element $window 'OK'
         Assert-Closed $window 'OK'
-        Assert-Check 'OK applies' (@((Read-Report $window) -match '^applied ').Count -eq 1) ((Read-Report $window) -join '; ')
+        Assert-Check 'OK applies' (@(Get-Applied $window).Count -eq 1) ((Read-Report $window) -join '; ')
     } finally { Stop-Settings $window }
 }
 
@@ -437,7 +454,7 @@ function Test-Dialogs {
         Start-Sleep -Milliseconds 500
         Press 'Alt+N'
         Assert-Closed $window 'closing with the recovery question open'
-        Assert-Check 'damaged data is not replaced without consent' (!((Read-Report $window) -match '^applied '))
+        Assert-Check 'damaged data is not replaced without consent' (!(@(Get-Applied $window).Count -gt 0))
     } finally { Stop-Settings $window }
 }
 
