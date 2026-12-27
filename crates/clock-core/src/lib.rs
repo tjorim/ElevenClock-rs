@@ -1,6 +1,7 @@
 //! Platform-independent value contracts. No native handles or filesystem policy.
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod error;
 pub mod format;
 pub use format::{CompiledFormat, FormatError, FormatErrorKind};
