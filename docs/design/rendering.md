@@ -69,7 +69,9 @@ area.
 Everything is owned by the UI thread that created it and is `!Send`: `Renderer`
 (D2D/DWrite factories), each `ClockSurface` (`ID2D1HwndRenderTarget`, brush, text
 format) and the HWND passed in, which the caller creates and destroys. All objects
-are COM references released by `Drop`; there are no raw handles. Drop a surface
+are COM references released by `Drop`; there are no raw handles. The
+[calendar pop-up](interaction.md#built-in-calendar-pop-up-not-offered-yet) takes its
+target and text layouts from the same `Renderer` and releases them when it closes. Drop a surface
 before destroying its window (the overlay prototype declares the surface field
 first). Nothing native crosses a worker channel.
 

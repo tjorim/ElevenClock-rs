@@ -24,6 +24,7 @@
 //! The coordinator is generic over [`Platform`] so every rule above is covered by
 //! deterministic tests on any OS. The Windows implementation is `native`.
 use crate::{
+    calendar::CloseCause,
     events::{RECOVERY_POLL, ShellEvent, Signal, TransitionPoll},
     interaction::{ActivationGate, CalendarOutcome, MenuCommand, ScreenPoint},
     logging,
@@ -37,16 +38,16 @@ use crate::{
     theme::{AppearanceTracker, SystemAppearance},
 };
 use clock_core::{
-    ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event, Monitors,
-    OverlayState, PhysicalRect, ShellGeneration, State, TaskbarKey, TaskbarSnapshot,
-    TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
+    ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event, HiddenReason,
+    Monitors, OverlayState, PhysicalRect, ShellGeneration, State, TaskbarKey, TaskbarSnapshot,
+    TaskbarVisibility, TextStyle, Theme, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
     time::Duration,
 };
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 /// Phase 5c: physical-px sliver covering the native clock's drawn edge that the
 /// shell's UIA clock rect leaves out. Measured at 3 px on the field VM; tune
@@ -336,6 +337,45 @@ pub struct PaintContext<'a> {
     pub worst_case: &'a WorstCase,
     pub appearance: SystemAppearance,
 }
+/// What the calendar pop-up shows. The runtime compares it to know when an open
+/// pop-up needs redrawing (midnight, clock change, theme).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PopupLook {
+    pub today: Date,
+    pub theme: Theme,
+    pub appearance: SystemAppearance,
+}
+
+/// Which calendar a click on the clock opens when the click action is the
+/// calendar. Not a user setting yet, so the app always uses the default.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CalendarKind {
+    /// The Windows calendar and notification center (Win+N).
+    #[default]
+    Windows,
+    /// The app's own pop-up beside the clicked clock.
+    Popup,
+}
+
+/// Which of a taskbar's overlay windows was clicked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockSlot {
+    Clock,
+    /// The second clock at the other end of the taskbar.
+    Second,
+    /// The cover over the Windows clock.
+    Cover,
+}
+
+/// The open pop-up: which window it belongs to and what it was given.
+#[derive(Clone, Copy, Debug)]
+struct OpenPopup {
+    key: TaskbarKey,
+    slot: ClockSlot,
+    anchor: PhysicalRect,
+    look: PopupLook,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintResult {
     Painted,
@@ -408,6 +448,17 @@ pub trait Platform {
     fn launch_program(&mut self, _path: &str) -> bool {
         false
     }
+    /// Create and show the calendar pop-up beside `anchor`, with the keyboard.
+    /// On failure nothing is left behind; the caller opens the Windows calendar.
+    fn open_popup(&mut self, _anchor: PhysicalRect, _look: &PopupLook) -> Result<(), String> {
+        Err("no calendar pop-up on this platform".into())
+    }
+    /// Redraw the open pop-up with a new date or colors.
+    fn update_popup(&mut self, _look: &PopupLook) -> Result<(), String> {
+        Ok(())
+    }
+    /// Destroy the pop-up window and its drawing surface, if any.
+    fn close_popup(&mut self) {}
     /// Show the fixed menu (modal) and return the chosen command. `paused` selects
     /// the Pause/Resume label.
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand>;
@@ -455,14 +506,17 @@ pub enum Input {
     Action(UserAction),
     /// Settings committed new preferences (already validated and persisted).
     Preferences(ValidatedPreferences),
+    /// The calendar pop-up closed itself (Escape, loss of focus, ...).
+    PopupClosed(CloseCause),
     Quit,
 }
 
 /// What the user asked for through the overlay or tray. Values only.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UserAction {
-    /// A left click, or a screen-reader Invoke, on this taskbar's overlay.
-    Activate(TaskbarKey),
+    /// A left click, or a screen-reader Invoke, on one of this taskbar's
+    /// overlay windows.
+    Activate(TaskbarKey, ClockSlot),
     /// A click inside the covered notification-area strip: open the
     /// notification center regardless of the configured click action.
     Notifications(TaskbarKey),
@@ -604,6 +658,8 @@ pub struct Runtime<P: Platform> {
     discovery_disabled: bool,
     activation: ActivationGate,
     menu: ActivationGate,
+    calendar: CalendarKind,
+    popup: Option<OpenPopup>,
     finished: bool,
     update_suspended: bool,
     update_epoch: u64,
@@ -716,6 +772,8 @@ impl<P: Platform> Runtime<P> {
             discovery_disabled: false,
             activation: ActivationGate::default(),
             menu: ActivationGate::default(),
+            calendar: CalendarKind::default(),
+            popup: None,
             finished: false,
             update_suspended: false,
             update_epoch: 0,
@@ -750,6 +808,13 @@ impl<P: Platform> Runtime<P> {
             epoch: self.update_epoch,
             wall: self.platform.local_now().unix_timestamp().max(0) as u64,
             monotonic: self.platform.monotonic(),
+        }
+    }
+    /// Choose what a calendar click opens. See [`CalendarKind`].
+    pub fn set_calendar(&mut self, calendar: CalendarKind) {
+        self.calendar = calendar;
+        if calendar == CalendarKind::Windows {
+            self.close_popup();
         }
     }
     pub fn is_finished(&self) -> bool {
@@ -791,6 +856,7 @@ impl<P: Platform> Runtime<P> {
                 self.dispatch(Event::PreferencesApplied(preferences));
                 self.reconcile_placement();
             }
+            Input::PopupClosed(cause) => self.popup_closed(cause),
             Input::Quit => self.quit(),
         }
         if !self.finished {
@@ -815,6 +881,7 @@ impl<P: Platform> Runtime<P> {
             self.platform.hide(key);
             self.faults.insert(key, reason);
         }
+        self.sync_popup();
     }
 
     /// Write what *changed* since the last call to the bounded log: one line per
@@ -1078,6 +1145,8 @@ impl<P: Platform> Runtime<P> {
         }
         match signal {
             Signal::TopologyChanged => {
+                // Its position and scale may no longer be right.
+                self.close_popup();
                 self.unverified_retry.reset();
                 self.topology_changed();
                 self.observe_all();
@@ -1087,8 +1156,9 @@ impl<P: Platform> Runtime<P> {
                 let now = self.platform.local_now();
                 self.dispatch(Event::TimeChanged(now));
             }
-            Signal::Suspended => {}
+            Signal::Suspended => self.close_popup(),
             Signal::Resumed => {
+                self.close_popup();
                 // Sleep invalidates everything the runtime inferred: wall time,
                 // the monitor set, Explorer and appearance.
                 let now = self.platform.local_now();
@@ -1595,13 +1665,13 @@ impl<P: Platform> Runtime<P> {
 
     fn action(&mut self, action: UserAction) {
         match action {
-            UserAction::Activate(key) => self.activate(key, false),
-            UserAction::Notifications(key) => self.activate(key, true),
+            UserAction::Activate(key, slot) => self.activate(key, slot, false),
+            UserAction::Notifications(key) => self.activate(key, ClockSlot::Clock, true),
             UserAction::ShowMenu(anchor) => self.show_menu(anchor),
         }
     }
 
-    fn activate(&mut self, key: TaskbarKey, notifications: bool) {
+    fn activate(&mut self, key: TaskbarKey, slot: ClockSlot, notifications: bool) {
         // Only an overlay that is actually in front of the native clock may act. A
         // click queued before a pause, fullscreen change, fault or Explorer restart
         // is stale; the reducer already forgets keys of older generations.
@@ -1612,6 +1682,17 @@ impl<P: Platform> Runtime<P> {
         }
         let now = self.platform.monotonic();
         if !self.activation.ready(now) {
+            return;
+        }
+        // Any click on a clock ends an open pop-up. On the clock that opened it,
+        // that is all it does.
+        let toggled_off = !notifications
+            && self
+                .popup
+                .is_some_and(|popup| popup.key == key && popup.slot == slot);
+        self.close_popup();
+        if toggled_off {
+            self.activation.record(now);
             return;
         }
         // The click action is the user's choice: the calendar, or launching a
@@ -1630,11 +1711,109 @@ impl<P: Platform> Runtime<P> {
             }
             _ => {}
         }
+        if !notifications && self.calendar == CalendarKind::Popup {
+            match self.open_popup(key, slot) {
+                Ok(()) => {
+                    self.activation.record(now);
+                    return;
+                }
+                // The clock is fine, so it stays: only the calendar differs.
+                Err(reason) => logging::log(&format!(
+                    "calendar pop-up could not open, using the Windows calendar: {reason}"
+                )),
+            }
+        }
         match self.platform.open_calendar(key) {
             CalendarOutcome::Sent => self.activation.record(now),
             // The user is holding a modifier: nothing was sent, nothing is wrong.
             CalendarOutcome::ModifiersHeld => {}
             CalendarOutcome::Failed(reason) => self.release_native_clock(reason),
+        }
+    }
+
+    /// The screen rectangle of one overlay window, if it exists.
+    fn anchor(&self, key: TaskbarKey, slot: ClockSlot) -> Option<PhysicalRect> {
+        let (placed_key, placed) = self.placed.get(&key.id.0)?;
+        let window = match slot {
+            ClockSlot::Clock => Some(placed.clock),
+            ClockSlot::Second => placed.second,
+            ClockSlot::Cover => placed.native_cover,
+        };
+        window
+            .filter(|_| *placed_key == key)
+            .map(|(bounds, _)| bounds)
+    }
+
+    fn popup_look(&mut self) -> PopupLook {
+        PopupLook {
+            today: self.platform.local_now().date(),
+            theme: self.state().preferences().theme(),
+            appearance: self.tracker.current(),
+        }
+    }
+
+    fn open_popup(&mut self, key: TaskbarKey, slot: ClockSlot) -> Result<(), String> {
+        let anchor = self.anchor(key, slot).ok_or("the clicked clock is gone")?;
+        let look = self.popup_look();
+        self.platform.open_popup(anchor, &look)?;
+        self.popup = Some(OpenPopup {
+            key,
+            slot,
+            anchor,
+            look,
+        });
+        Ok(())
+    }
+
+    fn close_popup(&mut self) {
+        if self.popup.take().is_some() {
+            self.platform.close_popup();
+        }
+    }
+
+    fn popup_closed(&mut self, cause: CloseCause) {
+        if self.popup.is_none() {
+            return;
+        }
+        self.close_popup();
+        // The click that took the focus away may be the one on the clock that is
+        // still on its way: it must not reopen what it just closed.
+        if cause == CloseCause::FocusLost {
+            let now = self.platform.monotonic();
+            self.activation.record(now);
+        }
+    }
+
+    /// Close the pop-up once its clock is no longer where it was opened, and
+    /// redraw it when the date or appearance changed. The clock timer already
+    /// wakes at midnight, so the pop-up needs no timer of its own.
+    fn sync_popup(&mut self) {
+        let Some(popup) = self.popup else {
+            return;
+        };
+        // An auto-hide taskbar slides away when the pointer moves to the pop-up,
+        // so that alone does not close it.
+        let shown = matches!(
+            self.state().overlay_state(popup.key),
+            OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
+        );
+        if !shown
+            || self.faults.contains_key(&popup.key)
+            || self.anchor(popup.key, popup.slot) != Some(popup.anchor)
+        {
+            self.close_popup();
+            return;
+        }
+        let look = self.popup_look();
+        if look == popup.look {
+            return;
+        }
+        match self.platform.update_popup(&look) {
+            Ok(()) => self.popup = Some(OpenPopup { look, ..popup }),
+            Err(reason) => {
+                logging::log(&format!("calendar pop-up could not redraw: {reason}"));
+                self.close_popup();
+            }
         }
     }
 
@@ -1657,6 +1836,7 @@ impl<P: Platform> Runtime<P> {
         if !self.menu.ready(now) {
             return;
         }
+        self.close_popup();
         let paused = self.state().is_paused();
         let command = self.platform.show_menu(anchor, paused);
         let closed = self.platform.monotonic();
@@ -1710,6 +1890,7 @@ impl<P: Platform> Runtime<P> {
             self.in_flight = None;
             self.snapshots.clear();
             self.inspections.clear();
+            self.close_popup();
             self.platform.stop();
         }
     }

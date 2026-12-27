@@ -3,6 +3,7 @@
 use super::*;
 use crate::settings_model::FitQuery;
 use crate::{
+    calendar::CloseCause,
     events::{ShellEvent, Signal},
     interaction::{ACTIVATION_COOLDOWN, CalendarOutcome, MenuCommand, ScreenPoint},
     render::PixelSize,
@@ -71,6 +72,9 @@ enum Call {
     Poll(Duration),
     ShellChanged(Option<ShellIdentity>),
     OpenCalendar(TaskbarKey),
+    OpenPopup(PhysicalRect),
+    UpdatePopup(PopupLook),
+    ClosePopup,
     Launch(String),
     ShowMenu(Option<ScreenPoint>, bool),
     OpenSettings,
@@ -103,6 +107,8 @@ struct Fake {
     bounds_error: bool,
     overlay_failures: Vec<(TaskbarKey, Reason)>,
     calendar: CalendarOutcome,
+    /// Opening or redrawing the calendar pop-up fails.
+    popup_fails: bool,
     /// Whether the next launch request is accepted by the shell.
     launch_ok: bool,
     menu_choice: Option<MenuCommand>,
@@ -141,6 +147,7 @@ impl Fake {
             bounds_error: false,
             overlay_failures: Vec::new(),
             calendar: CalendarOutcome::Sent,
+            popup_fails: false,
             launch_ok: false,
             menu_choice: None,
             fit_needs_width: None,
@@ -274,6 +281,23 @@ impl Platform for Fake {
     fn open_calendar(&mut self, key: TaskbarKey) -> CalendarOutcome {
         self.calls.push(Call::OpenCalendar(key));
         self.calendar.clone()
+    }
+    fn open_popup(&mut self, anchor: PhysicalRect, _: &PopupLook) -> Result<(), String> {
+        self.calls.push(Call::OpenPopup(anchor));
+        if self.popup_fails {
+            return Err("CreateWindowExW failed".into());
+        }
+        Ok(())
+    }
+    fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
+        self.calls.push(Call::UpdatePopup(*look));
+        if self.popup_fails {
+            return Err("EndDraw failed".into());
+        }
+        Ok(())
+    }
+    fn close_popup(&mut self) {
+        self.calls.push(Call::ClosePopup);
     }
     fn launch_program(&mut self, path: &str) -> bool {
         self.calls.push(Call::Launch(path.into()));
@@ -1494,7 +1518,10 @@ fn shown(monitors: Monitors) -> Runtime<Fake> {
     runtime
 }
 fn click(runtime: &mut Runtime<Fake>, id: u64) {
-    runtime.handle(Input::Action(UserAction::Activate(key(0, id))));
+    runtime.handle(Input::Action(UserAction::Activate(
+        key(0, id),
+        ClockSlot::Clock,
+    )));
 }
 fn opens(calls: &[Call]) -> usize {
     calls
@@ -1567,7 +1594,10 @@ fn a_click_that_is_stale_hidden_or_unknown_does_nothing() {
     let mut runtime = shown(Monitors::Primary);
     // Not shown by design (other monitor), and a key from another generation.
     click(&mut runtime, 2);
-    runtime.handle(Input::Action(UserAction::Activate(key(7, 1))));
+    runtime.handle(Input::Action(UserAction::Activate(
+        key(7, 1),
+        ClockSlot::Clock,
+    )));
     assert_eq!(opens(&take(&mut runtime)), 0);
 
     // Fullscreen hides the overlay; a click queued before that is ignored.
@@ -3699,4 +3729,371 @@ fn placement_preferences_move_overlays_without_a_restart() {
     );
     assert_eq!(pinned.clock, floating.clock);
     assert_eq!(pinned.layer, Layer::Desktop);
+}
+
+// ---- Calendar pop-up ---------------------------------------------------
+
+/// Two shown clocks with the pop-up chosen.
+fn with_popup() -> Runtime<Fake> {
+    let mut runtime = shown(Monitors::All);
+    runtime.set_calendar(CalendarKind::Popup);
+    runtime
+}
+/// The same, with the pop-up open beside the primary clock and the activation
+/// cooldown over.
+fn popup_open() -> Runtime<Fake> {
+    let mut runtime = with_popup();
+    click(&mut runtime, 1);
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    take(&mut runtime);
+    runtime
+}
+fn popup_calls(calls: &[Call]) -> Vec<Call> {
+    calls
+        .iter()
+        .filter(|call| {
+            matches!(
+                call,
+                Call::OpenPopup(_)
+                    | Call::UpdatePopup(_)
+                    | Call::ClosePopup
+                    | Call::OpenCalendar(_)
+                    | Call::Launch(_)
+            )
+        })
+        .cloned()
+        .collect()
+}
+fn anchor_of(runtime: &Runtime<Fake>, id: u64) -> PhysicalRect {
+    runtime.placed[&id].1.clock.0
+}
+fn apply(runtime: &mut Runtime<Fake>, preferences: Preferences) {
+    runtime.handle(Input::Preferences(preferences.validate().unwrap()));
+}
+fn all_monitors() -> Preferences {
+    Preferences {
+        monitors: Monitors::All,
+        ..Preferences::default()
+    }
+}
+fn observe_bar(runtime: &mut Runtime<Fake>, change: impl FnOnce(&mut Observation)) {
+    let snapshot = bar(0, 1, true);
+    let mut observation = Observation {
+        exists: true,
+        visible: true,
+        rect: Some(snapshot.taskbar_rect),
+        dpi: snapshot.dpi,
+        monitor_rect: Some(snapshot.monitor_rect),
+        fullscreen: false,
+        tray: None,
+    };
+    change(&mut observation);
+    runtime.platform.observations.insert(1, observation);
+    runtime.handle(Input::Poll);
+}
+
+#[test]
+fn the_windows_calendar_stays_the_default() {
+    let mut runtime = shown(Monitors::All);
+    click(&mut runtime, 1);
+    assert_eq!(take(&mut runtime), vec![Call::OpenCalendar(key(0, 1))]);
+}
+
+#[test]
+fn a_second_click_on_the_clock_closes_the_popup_and_does_not_reopen_it() {
+    let mut runtime = with_popup();
+    let anchor = anchor_of(&runtime, 2);
+    click(&mut runtime, 2);
+    assert_eq!(
+        popup_calls(&take(&mut runtime)),
+        vec![Call::OpenPopup(anchor)]
+    );
+    // A double click does not open and close it.
+    click(&mut runtime, 2);
+    assert!(popup_calls(&take(&mut runtime)).is_empty());
+
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    click(&mut runtime, 2);
+    assert_eq!(popup_calls(&take(&mut runtime)), vec![Call::ClosePopup]);
+    click(&mut runtime, 2);
+    assert!(popup_calls(&take(&mut runtime)).is_empty());
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    click(&mut runtime, 2);
+    assert_eq!(
+        popup_calls(&take(&mut runtime)),
+        vec![Call::OpenPopup(anchor)]
+    );
+}
+
+#[test]
+fn a_click_on_another_clock_moves_the_popup_there() {
+    let mut runtime = popup_open();
+    let other = anchor_of(&runtime, 2);
+    click(&mut runtime, 2);
+    assert_eq!(
+        popup_calls(&take(&mut runtime)),
+        vec![Call::ClosePopup, Call::OpenPopup(other)]
+    );
+}
+
+#[test]
+fn the_popup_opens_beside_the_clicked_window_of_one_taskbar() {
+    let mut runtime = with_popup();
+    apply(
+        &mut runtime,
+        Preferences {
+            second_clock: true,
+            ..all_monitors()
+        },
+    );
+    let second = runtime.placed[&1].1.second.expect("a second clock").0;
+    assert_ne!(second, anchor_of(&runtime, 1));
+    take(&mut runtime);
+    let press = |runtime: &mut Runtime<Fake>, slot| {
+        runtime.platform.mono += ACTIVATION_COOLDOWN;
+        runtime.handle(Input::Action(UserAction::Activate(key(0, 1), slot)));
+        popup_calls(&take(runtime))
+    };
+    assert_eq!(
+        press(&mut runtime, ClockSlot::Second),
+        vec![Call::OpenPopup(second)]
+    );
+    // The first clock of the same taskbar is another clock.
+    let first = anchor_of(&runtime, 1);
+    assert_eq!(
+        press(&mut runtime, ClockSlot::Clock),
+        vec![Call::ClosePopup, Call::OpenPopup(first)]
+    );
+
+    apply(
+        &mut runtime,
+        Preferences {
+            clock_on_left: true,
+            cover_windows_clock: true,
+            ..all_monitors()
+        },
+    );
+    let cover = runtime.placed[&1].1.native_cover.expect("a cover").0;
+    take(&mut runtime);
+    assert_eq!(
+        press(&mut runtime, ClockSlot::Cover),
+        vec![Call::OpenPopup(cover)]
+    );
+}
+
+#[test]
+fn losing_focus_releases_the_popup_and_the_same_click_cannot_reopen_it() {
+    let mut runtime = popup_open();
+    runtime.handle(Input::PopupClosed(CloseCause::FocusLost));
+    assert_eq!(popup_calls(&take(&mut runtime)), vec![Call::ClosePopup]);
+    click(&mut runtime, 1);
+    assert!(popup_calls(&take(&mut runtime)).is_empty());
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    click(&mut runtime, 1);
+    assert_eq!(popup_calls(&take(&mut runtime)).len(), 1);
+}
+
+#[test]
+fn escape_releases_the_popup_and_the_next_click_opens_it_again() {
+    let mut runtime = popup_open();
+    runtime.handle(Input::PopupClosed(CloseCause::Requested));
+    assert_eq!(popup_calls(&take(&mut runtime)), vec![Call::ClosePopup]);
+    // A late report for a pop-up that is already gone does nothing.
+    runtime.handle(Input::PopupClosed(CloseCause::FocusLost));
+    click(&mut runtime, 1);
+    assert!(matches!(
+        popup_calls(&take(&mut runtime))[..],
+        [Call::OpenPopup(_)]
+    ));
+}
+
+#[test]
+fn everything_that_hides_or_moves_the_clock_closes_the_popup() {
+    type Cause = (&'static str, fn(&mut Runtime<Fake>));
+    let causes: [Cause; 12] = [
+        ("pause", |r| {
+            r.platform.menu_choice = Some(MenuCommand::TogglePause);
+            r.handle(Input::Action(UserAction::ShowMenu(None)));
+        }),
+        ("session lock", |r| {
+            r.handle(Input::Signal(Signal::SessionLocked));
+        }),
+        ("Explorer restart", |r| {
+            r.handle(Input::Signal(Signal::TaskbarCreated));
+        }),
+        ("Explorer replaced without a broadcast", |r| {
+            r.platform.shell = shell(11, 2);
+            r.handle(Input::Poll);
+        }),
+        ("display layout or DPI", |r| {
+            r.handle(Input::Signal(Signal::TopologyChanged));
+        }),
+        ("observed DPI change", |r| {
+            observe_bar(r, |o| o.dpi = 144);
+        }),
+        ("sleep", |r| r.handle(Input::Signal(Signal::Suspended))),
+        ("fullscreen", |r| observe_bar(r, |o| o.fullscreen = true)),
+        ("rediscovery without the clock", |r| {
+            r.handle(Input::Signal(Signal::TopologyChanged));
+            r.platform.mono += TOPOLOGY_SETTLE;
+            r.handle(Input::Poll);
+            discover(r, 0, vec![bar(0, 2, true)]);
+        }),
+        ("render failure", |r| {
+            r.platform
+                .overlay_failures
+                .push((key(0, 1), Reason::RenderFailed("x".into())));
+            r.handle(Input::Poll);
+        }),
+        ("exit", |r| r.handle(Input::Quit)),
+        ("end of session", |r| {
+            r.handle(Input::Signal(Signal::EndSession));
+        }),
+    ];
+    for (name, cause) in causes {
+        let mut runtime = popup_open();
+        cause(&mut runtime);
+        let calls = take(&mut runtime);
+        assert_eq!(popup_calls(&calls), vec![Call::ClosePopup], "{name}");
+    }
+}
+
+#[test]
+fn exit_releases_the_popup_before_the_platform_stops() {
+    let mut runtime = popup_open();
+    runtime.handle(Input::Quit);
+    let calls = take(&mut runtime);
+    let at = |wanted| calls.iter().position(|call| *call == wanted);
+    assert!(at(Call::ClosePopup).unwrap() < at(Call::Stop).unwrap());
+}
+
+#[test]
+fn a_preference_that_moves_the_clock_closes_the_popup() {
+    let mut runtime = popup_open();
+    apply(
+        &mut runtime,
+        Preferences {
+            x_offset_dip: -40,
+            ..all_monitors()
+        },
+    );
+    assert_eq!(popup_calls(&take(&mut runtime)), vec![Call::ClosePopup]);
+}
+
+#[test]
+fn the_menu_and_the_notification_strip_close_the_popup_first() {
+    let mut runtime = popup_open();
+    runtime.handle(Input::Action(UserAction::ShowMenu(None)));
+    let calls = take(&mut runtime);
+    let close = calls.iter().position(|c| *c == Call::ClosePopup).unwrap();
+    let menu = calls
+        .iter()
+        .position(|c| matches!(c, Call::ShowMenu(..)))
+        .unwrap();
+    assert!(close < menu);
+
+    let mut runtime = popup_open();
+    runtime.handle(Input::Action(UserAction::Notifications(key(0, 1))));
+    assert_eq!(
+        popup_calls(&take(&mut runtime)),
+        vec![Call::ClosePopup, Call::OpenCalendar(key(0, 1))]
+    );
+}
+
+#[test]
+fn an_auto_hidden_taskbar_leaves_the_popup_open() {
+    let mut runtime = popup_open();
+    observe_bar(&mut runtime, |o| o.rect = Some(rect(0, 1078, 1920, 48)));
+    let calls = take(&mut runtime);
+    assert!(
+        calls.contains(&Call::Hide(key(0, 1))),
+        "the clock slid away"
+    );
+    assert!(popup_calls(&calls).is_empty());
+}
+
+#[test]
+fn an_open_popup_moves_today_at_midnight_on_the_clock_timer() {
+    let mut runtime = with_popup();
+    runtime.platform.now = wall("2026-10-14T23:59:30+00:00");
+    click(&mut runtime, 1);
+    take(&mut runtime);
+    runtime.platform.now = wall("2026-10-14T23:59:59+00:00");
+    runtime.handle(Input::Timer);
+    assert!(popup_calls(&take(&mut runtime)).is_empty());
+
+    runtime.platform.now = wall("2026-10-15T00:00:00+00:00");
+    runtime.handle(Input::Timer);
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(look.today, runtime.platform.now.date());
+    runtime.handle(Input::Timer);
+    assert!(popup_calls(&take(&mut runtime)).is_empty());
+}
+
+#[test]
+fn an_open_popup_follows_the_appearance_and_closes_if_it_cannot_redraw() {
+    let mut runtime = popup_open();
+    runtime.platform.appearance = SystemAppearance::Dark;
+    runtime.handle(Input::Signal(Signal::AppearanceMaybeChanged));
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(look.appearance, SystemAppearance::Dark);
+
+    runtime.platform.popup_fails = true;
+    runtime.platform.appearance = SystemAppearance::Light;
+    runtime.handle(Input::Signal(Signal::AppearanceMaybeChanged));
+    assert!(matches!(
+        popup_calls(&take(&mut runtime))[..],
+        [Call::UpdatePopup(_), Call::ClosePopup]
+    ));
+}
+
+#[test]
+fn a_popup_that_cannot_open_falls_back_to_the_windows_calendar_and_keeps_the_clock() {
+    let mut runtime = with_popup();
+    runtime.platform.popup_fails = true;
+    let anchor = anchor_of(&runtime, 1);
+    click(&mut runtime, 1);
+    let calls = take(&mut runtime);
+    assert_eq!(
+        calls,
+        vec![Call::OpenPopup(anchor), Call::OpenCalendar(key(0, 1))]
+    );
+    assert!(
+        runtime
+            .diagnostics()
+            .taskbars
+            .iter()
+            .all(|t| t.reason.is_none())
+    );
+    // The fallback is one activation like any other.
+    click(&mut runtime, 1);
+    assert!(take(&mut runtime).is_empty());
+}
+
+#[test]
+fn a_launch_click_action_never_opens_the_popup() {
+    let mut runtime = with_popup();
+    apply(
+        &mut runtime,
+        Preferences {
+            click_action: ClickAction::Launch("C:\\Tools\\clock.bat".into()),
+            ..all_monitors()
+        },
+    );
+    take(&mut runtime);
+    click(&mut runtime, 1);
+    assert!(matches!(take(&mut runtime)[..], [Call::Launch(_)]));
+}
+
+#[test]
+fn going_back_to_the_windows_calendar_closes_the_popup() {
+    let mut runtime = popup_open();
+    runtime.set_calendar(CalendarKind::Windows);
+    assert_eq!(take(&mut runtime), vec![Call::ClosePopup]);
 }
