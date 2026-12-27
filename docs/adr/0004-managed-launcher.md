@@ -246,7 +246,7 @@ pending or failed before taking a new observation; unreachable configuration sti
 publishes nothing and caches no enablement. Revocation or a destination change
 aborts publication on the next configuration check; in-flight
 server operations are not guaranteed cancellable. See
-[local inventory](../managed-deployment.md#local-inventory-administrator-opt-in) for
+[local inventory](../inventory.md#local-inventory-administrator-opt-in) for
 schema, disclosure, folder setup, offline behavior, rewrite rights and retention.
 Per-user report directories, append history and automatic permission management are not implemented.
 

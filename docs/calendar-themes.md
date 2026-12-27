@@ -1,7 +1,7 @@
 # Calendar themes
 
-A theme sets the colors of the [ElevenClock calendar](design/interaction.md#elevenclock-calendar),
-and optionally its font and corners. It does not change the clock on the taskbar or the
+For anyone who wants their own colors for the calendar. A theme sets the colors of the
+[ElevenClock calendar](user-guide.md#use-the-calendar), and optionally its font and corners. It does not change the clock on the taskbar or the
 Windows calendar.
 
 Choose one in **Settings > Interaction > Calendar theme**, after choosing

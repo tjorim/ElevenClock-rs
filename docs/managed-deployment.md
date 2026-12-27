@@ -36,7 +36,7 @@ exits:
 
 The launcher has no window of its own, except one error message when it can neither
 update nor start anything. It imports no networking libraries. If an administrator
-enables [local inventory](#local-inventory-administrator-opt-in), a bounded helper
+enables [local inventory](inventory.md), a bounded helper
 records a local snapshot after the app start attempt, before the launcher exits.
 
 ## What is in the managed ZIP
@@ -53,7 +53,7 @@ An `ElevenClock-rs/` folder with:
 | `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `RUST-COPYRIGHT.html` | Licenses and notices |
 
 No configuration file is required for deployment. Administrators can optionally add
-[`elevenclock-rs-launcher.json`](#local-inventory-administrator-opt-in) beside the central
+[`elevenclock-rs-launcher.json`](inventory.md#local-inventory-administrator-opt-in) beside the central
 app to enable local inventory. The release's `SHA256SUMS.txt` (a separate download)
 lists the ZIP's hash. The executables are not code-signed.
 
@@ -96,7 +96,7 @@ the executables. Limit write access there to the people who maintain the app, si
 anyone who can replace those files can change what every user runs. The checksum list
 and the version check do not protect against such a person. If the launcher is on
 an existing share that grants users Change access, enforce read-only access to the
-launcher folder through NTFS. See [setting up a reports subfolder](#set-up-the-drop-box-folder).
+launcher folder through NTFS. See [setting up a reports subfolder](inventory.md#set-up-the-drop-box-folder).
 
 ### Trust for unsigned files
 
@@ -407,5 +407,6 @@ folder of yours. It is off until you turn it on. See [Inventory and reports](inv
 
 - [ADR 0004: managed launcher](adr/0004-managed-launcher.md), the decision and its limits
 - [Startup](design/startup.md) and [Diagnostics](design/diagnostics.md)
+- [Inventory and reports](inventory.md)
 - [Releasing](releasing.md), for what the managed ZIP contains and how it is tested
 - [Tested configurations](tested-configurations.md)
