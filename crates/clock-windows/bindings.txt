@@ -434,8 +434,10 @@ Windows.Win32.VK_MENU
 Windows.Win32.VK_NEXT
 Windows.Win32.VK_PRIOR
 Windows.Win32.VK_RIGHT
+Windows.Win32.VK_RETURN
 Windows.Win32.VK_RWIN
 Windows.Win32.VK_SHIFT
+Windows.Win32.VK_SPACE
 Windows.Win32.VK_TAB
 Windows.Win32.VK_UP
 Windows.Win32.VS_FIXEDFILEINFO

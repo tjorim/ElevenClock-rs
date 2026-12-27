@@ -36,7 +36,7 @@ invoke, only `Platform::open_calendar` changes.
 The app has its own month pop-up with ISO week numbers
 (`clock-windows::calendar`). No setting reaches it: `Runtime` keeps
 `CalendarKind::Windows`, so a click behaves as in the table above. It still lacks the
-keyboard focus order and screen-reader support needed before it can be offered.
+screen-reader support needed before it can be offered.
 With `CalendarKind::Popup`:
 
 | Event | Result |
@@ -45,11 +45,33 @@ With `CalendarKind::Popup`:
 | Second click on the same window | Closes it; it does not reopen |
 | Click on another clock window | Closes it and opens beside that one |
 | Escape, or focus going elsewhere | Closes it. A click that arrives within 400 ms of a focus loss is ignored |
+| It closes while it has the focus (Escape, the clock) | The focus returns to the window that had it before. After a click elsewhere it stays where the user put it |
 | Menu, notification-area strip | Closes it first |
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock or appearance change | Redrawn by the existing clock and signal wake-ups |
 | It cannot be created, drawn or given the focus | Logged, and the Windows calendar opens instead. The overlays stay |
+
+### Keyboard
+
+The keyboard starts on the grid, at today. Tab and Shift+Tab go around previous month,
+next month, the grid and **Today**, in that order; moving between them does not change the
+date. One of them always shows a frame: around the focused button, or around the selected
+day when the grid has the keyboard. A mouse press moves the keyboard to what was pressed.
+
+| Key | Result |
+| --- | --- |
+| Arrow keys (grid) | Previous or next day; the same day in the previous or next week |
+| Home / End (grid) | First or last day of the week |
+| Page Up / Page Down (grid) | Previous or next month |
+| Shift or Ctrl with Page Up / Page Down (grid) | Previous or next year |
+| Enter or Space (button) | Presses it |
+| T | Today |
+| Escape | Closes the pop-up |
+
+The date keys act only while the grid has the keyboard, as in the
+[ARIA date-grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/);
+T and Escape belong to the window and act everywhere.
 
 The window, its class and its Direct2D surface exist only while it is open, and it
 has no timer. Its colors are one set (`CalendarColors`): the two system colors under

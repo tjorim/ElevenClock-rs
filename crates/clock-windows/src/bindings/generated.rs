@@ -5234,9 +5234,11 @@ pub const VK_LWIN: i32 = 91;
 pub const VK_MENU: i32 = 18;
 pub const VK_NEXT: i32 = 34;
 pub const VK_PRIOR: i32 = 33;
+pub const VK_RETURN: i32 = 13;
 pub const VK_RIGHT: i32 = 39;
 pub const VK_RWIN: i32 = 92;
 pub const VK_SHIFT: i32 = 16;
+pub const VK_SPACE: i32 = 32;
 pub const VK_TAB: i32 = 9;
 pub const VK_UP: i32 = 38;
 #[repr(C)]

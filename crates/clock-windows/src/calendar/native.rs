@@ -7,7 +7,7 @@
 //! acts on them outside the callback, and a panic never unwinds across FFI.
 use super::{
     BUTTON_FONT_PT, CAPTION_FONT_PT, CalendarColors, CalendarLayout, ClientRect, CloseCause,
-    DAY_FONT_PT, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome, handle_click,
+    DAY_FONT_PT, Focus, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome, handle_click,
     handle_key, header_title, place_popup, weekday_header_label,
 };
 use crate::{
@@ -141,8 +141,17 @@ struct PaintKey {
     size: PixelSize,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
+    focus: Focus,
     font_generation: u64,
     device_generation: u64,
+}
+
+/// Where the pointer and the keyboard are; drawn on top of the calendar.
+#[derive(Clone, Copy, Debug, Default)]
+struct InputState {
+    hover: Option<HitTarget>,
+    pressed: Option<HitTarget>,
+    focus: Focus,
 }
 
 /// Direct2D drawing surface of one pop-up window, using the app's [`Renderer`]
@@ -236,16 +245,16 @@ impl CalendarSurface {
         state: &CalendarState,
         colors: CalendarColors,
         layout: &CalendarLayout,
-        hover: Option<HitTarget>,
-        pressed: Option<HitTarget>,
+        input: InputState,
     ) -> Result<bool, RenderError> {
         let key = PaintKey {
             state: *state,
             colors,
             dpi: layout.dpi,
             size: layout.size,
-            hover,
-            pressed,
+            hover: input.hover,
+            pressed: input.pressed,
+            focus: input.focus,
             font_generation: renderer.font_generation(),
             device_generation: self.device_generation,
         };
@@ -255,7 +264,7 @@ impl CalendarSurface {
         self.ensure_formats(renderer, layout.dpi)?;
 
         for attempt in 0..2 {
-            match self.draw(renderer, state, colors, layout, hover, pressed) {
+            match self.draw(renderer, state, colors, layout, input) {
                 Ok(()) => {
                     self.painted = Some(PaintKey {
                         device_generation: self.device_generation,
@@ -283,9 +292,13 @@ impl CalendarSurface {
         state: &CalendarState,
         colors: CalendarColors,
         layout: &CalendarLayout,
-        hover: Option<HitTarget>,
-        pressed: Option<HitTarget>,
+        input: InputState,
     ) -> Result<(), RenderError> {
+        let InputState {
+            hover,
+            pressed,
+            focus,
+        } = input;
         let (target, brush) = self.ensure_target(renderer, layout.size)?;
         let formats = self.formats.as_ref().expect("formats ensured above");
         let grid = state.grid();
@@ -419,6 +432,17 @@ impl CalendarSurface {
                     target.DrawRoundedRectangle(&rr, &brush, outline, None);
                 }
                 draw_text(rect, text_layout, colors.text);
+                if focus.button() == Some(target_id) {
+                    // Outside the button, with a gap, so that it stays apart
+                    // from the outline that hover thickens in high contrast.
+                    let by = layout.border_px * 2 + layout.focus_px;
+                    let ring = to_d2d_stroke_rect(rect.inset(-by), focus_w);
+                    // SAFETY: called between BeginDraw and EndDraw.
+                    unsafe {
+                        set_brush(colors.text);
+                        target.DrawRectangle(&ring, &brush, focus_w, None);
+                    }
+                }
             };
 
         let bg = color(colors.background);
@@ -498,14 +522,27 @@ impl CalendarSurface {
                     target.FillRectangle(&bar, &brush);
                 };
 
+                // The grid's focused day is the selected one: a thick frame at the
+                // cell's edge, with the selection's fill pulled in to leave a gap.
+                let has_focus = is_selected && focus == Focus::Grid;
+                let focused_fill = rect.inset(layout.focus_px + layout.border_px * 2);
+
                 match (is_today, is_selected) {
                     (true, true) => {
                         // Outer ring + inset solid fill + bold text + underline marker.
                         let outer_rr = to_rounded_rect(rect.inset(layout.border_px), radius);
-                        let inner_rect = rect.inset(layout.border_px + layout.focus_px);
+                        let inner_rect = if has_focus {
+                            focused_fill
+                        } else {
+                            rect.inset(layout.border_px + layout.focus_px)
+                        };
                         let inner_rr = to_rounded_rect(inner_rect, (radius - 1.0).max(1.0));
-                        set_brush(colors.today);
-                        target.DrawRoundedRectangle(&outer_rr, &brush, focus_w, None);
+                        // The focus frame takes the place of today's ring; bold
+                        // text and the bar still mark today.
+                        if !has_focus {
+                            set_brush(colors.today);
+                            target.DrawRoundedRectangle(&outer_rr, &brush, focus_w, None);
+                        }
                         set_brush(colors.selected);
                         target.FillRoundedRectangle(&inner_rr, &brush);
                         draw_text(*rect, text_layout, colors.selected_text);
@@ -514,11 +551,17 @@ impl CalendarSurface {
                     (false, true) => {
                         // Solid fill + crisp outer frame for non-color distinction.
                         let frame_rr = to_rounded_rect(rect.inset(layout.border_px), radius);
-                        let fill_rr = to_rounded_rect(rect.inset(layout.border_px * 2), radius);
+                        let fill = if has_focus {
+                            focused_fill
+                        } else {
+                            rect.inset(layout.border_px * 2)
+                        };
                         set_brush(colors.selected);
-                        target.FillRoundedRectangle(&fill_rr, &brush);
-                        set_brush(colors.text);
-                        target.DrawRoundedRectangle(&frame_rr, &brush, border_w, None);
+                        target.FillRoundedRectangle(&to_rounded_rect(fill, radius), &brush);
+                        if !has_focus {
+                            set_brush(colors.text);
+                            target.DrawRoundedRectangle(&frame_rr, &brush, border_w, None);
+                        }
                         draw_text(*rect, text_layout, colors.selected_text);
                     }
                     (true, false) => {
@@ -550,6 +593,15 @@ impl CalendarSurface {
                         };
                         draw_text(*rect, text_layout, fg);
                     }
+                }
+                if has_focus {
+                    set_brush(colors.text);
+                    target.DrawRectangle(
+                        &to_d2d_stroke_rect(*rect, focus_w),
+                        &brush,
+                        focus_w,
+                        None,
+                    );
                 }
             }
 
@@ -595,13 +647,34 @@ impl Drop for CalendarClass {
     }
 }
 
-struct OwnedHwnd(HWND);
+struct OwnedHwnd {
+    hwnd: HWND,
+    /// The window that had the focus before the pop-up opened.
+    previous: HWND,
+}
+impl OwnedHwnd {
+    /// Give the focus back, but only while the pop-up still has it: after a
+    /// click elsewhere it stays where the user put it.
+    fn return_focus(&self) {
+        // SAFETY: plain window queries; a window that is gone is not activated.
+        unsafe {
+            if GetForegroundWindow() == self.hwnd
+                && !self.previous.is_null()
+                && IsWindow(Some(self.previous)).as_bool()
+                && IsWindowVisible(self.previous).as_bool()
+            {
+                let _ = SetForegroundWindow(self.previous);
+            }
+        }
+    }
+}
 impl Drop for OwnedHwnd {
     fn drop(&mut self) {
+        self.return_focus();
         reset_callback_state();
         // SAFETY: window was created and is owned by this UI thread.
         unsafe {
-            let _ = DestroyWindow(self.0);
+            let _ = DestroyWindow(self.hwnd);
         }
     }
 }
@@ -686,6 +759,7 @@ pub struct CalendarPopup {
     bounds: PhysicalRect,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
+    focus: Focus,
     focused: bool,
     dismiss_on_focus_loss: bool,
     open: bool,
@@ -711,6 +785,8 @@ impl CalendarPopup {
         dismiss_on_focus_loss: bool,
     ) -> Result<Self, RenderError> {
         reset_callback_state();
+        // SAFETY: plain query, before our own window exists.
+        let previous = unsafe { GetForegroundWindow() };
         let work_area = monitor_work_area(anchor)?;
         let class = CalendarClass::register()?;
         // SAFETY: creates a hidden popup on the anchor's monitor so
@@ -736,14 +812,14 @@ impl CalendarPopup {
             .ok()
             .map_err(native("CreateWindowExW"))?
         };
-        let window = OwnedHwnd(hwnd);
+        let window = OwnedHwnd { hwnd, previous };
 
         let query_dpi = |h: HWND| {
             // SAFETY: valid window owned by this thread.
             let d = unsafe { GetDpiForWindow(h) };
             if d == 0 { BASE_DPI } else { d }
         };
-        let mut dpi = query_dpi(window.0);
+        let mut dpi = query_dpi(window.hwnd);
         let mut layout = CalendarLayout::for_dpi(dpi);
         let mut bounds = place_popup(
             anchor,
@@ -754,7 +830,7 @@ impl CalendarPopup {
         // SAFETY: sizes and positions our own hidden window.
         unsafe {
             SetWindowPos(
-                window.0,
+                window.hwnd,
                 None,
                 bounds.left(),
                 bounds.top(),
@@ -766,7 +842,7 @@ impl CalendarPopup {
             .map_err(native("SetWindowPos"))?;
         }
         // Re-check DPI if the placed bounds landed on a different scale.
-        let final_dpi = query_dpi(window.0);
+        let final_dpi = query_dpi(window.hwnd);
         if final_dpi != dpi {
             dpi = final_dpi;
             layout = CalendarLayout::for_dpi(dpi);
@@ -779,7 +855,7 @@ impl CalendarPopup {
             // SAFETY: re-sizes our own hidden window at its target monitor DPI.
             unsafe {
                 SetWindowPos(
-                    window.0,
+                    window.hwnd,
                     None,
                     bounds.left(),
                     bounds.top(),
@@ -797,7 +873,7 @@ impl CalendarPopup {
         // SAFETY: valid HWND and pointer to a 4-byte DWM enum value.
         let _ = unsafe {
             DwmSetWindowAttribute(
-                window.0,
+                window.hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
                 std::ptr::from_ref(&preference).cast(),
                 std::mem::size_of_val(&preference) as u32,
@@ -805,18 +881,19 @@ impl CalendarPopup {
         };
 
         let state = CalendarState::new(today);
-        let mut surface = CalendarSurface::new(window.0);
+        let mut surface = CalendarSurface::new(window.hwnd);
         // Paint the first frame before exposing the window to avoid a blank flash.
-        surface.paint(renderer, &state, colors, &layout, None, None)?;
+        let input = InputState::default();
+        surface.paint(renderer, &state, colors, &layout, input)?;
 
         // Placing the hidden window may itself report a DPI change.
         let _ = drain_events();
 
         // SAFETY: shows and attempts to focus our own popup on the UI thread.
         let focused = unsafe {
-            let _ = ShowWindow(window.0, SW_SHOW);
-            let fg = SetForegroundWindow(window.0).as_bool();
-            let _ = SetFocus(Some(window.0));
+            let _ = ShowWindow(window.hwnd, SW_SHOW);
+            let fg = SetForegroundWindow(window.hwnd).as_bool();
+            let _ = SetFocus(Some(window.hwnd));
             fg
         };
         // Discard any synchronous WM_PAINT queued during ShowWindow while
@@ -834,7 +911,7 @@ impl CalendarPopup {
         // Request one confirming paint now that the window is visible.
         if open {
             surface.mark_dirty();
-            surface.paint(renderer, &state, colors, &layout, None, None)?;
+            surface.paint(renderer, &state, colors, &layout, input)?;
         }
 
         Ok(Self {
@@ -847,6 +924,7 @@ impl CalendarPopup {
             bounds,
             hover: None,
             pressed: None,
+            focus: input.focus,
             focused,
             dismiss_on_focus_loss,
             open,
@@ -876,8 +954,11 @@ impl CalendarPopup {
             &self.state,
             self.colors,
             &self.layout,
-            self.hover,
-            self.pressed,
+            InputState {
+                hover: self.hover,
+                pressed: self.pressed,
+                focus: self.focus,
+            },
         )?;
         Ok(())
     }
@@ -935,6 +1016,12 @@ impl CalendarPopup {
                         self.pressed = target;
                         need_paint = true;
                     }
+                    if let Some(focus) = target.map(Focus::of)
+                        && focus != self.focus
+                    {
+                        self.focus = focus;
+                        need_paint = true;
+                    }
                 }
                 PopupEvent::MouseUp { x, y } => {
                     let released = self.layout.hit_test(x, y);
@@ -955,7 +1042,7 @@ impl CalendarPopup {
                     }
                 }
                 PopupEvent::KeyDown { key, shift_or_ctrl } => {
-                    match handle_key(&mut self.state, key, shift_or_ctrl) {
+                    match handle_key(&mut self.state, &mut self.focus, key, shift_or_ctrl) {
                         PopupOutcome::Close => closed = Some(CloseCause::Requested),
                         PopupOutcome::Repaint => need_paint = true,
                         PopupOutcome::Ignored => {}
@@ -989,12 +1076,12 @@ impl CalendarPopup {
         let ms = duration.as_millis().clamp(1, u128::from(u32::MAX)) as u32;
         // SAFETY: arms a one-shot wakeup timer on our own window and kills it below.
         unsafe {
-            let _ = SetTimer(Some(self.window.0), CYCLE_TIMER_ID, ms, None);
+            let _ = SetTimer(Some(self.window.hwnd), CYCLE_TIMER_ID, ms, None);
         }
         let result = self.run_until_closed(renderer);
         // SAFETY: cancels the timer on our own window before returning.
         unsafe {
-            let _ = KillTimer(Some(self.window.0), CYCLE_TIMER_ID);
+            let _ = KillTimer(Some(self.window.hwnd), CYCLE_TIMER_ID);
         }
         result
     }
@@ -1041,6 +1128,9 @@ fn translate_vk(wparam: WPARAM) -> Option<Key> {
         VK_HOME => Some(Key::Home),
         VK_END => Some(Key::End),
         VK_ESCAPE => Some(Key::Escape),
+        VK_TAB => Some(Key::Tab),
+        VK_RETURN => Some(Key::Enter),
+        VK_SPACE => Some(Key::Space),
         code if code == i32::from(b'T') => Some(Key::Today),
         _ => None,
     }
@@ -1125,6 +1215,11 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 if let Some(key) = translate_vk(wp) {
                     let shift = GetKeyState(VK_SHIFT) < 0;
                     let ctrl = GetKeyState(VK_CONTROL) < 0;
+                    let key = if key == Key::Tab && shift {
+                        Key::BackTab
+                    } else {
+                        key
+                    };
                     push_event(PopupEvent::KeyDown {
                         key,
                         shift_or_ctrl: shift || ctrl,
