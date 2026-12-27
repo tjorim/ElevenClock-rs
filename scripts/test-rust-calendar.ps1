@@ -1,0 +1,410 @@
+# Development-only calendar pop-up test on an ephemeral Windows CI desktop. Not installed.
+# Drives the calendar_popup example with real keys and clicks. A privacy screen at desktop
+# startup is handled earlier by test-rust-taskbar.ps1 -PrepareHostedDesktop.
+param(
+    [string]$Executable = 'target/x86_64-pc-windows-msvc/debug/examples/calendar_popup.exe',
+    [string]$OutputDirectory = 'native-evidence/calendar'
+)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This sends real keys and clicks; it only runs on ephemeral GitHub runners' }
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class CalendarEvidence {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct Mouse { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Explicit, Size=40)] public struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public Mouse Mouse; }
+    delegate bool EnumProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr window, int index);
+    [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    public static IntPtr Find(int process, string title) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, parameter) => {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            if (owner != (uint)process || !IsWindowVisible(window)) return true;
+            var text = new StringBuilder(256); GetWindowTextW(window, text, text.Capacity);
+            if (text.ToString() == title) { found = window; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static bool Hits(int x, int y, IntPtr window) { return WindowFromPoint(new Point { X = x, Y = y }) == window; }
+    static void Button(uint flags) {
+        if (SendInput(1, new [] { new Input { Mouse = new Mouse { Flags = flags } } }, Marshal.SizeOf(typeof(Input))) != 1)
+            throw new InvalidOperationException("Harness click failed");
+    }
+    public static void Press() {
+        Button(2);
+        System.Threading.Thread.Sleep(40);
+        Button(4);
+    }
+}
+'@
+[CalendarEvidence]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
+$exe = (Resolve-Path $Executable).Path
+New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
+$output = (Resolve-Path $OutputDirectory).Path
+
+$title = 'ElevenClock-rs Calendar'
+$today = '2026-12-27' # a Sunday in ISO week 52, with week 53 on the next row
+# 96-DPI client units, from CalendarLayout in clock-windows/src/calendar.rs.
+$layout = @{
+    width = 302; height = 308
+    day9December = @(137, 125); previousMonth = @(244, 28); nextMonth = @(276, 28); todayButton = @(252, 282)
+    todayEdges = @{ left = 214; top = 268; right = 290; bottom = 296 }
+}
+# A leak of one object per open adds 20 between 2 and 22 opens, so these tolerances still
+# catch it. Kernel handles also move with system thread pools; GDI and USER objects do not.
+$tolerance = @{ handles = 10; gdi = 4; user = 4 }
+# Processor time advances in steps of about 16 ms: 1% of 5 s allows three steps.
+$idleSeconds = 5
+$idleLimitPercent = 1.0
+
+$context = [ordered]@{
+    source = (& git rev-parse HEAD).Trim()
+    executableSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash
+    results = [ordered]@{}
+    failed = @()
+}
+function Save-Context { $context | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $output 'context.json') }
+function Add-Failure([string]$Message) {
+    $context.failed += $Message
+    Write-Host "::error::Calendar check failed: $Message"
+}
+function Assert-Check([string]$Name, [bool]$Passed, [string]$Observed = '') {
+    if ($Passed) { Write-Host "passed: $Name" } else { Add-Failure "$Name ($Observed)" }
+}
+
+function Get-ForegroundName {
+    [uint32]$ownerId = 0
+    [CalendarEvidence]::GetWindowThreadProcessId([CalendarEvidence]::GetForegroundWindow(), [ref]$ownerId) | Out-Null
+    "$((Get-Process -Id $ownerId -ErrorAction SilentlyContinue).ProcessName)"
+}
+function Capture-Desktop([string]$Name) {
+    $b = [Windows.Forms.SystemInformation]::VirtualScreen
+    $bitmap = New-Object Drawing.Bitmap $b.Width, $b.Height
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($b.Left, $b.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save((Join-Path $output "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+function Get-WindowRectangle([IntPtr]$Window) {
+    $rect = New-Object CalendarEvidence+Rect
+    if (![CalendarEvidence]::GetWindowRect($Window, [ref]$rect)) { throw 'The calendar window has no rectangle' }
+    $rect
+}
+
+# Stands in for the clock: the app opens the calendar on a user's click on its own window,
+# and Windows gives the right to take the foreground to the process that got the click.
+# Without one, the search panel of a fresh hosted profile keeps the foreground.
+$fixture = New-Object Windows.Forms.Form
+$fixture.Text = 'Calendar foreground fixture'
+$fixture.StartPosition = 'Manual'
+$fixture.TopMost = $true
+$fixture.Bounds = New-Object Drawing.Rectangle(100, 100, 400, 240)
+function Click-Fixture {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        [Windows.Forms.Application]::DoEvents()
+        $point = $fixture.PointToScreen([Drawing.Point]::new(60, 80))
+        [CalendarEvidence]::SetCursorPos($point.X, $point.Y) | Out-Null
+        [CalendarEvidence]::Press()
+        foreach ($wait in 1..10) {
+            [Windows.Forms.Application]::DoEvents()
+            if ([CalendarEvidence]::GetForegroundWindow() -eq $fixture.Handle) {
+                [CalendarEvidence]::AllowSetForegroundWindow(-1) | Out-Null
+                return
+            }
+            Start-Sleep -Milliseconds 50
+        }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "the test's own window did not come to the front after a click; foreground process: '$(Get-ForegroundName)'"
+}
+
+$started = New-Object Collections.Generic.List[Diagnostics.Process]
+function Start-Calendar([string]$Name, [string[]]$Extra = @()) {
+    $resultFile = Join-Path $output "$Name.result.txt"
+    $arguments = @('--today', $today, '--result-file', "`"$resultFile`"") + $Extra
+    Click-Fixture
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    # No new window: a console of its own would compete for the foreground.
+    $process = Start-Process $exe -ArgumentList $arguments -PassThru -NoNewWindow `
+        -RedirectStandardError (Join-Path $output "$Name.stderr.txt")
+    $null = $process.Handle # keep the handle, so the exit code stays readable
+    $started.Add($process)
+    [pscustomobject]@{ Name = $Name; Process = $process; Window = [IntPtr]::Zero; Watch = $watch; ResultFile = $resultFile }
+}
+function Open-Calendar([string]$Name, [string[]]$Extra = @()) {
+    $run = Start-Calendar $Name $Extra
+    while ($run.Window -eq [IntPtr]::Zero -and !$run.Process.HasExited -and $run.Watch.ElapsedMilliseconds -lt 20000) {
+        $run.Window = [CalendarEvidence]::Find($run.Process.Id, $title)
+        if ($run.Window -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 2 }
+    }
+    $run.Watch.Stop()
+    if ($run.Window -eq [IntPtr]::Zero) {
+        $state = if ($run.Process.HasExited) { "exited with code $($run.Process.ExitCode)" } else { 'still running' }
+        throw "no visible window titled '$title'; the process is $state"
+    }
+    $run
+}
+function Stop-Calendar([Diagnostics.Process]$Process) {
+    if (!$Process.HasExited) { $Process.Kill(); if (!$Process.WaitForExit(3000)) { throw 'The calendar example did not terminate' } }
+}
+
+# Keys and clicks say nothing about the calendar unless it is the window receiving them.
+function Assert-InFront($Run, [string]$Before) {
+    if ([CalendarEvidence]::GetForegroundWindow() -ne $Run.Window) {
+        throw "the calendar was not in front before $Before; foreground process: '$(Get-ForegroundName)'"
+    }
+}
+function Send-Key($Run, [string]$Key) {
+    Assert-InFront $Run "key $Key"
+    [Windows.Forms.SendKeys]::SendWait($Key)
+    Start-Sleep -Milliseconds 150
+}
+function Send-Click($Run, [int[]]$At, [string]$What) {
+    Assert-InFront $Run "the click on $What"
+    $rect = Get-WindowRectangle $Run.Window
+    $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
+    $x = [int]($rect.Left + $At[0] * $scale); $y = [int]($rect.Top + $At[1] * $scale)
+    if (![CalendarEvidence]::SetCursorPos($x, $y)) { throw 'Cursor failed' }
+    Start-Sleep -Milliseconds 80
+    if (![CalendarEvidence]::Hits($x, $y, $Run.Window)) { throw "another window covers $What" }
+    [CalendarEvidence]::Press()
+    Start-Sleep -Milliseconds 250
+}
+# The process must end by itself with code 0 and report the expected day.
+function Assert-Closed($Run, [string]$CloseCheck, [string]$DateCheck, [string]$Expected) {
+    $closed = $Run.Process.WaitForExit(5000)
+    $code = if ($closed) { $Run.Process.ExitCode } else { 'still running' }
+    Assert-Check $CloseCheck ($closed -and $code -eq 0) "exit code: $code"
+    if (!$closed) { Stop-Calendar $Run.Process; return }
+    $text = try { [IO.File]::ReadAllText($Run.ResultFile).Trim() } catch { 'no result file' }
+    Assert-Check $DateCheck ($text -eq "selected=$Expected") "expected selected=$Expected, got '$text'"
+}
+
+# Whether the Today button's outline is complete: along each side, away from the rounded
+# corners, a pixel within one step of the edge must differ from the window's background.
+# Returns the sides with gaps, which means a cut off or misplaced button.
+function Get-BrokenEdges($Bitmap, $Edges, [double]$Scale) {
+    $left = [int]($Edges.left * $Scale); $top = [int]($Edges.top * $Scale)
+    $right = [int]($Edges.right * $Scale); $bottom = [int]($Edges.bottom * $Scale)
+    $inset = [int](8 * $Scale)
+    $reach = [int][math]::Ceiling($Scale)
+    $background = $Bitmap.GetPixel([int]($left - 20 * $Scale), [int](($top + $bottom) / 2))
+    $sides = [ordered]@{
+        top = @($true, $top); bottom = @($true, $bottom)
+        left = @($false, $left); right = @($false, $right)
+    }
+    foreach ($side in $sides.Keys) {
+        $horizontal, $line = $sides[$side]
+        $from, $to = if ($horizontal) { ($left + $inset), ($right - $inset) } else { ($top + $inset), ($bottom - $inset) }
+        foreach ($along in $from..$to) {
+            $drawn = $false
+            foreach ($across in ($line - $reach)..($line + $reach)) {
+                $x, $y = if ($horizontal) { $along, $across } else { $across, $along }
+                if ($x -lt 0 -or $y -lt 0 -or $x -ge $Bitmap.Width -or $y -ge $Bitmap.Height) { continue }
+                $pixel = $Bitmap.GetPixel($x, $y)
+                if ([math]::Abs($pixel.R - $background.R) -gt 8 -or [math]::Abs($pixel.G - $background.G) -gt 8 -or
+                    [math]::Abs($pixel.B - $background.B) -gt 8) { $drawn = $true; break }
+            }
+            if (!$drawn) { $side; break }
+        }
+    }
+}
+
+# Saves the desktop and the calendar alone, and checks what was painted.
+function Assert-Painted($Run, [string]$Theme) {
+    # Keep the pointer off the buttons and let the opening animation finish.
+    [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
+    Start-Sleep -Milliseconds 800
+    Assert-InFront $Run "the $Theme screenshot"
+    Capture-Desktop "desktop-$Theme"
+    $rect = Get-WindowRectangle $Run.Window
+    $bitmap = New-Object Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save((Join-Path $output "calendar-$Theme.png"), [Drawing.Imaging.ImageFormat]::Png)
+        $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
+        $brightness = $bitmap.GetPixel([int](6 * $scale), [int]($bitmap.Height / 2)).GetBrightness()
+        Assert-Check "$Theme theme is drawn" $(if ($Theme -eq 'light') { $brightness -gt 0.5 } else { $brightness -lt 0.5 }) "background brightness $brightness"
+        $broken = @(Get-BrokenEdges $bitmap $layout.todayEdges $scale)
+        Assert-Check "$Theme Today button is not cut off" (!$broken.Count) "no outline along: $($broken -join ', ')"
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+
+function Assert-Window($Run) {
+    Assert-Check 'takes the keyboard on open' ([CalendarEvidence]::GetForegroundWindow() -eq $Run.Window) "foreground process: '$(Get-ForegroundName)'"
+    $style = [CalendarEvidence]::GetWindowLongW($Run.Window, -16)
+    $extended = [CalendarEvidence]::GetWindowLongW($Run.Window, -20)
+    # WS_BORDER, WS_DLGFRAME, WS_THICKFRAME
+    Assert-Check 'borderless' (($style -band 0x00C40000) -eq 0) ('style 0x{0:X8}' -f $style)
+    Assert-Check 'topmost' (($extended -band 0x8) -ne 0) ('extended style 0x{0:X8}' -f $extended)
+    # WS_EX_TOOLWINDOW without WS_EX_APPWINDOW
+    Assert-Check 'no taskbar button' (($extended -band 0x80) -ne 0 -and ($extended -band 0x40000) -eq 0) ('extended style 0x{0:X8}' -f $extended)
+    $rect = Get-WindowRectangle $Run.Window
+    $work = [Windows.Forms.Screen]::FromHandle($Run.Window).WorkingArea
+    $inside = $rect.Left -ge $work.Left -and $rect.Top -ge $work.Top -and $rect.Right -le $work.Right -and $rect.Bottom -le $work.Bottom
+    Assert-Check 'inside the work area' $inside "window $($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom); work area $work"
+    $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
+    $width = $rect.Right - $rect.Left; $height = $rect.Bottom - $rect.Top
+    $asExpected = [math]::Abs($width - $layout.width * $scale) -le 2 -and [math]::Abs($height - $layout.height * $scale) -le 2
+    Assert-Check 'window size matches the layout the click points assume' $asExpected "${width}x$height at scale $scale"
+    $context.results.window = [ordered]@{ width = $width; height = $height; scale = $scale }
+}
+
+# Handles and objects of one process after its calendar was opened and closed repeatedly.
+function Measure-Closed([int]$Cycles) {
+    $run = Start-Calendar "cycles-$Cycles" @('--no-dismiss', '--cycles', "$Cycles")
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $first = $null; $last = $null
+    while ($watch.Elapsed.TotalSeconds -lt 30) {
+        if ($run.Process.HasExited) { throw "the example exited with code $($run.Process.ExitCode) instead of staying closed" }
+        $now = $watch.Elapsed.TotalMilliseconds
+        if ([CalendarEvidence]::Find($run.Process.Id, $title) -ne [IntPtr]::Zero) {
+            if ($null -eq $first) { $first = $now }
+            $last = $now
+        } elseif ($null -ne $last -and $now - $last -gt 1500) { break }
+        Start-Sleep -Milliseconds 10
+    }
+    if ($null -eq $first) { throw 'no window was seen' }
+    if ([CalendarEvidence]::Find($run.Process.Id, $title) -ne [IntPtr]::Zero) { throw 'the window did not stay closed' }
+    # Each open lasts about 100 ms, so a much shorter span means the cycles did not happen.
+    if ($last - $first -lt $Cycles * 80) { throw "the window was only seen for $([int]($last - $first)) ms" }
+    $run.Process.Refresh()
+    $counter = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $($run.Process.Id)"
+    $use = [ordered]@{
+        handles = $run.Process.HandleCount
+        gdi = [CalendarEvidence]::GetGuiResources($run.Process.Handle, 0)
+        user = [CalendarEvidence]::GetGuiResources($run.Process.Handle, 1)
+        privateWorkingSetMiB = [math]::Round($counter.WorkingSetPrivate / 1MB, 2)
+        privateCommitMiB = [math]::Round($run.Process.PrivateMemorySize64 / 1MB, 2)
+    }
+    Stop-Calendar $run.Process
+    $use
+}
+
+# Runs one group of checks. An error fails the group by name and the others still run.
+function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
+    Write-Host "== $Name"
+    try { & $Body }
+    catch {
+        Add-Failure "${Name}: $($_.Exception.Message)"
+        try { Capture-Desktop "failed-$($Name -replace '[^A-Za-z0-9]+', '-')" } catch { Write-Host "No screenshot: $_" }
+    } finally {
+        foreach ($process in $started) { Stop-Calendar $process }
+        Save-Context
+    }
+}
+
+try {
+    $context.results.foregroundBefore = Get-ForegroundName
+    $fixture.Show()
+
+    Invoke-Scenario 'window and light theme' {
+        $run = Open-Calendar 'light' @('--theme', 'light', '--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        Assert-Window $run
+        Assert-Painted $run 'light'
+    }
+    Invoke-Scenario 'dark theme' {
+        $run = Open-Calendar 'dark' @('--theme', 'dark', '--no-dismiss')
+        Assert-Painted $run 'dark'
+    }
+    Invoke-Scenario 'keyboard' {
+        $run = Open-Calendar 'keyboard' @('--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        # 28 December, 4 January, 4 December, then Monday 30 November.
+        foreach ($key in '{RIGHT}', '{DOWN}', '{PGUP}', '{HOME}', '{ESC}') { Send-Key $run $key }
+        Assert-Closed $run 'Escape closes with exit code 0' 'keyboard navigation selects the expected date' '2026-11-30'
+    }
+    Invoke-Scenario 'mouse: day and next month' {
+        $run = Open-Calendar 'mouse-next' @('--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        Send-Click $run $layout.day9December '9 December'
+        Send-Click $run $layout.nextMonth 'Next month'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after clicks with exit code 0' 'clicks on a day and Next month select the expected date' '2027-01-09'
+    }
+    Invoke-Scenario 'mouse: Today and previous month' {
+        $run = Open-Calendar 'mouse-today' @('--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        Send-Click $run $layout.day9December '9 December'
+        Send-Click $run $layout.todayButton 'Today'
+        Send-Click $run $layout.previousMonth 'Previous month'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after Today with exit code 0' 'clicks on Today and Previous month select the expected date' '2026-11-27'
+    }
+    Invoke-Scenario 'click elsewhere' {
+        $run = Open-Calendar 'elsewhere'
+        Start-Sleep -Milliseconds 500
+        Assert-InFront $run 'the click elsewhere'
+        $work = [Windows.Forms.Screen]::FromHandle($run.Window).WorkingArea
+        $x = $work.Left + 6; $y = $work.Top + [int]($work.Height / 2)
+        if (![CalendarEvidence]::SetCursorPos($x, $y)) { throw 'Cursor failed' }
+        Start-Sleep -Milliseconds 80
+        if ([CalendarEvidence]::Hits($x, $y, $run.Window)) { throw 'the point meant to be outside is on the calendar' }
+        [CalendarEvidence]::Press()
+        Assert-Closed $run 'a click elsewhere closes with exit code 0' 'closing by a click elsewhere keeps the date' $today
+    }
+    Invoke-Scenario 'idle CPU' {
+        $run = Open-Calendar 'idle' @('--no-dismiss')
+        Start-Sleep -Seconds 2 # let startup work finish
+        $run.Process.Refresh()
+        $before = $run.Process.TotalProcessorTime.TotalMilliseconds
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Seconds $idleSeconds
+        $run.Process.Refresh()
+        if ($run.Process.HasExited) { throw 'the calendar exited while idle' }
+        $percent = [math]::Round(($run.Process.TotalProcessorTime.TotalMilliseconds - $before) / $watch.Elapsed.TotalMilliseconds * 100, 2)
+        $context.results.idleCpuPercentOfOneCore = $percent
+        Assert-Check 'idle CPU is about zero' ($percent -le $idleLimitPercent) "$percent% of one core, limit $idleLimitPercent%"
+    }
+    Invoke-Scenario 'handles and objects after repeated opens' {
+        $few = Measure-Closed 2
+        $many = Measure-Closed 22
+        $context.results.closedAfter2 = $few
+        $context.results.closedAfter22 = $many
+        foreach ($kind in 'handles', 'gdi', 'user') {
+            $growth = [int]$many[$kind] - [int]$few[$kind]
+            Assert-Check "$kind stay flat between 2 and 22 opens" ($growth -le $tolerance[$kind]) "$($few[$kind]) then $($many[$kind]), tolerance $($tolerance[$kind])"
+        }
+    }
+    # Recorded only: hosted runners are shared virtual machines and timings vary.
+    Invoke-Scenario 'opening time' {
+        $times = @(foreach ($i in 1..5) {
+            $run = Open-Calendar 'timing' @('--no-dismiss')
+            $run.Watch.Elapsed.TotalMilliseconds
+            Stop-Calendar $run.Process
+        }) | Sort-Object
+        $context.results.openMilliseconds = [ordered]@{ median = [int]$times[2]; min = [int]$times[0]; max = [int]$times[-1] }
+    }
+} finally {
+    foreach ($process in $started) { Stop-Calendar $process }
+    $fixture.Dispose()
+    Save-Context
+}
+
+$summary = "Calendar pop-up: open median $($context.results.openMilliseconds.median) ms (process start to visible window), " +
+    "closed after 22 opens $($context.results.closedAfter22.privateWorkingSetMiB) MiB private working set, " +
+    "idle CPU $($context.results.idleCpuPercentOfOneCore)%, $($context.failed.Count) failed checks."
+Write-Host $summary
+if ($env:GITHUB_STEP_SUMMARY) { $summary | Add-Content $env:GITHUB_STEP_SUMMARY }
+if ($context.failed.Count) { throw "Calendar checks failed: $($context.failed -join '; ')" }

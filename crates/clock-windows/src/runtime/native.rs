@@ -9,13 +9,15 @@
 //! (`events::enqueue`); the loop turns them into `Runtime` inputs after the
 //! message returns, so callbacks stay short and cannot re-enter runtime state.
 use super::{
-    Input, Layer, Observation, OverlayLayout, OverlayPlacement, PaintContext, PaintResult, Placed,
-    Platform, Reason, Runtime, ShellIdentity, UserAction, content_layout,
+    ClockSlot, Input, Layer, Observation, OverlayLayout, OverlayPlacement, PaintContext,
+    PaintResult, Placed, Platform, PopupLook, Reason, Runtime, ShellIdentity, UserAction,
+    content_layout,
     overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH, Strip},
     shell::{covers_monitor, is_click_through},
 };
 use crate::bindings::*;
 use crate::{
+    calendar::{CalendarColors, CalendarPopup, CloseCause},
     clock_time,
     events::{self, Notifications, WM_WAKE},
     instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
@@ -180,6 +182,8 @@ pub struct NativePlatform {
     sampled_appearance: Option<SystemAppearance>,
     /// Where each overlay was last put, for its layout and the sample region.
     placements: HashMap<TaskbarKey, OverlayPlacement>,
+    /// The calendar pop-up, only while it is open.
+    popup: Option<CalendarPopup>,
 }
 
 /// The visible clock, the one at the other end of the taskbar, and the
@@ -251,13 +255,28 @@ impl NativePlatform {
 
     /// The overlay a click or UIA Invoke named, if it still exists. Window ids are
     /// compared by value: a destroyed overlay's id simply matches nothing.
-    fn key_for_window(&self, window: u64) -> Option<TaskbarKey> {
+    fn key_for_window(&self, window: u64) -> Option<(TaskbarKey, ClockSlot)> {
         self.overlays.iter().find_map(|(key, group)| {
-            group
-                .windows()
-                .any(|overlay| overlay.window_id() == window)
-                .then_some(*key)
+            [
+                (ClockSlot::Clock, Some(&group.clock)),
+                (ClockSlot::Second, group.second.as_ref()),
+                (ClockSlot::Cover, group.cover.as_ref()),
+            ]
+            .into_iter()
+            .find_map(|(slot, overlay)| (overlay?.window_id() == window).then_some((*key, slot)))
         })
+    }
+
+    /// Act on what the pop-up's window procedure queued. Returns why it closed,
+    /// for the runtime to release it.
+    fn service_popup(&mut self) -> Option<CloseCause> {
+        match self.popup.as_mut()?.service(&self.renderer) {
+            Ok(cause) => cause,
+            Err(error) => {
+                logging::log(&format!("calendar pop-up could not draw: {error}"));
+                Some(CloseCause::Requested)
+            }
+        }
     }
 
     fn remember(&mut self, context: &PaintContext<'_>) {
@@ -792,6 +811,32 @@ impl Platform for NativePlatform {
         // One keystroke batch on the UI thread, no COM, no retry (hosted-desktop evidence).
         interaction::send_win_n()
     }
+    fn open_popup(&mut self, anchor: PhysicalRect, look: &PopupLook) -> Result<(), String> {
+        // Its window class is registered per pop-up, so the old one goes first.
+        self.popup = None;
+        let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
+        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, colors)
+            .map_err(|error| error.to_string())?;
+        // Without the keyboard it could be closed neither by Escape nor by a
+        // click elsewhere.
+        if !popup.is_open() || !popup.focused() {
+            return Err("Windows did not give it the focus".into());
+        }
+        self.popup = Some(popup);
+        Ok(())
+    }
+    fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
+        let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
+        match &mut self.popup {
+            Some(popup) => popup
+                .update(&self.renderer, look.today, colors)
+                .map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
+    }
+    fn close_popup(&mut self) {
+        self.popup = None;
+    }
     fn launch_program(&mut self, path: &str) -> bool {
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         let _com = crate::apartment::Apartment::enter();
@@ -893,6 +938,7 @@ impl Platform for NativePlatform {
             let _ = KillTimer(Some(self.host), TIMER_POLL);
             let _ = KillTimer(Some(self.host), TIMER_UPDATE);
         }
+        self.popup = None;
         self.overlays.clear();
         self.tray = None;
         self.notifications = None;
@@ -1169,6 +1215,7 @@ pub fn run<S: PreferencesStore>(
         sampled: None,
         sampled_appearance: None,
         placements: HashMap::new(),
+        popup: None,
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };
     let mut runtime = Runtime::new(platform, initial);
@@ -1264,18 +1311,22 @@ fn pump<S: PreferencesStore>(
     for signal in events::drain() {
         runtime.handle(Input::Signal(signal));
     }
+    // Before the clicks: a click elsewhere has taken the focus by now.
+    if let Some(cause) = runtime.platform_mut().service_popup() {
+        runtime.handle(Input::PopupClosed(cause));
+    }
     // Clicks, Invoke requests and menu requests queued by window procedures and
     // the UIA provider. They run here, never inside a callback: the menu is modal
     // and the calendar action sends input.
     for interaction in interaction::take_interactions() {
         match interaction {
             Interaction::Activate { window } => {
-                if let Some(key) = runtime.platform().key_for_window(window) {
-                    runtime.handle(Input::Action(UserAction::Activate(key)));
+                if let Some((key, slot)) = runtime.platform().key_for_window(window) {
+                    runtime.handle(Input::Action(UserAction::Activate(key, slot)));
                 }
             }
             Interaction::Notifications { window } => {
-                if let Some(key) = runtime.platform().key_for_window(window) {
+                if let Some((key, _)) = runtime.platform().key_for_window(window) {
                     runtime.handle(Input::Action(UserAction::Notifications(key)));
                 }
             }

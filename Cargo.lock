@@ -192,6 +192,7 @@ dependencies = [
  "clock-windows",
  "embed-resource",
  "serde_json",
+ "time",
  "windows-core",
 ]
 
