@@ -12,7 +12,8 @@ test('editor loads initial template hashes and handles real hashchange events wi
   const output = runInBrowser(t, `<section><textarea id="format">%H</textarea>
       <input id="template-font" type="number" value="9">
       <select id="template-theme"><option>system</option><option>light</option><option>dark</option><option>taskbar</option></select>
-      <ol id="format-parts"></ol><div id="token-palette"></div>
+      <ol id="format-parts"></ol><div id="token-palette"></div><div id="token-palette-short"></div>
+      <select id="format-preset"><option value="%g%V.%u">Week</option><option value="%H:%M&#10;%g%V.%u">Time and week</option><option value="" disabled>Your own format</option></select>
       <span id="template-error"></span><span id="template-status"></span><span id="editor-status"></span>
       <span id="share-unavailable"></span>
       <input id="template-share"><a id="template-open"></a><input id="literal-text">
@@ -61,6 +62,16 @@ test('editor loads initial template hashes and handles real hashchange events wi
             document.getElementById('format').value = value;
             document.getElementById('format').dispatchEvent(new Event('input', { bubbles: true }));
           };
+          // The drop-down fills in its format and says when it is another one.
+          const preset = document.getElementById('format-preset');
+          if (preset.value !== second.format) throw Error('the loaded format is not the chosen one');
+          preset.selectedIndex = 1;
+          preset.dispatchEvent(new Event('change', { bubbles: true }));
+          check({ ...second, format: '%H:%M\\n%g%V.%u' }, 'choosing a format did not fill it in');
+          if (document.getElementById('format-parts').children.length !== 8) throw Error('its pieces are not shown');
+          document.querySelector('#token-palette-short button').click();
+          if (document.getElementById('format').value !== '%H:%M\\n%g%V.%u%-H') throw Error('a piece was not added');
+          if (preset.selectedIndex !== 2) throw Error('an own format is shown as a preset');
           type('%Q');
           if (shared() || open.hasAttribute('href') || !document.getElementById('copy-template').disabled) throw Error('an invalid format still has a link');
           if (!document.getElementById('share-unavailable').textContent) throw Error('no reason for the missing link');

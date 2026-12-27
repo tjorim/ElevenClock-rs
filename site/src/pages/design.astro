@@ -60,14 +60,42 @@ const presets = [
           </div>
 
           <div id="panel-clock" role="tabpanel" aria-labelledby="tab-clock">
-            <div class="presets" role="group" aria-label="Presets">
-              {presets.map(([name, format]) => <button type="button" data-format={format}>{name}</button>)}
+            <div class="template-controls">
+              <label for="format-preset">Start from</label>
+              <select id="format-preset">
+                {presets.map(([name, format]) => <option value={format}>{name}</option>)}
+                <option value="" disabled>Your own format</option>
+              </select>
             </div>
             <div class="playground">
               <label for="format">Format <span class="hint">(Enter for a second line)</span></label>
               <textarea id="format" rows="2" spellcheck="false" aria-describedby="template-error">%H:%M&#10;%g%V.%u</textarea>
             </div>
             <p id="template-error" role="alert"></p>
+
+            <div class="visual-editor">
+              <h2>Build it with pieces</h2>
+              <p id="builder-help">Drag the pieces into order, or select one and use the move buttons.</p>
+              <ol id="format-parts" class="format-parts" aria-label="Clock pieces in order" aria-describedby="builder-help"></ol>
+              <div class="editor-actions" role="group" aria-label="Selected clock piece">
+                <button id="piece-left" type="button">Move earlier</button>
+                <button id="piece-right" type="button">Move later</button>
+                <button id="piece-remove" type="button">Remove selected</button>
+              </div>
+              <h3>Add a piece</h3>
+              <div id="token-palette" class="token-palette" role="group" aria-label="Add clock pieces"></div>
+              <details class="more-pieces">
+                <summary>Without a leading zero</summary>
+                <div id="token-palette-short" class="token-palette" role="group" aria-label="Add clock pieces without a leading zero"></div>
+              </details>
+              <div class="literal-controls">
+                <label for="literal-text">Your text or separator</label>
+                <input id="literal-text" maxlength="256" placeholder="e.g. : or a space" />
+                <button id="add-literal" type="button">Add text</button>
+                <button id="add-line" type="button">Add new line</button>
+              </div>
+            </div>
+
             <div class="template-controls">
               <label for="template-font">Max size (pt)</label>
               <input id="template-font" type="number" min="6" max="24" step="1" value="9" />
@@ -78,24 +106,6 @@ const presets = [
               <button id="copy-format" type="button">Copy format</button>
             </div>
             <p id="editor-status" role="status"></p>
-
-            <div class="visual-editor">
-              <h2>Build it with pieces</h2>
-              <p id="builder-help">Click a piece to add it. Drag to reorder, or select a piece and use the move buttons.</p>
-              <div id="token-palette" class="token-palette" role="group" aria-label="Add clock pieces"></div>
-              <div class="literal-controls">
-                <label for="literal-text">Your text or separator</label>
-                <input id="literal-text" maxlength="256" placeholder="e.g. : or a space" />
-                <button id="add-literal" type="button">Add text</button>
-                <button id="add-line" type="button">Add new line</button>
-              </div>
-              <ol id="format-parts" class="format-parts" aria-label="Clock pieces in order" aria-describedby="builder-help"></ol>
-              <div class="editor-actions" role="group" aria-label="Selected clock piece">
-                <button id="piece-left" type="button">Move earlier</button>
-                <button id="piece-right" type="button">Move later</button>
-                <button id="piece-remove" type="button">Remove selected</button>
-              </div>
-            </div>
 
             <details class="tokens">
               <summary>All tokens</summary>

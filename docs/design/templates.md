@@ -12,9 +12,9 @@ The website's [Design your clock](https://tjorim.github.io/ElevenClock-rs/design
 shows the clock on a taskbar with the calendar above it. Its settings are in three tabs:
 **Clock**, **Calendar** and **Colors**.
 
-The **Clock** tab has a token palette and an ordered list
-of clock pieces. Click a token to add it, add literal text or a new line, and drag
-pieces into order. Selecting a piece exposes **Move earlier**, **Move later** and
+The **Clock** tab starts from a preset or your own format and shows its pieces in order.
+Drag pieces into order, click a token below them to add it, and add literal text or a new
+line. Selecting a piece exposes **Move earlier**, **Move later** and
 **Remove selected**, so dragging is optional and the same work is possible with a
 keyboard or on a touch device. Literal percent signs are escaped automatically.
 The plain format editor remains available and synchronizes the pieces.

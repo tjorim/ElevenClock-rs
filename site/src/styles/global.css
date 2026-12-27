@@ -202,6 +202,9 @@ main section > * { max-width: 1000px; margin-left: auto; margin-right: auto; }
 .try :is(button,a,input,select,textarea):focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
 .try button:disabled, .try a[aria-disabled="true"] { opacity: .45; cursor: default; }
 .format-parts { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; min-height: 3rem; padding: 1rem; border: 2px dashed var(--mint); border-radius: 9px; margin: 1rem 0; }
+.visual-editor h3 { margin: 1.25rem 0 0; font-size: 1rem; }
+.more-pieces { margin-top: .8rem; }
+.more-pieces summary { cursor: pointer; }
 .format-parts button { background: rgba(100,216,203,.13); }
 .format-parts button[aria-pressed="true"] { border-color: var(--mint); box-shadow: 0 0 0 2px var(--mint); }
 .try input, .try select { border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); padding: .5rem; }
@@ -385,7 +388,10 @@ main section.design { padding-top: 2.5rem; }
 }
 .tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--mint); color: var(--mint); }
 .design .presets { margin: 0 0 1rem; }
-.design .playground { display: block; }
+.design .playground { display: block; margin-top: 1rem; }
+.design #template-error { margin: .5rem 0; }
+.design .visual-editor { margin-top: 0; font-size: .92rem; }
+.design .visual-editor h2 { margin-top: 0; }
 .design .playground textarea { width: 100%; margin-top: 0.5rem; }
 .design .template-controls { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 0.6rem 1rem; }
 .design .template-controls :is(input, select) { width: 100%; min-width: 0; }

@@ -5,6 +5,7 @@ import { TOKENS, MAX_FORMAT_CHARS, splitFormat, validateTemplate } from './templ
 // while a field cannot be used; the error field says why.
 export function setupEditor(onChange) {
   const input = document.getElementById('format');
+  const preset = document.getElementById('format-preset');
   const parts = document.getElementById('format-parts');
   const font = document.getElementById('template-font');
   const theme = document.getElementById('template-theme');
@@ -35,6 +36,8 @@ export function setupEditor(onChange) {
     if (fromInput) { pieces = piecesOf(input.value); selected = -1; }
     else input.value = pieces.join('');
     draw(); error.textContent = '';
+    // The last option, which cannot be chosen, stands for any other format.
+    preset.value = [...preset.options].some(option => option.value === input.value) ? input.value : '';
     let value;
     try {
       value = validateTemplate({ format: input.value, font: font.value, theme: theme.value });
@@ -64,12 +67,13 @@ export function setupEditor(onChange) {
     } catch { /* Ignore external or malformed drag payloads. */ }
   }
   const palette = document.getElementById('token-palette');
+  const shortPalette = document.getElementById('token-palette-short');
   for (const [token, label] of Object.entries(TOKENS)) {
     const button = document.createElement('button');
     button.type = 'button'; button.draggable = true; button.textContent = `${label} %${token}`;
     button.addEventListener('click', () => add(`%${token}`));
     button.addEventListener('dragstart', event => event.dataTransfer.setData('application/x-elevenclock-piece', JSON.stringify({ token })));
-    palette.append(button);
+    (token.startsWith('-') ? shortPalette : palette).append(button);
   }
   parts.addEventListener('dragover', event => event.preventDefault());
   parts.addEventListener('drop', event => drop(event, pieces.length));
@@ -95,9 +99,7 @@ export function setupEditor(onChange) {
   });
   input.addEventListener('input', () => refresh(true));
   font.addEventListener('input', () => refresh()); theme.addEventListener('change', () => refresh());
-  document.querySelectorAll('[data-format]').forEach(button => button.addEventListener('click', () => {
-    input.value = button.dataset.format; refresh(true);
-  }));
+  preset.addEventListener('change', () => { input.value = preset.value; refresh(true); });
   document.getElementById('copy-format').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(input.value); status.textContent = 'Format copied. Paste it into the app’s format editor.'; }
     catch { status.textContent = 'Clipboard unavailable. Select the text and copy it manually.'; input.focus(); input.select(); }
