@@ -14,8 +14,9 @@ are in [product name](product-name.md).
    [users hear of it](design/settings.md#whats-new-after-an-update) in
    `crates/clock-windows/src/whats_new.rs`: set `NOTES_VERSION` to this version if it has
    changes worth listing, and `HIGHLIGHT_VERSION` too if they are worth a Windows
-   notification; otherwise leave them. Merge all of it to `main`. The website shows the
-   page as soon as it is merged, so do this right before the tag.
+   notification; otherwise leave them. Merge all of it to `main`. Until the release is
+   published, the website shows the page only under
+   [Next](../site/README.md#versions).
 2. Tag the merge commit `v<version>` and push the tag:
 
    ```sh
@@ -28,6 +29,11 @@ are in [product name](product-name.md).
    [What's new](whats-new.md), made by `scripts/release-notes.py`, and the download text of
    the workflow; a version without a section stops before the build. A failed build publishes nothing; fix it, delete the
    tag and push it again.
+4. When that workflow has succeeded, check the Website run that follows it. It
+   [puts the new release at the main address](../site/README.md#versions) and keeps the
+   previous one under its version number. If any version fails to build, the website
+   stays as it was. If the release workflow fails after the release is created, start
+   the Website workflow by hand on `main`.
 
 Before tagging, install and use the exact build on a clean Windows 11 x64 account.
 
