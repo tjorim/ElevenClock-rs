@@ -68,12 +68,17 @@ fn scalar_variant(vt: VARENUM, fill: impl FnOnce(&mut tagVARIANT_0_0_0)) -> VARI
     }
     variant
 }
-fn text_variant(text: &str) -> VARIANT {
+pub(crate) fn text_variant(text: &str) -> VARIANT {
     scalar_variant(VT_BSTR, |value| {
         value.bstrVal = std::mem::ManuallyDrop::new(BSTR::from(text));
     })
 }
-fn bool_variant(flag: bool) -> VARIANT {
+pub(crate) fn int_variant(number: i32) -> VARIANT {
+    scalar_variant(VT_I4, |value| {
+        value.lVal = number;
+    })
+}
+pub(crate) fn bool_variant(flag: bool) -> VARIANT {
     scalar_variant(VT_BOOL, |value| {
         value.boolVal = if flag { VARIANT_TRUE } else { VARIANT_FALSE };
     })
@@ -108,9 +113,7 @@ impl IRawElementProviderSimple_Impl for ClockProvider_Impl {
             UIA_NamePropertyId => text_variant(&self.shared.name()),
             UIA_AutomationIdPropertyId => text_variant(AUTOMATION_ID),
             UIA_HelpTextPropertyId => text_variant(HELP_TEXT),
-            UIA_ControlTypePropertyId => scalar_variant(VT_I4, |value| {
-                value.lVal = UIA_ButtonControlTypeId;
-            }),
+            UIA_ControlTypePropertyId => int_variant(UIA_ButtonControlTypeId),
             UIA_IsControlElementPropertyId
             | UIA_IsContentElementPropertyId
             | UIA_IsEnabledPropertyId => bool_variant(true),

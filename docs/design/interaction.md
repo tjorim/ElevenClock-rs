@@ -35,8 +35,8 @@ invoke, only `Platform::open_calendar` changes.
 
 The app has its own month pop-up with ISO week numbers
 (`clock-windows::calendar`). No setting reaches it: `Runtime` keeps
-`CalendarKind::Windows`, so a click behaves as in the table above. It still lacks the
-keyboard focus order and screen-reader support needed before it can be offered.
+`CalendarKind::Windows`, so a click behaves as in the table above. It has keyboard and
+screen-reader support (below), which nobody has listened to with Narrator yet.
 With `CalendarKind::Popup`:
 
 | Event | Result |
@@ -45,11 +45,72 @@ With `CalendarKind::Popup`:
 | Second click on the same window | Closes it; it does not reopen |
 | Click on another clock window | Closes it and opens beside that one |
 | Escape, or focus going elsewhere | Closes it. A click that arrives within 400 ms of a focus loss is ignored |
+| It closes while it has the focus (Escape, the clock) | The focus returns to the window that had it before. After a click elsewhere it stays where the user put it |
 | Menu, notification-area strip | Closes it first |
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock or appearance change | Redrawn by the existing clock and signal wake-ups |
 | It cannot be created, drawn or given the focus | Logged, and the Windows calendar opens instead. The overlays stay |
+
+### Keyboard
+
+The keyboard starts on the grid, at today. Tab and Shift+Tab go around previous month,
+next month, the grid and **Today**, in that order; moving between them does not change the
+date. One of them always shows a frame: around the focused button, or around the selected
+day when the grid has the keyboard. A mouse press moves the keyboard to what was pressed.
+
+| Key | Result |
+| --- | --- |
+| Arrow keys (grid) | Previous or next day; the same day in the previous or next week |
+| Home / End (grid) | First or last day of the week |
+| Page Up / Page Down (grid) | Previous or next month |
+| Shift or Ctrl with Page Up / Page Down (grid) | Previous or next year |
+| Enter or Space (button) | Presses it |
+| T | Today |
+| Escape | Closes the pop-up |
+
+The date keys act only while the grid has the keyboard, as in the
+[ARIA date-grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/);
+T and Escape belong to the window and act everywhere.
+
+### Screen reader
+
+The pop-up has its own UI Automation provider (`calendar/tree.rs` says what there is,
+`calendar/provider.rs` serves it). Names are English, like the clock.
+
+| Element (control type) | Name | Patterns |
+| --- | --- | --- |
+| Window (Pane) | `Calendar` | |
+| ├─ Month title (Text, polite live region) | `December 2026` | |
+| ├─ Buttons | `Previous month`, `Next month`, `Today` | Invoke |
+| └─ Grid (Calendar), 6 rows by 7 columns | `December 2026` | Grid, Table, Selection (one day, required) |
+| &nbsp;&nbsp;&nbsp;├─ Column headers (HeaderItem) | `Monday` to `Sunday` | |
+| &nbsp;&nbsp;&nbsp;├─ Row headers (HeaderItem) | `Week 49` | |
+| &nbsp;&nbsp;&nbsp;└─ 42 days (DataItem) | `Tuesday 13 October 2026, week 42` (today adds `, today`) | GridItem, TableItem, SelectionItem |
+
+The window, the month title and both buttons come before the grid and **Today** after it,
+in the order of Tab. Keyboard focus is reported on the focused button or, for the grid, on
+the selected day. A day or week header is identified by its date, so another month is made
+of other elements; days past the supported range are disabled.
+
+One change raises one announcement:
+
+| Change | Events |
+| --- | --- |
+| Tab, or a press on another control | Focus changed |
+| Another day on the grid, in this month or another | Focus changed and ElementSelected, both on the day |
+| Another month while a button has the keyboard | LiveRegionChanged on the month title |
+| Another day of the same month while a button has the keyboard | ElementSelected |
+
+Another month also raises StructureChanged on the grid, and a client's Invoke raises
+Invoked. Events are raised only while `UiaClientsAreListening`, and the provider is
+created only when a client asks or listens, so without one there is no extra work. Calls
+arrive on other threads: they read a copy of the pop-up's state, and Invoke, Select and
+SetFocus are posted to the window, so they take effect after the call returns. Invoke
+itself leaves the focus alone, but clients call SetFocus first by default
+(`IUIAutomation2::AutoSetFocus`). Before the
+window is destroyed the provider is disconnected; later calls return
+`UIA_E_ELEMENTNOTAVAILABLE`.
 
 The window, its class and its Direct2D surface exist only while it is open, and it
 has no timer. Its colors are one set (`CalendarColors`): the two system colors under
@@ -58,8 +119,10 @@ including *Match taskbar*.
 
 The development example `calendar_popup` in `clock-app` opens the window without the
 clock, for desktop tests; its flags are listed at the top of the source.
+`scripts/test-rust-calendar.ps1` drives it in CI with keys, clicks and a UI Automation
+client.
 
-## UI Automation provider
+## The clock's UI Automation provider
 
 * One element per visible clock window (`accessibility.rs`, `IRawElementProviderSimple` +
   `IInvokeProvider`, server-side, host provider from the HWND). The Windows-clock

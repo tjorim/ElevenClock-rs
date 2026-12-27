@@ -7,6 +7,7 @@ on:
       - 'Cargo.lock'
       - 'crates/**'
       - 'assets/**'
+      - 'scripts/block-wsl-prompt.ps1'
       - 'scripts/test-rust-calendar.ps1'
       - 'scripts/test-rust-lifecycle.ps1'
       - 'scripts/test-rust-taskbar.ps1'
@@ -48,6 +49,11 @@ jobs:
       - run: cargo +stable build -p clock-app -p clock-windows --bins --example taskbar_probe --target ${{ matrix.target }} --locked
       - run: cargo +stable build -p clock-app --example overlay_evidence --target ${{ matrix.target }} --locked
       - run: cargo +stable build -p clock-app --example calendar_popup --target ${{ matrix.target }} --locked
+      # Its terminal takes the focus from any desktop test below.
+      - name: Keep the hosted image's WSL offer off the desktop
+        if: startsWith(matrix.runner, 'windows-11')
+        shell: pwsh
+        run: ./scripts/block-wsl-prompt.ps1
       # Taskbar discovery evidence: prepares the hosted desktop, then
       # real shell discovery, screenshots, Explorer restart and helper lifetime.
       - name: Actual shell discovery, screenshots, restart and helper lifetime
