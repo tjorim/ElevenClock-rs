@@ -343,7 +343,7 @@ try {
     Click $auto
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1) 'Clicking the automatic checkbox must check it'
     Click (Control $window 0 1105)
-    Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*true') 'Enabled consent was not persisted'
+    Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*true') "Enabled consent was not persisted; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
     Click (Control $window 0 2)
     Wait-Settings $false 'Cancel to close Settings after enabling checks'
     $again = Start-Process $Executable -PassThru
@@ -355,8 +355,9 @@ try {
     $auto = Control $window $PAGE.Support 1110
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1) 'Enabled consent must be checked after reopening Settings'
     Click $auto
+    Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Clicking the automatic checkbox must clear it'
     Click (Control $window 0 1105)
-    Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*false') 'Disabled consent was not persisted'
+    Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*false') "Disabled consent was not persisted; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
     Show-Page $window 0
     $steps.consent = 'Automatic-check consent persisted when enabled, survived a reopen and was switched back off'
 
