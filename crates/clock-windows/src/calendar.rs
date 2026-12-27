@@ -4,6 +4,10 @@
 //!
 //! Everything in this file is portable and tested on any host. The native
 //! Direct2D/Win32 window and drawing surface live in `calendar/native.rs`.
+//! What a screen reader is told is modelled in [`tree`] and served on Windows by
+//! `calendar/provider.rs`.
+pub mod tree;
+
 use crate::{
     render::{BASE_DPI, PixelSize, scale_dip},
     theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
@@ -623,6 +627,8 @@ pub fn place_popup(
 
 #[cfg(windows)]
 mod native;
+#[cfg(windows)]
+mod provider;
 #[cfg(windows)]
 pub use native::{CalendarPopup, default_anchor, monitor_work_area};
 

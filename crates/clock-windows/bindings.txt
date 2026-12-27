@@ -553,3 +553,26 @@ Windows.Win32.CB_GETLBTEXTLEN
 Windows.Win32.COINIT_APARTMENTTHREADED
 Windows.Win32.COINIT_DISABLE_OLE1DDE
 Windows.Win32.OFN_NOCHANGEDIR
+Windows.Win32.IRawElementProviderFragment::{Navigate, GetRuntimeId, get_BoundingRectangle, GetEmbeddedFragmentRoots, SetFocus, get_FragmentRoot}
+Windows.Win32.IRawElementProviderFragmentRoot::{ElementProviderFromPoint, GetFocus}
+Windows.Win32.IGridProvider::{GetItem, get_RowCount, get_ColumnCount}
+Windows.Win32.ITableProvider::{GetRowHeaders, GetColumnHeaders, get_RowOrColumnMajor}
+Windows.Win32.ISelectionProvider::{GetSelection, get_CanSelectMultiple, get_IsSelectionRequired}
+Windows.Win32.IGridItemProvider::{get_Row, get_Column, get_RowSpan, get_ColumnSpan, get_ContainingGrid}
+Windows.Win32.ITableItemProvider::{GetRowHeaderItems, GetColumnHeaderItems}
+Windows.Win32.ISelectionItemProvider::{Select, AddToSelection, RemoveFromSelection, get_IsSelected, get_SelectionContainer}
+Windows.Win32.NavigateDirection_Parent
+Windows.Win32.NavigateDirection_NextSibling
+Windows.Win32.NavigateDirection_PreviousSibling
+Windows.Win32.NavigateDirection_FirstChild
+Windows.Win32.NavigateDirection_LastChild
+Windows.Win32.RowOrColumnMajor_RowMajor
+Windows.Win32.StructureChangeType_ChildrenInvalidated
+Windows.Win32.UiaRect
+Windows.Win32.SafeArrayCreateVector
+Windows.Win32.SafeArrayPutElement
+Windows.Win32.SafeArrayDestroy
+Windows.Win32.SafeArrayGetElement
+Windows.Win32.SafeArrayGetUBound
+Windows.Win32.VT_UNKNOWN
+Windows.Win32.WM_SETFOCUS
