@@ -106,6 +106,10 @@ export function setupEditor(updatePreview) {
   }
   document.getElementById('copy-format').addEventListener('click', () => copy(input.value, 'Format copied. Paste it into the app’s format editor.'));
   document.getElementById('copy-template').addEventListener('click', () => links && copy(links.web, 'Template link copied. It includes your format text, font size and theme.'));
+  // The browser does not say whether anything opened, so always say what to do if not.
+  open.addEventListener('click', () => {
+    if (links) status.textContent = 'If the app did not open, choose Enable template links in its Settings → Templates, then try again.';
+  });
   const loadTemplate = createTemplateLoader(
     () => ({ format: input.value, font: font.value, theme: theme.value }),
     template => { input.value = template.format; font.value = String(template.font); theme.value = template.theme; refresh(true); },

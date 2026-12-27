@@ -199,7 +199,7 @@ main section > * { max-width: 1000px; margin-left: auto; margin-right: auto; }
 .template-inspector .playground { display: block; }
 .template-inspector .playground textarea { width: 100%; margin-top: .5rem; }
 .template-inspector .preview { margin-top: 1rem; }
-.template-inspector #share-help { font-size: .88rem; }
+.template-inspector :is(#share-help, .open-help) { font-size: .88rem; }
 .template-inspector .editor-actions { font-size: .9rem; }
 .visual-editor .token-palette { font-size: .85rem; }
 .token-palette, .editor-actions, .literal-controls, .template-controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: 1rem; }
