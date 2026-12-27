@@ -395,12 +395,12 @@ try {
     $combo = Control $window $PAGE.Interaction 1329
     Assert (-not [SettingsNative]::IsWindowEnabled($combo)) 'The theme list must be disabled for the Windows calendar'
     Click (Control $window $PAGE.Interaction 1318)
-    Assert ([SettingsNative]::IsWindowEnabled($combo)) 'The ElevenClock calendar must enable the theme list'
+    Wait-Until { [SettingsNative]::IsWindowEnabled($combo) } 'The ElevenClock calendar must enable the theme list'
     Assert ([SettingsNative]::AccessibleName($combo) -like 'Calendar theme*') "Theme list is named '$([SettingsNative]::AccessibleName($combo))'"
     Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow the clock') "Following the clock must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
     Focus-Themes
     Wait-Until { (Entries) -eq 6 } 'The theme file was not listed'
-    Assert ((Theme-Line) -like 'harness-broken.json cannot be used:*') "The broken file is not named: '$(Theme-Line)'"
+    Wait-Until { (Theme-Line) -like 'harness-broken.json cannot be used:*' } 'The broken file is not named'
     Press 0x23                     # End: the last entry, the theme file
     Wait-Until { (Chosen-Theme) -eq 'Harness theme' } "End chose '$(Chosen-Theme)'"
     Capture-Window $window 'theme.png'
@@ -412,7 +412,7 @@ try {
     [IO.File]::WriteAllText($goodFile, '{ "version": 1, "name": "Harness theme" }')
     Restart-Settings
     Assert ((Chosen-Theme) -eq 'harness-good.json (cannot be used)') "The broken choice shows as '$(Chosen-Theme)'"
-    Assert ((Theme-Line) -like 'This theme cannot be used:*follows the clock.') "Problem not named: '$(Theme-Line)'"
+    Wait-Until { (Theme-Line) -like 'This theme cannot be used:*follows the clock.' } 'Problem not named'
     Capture-Window $window 'theme-broken.png'
 
     Focus-Themes
@@ -437,7 +437,7 @@ try {
     }
     Click (Control $window $PAGE.Interaction 1330)
     Wait-Until { Test-Path -LiteralPath $themes -PathType Container } 'The themes folder was not created'
-    Wait-Until { (Themes-Windows).Count -gt 0 } 'The themes folder was not opened'
+    Wait-Until { @(Themes-Windows).Count -gt 0 } 'The themes folder was not opened'
     Themes-Windows | ForEach-Object { $_.Quit() }
 
     # Back to the defaults for the steps that follow.
