@@ -817,10 +817,11 @@ impl Platform for NativePlatform {
         let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
         let popup = CalendarPopup::open(&self.renderer, anchor, look.today, colors)
             .map_err(|error| error.to_string())?;
-        // Without the keyboard it could be closed neither by Escape nor by a
-        // click elsewhere.
-        if !popup.is_open() || !popup.focused() {
-            return Err("Windows did not give it the focus".into());
+        if !popup.is_open() {
+            return Err("it was closed while opening".into());
+        }
+        if !popup.focused() {
+            logging::log("calendar pop-up opened without the keyboard: Windows refused the focus");
         }
         self.popup = Some(popup);
         Ok(())
