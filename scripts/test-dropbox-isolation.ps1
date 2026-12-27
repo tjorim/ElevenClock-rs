@@ -35,7 +35,7 @@ try {
         if (Get-LocalUser $name -ErrorAction SilentlyContinue) { Remove-LocalUser $name }
         New-LocalUser $name -Password $password -PasswordNeverExpires | Out-Null
     }
-    # The recipe from docs/managed-deployment.md, applied to the reports folder.
+    # The recipe from docs/inventory.md, applied to the reports folder.
     $reports = "$root\reports"
     icacls $reports /inheritance:r | Out-Null
     icacls $reports /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null

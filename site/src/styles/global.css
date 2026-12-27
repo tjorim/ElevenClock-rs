@@ -322,6 +322,7 @@ footer a { color: var(--mint); }
   background: rgba(100, 216, 203, 0.2);
   font-weight: 700;
 }
+.docs-sidebar nav .developer-docs { margin-top: 1.2rem; color: var(--muted); }
 .toc summary { cursor: pointer; font-weight: 600; }
 .toc ul { padding-left: 1.2rem; }
 .toc li { margin: 0.5rem 0; }
@@ -538,6 +539,7 @@ kbd { font: 0.9em "Cascadia Code", Consolas, ui-monospace, monospace; border: 1p
   .docs-sidebar nav h2 { flex-basis: 100%; margin-left: 0; }
   .docs-sidebar nav a { border: 1px solid var(--line); border-radius: 999px; padding: 0.25rem 0.8rem; }
   .docs-sidebar nav a[aria-current="page"] { border-color: var(--orange); }
+  .docs-sidebar nav .developer-docs { flex-basis: 100%; margin-top: 0.8rem; border: 0; padding-left: 0; }
 }
 
 @media (max-width: 760px) {

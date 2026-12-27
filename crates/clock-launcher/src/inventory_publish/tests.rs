@@ -120,7 +120,7 @@ fn publication_status_is_local_on_failure_and_cleared_on_success() {
     assert_eq!(crate::inventory::read_latest(&local_path).unwrap(), saved);
 }
 
-/// Manual check against a real drop-box folder (see docs/managed-deployment.md):
+/// Manual check against a real drop-box folder (see docs/inventory.md):
 /// `ELEVENCLOCK_DROP_BOX=<folder> cargo test -p clock-launcher drop_box_folder -- --ignored`.
 /// Publishes twice, so the second write exercises the rewrite-without-read path.
 #[test]

@@ -159,7 +159,7 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
           <p>For your own PC. Run the setup file for a per-user installation, Start
             menu shortcut and Windows uninstaller. Template links are registered
             for your account when available.</p>
-          <a href={siteUrl('docs/guide/#install')}>Installation guide</a>
+          <a href={siteUrl('docs/user-guide/#install')}>Installation guide</a>
         </article>
         <article>
           <h4>Portable ZIP</h4>
@@ -167,7 +167,7 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
             <code>elevenclock-rs.exe</code>. Exit and replace the executable to update;
             template links are offered when you first open this website from
             Settings.</p>
-          <a href={siteUrl('docs/guide/#install')}>Portable instructions</a>
+          <a href={siteUrl('docs/user-guide/#use-the-portable-zip')}>Portable instructions</a>
         </article>
         <article>
           <h4>Managed ZIP</h4>
@@ -179,7 +179,9 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
       </div>
       <p>All three run for your Windows account without elevation. A deployment manager
         is an organizational role, not a Windows administrator account. Use one mode
-        per account; the installer and managed copy share a folder and cannot coexist.</p>
+        per account; the installer and managed copy share a folder and cannot coexist.
+        <a href={siteUrl('docs/choosing-a-package/')}>Choosing a package</a> compares them
+        for administrators.</p>
       <p class="note">Releases are not code-signed yet, so Windows may say <em>“Windows
         protected your PC”</em>. Choose <strong>More info</strong>, then
         <strong>Run anyway</strong>. Each release lists SHA-256 checksums.</p>
@@ -231,13 +233,16 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
           For a portable copy, disable startup and template links in Settings, exit,
           then delete its folder. For a managed copy, ask your deployment manager;
           the <a href={siteUrl('docs/managed-deployment/')}>managed guide</a> explains removal.
-          Saved preferences and local presets are retained.</p>
+          Saved preferences and local presets are retained.
+          The <a href={siteUrl('docs/user-guide/#uninstall')}>user guide</a> has the steps.</p>
       </details>
       <details>
         <summary>Something is wrong. Where do I get help?</summary>
         <p>Open <strong>Settings &gt; Support</strong>, click <strong>Copy diagnostics</strong>
           and paste it into a <a href={`${repository}/issues/new`}>new issue</a>.
-          The report contains no user name, paths or window titles.</p>
+          The report contains no user name, paths or window titles. The
+          <a href={siteUrl('docs/user-guide/#when-something-is-wrong')}>user guide</a> lists
+          common problems.</p>
       </details>
     </section>
   </main>
