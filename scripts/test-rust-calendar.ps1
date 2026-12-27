@@ -31,6 +31,7 @@ public static class CalendarEvidence {
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
+    [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint code);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
     public static IntPtr Find(int process, string title) {
         IntPtr found = IntPtr.Zero;
@@ -118,7 +119,7 @@ $fixture.Text = 'Calendar foreground fixture'
 $fixture.StartPosition = 'Manual'
 $fixture.TopMost = $true
 $fixture.Bounds = New-Object Drawing.Rectangle(100, 100, 400, 240)
-function Click-Fixture {
+function Click-Fixture([switch]$RefuseFocus) {
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         [Windows.Forms.Application]::DoEvents()
@@ -128,7 +129,9 @@ function Click-Fixture {
         foreach ($wait in 1..10) {
             [Windows.Forms.Application]::DoEvents()
             if ([CalendarEvidence]::GetForegroundWindow() -eq $fixture.Handle) {
-                [CalendarEvidence]::AllowSetForegroundWindow(-1) | Out-Null
+                if ($RefuseFocus) {
+                    if (![CalendarEvidence]::LockSetForegroundWindow(1)) { throw 'Locking the foreground failed' }
+                } else { [CalendarEvidence]::AllowSetForegroundWindow(-1) | Out-Null }
                 return
             }
             Start-Sleep -Milliseconds 50
@@ -138,10 +141,10 @@ function Click-Fixture {
 }
 
 $started = New-Object Collections.Generic.List[Diagnostics.Process]
-function Start-Calendar([string]$Name, [string[]]$Extra = @()) {
+function Start-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFocus) {
     $resultFile = Join-Path $output "$Name.result.txt"
     $arguments = @('--today', $today, '--result-file', "`"$resultFile`"") + $Extra
-    Click-Fixture
+    Click-Fixture -RefuseFocus:$RefuseFocus
     $watch = [Diagnostics.Stopwatch]::StartNew()
     # No new window: a console of its own would compete for the foreground.
     $process = Start-Process $exe -ArgumentList $arguments -PassThru -NoNewWindow `
@@ -150,8 +153,8 @@ function Start-Calendar([string]$Name, [string[]]$Extra = @()) {
     $started.Add($process)
     [pscustomobject]@{ Name = $Name; Process = $process; Window = [IntPtr]::Zero; Watch = $watch; ResultFile = $resultFile }
 }
-function Open-Calendar([string]$Name, [string[]]$Extra = @()) {
-    $run = Start-Calendar $Name $Extra
+function Open-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFocus) {
+    $run = Start-Calendar $Name $Extra -RefuseFocus:$RefuseFocus
     while ($run.Window -eq [IntPtr]::Zero -and !$run.Process.HasExited -and $run.Watch.ElapsedMilliseconds -lt 20000) {
         $run.Window = [CalendarEvidence]::Find($run.Process.Id, $title)
         if ($run.Window -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 2 }
@@ -205,8 +208,8 @@ function Send-Key($Run, [string]$Key) {
     [Windows.Forms.SendKeys]::SendWait($Key)
     Start-Sleep -Milliseconds 150
 }
-function Send-Click($Run, [int[]]$At, [string]$What) {
-    Assert-InFront $Run "the click on $What"
+function Send-Click($Run, [int[]]$At, [string]$What, [switch]$Unfocused) {
+    if (!$Unfocused) { Assert-InFront $Run "the click on $What" }
     $rect = Get-WindowRectangle $Run.Window
     $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
     $x = [int]($rect.Left + $At[0] * $scale); $y = [int]($rect.Top + $At[1] * $scale)
@@ -401,6 +404,20 @@ try {
         [CalendarEvidence]::Press()
         Assert-Closed $run 'a click elsewhere closes with exit code 0' 'closing by a click elsewhere keeps the date' $today
         Assert-Check 'a click elsewhere keeps the focus there' ([CalendarEvidence]::GetForegroundWindow() -ne $fixture.Handle) 'the focus went back'
+    }
+    Invoke-Scenario 'focus refused' {
+        $run = Open-Calendar 'refused' -RefuseFocus
+        Start-Sleep -Milliseconds 1000
+        [Windows.Forms.Application]::DoEvents()
+        $kept = [CalendarEvidence]::GetForegroundWindow() -eq $fixture.Handle
+        [CalendarEvidence]::LockSetForegroundWindow(2) | Out-Null
+        if (!$kept) { throw "the focus was not refused; foreground process: '$(Get-ForegroundName)'" }
+        Assert-Check 'stays open without the focus' ([CalendarEvidence]::Find($run.Process.Id, $title) -eq $run.Window) 'the calendar is gone'
+        Send-Click $run $layout.day9December '9 December' -Unfocused
+        Assert-Check 'a click gives it the focus' ([CalendarEvidence]::GetForegroundWindow() -eq $run.Window) "foreground process: '$(Get-ForegroundName)'"
+        Send-Key $run '{RIGHT}'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar without focus closes with exit code 0' 'the click and the keys select the expected date' '2026-12-10'
     }
     Invoke-Scenario 'idle CPU' {
         $run = Open-Calendar 'idle' @('--no-dismiss')
