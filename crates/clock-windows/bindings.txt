@@ -583,3 +583,8 @@ Windows.Win32.SafeArrayGetElement
 Windows.Win32.SafeArrayGetUBound
 Windows.Win32.VT_UNKNOWN
 Windows.Win32.WM_SETFOCUS
+Windows.Win32.DRIVE_FIXED
+Windows.Win32.GetDriveTypeW
+Windows.Win32.GetFileAttributesW
+Windows.Win32.MB_DEFBUTTON2
+Windows.Win32.IDNO

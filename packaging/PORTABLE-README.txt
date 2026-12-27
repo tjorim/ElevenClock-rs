@@ -29,8 +29,9 @@ Updating
 Templates
   Settings > Templates can share format and appearance links and save named local
   presets. Select Enable template links there to open elevenclock:// links with
-  this copy, without administrator rights. Disable them before moving/deleting
-  the executable. Review an imported template, then Apply to change the clock.
+  this copy, without administrator rights; Website editor also offers this once.
+  After moving or renaming the folder, select Enable template links again. Disable
+  them before deleting the executable. Review an imported template, then Apply to change the clock.
   Sharing includes format literals, font size and theme; startup stays local.
 
 Where your data lives

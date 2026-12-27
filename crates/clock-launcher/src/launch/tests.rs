@@ -60,6 +60,9 @@ struct FakeHost {
     template_owned: bool,
     template_restored: bool,
     template_restore_fails: bool,
+    template_foreign: bool,
+    template_register_fails: bool,
+    template_registrations: usize,
 }
 impl FakeHost {
     fn new() -> Self {
@@ -78,6 +81,9 @@ impl FakeHost {
             template_owned: false,
             template_restored: false,
             template_restore_fails: false,
+            template_foreign: false,
+            template_register_fails: false,
+            template_registrations: 0,
         }
     }
     fn logged(&self, line: &str) -> bool {
@@ -90,6 +96,20 @@ impl FakeHost {
 impl Host for FakeHost {
     fn installer_entry_present(&mut self) -> bool {
         self.installer
+    }
+    fn register_template_handler(&mut self, app: &Path) -> io::Result<Registration> {
+        // Only for a copy that is in place and has just been started.
+        assert!(app.is_file() && !self.started.is_empty());
+        self.template_registrations += 1;
+        if self.template_register_fails {
+            Err(io::Error::other("registry unavailable"))
+        } else if self.template_foreign {
+            Ok(Registration::OtherOwner)
+        } else if std::mem::replace(&mut self.template_owned, true) {
+            Ok(Registration::AlreadyOn)
+        } else {
+            Ok(Registration::Added)
+        }
     }
     fn remove_template_handler(&mut self, app: &Path) -> io::Result<bool> {
         self.template_removal_saw_app = app.is_file();
@@ -258,7 +278,8 @@ fn a_first_launch_deploys_the_app_the_launcher_and_the_state_file_then_starts() 
         [
             "elevenclock-rs-launcher.exe",
             "elevenclock-rs.exe",
-            "source.txt"
+            "source.txt",
+            "template-links.txt",
         ]
     );
     assert_eq!(host.started, [(world.layout().app(), Vec::new())]);
@@ -294,7 +315,8 @@ fn an_update_and_a_rollback_both_follow_the_central_copy() {
         [
             "elevenclock-rs-launcher.exe",
             "elevenclock-rs.exe",
-            "source.txt"
+            "source.txt",
+            "template-links.txt",
         ]
     );
 }
@@ -456,7 +478,8 @@ fn an_interrupted_copy_leaves_the_old_exe_working() {
         [
             "elevenclock-rs-launcher.exe",
             "elevenclock-rs.exe",
-            "source.txt"
+            "source.txt",
+            "template-links.txt",
         ]
     );
 
@@ -809,6 +832,122 @@ fn deployed() -> World {
 }
 
 #[test]
+fn the_first_setup_turns_template_links_on_once() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    let mut host = FakeHost::new();
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    assert!(host.template_owned && world.layout().links().is_file());
+    assert!(host.logged("template links registered"));
+
+    // A second start and an update write nothing.
+    assert_eq!(launch(&mut host, &ctx, &login()), Exit::Done);
+    world.publish(NEW);
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    assert_eq!(world.local_app(), Some(app(NEW)));
+    assert_eq!(host.template_registrations, 1);
+}
+
+#[test]
+fn template_links_the_user_turned_off_stay_off() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    let mut host = FakeHost::new();
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    host.template_owned = false;
+    world.publish(NEW);
+    host.instance = Instance::Running;
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    host.instance = Instance::Free;
+    assert_eq!(launch(&mut host, &ctx, &login()), Exit::Done);
+    assert!(!host.template_owned);
+    assert_eq!(host.template_registrations, 1);
+}
+
+#[test]
+fn an_existing_copy_gets_template_links_at_its_next_start_even_while_running() {
+    let world = deployed();
+    // As a launcher from before this left it.
+    fs::remove_file(world.layout().links()).unwrap();
+    let ctx = world.launched_locally();
+    let mut host = FakeHost::new();
+    host.instance = Instance::Running;
+    assert_eq!(launch(&mut host, &ctx, &login()), Exit::Done);
+    assert!(host.template_owned && host.errors.is_empty());
+    assert!(world.layout().links().is_file());
+}
+
+#[test]
+fn template_links_that_are_already_on_or_someone_elses_are_decided_for_good() {
+    for foreign in [false, true] {
+        let world = World::with_app(OLD);
+        let ctx = world.launched_from_share();
+        let mut host = FakeHost::new();
+        host.template_foreign = foreign;
+        host.template_owned = !foreign;
+        assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+        assert!(world.layout().links().is_file());
+        // The other owner goes away, or the user turns ours off.
+        host.template_foreign = false;
+        host.template_owned = false;
+        assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+        assert_eq!(host.template_registrations, 1);
+        assert!(!host.template_owned);
+    }
+}
+
+#[test]
+fn a_failed_link_registration_is_logged_and_tried_again() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    let mut host = FakeHost::new();
+    host.template_register_fails = true;
+    assert_eq!(launch(&mut host, &ctx, &login()), Exit::Done);
+    assert_eq!(host.started.len(), 1);
+    assert!(host.errors.is_empty());
+    assert!(host.logged_starting("template links not registered:"));
+    assert!(!world.layout().links().exists());
+
+    host.template_register_fails = false;
+    assert_eq!(launch(&mut host, &ctx, &login()), Exit::Done);
+    assert!(host.template_owned && world.layout().links().is_file());
+}
+
+#[test]
+fn template_links_wait_for_a_start() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    let mut host = FakeHost::new();
+    host.start_fails = true;
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::StartFailed);
+    assert_eq!(host.template_registrations, 0);
+}
+
+#[test]
+fn uninstall_forgets_the_link_decision_only_with_the_app() {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    let mut host = FakeHost::new();
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+
+    // Refused or stopped early: the record stays.
+    host.instance = Instance::Running;
+    assert_eq!(uninstall(&mut host, &ctx), Exit::UninstallIncomplete);
+    host.instance = Instance::Free;
+    host.template_removal_fails = true;
+    assert_eq!(uninstall(&mut host, &ctx), Exit::UninstallIncomplete);
+    assert!(world.layout().links().is_file());
+
+    host.template_removal_fails = false;
+    assert_eq!(uninstall(&mut host, &ctx), Exit::Done);
+    assert!(!world.layout().links().exists() && !host.template_owned);
+
+    // A new deployment is a first setup again.
+    assert_eq!(launch(&mut host, &ctx, &interactive()), Exit::Done);
+    assert!(host.template_owned);
+}
+
+#[test]
 fn uninstall_removes_the_known_files_and_nothing_else() {
     let world = deployed();
     fs::write(world.layout().launcher_old(), b"parked").unwrap();
@@ -922,6 +1061,25 @@ fn uninstall_reports_a_file_it_could_not_remove() {
     assert!(world.local_app().is_none() && host.key.removed);
 }
 
+#[test]
+fn an_uninstall_that_keeps_the_app_keeps_the_link_record() {
+    for conflict in [false, true] {
+        let world = deployed();
+        // A folder cannot be removed as a file, so the "app" stays.
+        fs::remove_file(world.layout().app()).unwrap();
+        fs::create_dir(world.layout().app()).unwrap();
+        let mut host = FakeHost::new();
+        host.template_owned = true;
+        host.template_restore_fails = conflict;
+        assert_eq!(
+            uninstall(&mut host, &world.launched_from_share()),
+            Exit::UninstallIncomplete
+        );
+        assert_eq!(host.template_restored, !conflict);
+        assert_eq!(world.layout().links().exists(), !conflict);
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn incomplete_uninstall_restores_only_the_handler_it_removed_when_the_app_remains() {
@@ -943,6 +1101,8 @@ fn incomplete_uninstall_restores_only_the_handler_it_removed_when_the_app_remain
         );
         assert!(app.is_file());
         assert_eq!(host.template_restored, owned && !conflict);
+        // Links that could not be put back are set up again at the next start.
+        assert_eq!(world.layout().links().exists(), !(owned && conflict));
         if owned && conflict {
             assert!(host.logged_starting("template link registration not restored:"));
         }

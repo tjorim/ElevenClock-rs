@@ -54,6 +54,10 @@ off), and for the calendar's [layout](interaction.md#layout) `calendar_spacing` 
 or `large`; absent means comfortable) and the `calendar_hide_today` and
 `calendar_hide_selected_day` flags; they are stored only when chosen. A spacing that is
 unknown is read as comfortable, and the rest of the preferences is kept.
+Version 14 also added `template_links_declined`, stored only after the user answers **No**
+to [turning template links on](templates.md#windows-link-registration). It is not part of
+the Settings draft: it is saved at once with the committed preferences, later saves keep
+it, and nothing is written while saving is blocked.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
@@ -116,7 +120,8 @@ Version 2 adds the editable `update_check_enabled` flag and private update histo
 `last_update_check` (UTC epoch seconds or none), `last_notified_version` (or none),
 and `backoff_until` (UTC epoch seconds). The `v14-defaults.json` and `v14-custom.json`
 fixtures record the expected migrated values, and `v14-calendar-theme.json`,
-`v14-calendar-layout.json` and `v14-background.json` the version 14 choices. `v13-defaults.json`, `v13-custom.json` and `v13-app-calendar.json` remain as
+`v14-calendar-layout.json`, `v14-background.json` and `v14-template-links-declined.json`
+the version 14 choices. `v13-defaults.json`, `v13-custom.json` and `v13-app-calendar.json` remain as
 version 13 inputs. `v12-defaults.json`, `v12-custom.json`, `v12-left-covered.json` (a stored
 covering choice) and `v12-placement.json` (the placement fields) remain as version 12
 inputs;
