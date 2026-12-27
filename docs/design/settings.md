@@ -8,12 +8,28 @@ One window, seven pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 | Page | Contents |
 | --- | --- |
 | Date and time | Preset list (from `clock_core::format::PRESETS`, plus *Custom format*), multi-line format editor, live preview, token help |
-| Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour via the standard Windows colour dialog (ignored under a high-contrast theme) |
+| Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour and custom [background colour](#custom-background-colour), each a checkbox and a button for the standard Windows colour dialog (both ignored under a high-contrast theme) |
 | Interaction | The left-click action: open the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) (the page notes that a left click then no longer opens Windows notifications, and Win+N does) or a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). With the ElevenClock calendar, a [theme](../calendar-themes.md) list, **Open themes folder** and a line naming a problem or contrast warning, which does not block Apply |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
 | Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version and the [update controls](#version-and-update-checks) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
+
+### Custom background colour
+
+Off by default. It replaces the theme's background, including *Match taskbar*. Without
+a custom text colour the text is black or white, whichever has more contrast with it. A
+chosen text colour is kept; if the two chosen colours are hard to read together (a
+contrast below 4.5 to 1), the page says so below them, without blocking Apply.
+
+| Where | Color |
+| --- | --- |
+| The clock, a second clock, and a clock off the taskbar | The custom background |
+| A covered notification area that is part of the clock's window | The custom background |
+| The cover over the Windows clock, or over the notification area alone, when the clock is elsewhere | As before: it blends into the taskbar |
+
+The 1px taskbar line that *Match taskbar* reproduces is not drawn over a custom
+background. *Match taskbar* then samples the taskbar only where such a cover needs it.
 
 ### Position page
 

@@ -53,7 +53,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | Settings page | What you can change |
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
-| Appearance | Primary display only or all displays; font size 6–24 pt; theme System, Light or Dark |
+| Appearance | Primary display only or all displays; font family, size 6–24 pt, bold, italic and alignment; theme System, Light, Dark or Match taskbar; a custom text color and background color |
 | Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md) for the ElevenClock calendar |
 | Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
