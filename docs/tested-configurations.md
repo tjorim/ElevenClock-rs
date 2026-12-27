@@ -69,9 +69,10 @@ The script cannot see timer-wake or discovery rates.
   and UI Automation Invoke and reads the clipboard back, also while the script holds the
   clipboard. It also draws each built-in theme, a theme file and a broken one, and the
   Settings check chooses themes and opens the themes folder. The pop-up check also opens
-  each spacing and choice of hidden parts, clicks in compact and large spacing, uses keys
+  each spacing with the Today button and selected day hidden or shown, and without week
+  numbers, clicks in compact and large spacing and without week numbers, uses keys
   in large and T and Ctrl+C without their buttons, reads the UI Automation children,
-  applies another layout to an open pop-up and checks that comfortable is used where
+  applies another layout to an open pop-up (also hiding the week numbers) and checks that comfortable is used where
   large does not fit beside an anchor; the Settings check saves and reopens the layout
   choices. It does not check theme
   fonts wider than the usual one, or a changed file at a second opening. It does not check that the copy announcement reaches a client, how cut-off
