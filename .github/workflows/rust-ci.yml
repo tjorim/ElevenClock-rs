@@ -131,9 +131,17 @@ jobs:
       - name: Native template links, sharing and local presets
         shell: pwsh
         run: ./scripts/test-rust-templates.ps1
+      # Only a debug build can have something to announce before the version is raised.
+      - name: Debug build with an update to announce
+        shell: pwsh
+        run: cargo build -p clock-app --features whats-new-test --target x86_64-pc-windows-msvc --locked
+      # Writes the machine policy on this disposable runner and opens the browser.
+      - name: What's new after an update
+        shell: pwsh
+        run: ./scripts/test-rust-whats-new.ps1 -DisposableMachine
       - name: High contrast, keyboard and real display-scaling feasibility
         shell: powershell
-        run: ./scripts/test-rust-ui-environment.ps1
+        run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
       # A build you can run. x64 only; not a release package.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

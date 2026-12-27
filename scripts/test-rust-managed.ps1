@@ -145,6 +145,7 @@ try {
         Assert ($control -ne [IntPtr]::Zero) "Update control $id is missing from Settings"
         Assert (![ManagedWindow]::IsWindowVisible($control)) "Managed mode must hide update control $id"
     }
+    Assert ([ManagedWindow]::IsWindowVisible((Control $window $PAGE.Support 1510))) 'Managed mode must show What''s new'
     [ManagedWindow]::SendMessage($window, 0x0111, [IntPtr]1109, [IntPtr]::Zero) | Out-Null
     # A started check disables the button until it completes.
     Assert ([ManagedWindow]::IsWindowEnabled((Control $window $PAGE.Support 1109))) 'Synthetic Check now must not start a managed check'
