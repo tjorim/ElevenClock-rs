@@ -204,6 +204,27 @@ function Find-Clock([Diagnostics.Process]$P) {
     }
     throw "Another window covers the clock at $x,$y; foreground process: '$(Get-ForegroundName)'"
 }
+# Put an ordinary window in front, as in normal use. On a hosted desktop whose Explorer was
+# just restarted, a closed search panel can keep the foreground, and Windows can then
+# refuse the calendar the focus.
+function Show-Fixture([Windows.Forms.Form]$Form) {
+    $Form.StartPosition = 'Manual'
+    $Form.TopMost = $true
+    $Form.Bounds = New-Object Drawing.Rectangle(100, 100, 400, 240)
+    $Form.Show()
+    foreach ($attempt in 1..10) {
+        [Windows.Forms.Application]::DoEvents()
+        $point = $Form.PointToScreen([Drawing.Point]::new(60, 80))
+        [Lifecycle]::SetCursorPos($point.X, $point.Y) | Out-Null
+        [Lifecycle]::Press()
+        foreach ($wait in 1..10) {
+            [Windows.Forms.Application]::DoEvents()
+            if ([Lifecycle]::GetForegroundWindow() -eq $Form.Handle) { return }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    throw "The test's own window did not come to the front; foreground process: '$(Get-ForegroundName)'"
+}
 function Click-Clock([Diagnostics.Process]$P, [Diagnostics.Stopwatch]$Since) {
     $x, $y = Find-Clock $P
     [Lifecycle]::SetCursorPos($x, $y) | Out-Null
@@ -311,12 +332,15 @@ try {
         $preferences = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs/preferences.dat'
         $steps = [ordered]@{}
         $results.steps.calendar = $steps
+        $fixture = New-Object Windows.Forms.Form
+        $fixture.Text = 'Lifecycle fixture'
         try {
             Wait-Until { (Overlay-Count $app) -gt 0 } 20 'a visible clock'
             Find-Clock $app | Out-Null
             Set-ClickAction $app 1318
             if ((Get-Content $preferences -Raw) -notmatch '"app_calendar"\s*:\s*true') { throw 'The chosen calendar was not saved' }
 
+            Show-Fixture $fixture
             $since = [Diagnostics.Stopwatch]::new()
             Click-Clock $app $since
             # Includes 40 ms with the button down and polling: evidence, not a limit.
@@ -325,7 +349,7 @@ try {
             $window = Calendar $app
             if ($window -eq [IntPtr]::Zero) { throw 'A click on the clock did not open the calendar' }
             Start-Sleep -Milliseconds 500
-            if ([Lifecycle]::GetForegroundWindow() -ne $window) { throw 'The calendar did not get the focus after a click on the clock' }
+            if ([Lifecycle]::GetForegroundWindow() -ne $window) { throw "The calendar did not get the focus after a click on the clock; foreground process: '$(Get-ForegroundName)'" }
             Capture-Desktop 'calendar-from-clock'
             Click-Clock $app
             Wait-Until { (Calendar $app) -eq [IntPtr]::Zero } 5 'a second click on the clock to close the calendar'
@@ -352,7 +376,7 @@ try {
             $steps.windows = @([Lifecycle]::Describe([uint32]$app.Id))
             Capture-Desktop 'calendar-failure'
             throw
-        }
+        } finally { $fixture.Dispose() }
         Write-Host "Calendar from the clock: $($steps.clickToWindowMs) ms from click to window, focus after Invoke: $($steps.focusAfterInvoke)"
     }
 
