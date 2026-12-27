@@ -40,12 +40,18 @@ const presets = [
               <div class="tray"><span class="clock" id="preview-clock" aria-live="off"></span></div>
             </div>
           </div>
+          <fieldset class="preview-taskbar" aria-describedby="preview-taskbar-help">
+            <legend>Preview taskbar</legend>
+            <label><input type="radio" name="preview-taskbar" value="light" /> Light</label>
+            <label><input type="radio" name="preview-taskbar" value="dark" checked /> Dark</label>
+            <p id="preview-taskbar-help">Only for this preview. In Windows, the clock takes the color of your taskbar.</p>
+          </fieldset>
           <div class="share-bar">
             <div class="editor-actions">
               <a id="template-open">Open in ElevenClock-rs</a>
               <button id="copy-template" type="button">Copy share link</button>
             </div>
-            <p id="share-help">A link carries the clock only: its format, size and theme. Set the calendar’s
+            <p id="share-help">A link carries the clock only: its format and size. Set the calendar’s
               layout in the app’s Settings; your own colors travel in the theme file.</p>
             <p id="share-unavailable"></p>
             <p id="template-status" role="status"></p>
@@ -99,8 +105,6 @@ const presets = [
             <div class="template-controls">
               <label for="template-font">Max size (pt)</label>
               <input id="template-font" type="number" min="6" max="24" step="1" value="9" />
-              <label for="template-theme">Clock theme</label>
-              <select id="template-theme"><option value="system">System (follow Windows)</option><option value="light">Light</option><option value="dark">Dark</option><option value="taskbar">Match taskbar</option></select>
             </div>
             <div class="editor-actions">
               <button id="copy-format" type="button">Copy format</button>
@@ -157,7 +161,7 @@ const presets = [
           <div id="panel-colors" role="tabpanel" aria-labelledby="tab-colors" hidden>
             <fieldset class="choices">
               <legend>Calendar theme</legend>
-              <label><input type="radio" name="calendar-theme" value="follow" checked /> Follow the clock</label>
+              <label><input type="radio" name="calendar-theme" value="follow" checked /> Follow Windows</label>
               {Object.keys(BUILT_INS).map(name => <label><input type="radio" name="calendar-theme" value={name} /> {name}</label>)}
               <label><input type="radio" name="calendar-theme" value="custom" /> Your own colors</label>
             </fieldset>

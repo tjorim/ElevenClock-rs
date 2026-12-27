@@ -1,14 +1,13 @@
-// The clock format editor: the pieces, the plain field, the size and the theme.
+// The clock format editor: the pieces, the plain field and the size.
 import { TOKENS, MAX_FORMAT_CHARS, splitFormat, validateTemplate } from './template.js';
 
-// `onChange(value)` gets the checked { format, font, theme }, or `undefined`
+// `onChange(value)` gets the checked { format, font }, or `undefined`
 // while a field cannot be used; the error field says why.
 export function setupEditor(onChange) {
   const input = document.getElementById('format');
   const preset = document.getElementById('format-preset');
   const parts = document.getElementById('format-parts');
   const font = document.getElementById('template-font');
-  const theme = document.getElementById('template-theme');
   const error = document.getElementById('template-error');
   const status = document.getElementById('editor-status');
   // Oversized input is left to validateTemplate to reject; it is never split into chips.
@@ -40,7 +39,7 @@ export function setupEditor(onChange) {
     preset.value = [...preset.options].some(option => option.value === input.value) ? input.value : '';
     let value;
     try {
-      value = validateTemplate({ format: input.value, font: font.value, theme: theme.value });
+      value = validateTemplate({ format: input.value, font: font.value });
       input.removeAttribute('aria-invalid');
     } catch (failure) { error.textContent = failure.message; input.setAttribute('aria-invalid', 'true'); }
     document.getElementById('copy-format').disabled = !value;
@@ -98,7 +97,7 @@ export function setupEditor(onChange) {
     if (text.value) { add(text.value.replace(/%/g, '%%')); text.value = ''; }
   });
   input.addEventListener('input', () => refresh(true));
-  font.addEventListener('input', () => refresh()); theme.addEventListener('change', () => refresh());
+  font.addEventListener('input', () => refresh());
   preset.addEventListener('change', () => { input.value = preset.value; refresh(true); });
   document.getElementById('copy-format').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(input.value); status.textContent = 'Format copied. Paste it into the app’s format editor.'; }
@@ -108,11 +107,10 @@ export function setupEditor(onChange) {
 
   return {
     // What is in the fields, checked or not.
-    read: () => ({ format: input.value, font: font.value, theme: theme.value }),
+    read: () => ({ format: input.value, font: font.value }),
     write(value) {
       input.value = value.format;
       if (value.font !== undefined) font.value = String(value.font);
-      if (value.theme !== undefined) theme.value = value.theme;
       refresh(true);
     },
   };
