@@ -90,8 +90,18 @@ function Click-Notification { [ClockMenu]::PostMessageW((Host-Window), 0x8005, [
 # Opens the menu the way the tray icon does, reads its items and closes it.
 function Menu {
     $hostWindow = Host-Window
-    [ClockMenu]::PostMessageW($hostWindow, 0x8005, [IntPtr]0x00640064, [IntPtr]0x007B) | Out-Null # WM_CONTEXTMENU
-    Wait-Until { $popup = [ClockMenu]::Window($app.Id, '#32768'); $popup -ne [IntPtr]::Zero -and (Visible $popup) } 'The clock menu did not open'
+    Assert ($hostWindow -ne [IntPtr]::Zero) 'No host window for the clock menu'
+    # The app ignores a request shortly after a menu closed, so ask again until it opens.
+    $script:asked = [DateTime]::MinValue
+    Wait-Until {
+        $popup = [ClockMenu]::Window($app.Id, '#32768')
+        if ($popup -ne [IntPtr]::Zero -and (Visible $popup)) { return $true }
+        if (([DateTime]::UtcNow - $script:asked).TotalSeconds -ge 1) {
+            $script:asked = [DateTime]::UtcNow
+            [ClockMenu]::PostMessageW($hostWindow, 0x8005, [IntPtr]0x00640064, [IntPtr]0x007B) | Out-Null # WM_CONTEXTMENU
+        }
+        $false
+    } "The clock menu did not open (called from line $((Get-PSCallStack)[2].ScriptLineNumber), app $(if ($app.HasExited) { "exited with $($app.ExitCode)" } else { 'running' }))"
     $popup = [ClockMenu]::Window($app.Id, '#32768')
     $items = [ClockMenu]::Items([SettingsNative]::SendMessageW($popup, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)) # MN_GETHMENU
     [SettingsNative]::SendMessageW($hostWindow, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # WM_CANCELMODE

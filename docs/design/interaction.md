@@ -397,7 +397,7 @@ restore uses `NIM_MODIFY` and never stacks a second icon.
 * **Support:** `Runtime::diagnostics()` carries `paused` and, per taskbar,
   `Reason::ActionFailed(reason)` with the exact `SendInput` failure text.
 * **UI tests:** `AutomationId == "ElevenClock.Clock"`; overlay class
-  `ElevenClock.Overlay`; tray icon id 1 on the host window class `ElevenClock.Runtime.Host`;
+  `ElevenClock.Overlay`; tray icon id 1 on the host window class `ElevenClock-rs.Runtime.Host`;
   menu item ids 1..5.
 
 ## Known limitations
