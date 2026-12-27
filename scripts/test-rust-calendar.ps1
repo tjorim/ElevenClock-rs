@@ -346,12 +346,15 @@ function Close-RunnerTerminal {
 # Only a focus taken by the runner's own terminal is tried again, once.
 function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
     Write-Host "== $Name"
+    $failedBefore = $context.failed
     try {
         try { & $Body }
         catch {
             if ($_.Exception.Message -notmatch "not in front.*'WindowsTerminal'" -or !(Close-RunnerTerminal)) { throw }
             Write-Host "== $Name, again: $($_.Exception.Message)"
             foreach ($process in $started) { Stop-Calendar $process }
+            # The interrupted attempt says nothing; the second one runs every check again.
+            $context.failed = $failedBefore
             & $Body
         }
     } catch {
@@ -494,7 +497,7 @@ try {
     # A frame drawn right after the window is shown can be lost while other windows appear,
     # which leaves the calendar open, focused and invisible. The terminal of wsl.exe and a
     # busy desktop are both needed: without the DwmFlush in CalendarPopup, Windows 11 ARM64
-    # lost 13 of 90 calendars this way, and none without the constant screen copies.
+    # lost 58 of 240 calendars this way, and none of 90 without the constant screen copies.
     Invoke-Scenario 'drawn while other windows appear' {
         $b = [Windows.Forms.SystemInformation]::VirtualScreen
         $desktop = New-Object Drawing.Bitmap $b.Width, $b.Height
