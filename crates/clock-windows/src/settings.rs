@@ -30,8 +30,8 @@ use crate::{
     update_policy,
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarTheme, ClockLocation, FontColor, Monitors,
-    TextAlignment, Theme, format::PRESETS, template::TemplateError,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, FontColor,
+    Monitors, TextAlignment, Theme, format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -118,7 +118,7 @@ const ID_CALENDAR_TODAY: i32 = 1351;
 const ID_CALENDAR_DAY: i32 = 1352;
 const ID_CALENDAR_SPACING: i32 = 1353;
 const ID_CALENDAR_WEEKS: i32 = 1354;
-const ID_CALENDAR_MONTHS: i32 = 1355;
+const ID_CALENDAR_VIEW: i32 = 1355;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -133,6 +133,12 @@ const LOCATIONS: [(ClockLocation, &str); 3] = [
     (ClockLocation::Taskbar, "On the taskbar"),
     (ClockLocation::ScreenTop, "Top of the screen"),
     (ClockLocation::ScreenBottom, "Bottom of the screen"),
+];
+const VIEWS: [(CalendarView, &str); 4] = [
+    (CalendarView::Month, "One month"),
+    (CalendarView::Continuous, "Continuous weeks"),
+    (CalendarView::Stacked, "Months, stacked"),
+    (CalendarView::SideBySide, "Months, side by side"),
 ];
 const SPACINGS: [(CalendarSpacing, &str); 3] = [
     (CalendarSpacing::Compact, "Compact"),
@@ -1061,6 +1067,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         for (_, label) in SPACINGS {
             add_string(spacing, label);
         }
+        let view = control(dialog, PAGE_INTERACTION, ID_CALENDAR_VIEW);
+        for (_, label) in VIEWS {
+            add_string(view, label);
+        }
         let spin = control(dialog, PAGE_APPEARANCE, ID_FONT_SPIN);
         send(spin, UDM_SETBUDDY as u32, font as usize, 0);
         // The arrows are a separate accessible object; give them a name of their own.
@@ -1170,8 +1180,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 spacing,
                 0,
             );
+            let view = VIEWS
+                .iter()
+                .position(|(view, _)| *view == calendar.view)
+                .unwrap_or(0);
+            send(
+                control(dialog, PAGE_INTERACTION, ID_CALENDAR_VIEW),
+                CB_SETCURSEL as u32,
+                view,
+                0,
+            );
             for (id, on) in [
-                (ID_CALENDAR_MONTHS, calendar.three_months),
                 (ID_CALENDAR_WEEKS, !calendar.hide_week_numbers),
                 (ID_CALENDAR_TODAY, !calendar.hide_today),
                 (ID_CALENDAR_DAY, !calendar.hide_selected_day),
@@ -1251,7 +1270,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_CALENDAR_THEME),
             (PAGE_INTERACTION, ID_CALENDAR_SPACING),
-            (PAGE_INTERACTION, ID_CALENDAR_MONTHS),
+            (PAGE_INTERACTION, ID_CALENDAR_VIEW),
             (PAGE_INTERACTION, ID_CALENDAR_WEEKS),
             (PAGE_INTERACTION, ID_CALENDAR_TODAY),
             (PAGE_INTERACTION, ID_CALENDAR_DAY),
@@ -1643,7 +1662,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         for id in [
             ID_CALENDAR_THEME,
             ID_CALENDAR_SPACING,
-            ID_CALENDAR_MONTHS,
+            ID_CALENDAR_VIEW,
             ID_CALENDAR_WEEKS,
             ID_CALENDAR_TODAY,
             ID_CALENDAR_DAY,
@@ -2349,10 +2368,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     });
                     edited(self, runtime);
                 }
-                (
-                    ID_CALENDAR_MONTHS | ID_CALENDAR_WEEKS | ID_CALENDAR_TODAY | ID_CALENDAR_DAY,
-                    0,
-                ) => {
+                (ID_CALENDAR_VIEW, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_INTERACTION, ID_CALENDAR_VIEW),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let view = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| VIEWS.get(index))
+                        .map_or(CalendarView::default(), |(view, _)| *view);
+                    self.controller.set_calendar_options(CalendarOptions {
+                        view,
+                        ..self.controller.draft().calendar_options
+                    });
+                    edited(self, runtime);
+                }
+                (ID_CALENDAR_WEEKS | ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
                     let on = |id| {
                         send(
                             control(dialog, PAGE_INTERACTION, id),
@@ -2362,7 +2395,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         ) == 1
                     };
                     self.controller.set_calendar_options(CalendarOptions {
-                        three_months: on(ID_CALENDAR_MONTHS),
                         hide_week_numbers: !on(ID_CALENDAR_WEEKS),
                         hide_today: !on(ID_CALENDAR_TODAY),
                         hide_selected_day: !on(ID_CALENDAR_DAY),

@@ -18,18 +18,24 @@
 //! With three months side by side there are three titles and three grids, one
 //! per month and named after it, in the same order: the titles before the
 //! buttons and the grids after them. A grid holds only its month's days, so each
-//! date is there once; a row without any of them has no week header.
+//! date is there once; a row without any of them has no week header. The stacked
+//! view has the same three grids, from the top, under one title.
+//!
+//! The continuous view is one grid of 10 rows. The months of its strip are texts
+//! in it, each before the first week that goes with it.
 //!
 //! Days and week headers are identified by their date, not their place, so
-//! another month is made of other elements. So are the three titles and grids,
-//! which are identified by their month. The single title and grid of the
-//! one-month view stay the same elements whatever month they show.
+//! another month is made of other elements. So are the titles and grids of one
+//! month among three, which are identified by their month. A single title or grid
+//! stays the same element whatever month it shows.
 use super::{
     CalendarLayout, ClientRect, DayLine, Focus, HitTarget, PopupOutcome, handle_click, header_title,
 };
 use clock_core::{
-    CalendarOptions,
-    calendar::{CalendarDay, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, YearMonth},
+    CalendarOptions, CalendarView,
+    calendar::{
+        CalendarDay, CalendarState, DAYS_PER_WEEK, MAX_YEAR, MIN_YEAR, MonthSpan, YearMonth,
+    },
     format::{month_name, weekday_name},
 };
 use time::{Date, Month};
@@ -51,8 +57,7 @@ pub struct Snapshot {
     pub layout: CalendarLayout,
 }
 
-/// Which title or grid: the only one there is with one month on screen, or
-/// that of a month among three.
+/// Which title or grid: the only one there is, or that of a month among three.
 pub type MonthKey = Option<YearMonth>;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -62,6 +67,8 @@ pub enum Element {
     PreviousMonth,
     NextMonth,
     Grid(MonthKey),
+    /// A month named in the continuous view's strip.
+    MonthSpan(YearMonth),
     /// A grid's weekday column, `0..7`.
     ColumnHeader(MonthKey, u8),
     /// A row's ISO week, identified by the date of the first day of that row
@@ -100,33 +107,45 @@ pub fn day_name(state: &CalendarState, date: Date, options: CalendarOptions) -> 
     name
 }
 
-/// The keys of the titles and grids, from the left.
-fn month_keys(state: &CalendarState) -> impl Iterator<Item = MonthKey> + '_ {
-    (0..usize::from(state.months())).map(|slot| key_at(state, slot))
+/// The keys of the grids, from the left or the top.
+fn grid_keys(state: &CalendarState) -> impl Iterator<Item = MonthKey> + '_ {
+    (0..state.grids()).map(|slot| key_at(state, slot))
 }
 
 fn key_at(state: &CalendarState, slot: usize) -> MonthKey {
-    state.month_at(slot).filter(|_| state.months() > 1)
+    state.month_at(slot).filter(|_| state.grids() > 1)
 }
 
-/// The place on screen of the title or grid with `key`, if it is there.
+/// The keys of the titles, from the left. Only side by side has one per month.
+fn title_keys(state: &CalendarState) -> impl Iterator<Item = MonthKey> + '_ {
+    let side_by_side = state.view() == CalendarView::SideBySide;
+    let count = if side_by_side { state.grids() } else { 1 };
+    (0..count).map(move |slot| state.month_at(slot).filter(|_| side_by_side))
+}
+
+/// The place on screen of the grid with `key`, if it is there.
 pub fn slot(state: &CalendarState, key: MonthKey) -> Option<usize> {
     match key {
-        None => (state.months() == 1).then_some(0),
-        Some(month) => state.slot_of(month).filter(|_| state.months() > 1),
+        None => (state.grids() == 1).then_some(0),
+        Some(month) => state.slot_of(month).filter(|_| state.grids() > 1),
     }
+}
+
+/// The place of the title with `key`, counted from the left.
+fn title_slot(state: &CalendarState, key: MonthKey) -> Option<usize> {
+    title_keys(state).position(|title| title == key)
 }
 
 /// The grid cell that shows `date`: the grid's place, row, column and the day.
 pub fn cell(state: &CalendarState, date: Date) -> Option<(usize, usize, usize, CalendarDay)> {
-    let place = if state.months() == 1 {
+    let place = if state.grids() == 1 {
         0
     } else {
-        state.slot_of(YearMonth::from_date(date))?
+        state.slot_of(YearMonth::of(date))?
     };
     state
         .grid_at(place)?
-        .weeks
+        .weeks()
         .iter()
         .enumerate()
         .find_map(|(row, week)| {
@@ -138,11 +157,19 @@ pub fn cell(state: &CalendarState, date: Date) -> Option<(usize, usize, usize, C
         })
 }
 
+/// The months named in the strip; none in the other views.
+fn month_spans(state: &CalendarState) -> Vec<MonthSpan> {
+    state
+        .grid_at(0)
+        .filter(|_| state.view() == CalendarView::Continuous)
+        .map_or_else(Vec::new, |grid| grid.month_spans().collect())
+}
+
 /// The first day of row `row` that the grid in place `slot` holds.
 pub fn row_start(state: &CalendarState, slot: usize, row: usize) -> Option<Date> {
     state
         .grid_at(slot)?
-        .weeks
+        .weeks()
         .get(row)?
         .days
         .iter()
@@ -156,21 +183,30 @@ fn row_of_week(state: &CalendarState, first: Date) -> Option<(usize, usize)> {
     (row_start(state, slot, row) == Some(first)).then_some((slot, row))
 }
 
-/// The rows of the grid in place `slot` that a client counts: all six of the
-/// only month, and side by side those that hold one of the month's days.
+/// The rows of the grid in place `slot` that a client counts: all of an only
+/// grid, and of a month's own grid those that hold one of its days.
 pub fn rows(state: &CalendarState, slot: usize) -> usize {
-    (0..GRID_WEEKS)
+    (0..state.grid_rows(slot))
         .filter(|row| row_start(state, slot, *row).is_some())
         .count()
 }
 
-/// The leftmost grid; [`CalendarLayout::in_month`] places it for the others.
-fn grid_rect(layout: &CalendarLayout) -> ClientRect {
-    let last = layout.day_cells[GRID_WEEKS - 1][DAYS_PER_WEEK - 1];
-    let first = layout.week_header.unwrap_or(layout.weekday_headers[0]);
+/// The place of the grid in `slot`: from its column headers, or its heading in
+/// the stacked view, down to its last row. The stacked view's one row of column
+/// headers is part of the top grid's place.
+fn grid_rect(layout: &CalendarLayout, state: &CalendarState, slot: usize) -> ClientRect {
+    let header = layout.week_header.unwrap_or(layout.weekday_headers[0]);
+    let left = layout.strip.unwrap_or(header).left;
+    let top = if state.view() == CalendarView::Stacked && slot > 0 {
+        layout.heading_rect(state, slot).top
+    } else {
+        header.top
+    };
+    let row = state.grid_rows(slot).saturating_sub(1);
+    let last = layout.day_rect(state, slot, row, DAYS_PER_WEEK - 1);
     ClientRect {
-        left: first.left,
-        top: first.top,
+        left: layout.in_month(slot, ClientRect::new(left, top, 0, 0)).left,
+        top,
         right: last.right,
         bottom: last.bottom,
     }
@@ -180,7 +216,11 @@ impl Element {
     /// Whether the element is in the tree now.
     pub fn exists(self, snapshot: &Snapshot) -> bool {
         match self {
-            Self::Title(key) | Self::Grid(key) => slot(&snapshot.state, key).is_some(),
+            Self::Title(key) => title_slot(&snapshot.state, key).is_some(),
+            Self::Grid(key) => slot(&snapshot.state, key).is_some(),
+            Self::MonthSpan(month) => month_spans(&snapshot.state)
+                .iter()
+                .any(|span| span.month == month),
             Self::ColumnHeader(key, col) => {
                 slot(&snapshot.state, key).is_some() && usize::from(col) < DAYS_PER_WEEK
             }
@@ -199,6 +239,7 @@ impl Element {
         match self {
             Self::Root => None,
             Self::ColumnHeader(key, _) => Some(Self::Grid(key)),
+            Self::MonthSpan(_) => Some(Self::Grid(None)),
             Self::WeekHeader(date) | Self::Day(date) => Some(Self::grid_of(snapshot, date)),
             _ => Some(Self::Root),
         }
@@ -206,16 +247,16 @@ impl Element {
 
     /// The grid that holds `date`.
     pub fn grid_of(snapshot: &Snapshot, date: Date) -> Self {
-        let month = YearMonth::from_date(date);
-        Self::Grid((snapshot.state.months() > 1).then_some(month))
+        let month = YearMonth::of(date);
+        Self::Grid((snapshot.state.grids() > 1).then_some(month))
     }
 
     pub fn children(self, snapshot: &Snapshot) -> Vec<Self> {
         match self {
-            Self::Root => month_keys(&snapshot.state)
+            Self::Root => title_keys(&snapshot.state)
                 .map(Self::Title)
                 .chain([Self::PreviousMonth, Self::NextMonth])
-                .chain(month_keys(&snapshot.state).map(Self::Grid))
+                .chain(grid_keys(&snapshot.state).map(Self::Grid))
                 .chain([Self::Today, Self::SelectedDay, Self::Copy, Self::CopyStatus])
                 .filter(|element| element.exists(snapshot))
                 .collect(),
@@ -227,7 +268,14 @@ impl Element {
                 let mut children: Vec<_> = (0..DAYS_PER_WEEK as u8)
                     .map(|col| Self::ColumnHeader(key, col))
                     .collect();
-                for week in &grid.weeks {
+                let spans = month_spans(state);
+                for (row, week) in grid.weeks().iter().enumerate() {
+                    children.extend(
+                        spans
+                            .iter()
+                            .find(|span| span.row == row)
+                            .map(|span| Self::MonthSpan(span.month)),
+                    );
                     let mut days = week.days.iter().filter(|day| state.shows(day)).peekable();
                     children.extend(
                         days.peek()
@@ -257,7 +305,9 @@ impl Element {
     pub const fn kind(self) -> Kind {
         match self {
             Self::Root => Kind::Pane,
-            Self::Title(_) | Self::SelectedDay | Self::CopyStatus => Kind::Text,
+            Self::Title(_) | Self::MonthSpan(_) | Self::SelectedDay | Self::CopyStatus => {
+                Kind::Text
+            }
             Self::PreviousMonth | Self::NextMonth | Self::Today | Self::Copy => Kind::Button,
             Self::Grid(_) => Kind::Calendar,
             Self::ColumnHeader(..) | Self::WeekHeader(_) => Kind::HeaderItem,
@@ -272,6 +322,7 @@ impl Element {
             Self::Title(key) | Self::Grid(key) => {
                 header_title(key.unwrap_or_else(|| state.shown()))
             }
+            Self::MonthSpan(month) => header_title(month),
             Self::PreviousMonth => "Previous month".into(),
             Self::NextMonth => "Next month".into(),
             Self::Today => "Today".into(),
@@ -310,6 +361,7 @@ impl Element {
             Self::PreviousMonth => "PreviousMonth".into(),
             Self::NextMonth => "NextMonth".into(),
             Self::Grid(key) => format!("Grid{}", of(key)),
+            Self::MonthSpan(month) => format!("MonthSpan{}", of(Some(month))),
             Self::ColumnHeader(key, col) => format!("Weekday{}-{col}", of(key)),
             Self::WeekHeader(first) => format!("Week-{first}"),
             Self::Day(date) => format!("Day-{date}"),
@@ -349,23 +401,24 @@ impl Element {
         let layout = &snapshot.layout;
         match self {
             Self::Root => Some(ClientRect::new(0, 0, layout.size.width, layout.size.height)),
-            Self::Title(key) => {
-                slot(&snapshot.state, key).map(|slot| layout.in_month(slot, layout.header_title))
-            }
+            Self::Title(key) => title_slot(&snapshot.state, key)
+                .map(|slot| layout.in_month(slot, layout.header_title)),
             Self::PreviousMonth => Some(layout.prev_button),
             Self::NextMonth => Some(layout.next_button),
             Self::Grid(key) => {
-                slot(&snapshot.state, key).map(|slot| layout.in_month(slot, grid_rect(layout)))
+                slot(&snapshot.state, key).map(|slot| grid_rect(layout, &snapshot.state, slot))
             }
+            Self::MonthSpan(month) => month_spans(&snapshot.state)
+                .iter()
+                .find(|span| span.month == month)
+                .and_then(|span| layout.span_rect(span.row, span.rows)),
             Self::ColumnHeader(key, col) => slot(&snapshot.state, key)
                 .zip(layout.weekday_headers.get(usize::from(col)))
                 .map(|(slot, rect)| layout.in_month(slot, *rect)),
-            Self::WeekHeader(first) => layout.week_cells.and_then(|cells| {
-                row_of_week(&snapshot.state, first)
-                    .map(|(slot, row)| layout.in_month(slot, cells[row]))
-            }),
+            Self::WeekHeader(first) => row_of_week(&snapshot.state, first)
+                .and_then(|(slot, row)| layout.week_rect(&snapshot.state, slot, row)),
             Self::Day(date) => cell(&snapshot.state, date)
-                .map(|(slot, row, col, _)| layout.in_month(slot, layout.day_cells[row][col])),
+                .map(|(slot, row, col, _)| layout.day_rect(&snapshot.state, slot, row, col)),
             Self::Today => layout.today_button,
             Self::SelectedDay => layout.day_text,
             Self::CopyStatus => Some(snapshot.status_rect()),
@@ -387,7 +440,7 @@ impl Element {
                 .rect(snapshot)
                 .is_some_and(|rect| rect.contains(x, y))
         };
-        month_keys(&snapshot.state)
+        title_keys(&snapshot.state)
             .map(Self::Title)
             .chain([
                 Self::PreviousMonth,
@@ -399,7 +452,7 @@ impl Element {
             .find(holds)
             .or_else(|| {
                 // The grid under the point, then what of it is there.
-                let grid = month_keys(&snapshot.state).map(Self::Grid).find(holds)?;
+                let grid = grid_keys(&snapshot.state).map(Self::Grid).find(holds)?;
                 grid.children(snapshot)
                     .into_iter()
                     .find(holds)
@@ -439,6 +492,7 @@ impl Element {
             Self::SelectedDay => (9, 0),
             Self::Copy => (10, 0),
             Self::CopyStatus => (11, 0),
+            Self::MonthSpan(month) => (12, month_code(Some(month))),
         }
     }
 
@@ -460,6 +514,7 @@ impl Element {
             9 => Self::SelectedDay,
             10 => Self::Copy,
             11 => Self::CopyStatus,
+            12 => Self::MonthSpan(month_from_code(value)??),
             _ => return None,
         })
     }
@@ -488,7 +543,12 @@ fn month_from_code(code: i32) -> Option<MonthKey> {
         return Some(None);
     }
     let month = Month::try_from(u8::try_from((code - 1).rem_euclid(12) + 1).ok()?).ok()?;
-    YearMonth::new((code - 1).div_euclid(12), month).map(Some)
+    // The stacked view reaches one month past each end of the supported range.
+    let year = (code - 1).div_euclid(12);
+    let first = Date::from_calendar_date(year, month, 1).ok()?;
+    (MIN_YEAR - 1..=MAX_YEAR + 1)
+        .contains(&year)
+        .then(|| Some(YearMonth::of(first)))
 }
 
 impl Snapshot {
@@ -581,11 +641,11 @@ impl Action {
 /// An event to raise after a change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Notice {
-    /// This grid's children changed: the single grid shows another month, or
-    /// week numbers were hidden or shown.
+    /// This grid's children changed: it shows other weeks or days, or week
+    /// numbers were hidden or shown.
     GridRebuilt(Element),
-    /// The pop-up's children changed: parts were hidden or shown, one month
-    /// became three or back, or three months moved along.
+    /// The pop-up's children changed: parts were hidden or shown, one grid
+    /// became three or back, or the months of three grids moved.
     PartsChanged,
     Focused(Element),
     Selected(Element),
@@ -603,23 +663,21 @@ pub enum Notice {
 pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
     let mut notices = Vec::new();
     let (before, after) = (old.layout.options, new.layout.options);
-    let weeks = before.hide_week_numbers != after.hide_week_numbers;
-    let count = old.state.months() != new.state.months();
     let month = old.state.first_shown() != new.state.first_shown();
-    let side_by_side = new.state.months() > 1;
-    // Three months moving along are other grids and titles.
-    if weeks
-        || count
-        || (month && side_by_side)
-        || (before.hide_today, before.hide_selected_day)
-            != (after.hide_today, after.hide_selected_day)
-    {
-        notices.push(Notice::PartsChanged);
-    }
-    // The week headers are children of a grid, and the days are renamed. After
-    // another number of months every grid is new as it is.
-    if !count && (weeks || (month && !side_by_side)) {
-        notices.extend(month_keys(&new.state).map(|key| Notice::GridRebuilt(Element::Grid(key))));
+    // Only these change which elements there are. Children are not listed
+    // for anything else, such as the pointer moving.
+    if before != after || month || old.state.shown() != new.state.shown() {
+        let weeks = before.hide_week_numbers != after.hide_week_numbers;
+        if weeks || Element::Root.children(old) != Element::Root.children(new) {
+            notices.push(Notice::PartsChanged);
+        }
+        // A grid that stays is told apart from a new one, which needs no notice.
+        notices.extend(
+            grid_keys(&new.state)
+                .map(Element::Grid)
+                .filter(|grid| grid.exists(old) && grid.children(old) != grid.children(new))
+                .map(Notice::GridRebuilt),
+        );
     }
     let focused = Element::focus_target(new);
     if new.active && old.active && focused != Element::focus_target(old) {
@@ -627,10 +685,8 @@ pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
     }
     if old.state.selected() != new.state.selected() {
         if month && new.focus != Focus::Grid {
-            let key = key_at(
-                &new.state,
-                new.state.slot_of(new.state.shown()).unwrap_or(0),
-            );
+            let side_by_side = new.state.view() == CalendarView::SideBySide;
+            let key = side_by_side.then_some(new.state.shown());
             notices.push(Notice::MonthAnnounced(Element::Title(key)));
         } else {
             notices.push(Notice::Selected(Element::Day(new.state.selected())));
@@ -788,7 +844,7 @@ mod tests {
                 hide_today: bits & 1 != 0,
                 hide_selected_day: bits & 2 != 0,
                 hide_week_numbers: bits & 4 != 0,
-                three_months: false,
+                view: CalendarView::Month,
             };
             let mut snapshot = snapshot(d(2026, 12, 27));
             snapshot.layout = CalendarLayout::new(144, options);
@@ -1075,7 +1131,7 @@ mod tests {
     fn side_by_side(today: Date, options: CalendarOptions) -> Snapshot {
         let mut snapshot = snapshot(today);
         snapshot.layout = CalendarLayout::new(144, options);
-        snapshot.state.set_months(snapshot.layout.months());
+        snapshot.state.set_view(options.view);
         snapshot
     }
 
@@ -1083,7 +1139,7 @@ mod tests {
         side_by_side(
             today,
             CalendarOptions {
-                three_months: true,
+                view: CalendarView::SideBySide,
                 ..Default::default()
             },
         )
@@ -1110,17 +1166,17 @@ mod tests {
     fn every_element_can_be_reached_and_found_again_with_every_option() {
         // Months of four, five and six rows, and both year boundaries.
         let todays = [d(2026, 12, 27), d(2027, 2, 10), d(2027, 1, 1)];
-        for bits in 0..48u8 {
+        for bits in 0..96u8 {
             let options = CalendarOptions {
-                spacing: CalendarSpacing::ALL[usize::from(bits / 16)],
+                spacing: CalendarSpacing::ALL[usize::from(bits / 32)],
                 hide_today: bits & 1 != 0,
                 hide_selected_day: bits & 2 != 0,
                 hide_week_numbers: bits & 4 != 0,
-                three_months: bits & 8 != 0,
+                view: CalendarView::ALL[usize::from(bits / 8 % 4)],
             };
             for today in todays {
                 let snapshot = side_by_side(today, options);
-                let months = usize::from(snapshot.state.months());
+                let months = snapshot.state.grids();
                 let all = every_element(&snapshot, Element::Root);
                 let distinct = |values: Vec<String>| {
                     let mut unique = values.clone();
@@ -1136,7 +1192,12 @@ mod tests {
                     let rect = element.rect(&snapshot).unwrap();
                     assert!(rect.right <= snapshot.layout.size.width);
                     // The status shares its place with the day and is not hit.
-                    if !matches!(element, Element::Grid(_) | Element::CopyStatus) {
+                    // The stacked view's grids share one row of column headers,
+                    // found as the top one's.
+                    let shared = options.view == CalendarView::Stacked
+                        && matches!(element, Element::ColumnHeader(key, _)
+                            if *key != key_at(&snapshot.state, 0));
+                    if !matches!(element, Element::Grid(_) | Element::CopyStatus) && !shared {
                         assert_eq!(
                             Element::at(&snapshot, rect.left + 1, rect.top + 1),
                             *element,
@@ -1154,15 +1215,27 @@ mod tests {
                     })
                     .collect();
                 assert!(days.windows(2).all(|p| p[0].next_day() == Some(p[1])));
-                if months == 1 {
-                    assert_eq!(days.len(), 42);
-                } else {
-                    let expected: usize = (0..3)
-                        .map(|slot| {
-                            usize::from(snapshot.state.month_at(slot).unwrap().days_in_month())
-                        })
-                        .sum();
-                    assert_eq!(days.len(), expected);
+                match options.view {
+                    CalendarView::Month => assert_eq!(days.len(), 42),
+                    CalendarView::Continuous => assert_eq!(days.len(), 70),
+                    CalendarView::Stacked => {
+                        let current = snapshot.state.shown().days_in_month();
+                        assert!(days.len() > usize::from(current));
+                        assert_eq!(
+                            (0..3)
+                                .map(|slot| rows(&snapshot.state, slot))
+                                .sum::<usize>(),
+                            10
+                        );
+                    }
+                    CalendarView::SideBySide => {
+                        let expected: usize = (0..3)
+                            .map(|slot| {
+                                usize::from(snapshot.state.month_at(slot).unwrap().days_in_month())
+                            })
+                            .sum();
+                        assert_eq!(days.len(), expected);
+                    }
                 }
                 // Every grid: a week header before each row that has days, naming
                 // the week of those days.
@@ -1178,6 +1251,15 @@ mod tests {
                     } else {
                         rows(&snapshot.state, slot)
                     };
+                    assert_eq!(
+                        grid.name(&snapshot),
+                        header_title(
+                            snapshot
+                                .state
+                                .month_at(slot)
+                                .unwrap_or_else(|| snapshot.state.shown())
+                        )
+                    );
                     assert_eq!(headers, wanted, "{options:?} {today} {slot}");
                     let mut week = None;
                     for child in children {
@@ -1316,7 +1398,7 @@ mod tests {
             d(2026, 12, 27),
             CalendarOptions {
                 hide_week_numbers: true,
-                three_months: true,
+                view: CalendarView::SideBySide,
                 ..Default::default()
             },
         );
@@ -1403,5 +1485,188 @@ mod tests {
         assert_eq!(notices(&again, &again), []);
         assert_eq!(Element::CopyStatus.name(&again), "Copied to the clipboard.");
         assert!(Element::CopyStatus.is_listed(&again) && !Element::CopyStatus.is_listed(&start));
+    }
+
+    fn tall(view: CalendarView, today: Date) -> Snapshot {
+        side_by_side(
+            today,
+            CalendarOptions {
+                view,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn names_of(snapshot: &Snapshot, parent: Element) -> Vec<String> {
+        parent
+            .children(snapshot)
+            .iter()
+            .map(|child| child.name(snapshot))
+            .collect()
+    }
+
+    #[test]
+    fn the_continuous_view_is_one_grid_with_its_months_before_their_weeks() {
+        let snapshot = tall(CalendarView::Continuous, d(2026, 12, 27));
+        assert_eq!(
+            names_of(&snapshot, Element::Root)[..4],
+            [
+                "December 2026",
+                "Previous month",
+                "Next month",
+                "December 2026"
+            ]
+        );
+        let grid = Element::Grid(None);
+        assert_eq!(rows(&snapshot.state, 0), 10);
+        let names = names_of(&snapshot, grid);
+        let months: Vec<_> = names
+            .iter()
+            .enumerate()
+            // "Month YYYY": the only names of two words but the week numbers'.
+            .filter(|(_, name)| name.split(' ').count() == 2 && !name.starts_with("Week"))
+            .map(|(at, name)| (at, name.as_str()))
+            .collect();
+        // After the seven column headers; each row is a week header and 7 days.
+        assert_eq!(
+            months,
+            [
+                (7, "November 2026"),
+                (7 + 1 + 2 * 8, "December 2026"),
+                (7 + 2 + 7 * 8, "January 2027")
+            ]
+        );
+        assert_eq!(names.len(), 7 + 3 + 10 * 8);
+        let span = Element::MonthSpan(snapshot.state.shown());
+        assert_eq!(span.kind(), Kind::Text);
+        assert!(!span.is_focusable(&snapshot));
+        assert_eq!(span.parent(&snapshot), Some(grid));
+        let rect = span.rect(&snapshot).unwrap();
+        assert_eq!(Element::at(&snapshot, rect.left, rect.top), span);
+        // Another month is not in the strip.
+        assert!(!Element::MonthSpan(YearMonth::of(d(2027, 3, 1))).exists(&snapshot));
+    }
+
+    #[test]
+    fn the_stacked_view_is_a_grid_per_month_with_its_rows_under_one_title() {
+        let snapshot = tall(CalendarView::Stacked, d(2026, 12, 27));
+        assert_eq!(
+            names_of(&snapshot, Element::Root),
+            [
+                "December 2026",
+                "Previous month",
+                "Next month",
+                "November 2026",
+                "December 2026",
+                "January 2027",
+                "Today",
+                "2652.7",
+                "Copy",
+                ""
+            ]
+        );
+        assert_eq!([0, 1, 2].map(|slot| rows(&snapshot.state, slot)), [3, 5, 2]);
+        let grid = |slot| Element::Grid(snapshot.state.month_at(slot));
+        let november = names_of(&snapshot, grid(0));
+        assert_eq!(
+            november[7..9],
+            ["Week 47", "Monday 16 November 2026, week 47"]
+        );
+        assert_eq!(november.last().unwrap(), "Monday 30 November 2026, week 49");
+        // Its blank cells and heading are the grid's.
+        let blank = snapshot.layout.day_rect(&snapshot.state, 0, 2, 3);
+        assert_eq!(Element::at(&snapshot, blank.left, blank.top), grid(0));
+        let heading = snapshot.layout.heading_rect(&snapshot.state, 1);
+        assert_eq!(Element::at(&snapshot, heading.left, heading.top), grid(1));
+        assert!(grid(1).is_focusable(&snapshot) && !grid(0).is_focusable(&snapshot));
+    }
+
+    #[test]
+    fn the_stacked_view_names_the_months_past_the_supported_range() {
+        for (today, slot, name) in [
+            (clock_core::calendar::min_date(), 0, "December 1899"),
+            (clock_core::calendar::max_date(), 2, "January 9999"),
+        ] {
+            let snapshot = tall(CalendarView::Stacked, today);
+            let grid = Element::Grid(snapshot.state.month_at(slot));
+            assert_eq!(grid.name(&snapshot), name);
+            assert!(grid.exists(&snapshot));
+            let (kind, value) = grid.key();
+            assert_eq!(Element::from_key(kind, value), Some(grid));
+            let days: Vec<_> = grid
+                .children(&snapshot)
+                .into_iter()
+                .filter(|child| child.kind() == Kind::DataItem)
+                .collect();
+            assert!(!days.is_empty());
+            assert!(days.iter().all(|day| !day.is_enabled(&snapshot)));
+            assert!(days.iter().all(|day| day.parent(&snapshot) == Some(grid)));
+        }
+    }
+
+    #[test]
+    fn the_tall_views_say_what_changed_once() {
+        use Notice::{Focused, GridRebuilt, MonthAnnounced, PartsChanged, Selected};
+        use clock_core::calendar::CalendarMove;
+        let title = MonthAnnounced(Element::Title(None));
+        for view in [CalendarView::Continuous, CalendarView::Stacked] {
+            let start = tall(view, d(2026, 12, 27));
+            // Within the month: only the day.
+            let mut new = start.clone();
+            new.state.select(d(2026, 12, 9));
+            let day = Element::Day(d(2026, 12, 9));
+            assert_eq!(notices(&start, &new), [Focused(day), Selected(day)]);
+            // Into a month whose days are already there, from the grid and
+            // from a button.
+            let mut new = start.clone();
+            new.state.select(d(2027, 1, 3));
+            let day = Element::Day(d(2027, 1, 3));
+            let changed: Vec<_> = if view == CalendarView::Continuous {
+                vec![GridRebuilt(Element::Grid(None))]
+            } else {
+                // October's grid is new, November's gone, the others stay with
+                // other rows.
+                [0, 1]
+                    .map(|slot| GridRebuilt(Element::Grid(new.state.month_at(slot))))
+                    .into_iter()
+                    .collect()
+            };
+            let parts: Vec<_> = (view == CalendarView::Stacked)
+                .then_some(PartsChanged)
+                .into_iter()
+                .chain(changed)
+                .collect();
+            assert_eq!(
+                notices(&start, &new),
+                [parts.clone(), vec![Focused(day), Selected(day)]].concat(),
+                "{view:?}"
+            );
+            let mut button = start.clone();
+            button.focus = Focus::NextMonth;
+            let mut next = button.clone();
+            next.state.apply(CalendarMove::NextMonth);
+            let said = notices(&button, &next);
+            assert_eq!(said.last(), Some(&title), "{view:?}");
+            assert!(!said.iter().any(|n| matches!(n, Selected(_) | Focused(_))));
+            // A held day that left the screen is not there any more.
+            let gone = Element::Day(d(2026, 11, 16));
+            assert!(gone.exists(&start));
+            let mut later = start.clone();
+            later.state.select(d(2027, 3, 1));
+            assert!(!gone.exists(&later) && !Element::WeekHeader(d(2026, 11, 16)).exists(&later));
+            let held = Element::Grid(start.state.month_at(1).filter(|_| start.state.grids() > 1));
+            assert_eq!(held.exists(&later), view == CalendarView::Continuous);
+        }
+        // Between the views: the one grid changes, or the pop-up's children do.
+        let one = snapshot(d(2026, 12, 27));
+        let continuous = tall(CalendarView::Continuous, d(2026, 12, 27));
+        let stacked = tall(CalendarView::Stacked, d(2026, 12, 27));
+        assert_eq!(
+            notices(&one, &continuous),
+            [GridRebuilt(Element::Grid(None))]
+        );
+        assert_eq!(notices(&one, &stacked), [PartsChanged]);
+        assert_eq!(notices(&stacked, &continuous), [PartsChanged]);
+        assert_eq!(notices(&stacked, &stacked), []);
     }
 }
