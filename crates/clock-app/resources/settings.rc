@@ -127,6 +127,7 @@ BEGIN
     LTEXT "", 1331, 24, 77, 292, 18, SS_NOPREFIX
     LTEXT "S&pacing:", -1, 24, 99, 30, 10
     COMBOBOX 1353, 56, 97, 62, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "Show three &months", 1355, 128, 98, 118, 12, WS_TABSTOP
     // The calendar's parts, on a row of their own.
     AUTOCHECKBOX "Show &week numbers", 1354, 24, 113, 82, 12, WS_TABSTOP
     AUTOCHECKBOX "Show Toda&y button", 1351, 112, 113, 78, 12, WS_TABSTOP

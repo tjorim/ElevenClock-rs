@@ -74,7 +74,11 @@ The script cannot see timer-wake or discovery rates.
   in large and T and Ctrl+C without their buttons, reads the UI Automation children,
   applies another layout to an open pop-up (also hiding the week numbers) and checks that comfortable is used where
   large does not fit beside an anchor; the Settings check saves and reopens the layout
-  choices. It does not check theme
+  choices. With three months it opens each spacing and one with every part hidden, expecting
+  one month where the runner's work area has no room for three, checks that one month is
+  shown beside an anchor that leaves no room on any display, and, where three fit, reads
+  their grids and uses keys and clicks across months. The time to open three months is
+  recorded beside one. It does not check theme
   fonts wider than the usual one, or a changed file at a second opening. It does not check that the copy announcement reaches a client, how cut-off
   text looks, or pasting into other programs. Not tested: Narrator, high contrast on a
   real screen, 200% scaling, several displays and a real Windows 11 PC.

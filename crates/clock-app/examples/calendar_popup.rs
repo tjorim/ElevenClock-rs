@@ -16,6 +16,8 @@
 //! --spacing compact|comfortable|large
 //!                                  Spacing (default: comfortable); a smaller one
 //!                                  is used where it does not fit beside the anchor
+//! --three-months                   Show the previous and next month too; one month
+//!                                  is shown where three do not fit
 //! --hide-week-numbers              Leave out the week-number column
 //! --hide-today                     Leave out the Today button
 //! --hide-selected-day              Leave out the selected day and its Copy button
@@ -145,6 +147,7 @@ where
                     other => return Err(format!("Unknown --spacing '{other}'")),
                 };
             }
+            "--three-months" => options.layout.three_months = true,
             "--hide-week-numbers" => options.layout.hide_week_numbers = true,
             "--hide-today" => options.layout.hide_today = true,
             "--hide-selected-day" => options.layout.hide_selected_day = true,
@@ -313,6 +316,7 @@ mod tests {
                 "%A\\n%Y",
                 "--spacing",
                 "large",
+                "--three-months",
                 "--hide-week-numbers",
                 "--hide-today",
                 "--hide-selected-day",
@@ -338,6 +342,7 @@ mod tests {
                     hide_today: true,
                     hide_selected_day: true,
                     hide_week_numbers: true,
+                    three_months: true,
                 },
                 apply_after: Some(std::time::Duration::from_millis(1500)),
                 no_dismiss: true,

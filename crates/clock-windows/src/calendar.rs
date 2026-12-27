@@ -16,7 +16,7 @@ use crate::{
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CompiledFormat, PhysicalRect, Theme,
-    calendar::{CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, YearMonth},
+    calendar::{CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, MAX_MONTHS, YearMonth},
     format::{month_name, weekday_abbreviation},
 };
 use std::{borrow::Cow, sync::Arc};
@@ -302,7 +302,12 @@ pub enum HitTarget {
     NextMonth,
     Today,
     Copy,
-    Day { row: usize, col: usize },
+    /// A cell of the grid of the month in place `month`, counted from the left.
+    Day {
+        month: usize,
+        row: usize,
+        col: usize,
+    },
 }
 impl HitTarget {
     /// Whether a calendar with `options` has this at all.
@@ -316,12 +321,17 @@ impl HitTarget {
 }
 
 /// Physical-pixel geometry of the calendar pop-up at one monitor DPI.
+///
+/// The fields of a month (its title, column headers, week numbers and days) are
+/// those of the leftmost one; [`Self::in_month`] places them for the others.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarLayout {
     pub dpi: u32,
     /// What this layout was made for.
     pub options: CalendarOptions,
     pub size: PixelSize,
+    /// From one month's left edge to the next one's; zero with one month.
+    pub month_pitch: i32,
     pub header_title: ClientRect,
     pub prev_button: ClientRect,
     pub next_button: ClientRect,
@@ -352,15 +362,26 @@ impl CalendarLayout {
     }
 
     /// The layout for a pop-up opened beside `anchor` on a display with
-    /// `work_area`: in the chosen spacing, or in the largest smaller one that
-    /// fits there, and compact when none does. `options` of the result says
-    /// which it is.
+    /// `work_area`. Three months are shown only where they fit in the chosen
+    /// spacing. Otherwise it is one month, in the chosen spacing or the largest
+    /// smaller one that fits there, and compact when none does. `options` of the
+    /// result says which it is.
     pub fn fitting(
         dpi: u32,
         options: CalendarOptions,
         anchor: PhysicalRect,
         work_area: PhysicalRect,
     ) -> Self {
+        if options.three_months {
+            let layout = Self::new(dpi, options);
+            if layout.fits_beside(anchor, work_area) {
+                return layout;
+            }
+        }
+        let options = CalendarOptions {
+            three_months: false,
+            ..options
+        };
         CalendarSpacing::ALL
             .into_iter()
             .rev()
@@ -411,9 +432,17 @@ impl CalendarLayout {
         let footer_h = px(metrics.footer_height);
 
         let content_w = week_w + week_div_gap + day_w * DAYS_PER_WEEK as i32;
-        let total_w = pad * 2 + content_w;
+        // Months stand side by side, two margins apart. The buttons and the
+        // footer end at the right edge of the last one.
+        let (month_pitch, further) = if options.three_months {
+            let pitch = content_w + pad * 2;
+            (pitch, pitch * i32::from(MAX_MONTHS - 1))
+        } else {
+            (0, 0)
+        };
+        let total_w = pad * 2 + content_w + further;
         let content_left = pad;
-        let content_right = pad + content_w;
+        let content_right = pad + content_w + further;
 
         // Header row: month + year on the left, prev/next buttons on the right.
         let header_top = pad;
@@ -425,7 +454,7 @@ impl CalendarLayout {
         let header_title = ClientRect::new(
             content_left,
             header_top,
-            (prev_left - nav_gap - content_left).max(1),
+            (prev_left - further - nav_gap - content_left).max(1),
             header_h,
         );
 
@@ -516,6 +545,7 @@ impl CalendarLayout {
                 width: total_w,
                 height: total_h,
             },
+            month_pitch,
             header_title,
             prev_button,
             next_button,
@@ -543,13 +573,49 @@ impl CalendarLayout {
         self
     }
 
-    /// Where a screen reader is told the copy status is. Without the selected
-    /// day, a failed copy is shown in place of the month title.
-    pub fn status_rect(&self) -> ClientRect {
-        self.day_text.unwrap_or(self.header_title)
+    /// How many months stand side by side.
+    pub const fn months(&self) -> u8 {
+        if self.options.three_months {
+            MAX_MONTHS
+        } else {
+            1
+        }
     }
 
-    /// Return the interactive target under client-space point `(x, y)`, if any.
+    /// `rect`, which is one of the leftmost month's, for the month in place
+    /// `slot`.
+    pub const fn in_month(&self, slot: usize, rect: ClientRect) -> ClientRect {
+        let by = self.month_pitch * slot as i32;
+        ClientRect {
+            left: rect.left + by,
+            top: rect.top,
+            right: rect.right + by,
+            bottom: rect.bottom,
+        }
+    }
+
+    /// Where a screen reader is told the copy status is. Without the selected
+    /// day, a failed copy is shown in place of a month title: that of the
+    /// selected day's month, in place `slot`.
+    pub fn status_rect(&self, slot: usize) -> ClientRect {
+        self.day_text
+            .unwrap_or_else(|| self.in_month(slot, self.header_title))
+    }
+
+    /// The target under `(x, y)` that can be pointed at: not a blank cell
+    /// beside a month.
+    pub fn target_at(&self, state: &CalendarState, x: i32, y: i32) -> Option<HitTarget> {
+        self.hit_test(x, y).filter(|target| match *target {
+            // The only month has no blank cells.
+            HitTarget::Day { month, row, col } if state.months() > 1 => state
+                .grid_at(month)
+                .is_some_and(|grid| state.shows(&grid.weeks[row].days[col])),
+            _ => true,
+        })
+    }
+
+    /// Return the interactive cell or button under client-space point `(x, y)`,
+    /// if any.
     pub fn hit_test(&self, x: i32, y: i32) -> Option<HitTarget> {
         if self.prev_button.contains(x, y) {
             return Some(HitTarget::PrevMonth);
@@ -563,10 +629,12 @@ impl CalendarLayout {
         if self.copy_button.is_some_and(|rect| rect.contains(x, y)) {
             return Some(HitTarget::Copy);
         }
-        for (row, cells) in self.day_cells.iter().enumerate() {
-            for (col, rect) in cells.iter().enumerate() {
-                if rect.contains(x, y) {
-                    return Some(HitTarget::Day { row, col });
+        for month in 0..usize::from(self.months()) {
+            for (row, cells) in self.day_cells.iter().enumerate() {
+                for (col, rect) in cells.iter().enumerate() {
+                    if self.in_month(month, *rect).contains(x, y) {
+                        return Some(HitTarget::Day { month, row, col });
+                    }
                 }
             }
         }
@@ -844,14 +912,11 @@ pub fn handle_click(state: &mut CalendarState, target: HitTarget) -> PopupOutcom
         HitTarget::NextMonth => state.apply(CalendarMove::NextMonth),
         HitTarget::Today => state.apply(CalendarMove::Today),
         HitTarget::Copy => return PopupOutcome::Copy,
-        HitTarget::Day { row, col } => {
-            let grid = state.grid();
-            grid.weeks
-                .get(row)
-                .and_then(|week| week.days.get(col))
-                .filter(|day| day.in_range)
-                .is_some_and(|day| state.select(day.date))
-        }
+        HitTarget::Day { month, row, col } => state
+            .grid_at(month)
+            .and_then(|grid| grid.weeks.get(row).and_then(|w| w.days.get(col)).copied())
+            .filter(|day| day.in_range && state.shows(day))
+            .is_some_and(|day| state.select(day.date)),
     };
     if changed {
         PopupOutcome::Repaint
@@ -1182,7 +1247,7 @@ mod tests {
             // narrow letters: 0.46 em a character in Selawik, which has Segoe UI's
             // widths. The narrower window is bounded by 0.48 em, not by 0.62.
             let message = (
-                layout.status_rect(),
+                layout.status_rect(0),
                 fonts.day,
                 "The clipboard is unchanged.",
             );
@@ -1218,11 +1283,12 @@ mod tests {
         CalendarSpacing::ALL
             .into_iter()
             .flat_map(|spacing| {
-                (0..8u8).map(move |bits| CalendarOptions {
+                (0..16u8).map(move |bits| CalendarOptions {
                     spacing,
                     hide_today: bits & 1 != 0,
                     hide_selected_day: bits & 2 != 0,
                     hide_week_numbers: bits & 4 != 0,
+                    three_months: bits & 8 != 0,
                 })
             })
             .collect()
@@ -1254,6 +1320,7 @@ mod tests {
                     hide_today,
                     hide_selected_day,
                     hide_week_numbers: false,
+                    three_months: false,
                 },
             )
             .size;
@@ -1325,23 +1392,195 @@ mod tests {
             let column = shown.day_cells[0][0].left - margin;
             let moved =
                 |r: ClientRect| ClientRect::new(r.left - column, r.top, r.width(), r.height());
-            assert_eq!(hidden.size.width, shown.size.width - column);
+            // Each month loses one; what ends at the right edge moves by all.
+            let months = i32::from(shown.months());
+            let all = column * months;
+            let moved_all =
+                |r: ClientRect| ClientRect::new(r.left - all, r.top, r.width(), r.height());
+            assert_eq!(hidden.size.width, shown.size.width - all);
             assert_eq!(hidden.size.height, shown.size.height);
             assert_eq!(hidden.day_cells, shown.day_cells.map(|row| row.map(moved)));
             assert_eq!(hidden.weekday_headers, shown.weekday_headers.map(moved));
-            assert_eq!(hidden.prev_button, moved(shown.prev_button));
-            assert_eq!(hidden.next_button, moved(shown.next_button));
-            assert_eq!(hidden.today_button, shown.today_button.map(moved));
-            assert_eq!(hidden.copy_button, shown.copy_button.map(moved));
+            assert_eq!(hidden.prev_button, moved_all(shown.prev_button));
+            assert_eq!(hidden.next_button, moved_all(shown.next_button));
+            assert_eq!(hidden.today_button, shown.today_button.map(moved_all));
+            assert_eq!(hidden.copy_button, shown.copy_button.map(moved_all));
             // The title and the selected day keep their left edge and lose width.
             let narrower = |r: ClientRect| ClientRect {
                 right: r.right - column,
                 ..r
             };
             assert_eq!(hidden.header_title, narrower(shown.header_title));
-            assert_eq!(hidden.day_text, shown.day_text.map(narrower));
+            assert_eq!(
+                hidden.day_text,
+                shown.day_text.map(|r| ClientRect {
+                    right: r.right - all,
+                    ..r
+                })
+            );
             assert_eq!(hidden.footer_divider_y, shown.footer_divider_y);
         }
+    }
+
+    #[test]
+    fn three_months_stand_side_by_side_under_one_header_row_and_footer() {
+        for (dpi, options) in every_layout() {
+            if options.three_months {
+                continue;
+            }
+            let one = CalendarLayout::new(dpi, options);
+            let three = CalendarLayout::new(
+                dpi,
+                CalendarOptions {
+                    three_months: true,
+                    ..options
+                },
+            );
+            assert_eq!((one.months(), three.months()), (1, 3));
+            let pitch = three.month_pitch;
+            // Two margins between a month and the next.
+            assert_eq!(pitch, one.size.width, "{dpi} {options:?}");
+            assert_eq!(three.size.width, one.size.width + 2 * pitch);
+            assert_eq!(three.size.height, one.size.height);
+            // The first month is where the only one is.
+            assert_eq!(three.header_title, one.header_title);
+            assert_eq!(three.day_cells, one.day_cells);
+            assert_eq!(three.weekday_headers, one.weekday_headers);
+            assert_eq!(three.week_cells, one.week_cells);
+            assert_eq!(three.week_divider, one.week_divider);
+            // The buttons move to the last month.
+            let last = |r: ClientRect| three.in_month(2, r);
+            assert_eq!(three.prev_button, last(one.prev_button));
+            assert_eq!(three.next_button, last(one.next_button));
+            assert_eq!(three.today_button, one.today_button.map(last));
+            assert_eq!(three.copy_button, one.copy_button.map(last));
+            // The selected day has the width the months give it.
+            assert_eq!(
+                three.day_text,
+                one.day_text.map(|r| ClientRect {
+                    right: r.right + 2 * pitch,
+                    ..r
+                })
+            );
+            // No month overlaps another.
+            let grid_right = three.day_cells[0][DAYS_PER_WEEK - 1].right;
+            let next_left = three
+                .in_month(1, three.week_header.unwrap_or(three.weekday_headers[0]))
+                .left;
+            assert!(grid_right < next_left);
+        }
+        // The sizes at 100%, as the documentation and the desktop checks have them.
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        for (spacing, hide_week_numbers, width, height) in [
+            (Compact, false, 840, 298),
+            (Comfortable, false, 906, 344),
+            (Large, false, 1176, 454),
+            (Compact, true, 720, 298),
+            (Comfortable, true, 786, 344),
+            (Large, true, 1020, 454),
+        ] {
+            let options = CalendarOptions {
+                spacing,
+                hide_week_numbers,
+                three_months: true,
+                ..Default::default()
+            };
+            let size = CalendarLayout::new(96, options).size;
+            assert_eq!((size.width, size.height), (width, height), "{spacing:?}");
+        }
+        // What scripts/test-rust-calendar.ps1 clicks.
+        let options = CalendarOptions {
+            three_months: true,
+            ..Default::default()
+        };
+        let layout = CalendarLayout::new(96, options);
+        let day = layout.in_month(0, layout.day_cells[1][0]);
+        assert_eq!(day, ClientRect::new(52, 110, 34, 30));
+        assert_eq!(layout.next_button, ClientRect::new(866, 14, 28, 28));
+        assert_eq!(layout.today_button, Some(ClientRect::new(818, 268, 76, 28)));
+    }
+
+    #[test]
+    fn blank_cells_beside_a_month_cannot_be_pointed_at_or_clicked() {
+        let options = CalendarOptions {
+            three_months: true,
+            ..Default::default()
+        };
+        let layout = CalendarLayout::new(96, options);
+        let mut state = CalendarState::new(d(2026, 12, 27));
+        state.set_months(layout.months());
+        let mut dates = Vec::new();
+        for month in 0..3 {
+            for row in 0..GRID_WEEKS {
+                for col in 0..DAYS_PER_WEEK {
+                    let cell = layout.in_month(month, layout.day_cells[row][col]);
+                    let (x, y) = (cell.left + 1, cell.top + 1);
+                    let target = HitTarget::Day { month, row, col };
+                    assert_eq!(layout.hit_test(x, y), Some(target));
+                    let mut after = state;
+                    let outcome = handle_click(&mut after, target);
+                    if layout.target_at(&state, x, y).is_some() {
+                        dates.push(after.selected());
+                        // A click on a visible day never moves the months.
+                        assert_eq!(after.first_shown(), state.first_shown());
+                    } else {
+                        assert_eq!((outcome, after), (PopupOutcome::Ignored, state));
+                    }
+                }
+            }
+        }
+        // November, December and January, each date once, in order.
+        assert_eq!(dates.len(), 30 + 31 + 31);
+        assert_eq!(dates.first(), Some(&d(2026, 11, 1)));
+        assert_eq!(dates.last(), Some(&d(2027, 1, 31)));
+        assert!(dates.windows(2).all(|p| p[0].next_day() == Some(p[1])));
+    }
+
+    #[test]
+    fn three_months_become_one_before_the_spacing_becomes_smaller() {
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        // A display's size and scaling, the chosen spacing, and what is shown,
+        // with the clock on a bottom taskbar 48 pixels high at 100%.
+        for (width, height, dpi, chosen, spacing, months) in [
+            (1920, 1080, 96, Large, Large, 3),
+            (1920, 1080, 192, Comfortable, Comfortable, 3),
+            // Three comfortable months would fit, but the spacing stays.
+            (1920, 1080, 192, Large, Large, 1),
+            (1024, 768, 96, Comfortable, Comfortable, 3),
+            (1024, 768, 96, Large, Large, 1),
+            // Portrait.
+            (1080, 1920, 96, Large, Large, 1),
+            (800, 1280, 96, Compact, Compact, 1),
+            (1366, 768, 192, Large, Compact, 1),
+            // Too low for three comfortable months, and for one.
+            (1920, 600, 192, Comfortable, Compact, 1),
+        ] {
+            let bar = scale_dip(48, dpi);
+            let work = rect(0, 0, width, height - bar);
+            let clock = rect(width - 2 * bar, height - bar, 2 * bar, bar);
+            let options = CalendarOptions {
+                spacing: chosen,
+                three_months: true,
+                ..Default::default()
+            };
+            let layout = CalendarLayout::fitting(dpi, options, clock, work);
+            assert_eq!(
+                (layout.options.spacing, layout.months()),
+                (spacing, months),
+                "{width}x{height} at {dpi}, {chosen:?}"
+            );
+            let popup = place_popup(clock, work, layout.size, scale_dip(POPUP_GAP_DIP, dpi));
+            assert!(work.contains(popup));
+        }
+        // Beside a side taskbar, to the pixel: 906 and the gap of 8.
+        let options = CalendarOptions {
+            three_months: true,
+            ..Default::default()
+        };
+        let side = rect(0, 500, 64, 48);
+        let months =
+            |width| CalendarLayout::fitting(96, options, side, rect(64, 0, width, 600)).months();
+        assert_eq!((months(914), months(913)), (3, 1));
     }
 
     #[test]
@@ -1569,9 +1808,12 @@ mod tests {
             assert_eq!(layout.today_button.is_none(), options.hide_today);
             assert_eq!(layout.copy_button.is_none(), options.hide_selected_day);
             assert_eq!(layout.day_text.is_none(), options.hide_selected_day);
-            for (row, cells) in layout.day_cells.iter().enumerate() {
-                for (col, cell) in cells.iter().enumerate() {
-                    rects.push((HitTarget::Day { row, col }, *cell));
+            for month in 0..usize::from(layout.months()) {
+                for (row, cells) in layout.day_cells.iter().enumerate() {
+                    for (col, cell) in cells.iter().enumerate() {
+                        let cell = layout.in_month(month, *cell);
+                        rects.push((HitTarget::Day { month, row, col }, cell));
+                    }
                 }
             }
 
@@ -1650,7 +1892,7 @@ mod tests {
             }
             // A failed copy has two lines in the title too.
             let font = font_size_px(calendar_fonts(options.spacing).day, layout.dpi).unwrap();
-            assert!(layout.status_rect().height() as f32 >= 2.0 * font * 1.33);
+            assert!(layout.status_rect(0).height() as f32 >= 2.0 * font * 1.33);
 
             // Outer padding and week-number column are not interactive targets.
             assert_eq!(layout.hit_test(0, 0), None);
@@ -1939,7 +2181,14 @@ mod tests {
                 false,
                 CalendarOptions::default(),
             ),
-            handle_click(&mut state, HitTarget::Day { row: 2, col: 2 }),
+            handle_click(
+                &mut state,
+                HitTarget::Day {
+                    month: 0,
+                    row: 2,
+                    col: 2,
+                },
+            ),
         ] {
             assert_eq!(outcome, PopupOutcome::Repaint);
         }
@@ -2094,7 +2343,14 @@ mod tests {
 
         // Clicking a leading/trailing day in the 6-week grid switches month.
         assert_eq!(
-            handle_click(&mut state, HitTarget::Day { row: 0, col: 0 }),
+            handle_click(
+                &mut state,
+                HitTarget::Day {
+                    month: 0,
+                    row: 0,
+                    col: 0,
+                }
+            ),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2026, 11, 30));
@@ -2119,6 +2375,7 @@ mod tests {
             handle_click(
                 &mut at_end,
                 HitTarget::Day {
+                    month: 0,
                     row: trailing.0,
                     col: trailing.1
                 }

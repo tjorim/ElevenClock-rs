@@ -341,6 +341,8 @@ struct Document {
     calendar_hide_selected_day: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_hide_week_numbers: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_three_months: Option<bool>,
     // Also version 14: the user declined template links. Stored only when so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template_links_declined: Option<bool>,
@@ -422,6 +424,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 hide_today: doc.calendar_hide_today.unwrap_or(false),
                 hide_selected_day: doc.calendar_hide_selected_day.unwrap_or(false),
                 hide_week_numbers: doc.calendar_hide_week_numbers.unwrap_or(false),
+                three_months: doc.calendar_three_months.unwrap_or(false),
             },
             extra_width_dip: doc.extra_width_dip.unwrap_or(0),
             x_offset_dip: doc.x_offset_dip.unwrap_or(0),
@@ -509,6 +512,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         calendar_hide_today: p.calendar_options().hide_today.then_some(true),
         calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
         calendar_hide_week_numbers: p.calendar_options().hide_week_numbers.then_some(true),
+        calendar_three_months: p.calendar_options().three_months.then_some(true),
         template_links_declined: value.template_links_declined.then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
@@ -1495,6 +1499,7 @@ mod tests {
                 hide_today: true,
                 hide_selected_day: true,
                 hide_week_numbers: true,
+                three_months: true,
             }
         );
         assert_eq!(
@@ -1540,6 +1545,7 @@ mod tests {
                     hide_today: true,
                     hide_selected_day: true,
                     hide_week_numbers: true,
+                    three_months: true,
                 },
                 "{bad}"
             );
@@ -1549,6 +1555,7 @@ mod tests {
             "calendar_hide_today",
             "calendar_hide_selected_day",
             "calendar_hide_week_numbers",
+            "calendar_three_months",
         ] {
             let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
             doc[field] = true.into();
