@@ -4,7 +4,10 @@
 //! ```text
 //! cargo run -p clock-app --example calendar_popup --locked -- [OPTIONS]
 //!
-//! --theme light|dark               Color set (default: dark)
+//! --theme light|dark|harbor|paper|forest|plum
+//!                                  Color set (default: dark)
+//! --theme-file PATH                Draw with this theme file, read as the app reads
+//!                                  one; a file it cannot use leaves `--theme`
 //! --anchor left,top,width,height   Rectangle to open beside, in physical pixels
 //!                                  (default: bottom right of the primary display)
 //! --today YYYY-MM-DD               Date to treat as today (default: local date)
@@ -21,7 +24,9 @@
 // Only the argument parser and its tests are built on other hosts.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use clock_core::{CompiledFormat, PhysicalRect, calendar::is_in_range};
+use clock_core::{
+    BuiltInTheme, CompiledFormat, PhysicalRect, ThemeFileName, calendar::is_in_range,
+};
 use std::path::PathBuf;
 use time::{Date, Month};
 
@@ -30,11 +35,13 @@ enum ThemeArg {
     Light,
     #[default]
     Dark,
+    BuiltIn(BuiltInTheme),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Options {
     theme: ThemeArg,
+    theme_file: Option<(PathBuf, ThemeFileName)>,
     anchor: Option<PhysicalRect>,
     today: Option<Date>,
     format: Option<CompiledFormat>,
@@ -54,6 +61,17 @@ fn parse_anchor(raw: &str) -> Result<PhysicalRect, String> {
         return Err(invalid("expected left,top,width,height"));
     };
     PhysicalRect::new(left, top, width, height).map_err(|error| invalid(&error.to_string()))
+}
+
+/// The folder and file name of `--theme-file`.
+fn parse_theme_file(raw: &str) -> Result<(PathBuf, ThemeFileName), String> {
+    let path = PathBuf::from(raw);
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(ThemeFileName::new)
+        .zip(path.parent())
+        .map(|(name, folder)| (folder.to_owned(), name))
+        .ok_or_else(|| format!("Invalid --theme-file '{raw}'"))
 }
 
 fn parse_today(raw: &str) -> Result<Date, String> {
@@ -89,9 +107,15 @@ where
                 options.theme = match value()?.as_str() {
                     "light" => ThemeArg::Light,
                     "dark" => ThemeArg::Dark,
-                    other => return Err(format!("Invalid --theme '{other}': light or dark")),
+                    other => ThemeArg::BuiltIn(
+                        BuiltInTheme::ALL
+                            .into_iter()
+                            .find(|theme| theme.id() == other)
+                            .ok_or_else(|| format!("Unknown --theme '{other}'"))?,
+                    ),
                 };
             }
+            "--theme-file" => options.theme_file = Some(parse_theme_file(&value()?)?),
             "--anchor" => options.anchor = Some(parse_anchor(&value()?)?),
             "--today" => options.today = Some(parse_today(&value()?)?),
             "--format" => {
@@ -142,7 +166,10 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     use clock_core::Preferences;
     use clock_windows::{
-        calendar::{CalendarColors, CalendarPopup, default_anchor},
+        calendar::{
+            CalendarColors, CalendarPopup, default_anchor,
+            themes::{self, CalendarStyle},
+        },
         clock_time::local_now,
         render::Renderer,
     };
@@ -150,10 +177,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     const CYCLE_OPEN: std::time::Duration = std::time::Duration::from_millis(100);
 
     let options = parse_args(std::env::args().skip(1))?;
-    let colors = match options.theme {
+    let chosen = match options.theme {
         ThemeArg::Light => CalendarColors::LIGHT,
         ThemeArg::Dark => CalendarColors::DARK,
+        ThemeArg::BuiltIn(theme) => themes::built_in(theme).calendar_colors(),
     };
+    let style = options
+        .theme_file
+        .as_ref()
+        .and_then(|(folder, name)| match themes::load(folder, name) {
+            Ok(theme) => Some(CalendarStyle {
+                colors: theme.colors.calendar_colors(),
+                font: theme.font.map(Into::into),
+                corner_radius: theme.corner_radius,
+            }),
+            Err(error) => {
+                eprintln!("{}", themes::fallback_message(error));
+                None
+            }
+        })
+        .unwrap_or_else(|| chosen.into());
     let anchor = match options.anchor {
         Some(anchor) => anchor,
         None => default_anchor()?,
@@ -168,8 +211,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if options.cycles > 0 {
         // One warm-up cycle, then `cycles` more to compare resources against.
         for _ in 0..=options.cycles {
-            CalendarPopup::open_with_dismiss(&renderer, anchor, today, colors, &format, false)?
-                .run_for(&renderer, CYCLE_OPEN)?;
+            CalendarPopup::open_with_dismiss(
+                &renderer,
+                anchor,
+                today,
+                style.clone(),
+                &format,
+                false,
+            )?
+            .run_for(&renderer, CYCLE_OPEN)?;
         }
         // Stay alive with no pop-up, and the renderer the app would keep, until
         // the harness has measured and ends the process.
@@ -180,7 +230,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let dismiss = !options.no_dismiss;
     let mut popup =
-        CalendarPopup::open_with_dismiss(&renderer, anchor, today, colors, &format, dismiss)?;
+        CalendarPopup::open_with_dismiss(&renderer, anchor, today, style, &format, dismiss)?;
     popup.run_until_closed(&renderer)?;
     let selected = popup.state().selected();
     drop(popup);
@@ -202,6 +252,8 @@ mod tests {
             parse_args([
                 "--theme",
                 "light",
+                "--theme-file",
+                "themes/a.json",
                 "--anchor",
                 "-200,1032,76,48",
                 "--today",
@@ -216,6 +268,10 @@ mod tests {
             ]),
             Ok(Options {
                 theme: ThemeArg::Light,
+                theme_file: Some((
+                    PathBuf::from("themes"),
+                    ThemeFileName::new("a.json").unwrap()
+                )),
                 anchor: Some(PhysicalRect::new(-200, 1032, 76, 48).unwrap()),
                 today: Some(Date::from_calendar_date(2026, Month::December, 27).unwrap()),
                 format: Some(CompiledFormat::parse("%A\n%Y").unwrap()),
@@ -230,6 +286,7 @@ mod tests {
     fn rejects_bad_values_and_formats_the_result() {
         for args in [
             &["--theme", "auto"][..],
+            &["--theme-file", "themes/a.txt"],
             &["--anchor", "0,0,0,48"],
             &["--anchor", "1,2,3"],
             &["--today", "2025-02-29"],

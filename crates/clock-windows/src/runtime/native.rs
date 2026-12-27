@@ -17,7 +17,10 @@ use super::{
 };
 use crate::bindings::*;
 use crate::{
-    calendar::{CalendarColors, CalendarPopup, CloseCause},
+    calendar::{
+        CalendarPopup, CloseCause,
+        themes::{self, CalendarStyle, OpeningTheme},
+    },
     clock_time,
     events::{self, Notifications, WM_WAKE},
     instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
@@ -186,6 +189,8 @@ pub struct NativePlatform {
     placements: HashMap<TaskbarKey, OverlayPlacement>,
     /// The calendar pop-up, only while it is open.
     popup: Option<CalendarPopup>,
+    /// The open pop-up's theme, so that its file is read once.
+    popup_theme: OpeningTheme,
 }
 
 /// The visible clock, the one at the other end of the taskbar, and the
@@ -279,6 +284,21 @@ impl NativePlatform {
                 Some(CloseCause::Requested)
             }
         }
+    }
+
+    fn popup_style(&mut self, look: &PopupLook) -> CalendarStyle {
+        self.popup_theme.style(
+            &look.calendar_theme,
+            look.theme,
+            look.appearance,
+            self.sampled,
+            |name| {
+                let folder = themes::folder()
+                    .map_err(|error| themes::ThemeError::Unreadable(error.kind()))?;
+                themes::load(&folder, name)
+            },
+            logging::log,
+        )
     }
 
     fn remember(&mut self, context: &PaintContext<'_>) {
@@ -819,8 +839,9 @@ impl Platform for NativePlatform {
     fn open_popup(&mut self, anchor: PhysicalRect, look: &PopupLook) -> Result<(), String> {
         // Its window class is registered per pop-up, so the old one goes first.
         self.popup = None;
-        let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
-        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, colors, &look.format)
+        self.popup_theme = OpeningTheme::default();
+        let style = self.popup_style(look);
+        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, style, &look.format)
             .map_err(|error| error.to_string())?;
         if !popup.is_open() {
             return Err("it was closed while opening".into());
@@ -832,10 +853,13 @@ impl Platform for NativePlatform {
         Ok(())
     }
     fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
-        let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
+        if self.popup.is_none() {
+            return Ok(());
+        }
+        let style = self.popup_style(look);
         match &mut self.popup {
             Some(popup) => popup
-                .update(&self.renderer, look.today, colors, &look.format)
+                .update(&self.renderer, look.today, style, &look.format)
                 .map_err(|error| error.to_string()),
             None => Ok(()),
         }
@@ -1222,6 +1246,7 @@ pub fn run<S: PreferencesStore>(
         sampled_appearance: None,
         placements: HashMap::new(),
         popup: None,
+        popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };
     let mut runtime = Runtime::new(platform, initial);

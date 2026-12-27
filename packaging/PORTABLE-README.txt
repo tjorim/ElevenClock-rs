@@ -34,9 +34,10 @@ Templates
   Sharing includes format literals, font size and theme; startup stays local.
 
 Where your data lives
-  Preferences and logs are in %LOCALAPPDATA%\ElevenClock-rs, not in the
-  portable folder. Deleting the folder does not remove them. The legacy
-  ElevenClock installation and configuration are never touched.
+  Preferences, calendar themes and logs are in
+  %LOCALAPPDATA%\ElevenClock-rs, not in the portable folder. Deleting the folder
+  does not remove them. The legacy ElevenClock installation and configuration are
+  never touched.
   Use Settings > Support > Copy diagnostics when reporting a problem.
 
 Licenses

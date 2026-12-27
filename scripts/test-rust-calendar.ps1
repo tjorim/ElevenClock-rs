@@ -277,7 +277,8 @@ function Get-BrokenEdges($Bitmap, $Edges, [double]$Scale) {
 }
 
 # Saves the desktop and the calendar alone, and checks what was painted.
-function Assert-Painted($Run, [string]$Theme) {
+# A theme's own background is also compared with the pixel that was painted.
+function Assert-Painted($Run, [string]$Theme, [string]$Background = '') {
     # Keep the pointer off the buttons and let the opening animation finish.
     [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
     Start-Sleep -Milliseconds 800
@@ -290,8 +291,14 @@ function Assert-Painted($Run, [string]$Theme) {
         $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
         $bitmap.Save((Join-Path $output "calendar-$Theme.png"), [Drawing.Imaging.ImageFormat]::Png)
         $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
-        $brightness = $bitmap.GetPixel([int](6 * $scale), [int]($bitmap.Height / 2)).GetBrightness()
-        Assert-Check "$Theme theme is drawn" $(if ($Theme -eq 'light') { $brightness -gt 0.5 } else { $brightness -lt 0.5 }) "background brightness $brightness"
+        $pixel = $bitmap.GetPixel([int](6 * $scale), [int]($bitmap.Height / 2))
+        $brightness = $pixel.GetBrightness()
+        Assert-Check "$Theme theme is drawn" $(if ($Theme -in 'light', 'paper') { $brightness -gt 0.5 } else { $brightness -lt 0.5 }) "background brightness $brightness"
+        if ($Background) {
+            $wanted = [Drawing.ColorTranslator]::FromHtml($Background)
+            $same = [math]::Abs($pixel.R - $wanted.R) -le 3 -and [math]::Abs($pixel.G - $wanted.G) -le 3 -and [math]::Abs($pixel.B - $wanted.B) -le 3
+            Assert-Check "$Theme theme has its background color" $same ('expected {0}, got #{1:X2}{2:X2}{3:X2}' -f $Background, $pixel.R, $pixel.G, $pixel.B)
+        }
         foreach ($button in 'Today', 'Copy') {
             $broken = @(Get-BrokenEdges $bitmap $layout["$($button.ToLower())Edges"] $scale)
             Assert-Check "$Theme $button button is not cut off" (!$broken.Count) "no outline along: $($broken -join ', ')"
@@ -385,6 +392,37 @@ try {
     Invoke-Scenario 'dark theme' {
         $run = Open-Calendar 'dark' @('--theme', 'dark', '--no-dismiss')
         Assert-Painted $run 'dark'
+    }
+    # The colors of `built_in` in clock-windows/src/calendar/themes.rs.
+    foreach ($builtIn in @(@('harbor', '#14213D'), @('paper', '#FAF6EE'), @('forest', '#14261C'), @('plum', '#231A2E'))) {
+        Invoke-Scenario "$($builtIn[0]) theme" {
+            $run = Open-Calendar $builtIn[0] @('--theme', $builtIn[0], '--no-dismiss')
+            Assert-Painted $run $builtIn[0] $builtIn[1]
+        }
+    }
+    Invoke-Scenario 'theme file' {
+        $file = Join-Path $output 'custom-theme.json'
+        [IO.File]::WriteAllText($file, ([ordered]@{
+            version = 1; name = 'Harness theme'; background = '#40101A'; text = '#FFFFFF'
+            muted_text = '#D0B8C0'; week_numbers = '#90E0C0'; today = '#FFC060'
+            selected = '#803040'; border = '#A06070'; font = 'Georgia'; corner_radius = 12
+        } | ConvertTo-Json))
+        $run = Open-Calendar 'file' @('--theme-file', "`"$file`"", '--no-dismiss')
+        Assert-Painted $run 'file' '#40101A'
+    }
+    Invoke-Scenario 'broken theme file' {
+        $file = Join-Path $output 'broken-theme.json'
+        [IO.File]::WriteAllText($file, '{ "version": 1')
+        $run = Open-Calendar 'broken' @('--theme', 'dark', '--theme-file', "`"$file`"", '--no-dismiss')
+        Assert-Painted $run 'broken'
+        $errors = Join-Path $output 'broken.stderr.txt'
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        do {
+            $said = "$(Get-Content -LiteralPath $errors -Raw -ErrorAction SilentlyContinue)"
+            if ($said -like '*theme not used*') { break }
+            Start-Sleep -Milliseconds 50
+        } while ([DateTime]::UtcNow -lt $deadline)
+        Assert-Check 'a broken theme file is reported' ($said -like '*theme not used*') $said
     }
     Invoke-Scenario 'keyboard' {
         $run = Open-Calendar 'keyboard' @('--no-dismiss')

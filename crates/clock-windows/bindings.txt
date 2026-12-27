@@ -8,7 +8,9 @@ Windows.Win32.AssignProcessToJobObject
 Windows.Win32.BM_GETCHECK
 Windows.Win32.BM_SETCHECK
 Windows.Win32.BST_CHECKED
+Windows.Win32.CBN_DROPDOWN
 Windows.Win32.CBN_SELCHANGE
+Windows.Win32.CBN_SETFOCUS
 Windows.Win32.CB_ADDSTRING
 Windows.Win32.CB_GETCURSEL
 Windows.Win32.CB_RESETCONTENT

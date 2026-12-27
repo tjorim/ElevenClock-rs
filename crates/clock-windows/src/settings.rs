@@ -14,6 +14,7 @@
 //! and lets the same loop that serves the clock serve this window.
 use crate::bindings::*;
 use crate::{
+    calendar::themes,
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     runtime::{Diagnostics, Input, Platform, Reason, Runtime},
@@ -28,7 +29,7 @@ use crate::{
     update_policy,
 };
 use clock_core::{
-    ClockLocation, FontColor, Monitors, TextAlignment, Theme, format::PRESETS,
+    CalendarTheme, ClockLocation, FontColor, Monitors, TextAlignment, Theme, format::PRESETS,
     template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
@@ -106,6 +107,9 @@ const ID_CLICK_PATH: i32 = 1314;
 const ID_CLICK_BROWSE: i32 = 1315;
 const ID_CLICK_ERROR: i32 = 1316;
 const ID_CLICK_APP_CALENDAR: i32 = 1318;
+const ID_CALENDAR_THEME: i32 = 1329;
+const ID_THEMES_FOLDER: i32 = 1330;
+const ID_THEME_NOTICE: i32 = 1331;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -527,6 +531,10 @@ pub struct SettingsWindow<S> {
     update_worker: Option<Worker>,
     release_url: String,
     templates: Option<crate::templates::Library>,
+    /// The theme files, once this window has read them.
+    themes: Option<themes::Scan>,
+    /// What each entry of the theme list stands for.
+    theme_choices: Vec<CalendarTheme>,
 }
 
 /// Startup page state. Nothing here is a preference: the registry is read each time
@@ -577,6 +585,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 update_worker: None,
                 release_url: update_check::RELEASES_URL.into(),
                 templates: crate::templates::Library::open().ok(),
+                themes: None,
+                theme_choices: Vec::new(),
                 welcome: false,
                 support: SupportPage {
                     environment: support::detect_environment(),
@@ -615,6 +625,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             }
         }
         self.controller.open();
+        self.themes = None;
         self.status.clear();
         self.support.shown = None;
         self.support.refresh = None;
@@ -1003,7 +1014,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     /// Controls from the draft. Used when the code, not the user, changed it.
-    fn sync_all(&self, dialog: HWND) {
+    fn sync_all(&mut self, dialog: HWND) {
         let draft = self.controller.draft();
         quietly(|| {
             checked(
@@ -1140,6 +1151,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
+            (PAGE_INTERACTION, ID_CALENDAR_THEME),
             (PAGE_POSITION, ID_COVER),
             (PAGE_POSITION, ID_SECOND_CLOCK),
             (PAGE_POSITION, ID_EXTRA_WIDTH),
@@ -1150,7 +1162,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
-        // The path field follows its radio button.
+        // The path field and the theme list follow their radio buttons.
+        self.enable_calendar_theme(dialog);
+        self.show_themes(dialog);
         let launch_on = self.controller.draft().click == ClickChoice::Launch && editable;
         enable(
             dialog,
@@ -1466,6 +1480,89 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 "Could not open the log folder. The newest log lines are in the report text."
             },
         );
+    }
+
+    /// Read the theme files. True if the list or what it says may have changed.
+    fn read_themes(&mut self) -> bool {
+        let found = themes::folder().map_or_else(|_| Default::default(), |f| themes::scan(&f));
+        let changed = self.themes.as_ref() != Some(&found);
+        self.themes = Some(found);
+        changed
+    }
+
+    /// Fill the theme list and select the draft's choice.
+    fn show_themes(&mut self, dialog: HWND) {
+        let chosen = self.controller.draft().calendar_theme.clone();
+        // A chosen file needs its name, and its problem if it has one.
+        if matches!(chosen, CalendarTheme::File(_)) && self.themes.is_none() {
+            self.read_themes();
+        }
+        let menu = themes::menu(self.themes.as_ref(), &chosen);
+        let combo = control(dialog, PAGE_INTERACTION, ID_CALENDAR_THEME);
+        quietly(|| {
+            send(combo, CB_RESETCONTENT as u32, 0, 0);
+            for (label, _) in &menu.entries {
+                add_string(combo, label);
+            }
+            send(combo, CB_SETCURSEL as u32, menu.selected, 0);
+        });
+        self.theme_choices = menu.entries.into_iter().map(|(_, choice)| choice).collect();
+        self.show_theme_notice(dialog, false);
+    }
+
+    fn show_theme_notice(&self, dialog: HWND, speak: bool) {
+        let (text, important) = themes::notice(
+            self.themes.as_ref(),
+            &self.controller.draft().calendar_theme,
+            crate::render::font_family_exists,
+        );
+        let notice = control(dialog, PAGE_INTERACTION, ID_THEME_NOTICE);
+        set_text(notice, &text);
+        if speak && important {
+            announce(notice);
+        }
+    }
+
+    /// The list only matters while the ElevenClock calendar is chosen.
+    fn enable_calendar_theme(&self, dialog: HWND) {
+        let on = self.controller.draft().click == ClickChoice::AppCalendar
+            && !self.controller.saving_blocked();
+        enable(
+            dialog,
+            control(dialog, PAGE_INTERACTION, ID_CALENDAR_THEME),
+            on,
+        );
+    }
+
+    /// Create the themes folder if need be, and show it. The user asked for both.
+    fn open_themes_folder(&mut self, dialog: HWND) {
+        let opened = themes::folder().is_ok_and(|folder| {
+            if std::fs::create_dir_all(&folder).is_err() || themes::check_folder(&folder).is_err() {
+                return false;
+            }
+            let path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(folder.as_os_str())
+                .chain(Some(0))
+                .collect();
+            // SAFETY: our own folder as a live NUL-terminated path, checked to be a
+            // real folder just above; nothing in it is run.
+            let result = unsafe {
+                ShellExecuteW(
+                    Some(dialog),
+                    w!("open"),
+                    PCWSTR(path.as_ptr()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                )
+            };
+            result as isize > 32
+        });
+        if !opened {
+            logging::log("the themes folder could not be opened");
+            let notice = control(dialog, PAGE_INTERACTION, ID_THEME_NOTICE);
+            set_text(notice, "Could not open the themes folder.");
+            announce(notice);
+        }
     }
 
     fn open_problem_form(&self, dialog: HWND) {
@@ -2082,8 +2179,35 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
                         launch && editable,
                     );
+                    self.enable_calendar_theme(dialog);
                     edited(self, runtime);
                 }
+                (ID_CALENDAR_THEME, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_INTERACTION, ID_CALENDAR_THEME),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let choice = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| self.theme_choices.get(index).cloned());
+                    if let Some(choice) = choice {
+                        self.controller.set_calendar_theme(choice);
+                        self.show_theme_notice(dialog, true);
+                        edited(self, runtime);
+                    }
+                }
+                // The folder is read when the user goes to choose, never before
+                // unless the chosen theme is a file in it.
+                (ID_CALENDAR_THEME, code)
+                    if code == CBN_SETFOCUS as u32 || code == CBN_DROPDOWN as u32 =>
+                {
+                    if self.read_themes() {
+                        self.show_themes(dialog);
+                    }
+                }
+                (ID_THEMES_FOLDER, 0) => self.open_themes_folder(dialog),
                 (ID_CLICK_PATH, EN_CHANGE) => {
                     let text = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
                     self.controller.set_click_path(&text);

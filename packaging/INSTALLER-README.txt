@@ -21,8 +21,8 @@ are never imported. Sharing includes any personal text in your format.
 
 If the clock is running, Setup and Uninstall ask before closing it. Setup starts
 it again afterwards. Changes in Settings that you have not applied are lost.
-Uninstall through Windows Settings > Apps > Installed apps. Private preferences
-and logs in %LOCALAPPDATA%\ElevenClock-rs are preserved. The legacy ElevenClock
+Uninstall through Windows Settings > Apps > Installed apps. Private preferences,
+calendar themes and logs in %LOCALAPPDATA%\ElevenClock-rs are preserved. The legacy ElevenClock
 installation and configuration are never removed. A portable copy's startup
 registration is preserved when it points outside this installation.
 

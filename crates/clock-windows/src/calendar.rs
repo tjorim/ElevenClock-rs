@@ -6,6 +6,7 @@
 //! Direct2D/Win32 window and drawing surface live in `calendar/native.rs`.
 //! What a screen reader is told is modelled in [`tree`] and served on Windows by
 //! `calendar/provider.rs`.
+pub mod themes;
 pub mod tree;
 
 use crate::{
@@ -340,6 +341,14 @@ impl CalendarLayout {
             focus_px: px(2).max(2),
             corner_radius_px: px(CORNER_RADIUS_DIP).max(2),
         }
+    }
+
+    /// The corners of a theme, in 96-DPI pixels; `None` keeps the usual ones.
+    pub fn with_corners(mut self, radius_dip: Option<u8>) -> Self {
+        if let Some(radius) = radius_dip {
+            self.corner_radius_px = scale_dip(i32::from(radius), self.dpi);
+        }
+        self
     }
 
     /// Return the interactive target under client-space point `(x, y)`, if any.
