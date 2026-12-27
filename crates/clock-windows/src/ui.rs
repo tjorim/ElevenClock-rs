@@ -3,6 +3,8 @@
 //! UI Automation provider.
 
 #[cfg(windows)]
+pub(crate) mod dialogs;
+#[cfg(windows)]
 pub(crate) mod native;
 #[cfg(windows)]
 pub(crate) mod uia;

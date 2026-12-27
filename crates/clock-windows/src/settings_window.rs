@@ -1,11 +1,10 @@
-//! The self-drawn Settings window (ADR 0007): the Clock page and the shell the
-//! other pages will go into. Not yet opened by the app; the `settings_window`
-//! example in `clock-app` shows it.
+//! The self-drawn Settings window (ADR 0007). Not yet opened by the app; the
+//! `settings_window` example in `clock-app` shows it.
 //!
 //! Portable: [`scene`] (where everything is), [`view`] (focus, pointer, keys and
 //! the open list), [`paint`] (a list of drawing commands), [`theme`] and
 //! [`session`] (the draft, through `settings_model`). Windows only: `native` (the
-//! window, its two child controls and the Direct2D drawing) and `provider` (UI
+//! window, its child controls and the Direct2D drawing) and `provider` (UI
 //! Automation). Every rule about a setting is in `settings_model`.
 #[cfg(windows)]
 mod native;
@@ -18,7 +17,10 @@ pub mod theme;
 pub mod view;
 
 #[cfg(windows)]
-pub use native::{Idle, SettingsWindow, idle_like_the_app, preview_taskbar, system_appearance};
+pub use native::{
+    Idle, SettingsWindow, copy_to_clipboard, idle_like_the_app, open_in_windows, preview_taskbar,
+    system_appearance,
+};
 
 #[cfg(test)]
 mod tests;
@@ -69,6 +71,12 @@ pub enum Id {
     Nav(Page),
     Exit,
     Preview,
+    /// The picture of the ElevenClock calendar in the preview.
+    CalendarPreview,
+    Banner,
+    BannerWhatsNew,
+    BannerDismiss,
+    // Clock
     Format,
     FormatMessage,
     StartFrom,
@@ -88,6 +96,61 @@ pub enum Id {
     Background,
     BackgroundSwitch,
     ColorMessage,
+    SaveName,
+    Save,
+    SavedList,
+    Delete,
+    Share,
+    Website,
+    Link,
+    Review,
+    // Position
+    Displays,
+    OnLeft,
+    SecondClock,
+    CoverClock,
+    CoverNotifications,
+    Location,
+    Pin,
+    ExtraWidth,
+    ExtraWidthMessage,
+    Offset,
+    OffsetMessage,
+    VerticalOffset,
+    VerticalOffsetMessage,
+    // Calendar
+    Click,
+    Path,
+    PathMessage,
+    Browse,
+    View,
+    Spacing,
+    Theme,
+    ThemesFolder,
+    ThemeMessage,
+    WeekNumbers,
+    TodayButton,
+    SelectedDay,
+    // General
+    Startup,
+    StartupInfo,
+    Repair,
+    StartupMessage,
+    TemplateLinks,
+    WhatsNew,
+    AutoUpdate,
+    // Support
+    StatusInfo,
+    Refresh,
+    Restart,
+    Report,
+    Copy,
+    Problem,
+    LogFolder,
+    CheckNow,
+    Releases,
+    SupportMessage,
+    // Below the pages
     Status,
     Reset,
     Ok,

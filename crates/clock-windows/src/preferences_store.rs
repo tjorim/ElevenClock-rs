@@ -322,6 +322,19 @@ impl<S: PreferencesStore> PreferenceSession<S> {
 pub struct MemoryPreferencesStore {
     value: Option<StoredPreferences>,
 }
+impl MemoryPreferencesStore {
+    /// What an installation holds that was used before this version: the first
+    /// run is done, and no version's changes were seen. For development
+    /// examples and tests of the update announcement.
+    pub fn used_before() -> Self {
+        Self {
+            value: Some(StoredPreferences {
+                first_run_completed: true,
+                ..StoredPreferences::default()
+            }),
+        }
+    }
+}
 impl PreferencesStore for MemoryPreferencesStore {
     fn load(&self) -> Result<StoredPreferences, StoreError> {
         Ok(self.value.clone().unwrap_or_default())

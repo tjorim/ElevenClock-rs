@@ -246,6 +246,43 @@ struct PaintKey {
     device_generation: u64,
 }
 
+/// The calendar drawn into a window that takes no input: the Settings preview.
+/// It is the pop-up's own drawing.
+pub(crate) struct CalendarPictureSurface(CalendarSurface);
+impl CalendarPictureSurface {
+    pub(crate) fn new(hwnd: HWND) -> Self {
+        Self(CalendarSurface::new(hwnd))
+    }
+    pub(crate) fn mark_dirty(&mut self) {
+        self.0.mark_dirty();
+    }
+    /// Draw `today` selected, at `dpi`; nothing when it is already shown.
+    pub(crate) fn paint(
+        &mut self,
+        renderer: &Renderer,
+        options: CalendarOptions,
+        style: &CalendarStyle,
+        format: &CompiledFormat,
+        today: Date,
+        dpi: u32,
+    ) -> Result<(), RenderError> {
+        let mut state = CalendarState::new(today);
+        state.set_view(options.view);
+        let day = DayLine::new(format, today);
+        let layout = CalendarLayout::new(dpi, options).with_corners(style.corner_radius);
+        self.0
+            .paint(
+                renderer,
+                &state,
+                &day,
+                style,
+                &layout,
+                InputState::default(),
+            )
+            .map(drop)
+    }
+}
+
 /// Where the pointer and the keyboard are; drawn on top of the calendar.
 #[derive(Clone, Copy, Debug, Default)]
 struct InputState {

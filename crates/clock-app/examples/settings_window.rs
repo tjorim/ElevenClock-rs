@@ -10,12 +10,26 @@
 //! --size POINTS        Start with this maximum font size
 //! --saved NAME=FORMAT  Offer this as a saved clock (may be repeated)
 //! --damaged            Act as if the saved preferences were damaged
+//! --page NAME          Open at clock, position, calendar, general or support
+//! --managed            Act as a managed copy
+//! --updates-off        Act as if the organization turned update checks off
+//! --update-banner      Act as if the app had just been updated; the banner shows
+//!                      only if this version has release notes (or with
+//!                      `--features whats-new-test`)
+//! --first-run          Act as the first start
+//! --startup STATE      What Windows holds: off (default), on, disabled, stale
+//!                      or unknown
+//! --status-problem     Act as if taskbar discovery is on hold
 //! --result-file PATH   Append what was applied, and how the window ended, here
 //!                      instead of stdout
 //! --wait               Behave like the app before Settings is asked for: open
 //!                      on a line from stdin, and after the window has closed
 //!                      stay until a second line
 //! ```
+//!
+//! What the window asks of the app is written to the result file and nothing is
+//! changed: no registry, clipboard, browser or file. The standard Windows
+//! dialogs are the real ones.
 //!
 //! The window title is `ElevenClock-rs Settings`. The DPI-v2 manifest comes from
 //! `build.rs`.
@@ -32,8 +46,24 @@ struct Options {
     size: Option<String>,
     saved: Vec<(String, String)>,
     damaged: bool,
+    page: Option<String>,
+    managed: bool,
+    updates_off: bool,
+    update_banner: bool,
+    first_run: bool,
+    startup: Option<String>,
+    status_problem: bool,
     result_file: Option<PathBuf>,
     wait: bool,
+}
+
+const PAGES: [&str; 5] = ["clock", "position", "calendar", "general", "support"];
+const STARTUP: [&str; 5] = ["off", "on", "disabled", "stale", "unknown"];
+
+fn one_of(value: &str, all: &[&str]) -> Result<String, String> {
+    all.contains(&value)
+        .then(|| value.to_owned())
+        .ok_or_else(|| format!("'{value}' is not one of {}", all.join(", ")))
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
@@ -57,6 +87,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
                     .push((name.to_owned(), format.replace("\\n", "\n")));
             }
             "--damaged" => options.damaged = true,
+            "--page" => options.page = Some(one_of(&value()?, &PAGES)?),
+            "--managed" => options.managed = true,
+            "--updates-off" => options.updates_off = true,
+            "--update-banner" => options.update_banner = true,
+            "--first-run" => options.first_run = true,
+            "--startup" => options.startup = Some(one_of(&value()?, &STARTUP)?),
+            "--status-problem" => options.status_problem = true,
             "--result-file" => options.result_file = Some(PathBuf::from(value()?)),
             "--wait" => options.wait = true,
             other => return Err(format!("Unknown argument '{other}'")),
@@ -86,16 +123,21 @@ mod app {
         CompiledFormat, Preferences, TextStyle, ValidatedPreferences, template::ClockTemplate,
     };
     use clock_windows::{
+        calendar::themes::Scan,
         preferences_store::{
             MemoryPreferencesStore, PreferenceSession, PreferencesStore, StoreError,
             StoredPreferences,
         },
         render::{Fit, PixelSize, Renderer, WorstCase, font_families, font_family_exists},
-        settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController},
+        runtime::Diagnostics,
+        settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction},
         settings_window::{
-            SettingsWindow, idle_like_the_app, preview_taskbar,
-            session::{Host, PreviewTaskbar},
+            Page, SettingsWindow, idle_like_the_app, preview_taskbar,
+            session::{Host, Open, PreviewTaskbar},
         },
+        startup::{Stale, StartupError, StartupState},
+        support::{ClipboardError, Environment},
+        template_protocol::Links,
         templates::SavedTemplate,
     };
     use std::{io::Write, path::PathBuf};
@@ -138,9 +180,14 @@ mod app {
         }
     }
 
+    /// What the window asks of the app, held in memory and reported.
     struct Fake {
         renderer: Renderer,
         saved: Vec<SavedTemplate>,
+        startup: Option<StartupState>,
+        links: Links,
+        environment: Environment,
+        status_problem: bool,
         report: Report,
     }
     impl LayoutCheck for Fake {
@@ -189,11 +236,96 @@ mod app {
         fn font_families(&mut self) -> Vec<String> {
             font_families()
         }
-        fn saved_clocks(&mut self) -> Vec<SavedTemplate> {
-            self.saved.clone()
-        }
         fn preview_taskbar(&mut self) -> PreviewTaskbar {
             preview_taskbar()
+        }
+        fn saved_clocks(&mut self) -> Option<Vec<SavedTemplate>> {
+            Some(self.saved.clone())
+        }
+        fn save_clock(&mut self, name: &str, clock: &ClockTemplate) -> Result<(), String> {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("Enter a name for the preset.".to_owned());
+            }
+            self.saved
+                .retain(|saved| !saved.name.eq_ignore_ascii_case(name));
+            self.saved.push(SavedTemplate {
+                name: name.to_owned(),
+                link: clock.share_link(),
+            });
+            self.report.line(&format!("saved {name}"));
+            Ok(())
+        }
+        fn delete_clock(&mut self, name: &str) -> Result<(), String> {
+            self.saved.retain(|saved| saved.name != name);
+            self.report.line(&format!("deleted {name}"));
+            Ok(())
+        }
+        fn themes(&mut self) -> Scan {
+            Scan::default()
+        }
+        fn startup_state(&mut self) -> Option<Result<StartupState, StartupError>> {
+            self.startup.clone().map(Ok)
+        }
+        fn change_startup(&mut self, action: StartupAction) -> Result<(), StartupError> {
+            self.startup = Some(match action {
+                StartupAction::Disable => StartupState::Off,
+                StartupAction::Enable | StartupAction::Repair => StartupState::On,
+            });
+            self.report.line(&format!("startup {action:?}"));
+            Ok(())
+        }
+        fn template_links(&mut self) -> Option<Links> {
+            Some(self.links)
+        }
+        fn set_template_links(&mut self, enabled: bool) -> Option<bool> {
+            self.links = if enabled { Links::On } else { Links::Off };
+            self.report.line(&format!("links {enabled}"));
+            Some(true)
+        }
+        fn environment(&mut self) -> Environment {
+            self.environment.clone()
+        }
+        fn diagnostics(&mut self) -> Diagnostics {
+            Diagnostics {
+                generation: clock_core::ShellGeneration(1),
+                paused: false,
+                taskbars: Vec::new(),
+                last_seen: Vec::new(),
+                last_discovery_failure: None,
+                consecutive_failures: 0,
+                discovery_disabled: self.status_problem,
+                discovery_health: Default::default(),
+                shell_running: true,
+                discovery_pending: false,
+                discovery_completed: 1,
+            }
+        }
+        fn recent_log(&mut self) -> Vec<String> {
+            vec!["this is the example: nothing is logged".to_owned()]
+        }
+        fn refresh_status(&mut self) {
+            self.report.line("refresh");
+        }
+        fn restart(&mut self) {
+            self.report.line("restart");
+        }
+        /// The clipboard is left alone; the start of the text is reported.
+        fn copy(&mut self, text: &str) -> Result<(), ClipboardError> {
+            let first = text.lines().next().unwrap_or_default();
+            self.report.line(&format!("copy {first}"));
+            Ok(())
+        }
+        fn open(&mut self, what: Open) -> bool {
+            self.report.line(&format!("open {what:?}"));
+            true
+        }
+        fn check_for_updates(&mut self) -> bool {
+            self.report.line("check");
+            true
+        }
+        fn checking_for_updates(&mut self) -> bool {
+            false
         }
         fn applied(&mut self, preferences: ValidatedPreferences) {
             let p = preferences.draft();
@@ -204,7 +336,9 @@ mod app {
                 )
             };
             self.report.line(&format!(
-                "applied format={} size={} family={} bold={} italic={} align={:?} text={} background={}",
+                "applied format={} size={} family={} bold={} italic={} align={:?} text={} background={} \
+                 monitors={:?} left={} second={} cover={} notifications={} location={:?} pin={} \
+                 width={} offset={} vertical={} click={:?} view={:?} updates={}",
                 p.format.replace('\n', "\\n"),
                 p.font_size_pt,
                 p.font_family.as_deref().unwrap_or("system"),
@@ -213,7 +347,23 @@ mod app {
                 p.text_style.alignment,
                 color(p.font_color),
                 color(p.background_color),
+                p.monitors,
+                p.clock_on_left,
+                p.second_clock,
+                p.cover_windows_clock,
+                p.cover_notifications,
+                p.location,
+                p.pin_to_desktop,
+                p.extra_width_dip,
+                p.x_offset_dip,
+                p.y_offset_dip,
+                p.click_action,
+                p.calendar_options.view,
+                p.update_check_enabled,
             ));
+        }
+        fn announcement_ended(&mut self) {
+            self.report.line("announcement ended");
         }
         fn exit(&mut self) {
             self.report.line("exit");
@@ -235,7 +385,11 @@ mod app {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let store = Store {
-            memory: MemoryPreferencesStore::default(),
+            memory: if options.update_banner {
+                MemoryPreferencesStore::used_before()
+            } else {
+                MemoryPreferencesStore::default()
+            },
             damaged: options.damaged,
         };
         // Saved before the window opens, which starts from what is saved.
@@ -254,10 +408,30 @@ mod app {
                 .apply(start)
                 .map_err(|error| format!("--format or --size: {error}"))?;
         }
-        let controller = SettingsController::new(preferences);
-        let host = Fake {
+        let mut controller = SettingsController::new(preferences);
+        // An ordinary start: neither the first one nor the first after an update.
+        if !options.first_run {
+            controller.finish_first_run();
+            if !options.update_banner {
+                controller.release_notes_seen();
+            }
+        }
+        let mut environment = Environment::unknown();
+        environment.managed = options.managed;
+        environment.update_policy = options.updates_off;
+        let mut host = Fake {
             renderer: Renderer::new().map_err(|error| error.to_string())?,
             saved,
+            startup: match options.startup.as_deref().unwrap_or("off") {
+                "off" => Some(StartupState::Off),
+                "on" => Some(StartupState::On),
+                "disabled" => Some(StartupState::DisabledInWindows),
+                "stale" => Some(StartupState::Stale(Stale::Unrecognised)),
+                _ => None,
+            },
+            links: Links::Off,
+            environment,
+            status_problem: options.status_problem,
             report: Report(options.result_file.clone()),
         };
         let wait = || {
@@ -273,9 +447,16 @@ mod app {
             None
         };
         let mut window =
-            SettingsWindow::open(controller, host).map_err(|error| error.to_string())?;
+            SettingsWindow::open(controller, &mut host).map_err(|error| error.to_string())?;
+        if let Some(wanted) = &options.page
+            && let Some(page) = Page::ALL
+                .into_iter()
+                .find(|page| page.title().eq_ignore_ascii_case(wanted))
+        {
+            window.show_page(&mut host, page);
+        }
         window
-            .run_until_closed()
+            .run_until_closed(&mut host)
             .map_err(|error| error.to_string())?;
         drop(window);
         Report(options.result_file).line("closed");
@@ -311,5 +492,8 @@ mod tests {
         assert!(parsed(&["--size"]).is_err());
         assert!(parsed(&["--saved", "Work"]).is_err());
         assert!(parsed(&["--what"]).is_err());
+        let options = parsed(&["--page", "support", "--startup", "stale"]).unwrap();
+        assert_eq!(options.page.as_deref(), Some("support"));
+        assert!(parsed(&["--page", "Support"]).is_err());
     }
 }

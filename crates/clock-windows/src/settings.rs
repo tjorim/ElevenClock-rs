@@ -19,28 +19,29 @@ use crate::{
     preferences_store::{PreferenceSession, PreferencesStore},
     runtime::{Diagnostics, Input, Platform, Reason, Runtime},
     settings_model::{
-        APPLIED_STATUS, ApplyOutcome, ClickChoice, DAMAGED_KEPT_STATUS, FONT_MAX, FONT_MIN, Field,
-        INVALID_STATUS, RECOVERY_QUESTION, SettingsController, TOKEN_HELP, not_saved_status,
+        self, APPLIED_STATUS, ApplyOutcome, CHECKING_STATUS, ClickChoice, DAMAGED_KEPT_STATUS,
+        FONT_MAX, FONT_MIN, Field, INVALID_STATUS, LOCATIONS, RECOVERY_QUESTION, SPACINGS,
+        SettingsController, StartupAction, TOKEN_HELP, VIEWS, link_change_status, link_sentence,
+        not_saved_status,
     },
-    startup::{self, RegistryRunKey, StartupController, StartupState, current_executable},
+    startup::{RegistryRunKey, StartupController, current_executable},
     support::{
         self, Clipboard, Environment, Progress, RefreshWatch, WindowsClipboard, copy_message,
     },
     template_protocol::{Links, should_offer},
+    ui::dialogs,
     update_check::{self, CheckResult, Failure, UpdateAccess, UpdateRuntime, native::Worker},
     update_policy, whats_new,
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, FontColor,
-    Monitors, TextAlignment, format::PRESETS, template::TemplateError,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, Monitors,
+    TextAlignment, format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
 
 // Resource ids shared with `settings.rc`, the hosted UI checks and the tests.
 const DIALOG: usize = 101;
-/// Status text while a manual update check is in flight.
-const CHECKING_STATUS: &str = "Checking…";
 const PAGE_DATE: i32 = 111;
 const PAGE_APPEARANCE: i32 = 112;
 const PAGE_STARTUP: i32 = 113;
@@ -133,24 +134,6 @@ const ID_SECOND_CLOCK: i32 = 1325;
 const ID_LOCATION: i32 = 1326;
 const ID_Y_OFFSET: i32 = 1327;
 const ID_PIN_DESKTOP: i32 = 1328;
-/// The entries of the location list, in the order shown.
-const LOCATIONS: [(ClockLocation, &str); 3] = [
-    (ClockLocation::Taskbar, "On the taskbar"),
-    (ClockLocation::ScreenTop, "Top of the screen"),
-    (ClockLocation::ScreenBottom, "Bottom of the screen"),
-];
-const VIEWS: [(CalendarView, &str); 4] = [
-    (CalendarView::Month, "One month"),
-    (CalendarView::Continuous, "Continuous weeks"),
-    (CalendarView::Stacked, "Months, stacked"),
-    (CalendarView::SideBySide, "Months, side by side"),
-];
-const SPACINGS: [(CalendarSpacing, &str); 3] = [
-    (CalendarSpacing::Compact, "Compact"),
-    (CalendarSpacing::Comfortable, "Comfortable"),
-    (CalendarSpacing::Large, "Large"),
-];
-
 /// Startup page: the status text, the checkbox that is the registration itself,
 /// Repair startup entry, and the line that says how the last of those went.
 const ID_STARTUP_INFO: i32 = 1401;
@@ -606,13 +589,6 @@ struct StartupPage {
     controller: Option<StartupController<RegistryRunKey>>,
 }
 
-#[derive(Clone, Copy)]
-enum StartupAction {
-    Enable,
-    Disable,
-    Repair,
-}
-
 /// Support page state. The text shown is always derived from one `Diagnostics`
 /// value, so the status and the previewed report cannot disagree.
 struct SupportPage {
@@ -781,7 +757,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             unsafe {
                 let _ = SetFocus(Some(control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_REVIEW)));
             }
-            self.status = "Template received. Select Review template to stage it; your current edits are unchanged.".into();
+            self.status = settings_model::TEMPLATE_RECEIVED.into();
             self.show_status(dialog, runtime);
         }
         Ok(())
@@ -791,8 +767,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         if self.templates.is_none() {
             self.templates = crate::templates::Library::open().ok();
             self.refresh_templates(dialog, None);
-            self.status = if self.templates.is_some() { "Saved templates are available again." }
-                else { "Saved templates could not be read. Existing data was preserved; sharing and reviewing links are still available." }.into();
+            self.status = if self.templates.is_some() {
+                settings_model::LIBRARY_BACK
+            } else {
+                settings_model::LIBRARY_UNREADABLE
+            }
+            .into();
         }
     }
 
@@ -876,7 +856,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         if !should_offer(links, managed::detect(), declined) {
             return false;
         }
-        match ask_template_links(dialog) {
+        match dialogs::ask_template_links(
+            dialog,
+            "Turn on template links? Open in ElevenClock-rs on the website then opens this \
+             copy. This changes only your Windows account, and you can turn it off on the \
+             Templates page.",
+        ) {
             Some(true) => {
                 let failed = crate::template_protocol::set_enabled(&exe, true).is_err();
                 self.show_link_button(dialog, template_link_state());
@@ -912,7 +897,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     match saved {
                         Some(entry) => entry.link,
                         None => {
-                            self.status = "Choose a saved local preset first.".into();
+                            self.status = settings_model::CHOOSE_SAVED.into();
                             return;
                         }
                     }
@@ -926,10 +911,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         self.controller.stage_template(&template);
                         self.sync_all(dialog);
                         select_page(dialog, PAGE_DATE);
-                        unsafe { let _ = SetFocus(Some(control(dialog, PAGE_DATE, ID_FORMAT))); }
-                        self.status = "Template staged. Review the format and appearance, then Apply to change the clock.".into();
+                        unsafe {
+                            let _ = SetFocus(Some(control(dialog, PAGE_DATE, ID_FORMAT)));
+                        }
+                        self.status = settings_model::TEMPLATE_STAGED.into();
                     }
-                    Ok(_) => self.status = "Templates cannot be applied while saved settings are from a newer version.".into(),
+                    Ok(_) => self.status = settings_model::TEMPLATE_BLOCKED.into(),
                     Err(error) => self.status = error.to_string(),
                 }
             }
@@ -938,28 +925,29 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 let mut saved = false;
                 self.status = match (self.templates.as_mut(), self.controller.template()) {
                     (Some(library), Ok(template)) => match library.save(&name, &template) {
-                        Ok(()) => { saved = true; "Local preset saved. The running clock is unchanged until Apply.".into() },
+                        Ok(()) => {
+                            saved = true;
+                            settings_model::SAVED_CLOCK.into()
+                        }
                         Err(error) => error.to_string(),
                     },
-                    _ => "Fix the format and font size before saving a preset. Saved templates must also be readable.".into(),
+                    _ => settings_model::SAVE_NEEDS_VALID.into(),
                 };
                 self.refresh_templates(dialog, saved.then_some(name.as_str()));
             }
             ID_TEMPLATE_DELETE => {
                 self.status = match (self.templates.as_mut(), saved) {
                     (Some(library), Some(entry)) => {
-                        if !confirm_delete_preset(dialog, &entry.name) {
+                        if !dialogs::confirm(dialog, &settings_model::delete_question(&entry.name))
+                        {
                             return;
                         }
                         match library.remove(&entry.name) {
-                            Ok(()) => {
-                                "Local preset deleted. Your current clock and draft are unchanged."
-                                    .into()
-                            }
+                            Ok(()) => settings_model::DELETED_CLOCK.into(),
                             Err(error) => error.to_string(),
                         }
                     }
-                    _ => "Choose a saved local preset first.".into(),
+                    _ => settings_model::CHOOSE_SAVED.into(),
                 };
                 self.refresh_templates(dialog, None);
             }
@@ -969,13 +957,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         let link = template.share_link();
                         set_text(control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_LINK), &link);
                         match WindowsClipboard::new(dialog).set_text(&link) {
-                            Ok(()) => "Template link copied. It includes your format text and font size.".into(),
-                            Err(_) => "Could not copy the link. Select and copy it from the Template link box.".into(),
+                            Ok(()) => settings_model::LINK_COPIED.into(),
+                            Err(_) => settings_model::LINK_NOT_COPIED.into(),
                         }
                     }
-                    Err(TemplateError::Invalid) => {
-                        "Fix the format and font size before sharing a template.".into()
-                    }
+                    Err(TemplateError::Invalid) => settings_model::SHARE_NEEDS_VALID.into(),
                     // The format is valid and applied, but not shareable as a template.
                     Err(reason) => reason.to_string(),
                 };
@@ -986,47 +972,21 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     .controller
                     .template()
                     .map(|template| template.share_link())
-                    .unwrap_or_else(|_| "https://tjorim.github.io/ElevenClock-rs/#try".into());
-                let url = wide(&link);
-                // SAFETY: hard-coded website or a validated template fragment;
-                // live NUL-terminated URL. No imported command/path is executed.
-                let opened = unsafe {
-                    ShellExecuteW(
-                        Some(dialog),
-                        w!("open"),
-                        PCWSTR(url.as_ptr()),
-                        None,
-                        None,
-                        SW_SHOW,
-                    )
-                };
-                self.status = if opened as isize > 32 {
-                    "Opened the website template editor."
-                } else {
-                    "Could not open the website editor."
-                }
-                .into();
-                if links_failed {
-                    self.status
-                        .push_str(" Template links could not be turned on.");
-                }
+                    .unwrap_or_else(|_| settings_model::WEBSITE_URL.into());
+                // The website, or a validated template fragment of it. No imported
+                // command or path is executed.
+                let opened = dialogs::open_url(Some(dialog), &link);
+                self.status = settings_model::website_status(opened, links_failed);
             }
             ID_TEMPLATE_PROTOCOL => {
-                self.status = match current_executable() {
-                    Some(exe) => {
-                        let result = crate::template_protocol::state(&exe).and_then(|links| {
+                let done = current_executable().map(|exe| {
+                    crate::template_protocol::state(&exe)
+                        .and_then(|links| {
                             crate::template_protocol::set_enabled(&exe, links != Links::On)
-                        });
-                        let now = template_link_state();
-                        if result.is_ok() || now == Some(Links::Taken) {
-                            link_sentence(now)
-                        } else {
-                            "Could not change template links. Any other program's registration was preserved."
-                        }
-                    }
-                    None => "Could not determine this executable's location.",
-                }
-                .into();
+                        })
+                        .is_ok()
+                });
+                self.status = link_change_status(done, template_link_state()).into();
                 self.show_link_button(dialog, template_link_state());
             }
             _ => return,
@@ -1161,11 +1121,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         // The Startup controls are filled by `show_startup` from the registry.
         // The Support controls are filled by `update_support` from live diagnostics.
         let intro = if self.welcome {
-            "Welcome to ElevenClock-rs. Choose how the clock looks, then select OK. ElevenClock-rs \
-             keeps running when you close this window; use its clock or tray menu to exit."
+            settings_model::WELCOME_TEXT
         } else {
-            "ElevenClock-rs keeps running after you close this window. Choose Exit to stop it; \
-             the Windows clock is never changed."
+            settings_model::RUNNING_TEXT
         };
         set_text(item(dialog, ID_INTRO), intro);
         self.show_banner(dialog);
@@ -1251,21 +1209,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         &mut self,
         runtime: &mut Runtime<P>,
     ) -> Result<(), PlatformError> {
-        let url = wide(&whats_new::RELEASE.page());
-        let _com = crate::apartment::Apartment::enter();
-        // SAFETY: a fixed HTTPS address as a live NUL-terminated string; no borrowed
-        // state crosses the shell call, which runs outside window callbacks.
-        let result = unsafe {
-            ShellExecuteW(
-                open_dialog(),
-                w!("open"),
-                PCWSTR(url.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            )
-        };
-        let opened = result as isize > 32;
+        // A fixed HTTPS address; the shell call runs outside window callbacks.
+        let opened = dialogs::open_url(open_dialog(), &whats_new::RELEASE.page());
         if opened {
             self.end_announcement(open_dialog(), runtime);
         } else {
@@ -1274,13 +1219,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             self.show_or_focus(runtime)?;
         }
         if let Some(dialog) = open_dialog() {
-            self.status = if opened {
-                "Opened What's new in your default browser."
-            } else {
-                "Could not open the What's new page. Try again or visit \
-                 tjorim.github.io/ElevenClock-rs in your browser."
-            }
-            .into();
+            self.status = settings_model::release_notes_status(opened).into();
             self.show_status(dialog, runtime);
         }
         Ok(())
@@ -1465,7 +1404,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         // The path field and the calendar's controls follow their radio buttons.
         self.enable_calendar_choices(dialog);
         self.show_themes(dialog);
-        let launch_on = self.controller.draft().click == ClickChoice::Launch && editable;
+        let launch_on = self.controller.draft().path_applies() && editable;
         enable(
             dialog,
             control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
@@ -1488,7 +1427,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         enable(
             dialog,
             control(dialog, PAGE_POSITION, ID_CLOCK_LEFT),
-            editable && !draft.second_clock,
+            editable && draft.left_applies(),
         );
         enable(
             dialog,
@@ -1520,19 +1459,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 preset,
                 0,
             );
-            let format_message = problems
-                .format
-                .as_ref()
-                .map(|problem| problem.message.as_str())
-                .or(problems.fit.as_deref())
-                .unwrap_or("");
+            let format_message = problems.format_message();
             set_text(control(dialog, PAGE_DATE, ID_FORMAT_ERROR), format_message);
-            let font_message = problems
-                .font
-                .as_deref()
-                .or(problems.font_family.as_deref())
-                .or(problems.fit.as_deref())
-                .unwrap_or("");
+            let font_message = problems.font_message();
             set_text(
                 control(dialog, PAGE_APPEARANCE, ID_FONT_ERROR),
                 font_message,
@@ -1562,22 +1491,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     fn show_status<P: Platform>(&self, dialog: HWND, runtime: &Runtime<P>) {
-        let text = if !self.status.is_empty() {
-            self.status.clone()
-        } else if let Some(notice) = self.controller.notice() {
-            notice
-        } else if runtime
+        let hidden = runtime
             .diagnostics()
             .taskbars
             .iter()
-            .any(|bar| matches!(bar.reason, Some(Reason::Overflow(_))))
-        {
-            "The clock is hidden on a taskbar because the text does not fit even at 6 pt. Use a \
-             shorter format or fewer lines."
-                .to_owned()
-        } else {
-            String::new()
-        };
+            .any(|bar| matches!(bar.reason, Some(Reason::Overflow(_))));
+        let text = settings_model::status_line(&self.status, self.controller.notice(), hidden);
         let status = item(dialog, ID_STATUS);
         if set_text(status, &text) && !text.is_empty() {
             announce(status);
@@ -1599,11 +1518,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         if let Some((watch, started)) = self.support.refresh {
             finished = match watch.progress(&diagnostics, started.elapsed()) {
                 Progress::Waiting => None,
-                Progress::Done => Some("Status refreshed."),
-                Progress::TimedOut => Some(
-                    "Checking the taskbars took too long. Showing the last known status. \
-                     Choose Refresh status to try again.",
-                ),
+                Progress::Done => Some(settings_model::REFRESH_DONE),
+                Progress::TimedOut => Some(settings_model::REFRESH_TIMED_OUT),
             };
             if finished.is_some() {
                 self.support.refresh = None;
@@ -1648,42 +1564,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     fn show_startup(&mut self, dialog: HWND) {
         let page = |id| control(dialog, PAGE_STARTUP, id);
         let mut kind = None;
-        let (text, on, can_toggle, can_repair) = match self.startup.controller.as_mut() {
-            None => (
-                "ElevenClock-rs could not determine where it is running from, so it cannot \
-                 manage starting at sign-in."
-                    .to_owned(),
-                false,
-                false,
-                false,
-            ),
-            Some(controller) => match controller.status() {
-                Ok((state, program)) => {
-                    kind = Some(program);
-                    (
-                        startup::describe(&state),
-                        // An entry that exists but is stale is still registered: clearing
-                        // the box removes it. One Windows switched off does not start, so
-                        // it shows as off and selecting the box turns it back on.
-                        matches!(state, StartupState::On | StartupState::Stale(_)),
-                        true,
-                        matches!(state, StartupState::Stale(_)),
-                    )
-                }
-                Err(error) => (error.message(), false, false, false),
-            },
-        };
+        let state = self.startup.controller.as_mut().map(|controller| {
+            controller.status().map(|(state, program)| {
+                kind = Some(program);
+                state
+            })
+        });
+        let view = settings_model::startup_view(state);
         // The diagnostics report names the program that starts at sign-in.
         if let Some(kind) = kind.filter(|kind| *kind != self.support.environment.startup) {
             self.support.environment.startup = kind;
             self.support.shown = None;
         }
         quietly(|| {
-            set_text(page(ID_STARTUP_INFO), &text);
-            checked(page(ID_STARTUP_CHECK), on);
+            set_text(page(ID_STARTUP_INFO), &view.text);
+            checked(page(ID_STARTUP_CHECK), view.on);
         });
-        enable(dialog, page(ID_STARTUP_CHECK), can_toggle);
-        enable(dialog, page(ID_STARTUP_REPAIR), can_repair);
+        enable(dialog, page(ID_STARTUP_CHECK), view.can_toggle);
+        enable(dialog, page(ID_STARTUP_REPAIR), view.can_repair);
     }
 
     /// A user-chosen change to the registration. The answer shown afterwards is
@@ -1693,36 +1591,19 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let Some(controller) = self.startup.controller.as_mut() else {
             return;
         };
-        let (result, done, failed) = match action {
-            StartupAction::Enable => (
-                controller.enable(),
-                "ElevenClock-rs will start when you sign in to Windows.",
-                "Startup was not turned on.",
-            ),
-            StartupAction::Disable => (
-                controller.disable(),
-                "ElevenClock-rs will no longer start when you sign in.",
-                "Startup was not turned off.",
-            ),
-            StartupAction::Repair => (
-                controller.repair(),
-                "The startup entry now starts this copy of ElevenClock-rs.",
-                "The startup entry was not repaired.",
-            ),
+        let result = match action {
+            StartupAction::Enable => controller.enable(),
+            StartupAction::Disable => controller.disable(),
+            StartupAction::Repair => controller.repair(),
         };
-        let message = match result {
-            Ok(()) => {
-                logging::log("login startup registration changed");
-                done.to_owned()
-            }
-            Err(error) => {
-                logging::log(&format!(
-                    "login startup was not changed: {}",
-                    error.message()
-                ));
-                format!("{} {failed}", error.message())
-            }
-        };
+        match &result {
+            Ok(()) => logging::log("login startup registration changed"),
+            Err(error) => logging::log(&format!(
+                "login startup was not changed: {}",
+                error.message()
+            )),
+        }
+        let message = settings_model::startup_feedback(action, &result);
         if matches!(action, StartupAction::Repair) {
             // Repair disables itself once it has worked: keep the keyboard on the page.
             // SAFETY: moves focus to a live child control of our own dialog.
@@ -1738,13 +1619,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// responsive; `update_support` shows the answer when it arrives.
     fn start_refresh<P: Platform>(&mut self, dialog: HWND, runtime: &mut Runtime<P>) {
         if self.support.refresh.is_some() {
-            self.support_feedback(dialog, "Still checking the taskbars.");
+            self.support_feedback(dialog, settings_model::REFRESH_RUNNING);
             return;
         }
         let watch = RefreshWatch::start(&runtime.diagnostics());
         self.support.refresh = Some((watch, Instant::now()));
         runtime.refresh_status();
-        self.support_feedback(dialog, "Checking the taskbars...");
+        self.support_feedback(dialog, settings_model::REFRESH_STARTED);
         self.update_support(dialog, runtime);
     }
 
@@ -1764,32 +1645,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     fn open_log_folder(&self, dialog: HWND) {
-        let opened = logging::directory()
-            .filter(|folder| folder.is_dir())
-            .is_some_and(|folder| {
-                let path = wide(&folder.to_string_lossy());
-                // SAFETY: our own log folder as a live NUL-terminated path, checked to
-                // be a folder just above; nothing in it is run.
-                let result = unsafe {
-                    ShellExecuteW(
-                        Some(dialog),
-                        w!("open"),
-                        PCWSTR(path.as_ptr()),
-                        None,
-                        None,
-                        SW_SHOWNORMAL,
-                    )
-                };
-                result as isize > 32
-            });
-        self.support_feedback(
-            dialog,
-            if opened {
-                "Opened the log folder."
-            } else {
-                "Could not open the log folder. The newest log lines are in the report text."
-            },
-        );
+        let opened = dialogs::open_log_folder(Some(dialog));
+        self.support_feedback(dialog, settings_model::log_folder_status(opened));
     }
 
     /// Read the theme files. True if the list or what it says may have changed.
@@ -1835,8 +1692,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// The theme and layout only matter while the ElevenClock calendar is chosen.
     fn enable_calendar_choices(&self, dialog: HWND) {
-        let on = self.controller.draft().click == ClickChoice::AppCalendar
-            && !self.controller.saving_blocked();
+        let on = self.controller.draft().calendar_applies() && !self.controller.saving_blocked();
         for id in [
             ID_CALENDAR_THEME,
             ID_CALENDAR_SPACING,
@@ -1851,59 +1707,21 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// Create the themes folder if need be, and show it. The user asked for both.
     fn open_themes_folder(&mut self, dialog: HWND) {
-        let opened = themes::folder().is_ok_and(|folder| {
-            if std::fs::create_dir_all(&folder).is_err() || themes::check_folder(&folder).is_err() {
-                return false;
-            }
-            let path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(folder.as_os_str())
-                .chain(Some(0))
-                .collect();
-            // SAFETY: our own folder as a live NUL-terminated path, checked to be a
-            // real folder just above; nothing in it is run.
-            let result = unsafe {
-                ShellExecuteW(
-                    Some(dialog),
-                    w!("open"),
-                    PCWSTR(path.as_ptr()),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
-                )
-            };
-            result as isize > 32
-        });
-        if !opened {
-            logging::log("the themes folder could not be opened");
+        if !dialogs::open_themes_folder(Some(dialog)) {
             let notice = control(dialog, PAGE_INTERACTION, ID_THEME_NOTICE);
-            set_text(notice, "Could not open the themes folder.");
+            set_text(notice, settings_model::THEMES_NOT_OPENED);
             announce(notice);
         }
     }
 
     fn open_problem_form(&self, dialog: HWND) {
         if managed::detect() {
-            self.support_feedback(dialog, "Share diagnostics with your IT administrator.");
+            self.support_feedback(dialog, settings_model::SHARE_WITH_IT);
             return;
         }
-        // SAFETY: the dialog is ours and the verb and URL are static UTF-16 strings.
-        // The URL contains no report text or system details.
-        let result = unsafe {
-            ShellExecuteW(
-                Some(dialog),
-                w!("open"),
-                w!(
-                    "https://github.com/tjorim/ElevenClock-rs/issues/new?template=taskbar-clock.yml"
-                ),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            )
-        };
-        let message = if result as isize <= 32 {
-            "Could not open GitHub. Open ElevenClock-rs Issues in your browser."
-        } else {
-            "Use Copy diagnostics and paste the report into the GitHub form."
-        };
+        // The address contains no report text or system details.
+        let opened = dialogs::open_url(Some(dialog), settings_model::PROBLEM_URL);
+        let message = settings_model::problem_form_status(opened);
         self.support_feedback(dialog, message);
     }
 
@@ -1983,7 +1801,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             .updates
             .begin(&mut self.controller.session, context, false)
         {
-            self.status = "Couldn't check for updates.".into();
+            self.status = settings_model::CHECK_FAILED_STATUS.into();
             self.show_status(dialog, runtime);
             return;
         }
@@ -1994,7 +1812,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             return;
         }
         enable(dialog, control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), false);
-        set_text(control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), "Checking…");
+        set_text(control(dialog, PAGE_SUPPORT, ID_CHECK_NOW), CHECKING_STATUS);
         self.status = CHECKING_STATUS.into();
         self.show_status(dialog, runtime);
     }
@@ -2127,66 +1945,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 self.update_support(dialog, runtime);
             }
         }
-    }
-
-    /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
-    /// on OK, `None` on cancel or error.
-    fn pick_color(&self, dialog: HWND, start: Option<FontColor>) -> Option<FontColor> {
-        // Start from the draft's colour, not from black.
-        let current = start.map_or(0, |c| {
-            COLORREF::from(c.r) | COLORREF::from(c.g) << 8 | COLORREF::from(c.b) << 16
-        });
-        // ChooseColorW requires lpCustColors to point at 16 valid values; a
-        // NULL there crashes the dialog on Windows. The array need not outlive
-        // the call.
-        let mut cust = [0 as COLORREF; 16];
-        let mut cc = CHOOSECOLORW {
-            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-            hwndOwner: dialog,
-            rgbResult: current,
-            lpCustColors: cust.as_mut_ptr(),
-            Flags: (CC_FULLOPEN | CC_RGBINIT) as u32,
-            ..Default::default()
-        };
-        // SAFETY: ChooseColorW fills in rgbResult; no borrowed state crosses the
-        // call and it runs on the dialog thread outside any window callback.
-        let ok = unsafe { ChooseColorW(&mut cc) };
-        ok.as_bool().then(|| {
-            FontColor::new(
-                (cc.rgbResult & 0xff) as u8,
-                ((cc.rgbResult >> 8) & 0xff) as u8,
-                ((cc.rgbResult >> 16) & 0xff) as u8,
-            )
-        })
-    }
-
-    /// The standard file picker, for the click-action path. `None` on cancel.
-    fn browse_path(&self, dialog: HWND) -> Option<String> {
-        let mut buffer = vec![0u16; 1024];
-        // Double-NUL-terminated filter list, plus its own terminating NUL.
-        let filter: Vec<u16> = "Programs and documents\0*.exe;*.lnk;*.bat;*.cmd;*.msc;*\0\0"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let mut ofn = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: dialog,
-            lpstrFilter: PCWSTR(filter.as_ptr()),
-            lpstrFile: PWSTR(buffer.as_mut_ptr()),
-            nMaxFile: buffer.len() as u32,
-            Flags: (OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR) as u32,
-            ..Default::default()
-        };
-        let _com = crate::apartment::Apartment::enter();
-        // SAFETY: GetOpenFileNameW fills in lpstrFile; the buffers outlive the
-        // call and no borrowed state crosses it.
-        let ok = unsafe { GetOpenFileNameW(&mut ofn) };
-        ok.as_bool()
-            .then(|| {
-                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-                String::from_utf16_lossy(&buffer[..len])
-            })
-            .filter(|text| !text.trim().is_empty())
     }
 
     /// Take the text of the edit controls as the draft. Multi-line edits send no
@@ -2360,7 +2118,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                     ) == 1;
                     if on {
-                        match self.pick_color(dialog, self.controller.draft().font_color) {
+                        match dialogs::choose_color(dialog, self.controller.draft().font_color) {
                             Some(color) => self.controller.set_font_color(Some(color)),
                             // Closing the dialog without choosing leaves nothing
                             // checked and no colour set.
@@ -2375,7 +2133,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_COLOR_PICK, 0) => {
                     let start = self.controller.draft().font_color;
-                    if let Some(color) = self.pick_color(dialog, start) {
+                    if let Some(color) = dialogs::choose_color(dialog, start) {
                         checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR), true);
                         self.controller.set_font_color(Some(color));
                         edited(self, runtime);
@@ -2385,7 +2143,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     let checkbox = control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND);
                     let color = if send(checkbox, BM_GETCHECK as u32, 0, 0) == 1 {
                         let color =
-                            self.pick_color(dialog, self.controller.draft().background_color);
+                            dialogs::choose_color(dialog, self.controller.draft().background_color);
                         // As for the text: cancelling the dialog leaves it off.
                         checked(checkbox, color.is_some());
                         color
@@ -2397,7 +2155,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_BACKGROUND_PICK, 0) => {
                     let start = self.controller.draft().background_color;
-                    if let Some(color) = self.pick_color(dialog, start) {
+                    if let Some(color) = dialogs::choose_color(dialog, start) {
                         checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND), true);
                         self.controller.set_background_color(Some(color));
                         edited(self, runtime);
@@ -2416,26 +2174,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_CHECK_NOW, 0) => self.start_update(dialog, runtime),
                 (ID_UPDATES, 0) if self.read_update_access().is_available() => {
-                    let url: Vec<u16> = self.release_url.encode_utf16().chain(Some(0)).collect();
-                    // SAFETY: validated URL, NUL-terminated strings; no borrowed state crosses
-                    // the shell call. This runs on the dialog thread outside callbacks.
-                    let result = unsafe {
-                        ShellExecuteW(
-                            Some(dialog),
-                            w!("open"),
-                            PCWSTR(url.as_ptr()),
-                            None,
-                            None,
-                            SW_SHOW,
-                        )
-                    };
-                    // ShellExecute returns a value greater than 32 on success,
-                    // not an owned instance handle or a GetLastError result.
-                    self.status = if result as isize <= 32 {
-                        "Could not open the release page. Try again or visit GitHub Releases in your browser.".into()
-                    } else {
-                        "Opened GitHub Releases in your default browser.".into()
-                    };
+                    let opened = dialogs::open_url(Some(dialog), &self.release_url);
+                    self.status = settings_model::releases_status(opened).into();
                     self.show_status(dialog, runtime);
                 }
                 (ID_RESET, _) => {
@@ -2617,7 +2357,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     edited(self, runtime);
                 }
                 (ID_CLICK_BROWSE, 0) => {
-                    if let Some(path) = self.browse_path(dialog) {
+                    if let Some(path) = dialogs::browse_program(dialog) {
                         set_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH), &path);
                         self.controller.set_click_path(&path);
                         edited(self, runtime);
@@ -2671,7 +2411,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let now = runtime.platform_mut().local_now();
         let mut outcome = self.controller.apply(runtime, now, false);
         if outcome == ApplyOutcome::RecoveryRequired {
-            outcome = if confirm_recovery(dialog) {
+            outcome = if dialogs::confirm(dialog, RECOVERY_QUESTION) {
                 self.controller.apply(runtime, now, true)
             } else {
                 self.status = DAMAGED_KEPT_STATUS.into();
@@ -2818,14 +2558,6 @@ fn template_link_state() -> Option<Links> {
     current_executable().and_then(|exe| crate::template_protocol::state(&exe).ok())
 }
 
-/// The status line's words for a state; `None` is a registry that cannot be read.
-fn link_sentence(links: Option<Links>) -> &'static str {
-    links.map_or(
-        "Could not read the template link registration.",
-        Links::describe,
-    )
-}
-
 fn is_link_sentence(text: &str) -> bool {
     [
         None,
@@ -2836,56 +2568,4 @@ fn is_link_sentence(text: &str) -> bool {
     ]
     .into_iter()
     .any(|links| link_sentence(links) == text)
-}
-
-/// `None` when the box could not be shown, so that nothing is remembered. No is the
-/// default button: registering needs a deliberate Yes.
-fn ask_template_links(dialog: HWND) -> Option<bool> {
-    // SAFETY: modal message box owned by our dialog; static strings.
-    let answer = unsafe {
-        MessageBoxW(
-            Some(dialog),
-            w!(
-                "Turn on template links? Open in ElevenClock-rs on the website then opens \
-                 this copy. This changes only your Windows account, and you can turn it off \
-                 on the Templates page."
-            ),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) as u32,
-        )
-    };
-    match answer {
-        IDYES => Some(true),
-        IDNO => Some(false),
-        _ => None,
-    }
-}
-
-fn confirm_delete_preset(dialog: HWND, name: &str) -> bool {
-    let text = wide(&format!(
-        "Delete the local preset \"{name}\"? This cannot be undone."
-    ));
-    // SAFETY: modal message box owned by our dialog; `text` is NUL-terminated and outlives the call.
-    unsafe {
-        MessageBoxW(
-            Some(dialog),
-            PCWSTR(text.as_ptr()),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION) as u32,
-        ) == IDYES
-    }
-}
-
-fn confirm_recovery(dialog: HWND) -> bool {
-    let text = wide(RECOVERY_QUESTION);
-    // SAFETY: modal message box owned by our dialog; `text` is NUL-terminated and
-    // outlives the call.
-    unsafe {
-        MessageBoxW(
-            Some(dialog),
-            PCWSTR(text.as_ptr()),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION) as u32,
-        ) == IDYES
-    }
 }

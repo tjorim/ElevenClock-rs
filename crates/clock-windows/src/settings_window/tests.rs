@@ -1,20 +1,31 @@
 use super::{
     paint::{Align, Cmd, list_metrics, paint, paint_popup},
-    scene::{Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE, PageData, Scene, layout},
-    session::{Effect, Host, PreviewTaskbar, Session},
+    scene::{
+        Banner, CalendarData, ClockData, Content, Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE,
+        PageData, PositionData, Scene, layout,
+    },
+    session::{Effect, Host, Open, PreviewTaskbar, Session},
     theme::{Appearance, Chrome, SystemColors},
     view::{Act, Key, Modifiers, View, place_list},
     *,
 };
 use crate::{
+    calendar::{CalendarLayout, themes::Scan},
     preferences_store::{MemoryPreferencesStore, PreferenceSession},
     render::scale_dip,
-    settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController},
+    runtime::Diagnostics,
+    settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction},
+    startup::{Stale, StartupError, StartupState},
+    support::{ClipboardError, Environment},
+    template_protocol::Links,
     templates::SavedTemplate,
     theme::{Rgb, SystemAppearance},
     ui::ClientRect,
 };
-use clock_core::{CompiledFormat, FontColor, TextStyle, ValidatedPreferences};
+use clock_core::{
+    CompiledFormat, FontColor, ShellGeneration, TextStyle, ValidatedPreferences,
+    template::ClockTemplate,
+};
 use std::fmt::Write as _;
 use time::OffsetDateTime;
 
@@ -79,10 +90,19 @@ struct FakeHost {
     now: OffsetDateTime,
     system: SystemAppearance,
     fit: Vec<FitProblem>,
-    saved: Vec<SavedTemplate>,
+    saved: Option<Vec<SavedTemplate>>,
     applied: Vec<ValidatedPreferences>,
     exited: bool,
     checks: u32,
+    startup: Option<StartupState>,
+    links: Links,
+    environment: Environment,
+    diagnostics: Diagnostics,
+    checking: bool,
+    /// What the window asked for, in order.
+    asked: Vec<String>,
+    /// What Windows refuses to open.
+    refuse: bool,
 }
 impl Default for FakeHost {
     fn default() -> Self {
@@ -94,15 +114,32 @@ impl Default for FakeHost {
             .unwrap(),
             system: SystemAppearance::Light,
             fit: Vec::new(),
-            saved: vec![SavedTemplate {
+            saved: Some(vec![SavedTemplate {
                 name: "Work".into(),
-                link: clock_core::template::ClockTemplate::new("%A %d", 12)
-                    .unwrap()
-                    .share_link(),
-            }],
+                link: ClockTemplate::new("%A %d", 12).unwrap().share_link(),
+            }]),
             applied: Vec::new(),
             exited: false,
             checks: 0,
+            startup: Some(StartupState::Off),
+            links: Links::Off,
+            environment: Environment::unknown(),
+            diagnostics: Diagnostics {
+                generation: ShellGeneration(1),
+                paused: false,
+                taskbars: Vec::new(),
+                last_seen: Vec::new(),
+                last_discovery_failure: None,
+                consecutive_failures: 0,
+                discovery_disabled: false,
+                discovery_health: Default::default(),
+                shell_running: true,
+                discovery_pending: false,
+                discovery_completed: 1,
+            },
+            checking: false,
+            asked: Vec::new(),
+            refuse: false,
         }
     }
 }
@@ -139,9 +176,6 @@ impl Host for FakeHost {
         .map(str::to_owned)
         .into()
     }
-    fn saved_clocks(&mut self) -> Vec<SavedTemplate> {
-        self.saved.clone()
-    }
     fn preview_taskbar(&mut self) -> PreviewTaskbar {
         PreviewTaskbar {
             system: self.system,
@@ -149,8 +183,87 @@ impl Host for FakeHost {
             slot: (80, 48),
         }
     }
+    fn saved_clocks(&mut self) -> Option<Vec<SavedTemplate>> {
+        self.saved.clone()
+    }
+    fn save_clock(&mut self, name: &str, clock: &ClockTemplate) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a name.".into());
+        }
+        let saved = self.saved.as_mut().ok_or("unreadable")?;
+        saved.retain(|s| !s.name.eq_ignore_ascii_case(name));
+        saved.push(SavedTemplate {
+            name: name.into(),
+            link: clock.share_link(),
+        });
+        Ok(())
+    }
+    fn delete_clock(&mut self, name: &str) -> Result<(), String> {
+        let saved = self.saved.as_mut().ok_or("unreadable")?;
+        saved.retain(|s| s.name != name);
+        Ok(())
+    }
+    fn themes(&mut self) -> Scan {
+        self.asked.push("themes".into());
+        Scan::default()
+    }
+    fn startup_state(&mut self) -> Option<Result<StartupState, StartupError>> {
+        self.asked.push("startup state".into());
+        self.startup.clone().map(Ok)
+    }
+    fn change_startup(&mut self, action: StartupAction) -> Result<(), StartupError> {
+        self.asked.push(format!("startup {action:?}"));
+        self.startup = Some(match action {
+            StartupAction::Disable => StartupState::Off,
+            _ => StartupState::On,
+        });
+        Ok(())
+    }
+    fn template_links(&mut self) -> Option<Links> {
+        Some(self.links)
+    }
+    fn set_template_links(&mut self, enabled: bool) -> Option<bool> {
+        self.links = if enabled { Links::On } else { Links::Off };
+        Some(true)
+    }
+    fn environment(&mut self) -> Environment {
+        self.environment.clone()
+    }
+    fn diagnostics(&mut self) -> Diagnostics {
+        self.diagnostics.clone()
+    }
+    fn recent_log(&mut self) -> Vec<String> {
+        self.asked.push("log".into());
+        Vec::new()
+    }
+    fn refresh_status(&mut self) {
+        self.asked.push("refresh".into());
+    }
+    fn restart(&mut self) {
+        self.asked.push("restart".into());
+    }
+    fn copy(&mut self, text: &str) -> Result<(), ClipboardError> {
+        self.asked.push(format!("copy {text}"));
+        Ok(())
+    }
+    fn open(&mut self, what: Open) -> bool {
+        self.asked.push(format!("open {what:?}"));
+        !self.refuse
+    }
+    fn check_for_updates(&mut self) -> bool {
+        self.asked.push("check".into());
+        self.checking = true;
+        true
+    }
+    fn checking_for_updates(&mut self) -> bool {
+        self.checking
+    }
     fn applied(&mut self, preferences: ValidatedPreferences) {
         self.applied.push(preferences);
+    }
+    fn announcement_ended(&mut self) {
+        self.asked.push("announcement ended".into());
     }
     fn exit(&mut self) {
         self.exited = true;
@@ -159,12 +272,13 @@ impl Host for FakeHost {
 
 type TestSession = Session<MemoryPreferencesStore>;
 
-fn session(host: &mut FakeHost) -> TestSession {
+/// An ordinary start: neither the first one nor the first after an update.
+fn controller() -> SettingsController<MemoryPreferencesStore> {
     let store = MemoryPreferencesStore::default();
-    Session::new(
-        SettingsController::new(PreferenceSession::open(store)),
-        host,
-    )
+    let mut controller = SettingsController::new(PreferenceSession::open(store));
+    controller.finish_first_run();
+    controller.release_notes_seen();
+    controller
 }
 
 fn px((width, height): (i32, i32), dpi: u32) -> (i32, i32) {
@@ -184,8 +298,10 @@ struct Window {
 }
 impl Window {
     fn new() -> Self {
-        let mut host = FakeHost::default();
-        let session = session(&mut host);
+        Self::with(FakeHost::default(), controller())
+    }
+    fn with(mut host: FakeHost, controller: SettingsController<MemoryPreferencesStore>) -> Self {
+        let session = Session::new(controller, &mut host);
         Self {
             host,
             session,
@@ -194,8 +310,41 @@ impl Window {
             dpi: 96,
         }
     }
+    /// Open `page`, as the page list does.
+    fn at(page: Page) -> Self {
+        let mut w = Self::new();
+        w.show(page);
+        w
+    }
+    fn show(&mut self, page: Page) {
+        self.view.page = page;
+        self.view.scroll = 0;
+        self.view.focus = Id::Nav(page);
+        self.session.enter(&mut self.host, page);
+    }
     fn data(&mut self) -> PageData {
-        self.session.data(&mut self.host, self.view.page, self.dpi)
+        self.session.data(&mut self.host, self.dpi)
+    }
+    fn clock(&mut self) -> ClockData {
+        match self.data().content {
+            Content::Clock(clock) => *clock,
+            other => panic!("not the Clock page: {other:?}"),
+        }
+    }
+    fn position(&mut self) -> PositionData {
+        match self.data().content {
+            Content::Position(position) => position,
+            other => panic!("not the Position page: {other:?}"),
+        }
+    }
+    fn calendar(&mut self) -> CalendarData {
+        match self.data().content {
+            Content::Calendar(calendar) => calendar,
+            other => panic!("not the Calendar page: {other:?}"),
+        }
+    }
+    fn set(&mut self, id: Id, text: &str) {
+        self.session.set_field(&mut self.host, id, text);
     }
     fn scene(&mut self) -> Scene {
         let data = self.data();
@@ -207,19 +356,30 @@ impl Window {
             effects.extend(self.session.perform(&mut self.host, &self.view, act));
         }
         for effect in effects.clone() {
-            if let Effect::OpenList {
-                owner,
-                items,
-                selected,
-            } = effect
-            {
-                self.view.open(owner, items, selected, 8);
+            match effect {
+                Effect::OpenList {
+                    owner,
+                    items,
+                    selected,
+                } => self.view.open(owner, items, selected, 8),
+                Effect::Focus { page, id, .. } => {
+                    self.view.page = page;
+                    let scene = self.scene();
+                    self.view.set_focus(&scene, id);
+                }
+                _ => {}
             }
         }
         effects
     }
     fn key(&mut self, key: Key) -> Vec<Effect> {
         self.key_with(key, Modifiers::default())
+    }
+    /// Choose entry `index` of the drop-down `id`.
+    fn choose(&mut self, id: Id, index: usize) -> Vec<Effect> {
+        self.click(id);
+        let acts = self.view.popup_select(index);
+        self.perform(acts)
     }
     fn key_with(&mut self, key: Key, modifiers: Modifiers) -> Vec<Effect> {
         let scene = self.scene();
@@ -264,7 +424,7 @@ fn tab_goes_through_every_control_once_and_comes_back() {
     let mut w = Window::new();
     let start = w.view.focus;
     let mut seen = vec![start];
-    for _ in 0..40 {
+    for _ in 0..60 {
         w.key(Key::Tab);
         if w.view.focus == start {
             break;
@@ -276,7 +436,6 @@ fn tab_goes_through_every_control_once_and_comes_back() {
         seen,
         [
             Nav(Page::Clock),
-            Exit,
             Format,
             StartFrom,
             Insert(0),
@@ -285,19 +444,26 @@ fn tab_goes_through_every_control_once_and_comes_back() {
             Bold,
             Italic,
             Align(clock_core::TextAlignment::Center),
-            TextColor,
             TextColorSwitch,
-            Background,
             BackgroundSwitch,
+            SaveName,
+            Save,
+            SavedList,
+            Delete,
+            Share,
+            Website,
+            Link,
+            Review,
             Reset,
             Ok,
             Cancel,
+            Exit,
         ],
         "Apply is disabled until something changes"
     );
     w.view.focus = start;
     w.key_with(Key::Tab, SHIFT);
-    assert_eq!(w.view.focus, Cancel, "Shift+Tab goes back");
+    assert_eq!(w.view.focus, Exit, "Shift+Tab goes back");
 }
 
 #[test]
@@ -327,15 +493,15 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     w.view
         .set_focus(&scene, Id::Align(clock_core::TextAlignment::Center));
     w.key(Key::Right);
-    assert_eq!(w.data().alignment, clock_core::TextAlignment::Right);
+    assert_eq!(w.clock().alignment, clock_core::TextAlignment::Right);
 
     let scene = w.scene();
     w.view.set_focus(&scene, Id::StartFrom);
-    assert_eq!(w.data().start, "Time + ISO week date");
+    assert_eq!(w.clock().start, "Time + ISO week date");
     assert_eq!(w.key(Key::Down), [Effect::Reload]);
-    assert_eq!(w.data().start, "Work");
+    assert_eq!(w.clock().start, "Work");
     assert_eq!(
-        (w.data().format.as_str(), w.data().size.as_str()),
+        (w.clock().format.as_str(), w.clock().size.as_str()),
         ("%A %d", "12")
     );
 }
@@ -350,30 +516,95 @@ fn ctrl_tab_and_access_keys_work_from_anywhere() {
     w.key_with(Key::Char('F'), ALT);
     assert_eq!(w.view.focus, Id::Format);
     w.key_with(Key::Char('B'), ALT);
-    assert!(w.data().bold);
+    assert!(w.clock().bold);
     w.key_with(Key::Char('G'), ALT);
     assert!(matches!(w.view.focus, Id::Align(_)));
     w.key_with(Key::Char('X'), ALT);
     assert!(w.host.exited);
 }
 
+/// Every page, in each state that shows other controls.
+fn states() -> Vec<(&'static str, Window)> {
+    let mut all = vec![("clock", Window::new())];
+    let mut w = Window::new();
+    w.session
+        .set_color(&mut w.host, Id::TextColor, FontColor::new(200, 0, 0));
+    w.session
+        .set_color(&mut w.host, Id::Background, FontColor::new(20, 0, 0));
+    all.push(("clock colors", w));
+    all.push(("position", Window::at(Page::Position)));
+    let mut w = Window::at(Page::Position);
+    w.click(Id::SecondClock);
+    w.set(Id::VerticalOffset, "-60");
+    all.push(("position two", w));
+    all.push(("calendar", Window::at(Page::Calendar)));
+    let mut w = Window::at(Page::Calendar);
+    w.choose(Id::Click, 1);
+    all.push(("calendar own", w));
+    let mut w = Window::at(Page::Calendar);
+    w.choose(Id::Click, 2);
+    all.push(("calendar program", w));
+    all.push(("general", Window::at(Page::General)));
+    let mut host = FakeHost {
+        startup: Some(StartupState::Stale(Stale::Unrecognised)),
+        ..FakeHost::default()
+    };
+    host.environment.update_policy = true;
+    let mut w = Window::with(host, controller());
+    w.show(Page::General);
+    all.push(("general repair policy", w));
+    all.push(("support", Window::at(Page::Support)));
+    let mut host = FakeHost::default();
+    host.environment.managed = true;
+    host.diagnostics.discovery_disabled = true;
+    let mut w = Window::with(host, controller());
+    w.show(Page::Support);
+    all.push(("support managed restart", w));
+    // The first start.
+    let store = MemoryPreferencesStore::default();
+    let first = SettingsController::new(PreferenceSession::open(store));
+    all.push(("welcome", Window::with(FakeHost::default(), first)));
+    all
+}
+
 #[test]
 fn every_access_key_is_a_letter_of_its_text_and_is_used_once() {
-    let mut w = Window::new();
-    let scene = w.scene();
-    let mut used = Vec::new();
-    for widget in &scene.widgets {
-        if let Some((key, _)) = widget.access {
-            let key = key.to_ascii_uppercase();
-            assert!(!used.contains(&key), "{key} twice");
-            used.push(key);
-            // The size field's is shown nowhere: its label is the font's.
-            if widget.id != Id::Size {
-                assert!(widget.text.to_uppercase().contains(key), "{}", widget.text);
+    for (state, mut w) in states() {
+        let scene = w.scene();
+        let mut used = Vec::new();
+        for widget in &scene.widgets {
+            if let Some((key, _)) = widget.access {
+                let key = key.to_ascii_uppercase();
+                assert!(!used.contains(&key), "{state}: {key} twice");
+                used.push(key);
+                // The size field's is shown nowhere: its label is the font's.
+                if widget.id != Id::Size {
+                    assert!(
+                        widget.text.to_uppercase().contains(key),
+                        "{state}: {key} in {}",
+                        widget.text
+                    );
+                }
             }
         }
+        // Reset, Cancel, Apply and Exit are always there.
+        assert!(used.len() > 4, "{state}");
     }
-    assert!(used.len() >= 12);
+}
+
+#[test]
+fn exit_is_last_and_a_banner_first_in_the_focus_order() {
+    for (state, mut w) in states() {
+        let scene = w.scene();
+        let order: Vec<Id> = scene
+            .widgets
+            .iter()
+            .filter(|w| w.focusable())
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(order.last(), Some(&Id::Exit), "{state}");
+        assert_eq!(order.first(), Some(&Id::Nav(Page::Clock)), "{state}");
+    }
 }
 
 #[test]
@@ -397,9 +628,9 @@ fn enter_escape_and_editing_keys() {
     let scene = w.scene();
     w.view.set_focus(&scene, Id::Size);
     w.key(Key::Up);
-    assert_eq!(w.data().size, "10");
+    assert_eq!(w.clock().size, "10");
     w.click(Id::SizeDown);
-    assert_eq!((w.data().size.as_str(), w.view.focus), ("9", Id::Size));
+    assert_eq!((w.clock().size.as_str(), w.view.focus), ("9", Id::Size));
 }
 
 #[test]
@@ -419,7 +650,7 @@ fn an_open_list_takes_the_keys_until_it_closes() {
     assert_eq!(w.view.popup.as_ref().unwrap().active, 4, "the next C");
     w.key(Key::Enter);
     assert!(w.view.popup.is_none());
-    assert_eq!(w.data().font, "Cambria");
+    assert_eq!(w.clock().font, "Cambria");
     w.key(Key::Space);
     w.key(Key::Down);
     w.key(Key::Escape);
@@ -427,7 +658,7 @@ fn an_open_list_takes_the_keys_until_it_closes() {
         w.view.popup.is_none(),
         "Escape closes the list, not the window"
     );
-    assert_eq!(w.data().font, "Cambria");
+    assert_eq!(w.clock().font, "Cambria");
     w.key_with(Key::Down, ALT);
     assert!(w.view.popup.is_some());
 }
@@ -444,10 +675,12 @@ fn inserting_applying_and_turning_colors_on_and_off() {
         w.click(Id::TextColorSwitch),
         [Effect::PickColor(Id::TextColor, None)]
     );
-    assert!(w.data().text_color.is_none(), "cancelled");
+    assert!(w.clock().text_color.is_none(), "cancelled");
+    assert!(w.scene().widget(Id::TextColor).is_none(), "no swatch");
     w.session
         .set_color(&mut w.host, Id::TextColor, FontColor::new(200, 0, 0));
-    assert_eq!(w.data().text_color, Some(Rgb::new(200, 0, 0)));
+    assert_eq!(w.clock().text_color, Some(Rgb::new(200, 0, 0)));
+    assert!(w.scene().widget(Id::TextColor).is_some());
     assert!(w.data().can_apply);
     assert_eq!(w.click(Id::Apply), [Effect::Reload]);
     assert_eq!(w.data().status, "Settings applied.");
@@ -457,10 +690,10 @@ fn inserting_applying_and_turning_colors_on_and_off() {
     assert_eq!(w.data().status, "", "an edit clears the status");
     assert_eq!(w.click(Id::Cancel), [Effect::Close]);
     assert_eq!(w.host.applied.len(), 1);
-    assert!(w.data().text_color.is_some(), "back to what is live");
+    assert!(w.clock().text_color.is_some(), "back to what is live");
 
     assert_eq!(w.click(Id::Reset), [Effect::Reload]);
-    assert!(w.data().text_color.is_none());
+    assert!(w.clock().text_color.is_none());
     assert_eq!(w.click(Id::Ok), [Effect::Close]);
     assert_eq!(w.host.applied.len(), 2);
 }
@@ -469,17 +702,229 @@ fn inserting_applying_and_turning_colors_on_and_off() {
 fn an_invalid_format_keeps_the_last_clock_stale_and_apply_points_at_it() {
     let mut w = Window::new();
     assert_eq!(w.data().preview.lines, ["16:42", "2652.7"]);
-    w.session.set_format(&mut w.host, "%H:%Q");
+    w.set(Id::Format, "%H:%Q");
     let data = w.data();
     assert!(data.preview.stale);
     assert_eq!(data.preview.lines, ["16:42", "2652.7"]);
-    assert!(data.format_message.contains("not a supported token"));
+    let message = w.clock().format_message;
+    assert!(message.contains("not a supported token"));
+    assert!(message.ends_with("under More\u{2026} shows what you can use."));
     assert!(w.scene().widget(Id::FormatMessage).is_some());
     let effects = w.click(Id::Apply);
-    assert_eq!(effects, [Effect::Focus(Id::Format, Some(3..5))]);
+    assert_eq!(
+        effects,
+        [Effect::Focus {
+            page: Page::Clock,
+            id: Id::Format,
+            selection: Some(3..5)
+        }]
+    );
     assert!(w.host.applied.is_empty());
-    w.session.set_format(&mut w.host, "%H");
+    w.set(Id::Format, "%H");
     assert!(!w.data().preview.stale);
+}
+
+#[test]
+fn saving_replaces_by_name_says_so_and_deleting_asks_first() {
+    let mut w = Window::new();
+    w.set(Id::SaveName, "Home");
+    w.click(Id::Save);
+    assert!(w.data().status.starts_with("Local preset saved."));
+    assert_eq!(w.clock().saved, "Home");
+    w.click(Id::Save);
+    assert!(w.data().status.starts_with("Saved clock replaced."));
+    assert_eq!(w.click(Id::Delete), [Effect::ConfirmDelete("Home".into())]);
+    w.session.delete(&mut w.host, "Home");
+    assert_eq!(w.clock().saved, "Work");
+    w.session.delete(&mut w.host, "Work");
+    assert_eq!(w.clock().saved, "None saved yet");
+    let scene = w.scene();
+    assert!(!scene.widget(Id::Delete).unwrap().enabled);
+    // Enter in the name field saves.
+    w.view.set_focus(&scene, Id::SaveName);
+    w.key(Key::Enter);
+    assert_eq!(w.clock().saved, "Home");
+}
+
+#[test]
+fn a_link_is_copied_reviewed_and_offered_to_the_website() {
+    let mut w = Window::new();
+    w.click(Id::Share);
+    let link = w.clock().link;
+    assert_eq!(w.host.asked.last(), Some(&format!("copy {link}")));
+
+    let other = ClockTemplate::new("%d", 7).unwrap();
+    w.set(Id::Link, &other.share_link());
+    assert_eq!(
+        w.clock().format,
+        "%H:%M\n%g%V.%u",
+        "pasting changes nothing"
+    );
+    w.click(Id::Review);
+    assert_eq!(
+        (w.clock().format.as_str(), w.view.focus),
+        ("%d", Id::Format)
+    );
+    assert!(w.data().status.starts_with("Template staged."));
+
+    let effects = w.session.receive_template(&mut w.host, &other);
+    assert_eq!(
+        effects,
+        [Effect::Focus {
+            page: Page::Clock,
+            id: Id::Review,
+            selection: None
+        }]
+    );
+
+    assert_eq!(w.click(Id::Website), [Effect::AskTemplateLinks]);
+    w.session.answer_links(&mut w.host, Some(false));
+    assert_eq!(w.click(Id::Website), [Effect::Reload], "asked only once");
+    assert_eq!(w.host.links, Links::Off);
+    assert!(w.host.asked.last().unwrap().starts_with("open Website"));
+}
+
+#[test]
+fn position_choices_apply_only_when_they_can() {
+    let mut w = Window::at(Page::Position);
+    let enabled = |w: &mut Window, id| w.scene().widget(id).unwrap().enabled;
+    assert!(!enabled(&mut w, Id::CoverClock));
+    w.click(Id::OnLeft);
+    assert!(enabled(&mut w, Id::CoverClock));
+    assert!(w.data().preview.placement.on_left);
+    w.click(Id::SecondClock);
+    assert!(!enabled(&mut w, Id::OnLeft) && !enabled(&mut w, Id::CoverClock));
+    assert!(w.scene().second_clock.is_some());
+    w.choose(Id::Location, 1);
+    assert_eq!(w.position().location, "Top of the screen");
+    let scene = w.scene();
+    let preview = scene.widget(Id::Preview).unwrap().rect;
+    assert!(scene.clock.top < preview.top + 10, "drawn at the top");
+    assert!(scene.windows_clock.is_some());
+
+    w.set(Id::Offset, "900");
+    assert!(!w.position().x_offset.1.is_empty());
+    w.show(Page::Clock);
+    let effects = w.click(Id::Apply);
+    assert!(matches!(
+        effects[..],
+        [Effect::Focus {
+            page: Page::Position,
+            id: Id::Offset,
+            ..
+        }]
+    ));
+    assert_eq!((w.view.page, w.view.focus), (Page::Position, Id::Offset));
+}
+
+#[test]
+fn the_calendar_page_reads_themes_once_and_draws_the_calendar_it_would_open() {
+    let mut w = Window::new();
+    assert!(!w.host.asked.contains(&"themes".to_owned()));
+    w.show(Page::Calendar);
+    w.show(Page::Clock);
+    w.show(Page::Calendar);
+    let reads = |w: &Window| w.host.asked.iter().filter(|a| *a == "themes").count();
+    assert_eq!(reads(&w), 1);
+    let scene = w.scene();
+    assert!(scene.calendar.is_none() && scene.widget(Id::Path).is_none());
+    assert!(!scene.widget(Id::View).unwrap().enabled);
+
+    w.choose(Id::Click, 1);
+    w.choose(Id::View, 2);
+    let picture = w.data().preview.calendar.expect("a picture");
+    assert!(picture.name.contains("Months, stacked"), "{}", picture.name);
+    for size in [MINIMUM_SIZE, PREFERRED_SIZE, (1200, 900)] {
+        for dpi in [96, 144, 240] {
+            (w.size, w.dpi) = (size, dpi);
+            let scene = w.scene();
+            let preview = scene.widget(Id::Preview).unwrap().rect;
+            let (rect, scaled) = scene.calendar.unwrap();
+            assert!(scaled <= dpi);
+            assert!(rect.left >= preview.left && rect.right <= preview.right);
+            assert!(rect.top >= preview.top);
+            assert!(rect.bottom <= preview.bottom - super::scene::taskbar_height(dpi));
+            assert_eq!(
+                CalendarLayout::new(scaled, picture.options).size.width,
+                rect.width()
+            );
+        }
+    }
+    (w.size, w.dpi) = (PREFERRED_SIZE, 96);
+    w.choose(Id::Click, 2);
+    assert!(w.scene().widget(Id::Path).is_some() && w.scene().calendar.is_none());
+    assert!(!w.calendar().path_message.is_empty());
+    assert_eq!(w.click(Id::Browse), [Effect::Browse]);
+}
+
+#[test]
+fn a_letter_picks_an_entry_of_a_closed_list() {
+    let mut w = Window::at(Page::Position);
+    let scene = w.scene();
+    w.view.set_focus(&scene, Id::Location);
+    assert_eq!(w.key(Key::Char('T')), [Effect::Reload]);
+    assert_eq!(w.position().location, "Top of the screen");
+    assert!(w.view.popup.is_none());
+}
+
+#[test]
+fn startup_acts_at_once_and_is_read_when_the_page_is_shown() {
+    let mut w = Window::new();
+    assert!(!w.host.asked.contains(&"startup state".to_owned()));
+    w.show(Page::General);
+    w.click(Id::Startup);
+    assert!(w.host.asked.contains(&"startup Enable".to_owned()));
+    assert!(!w.data().can_apply);
+    let Content::General(general) = w.data().content else {
+        panic!("not General")
+    };
+    assert!(general.startup.on && !general.startup_feedback.is_empty());
+    w.click(Id::TemplateLinks);
+    assert_eq!(w.host.links, Links::On);
+}
+
+#[test]
+fn the_report_is_written_for_the_support_page_and_copied_as_shown() {
+    let mut w = Window::new();
+    assert!(!w.host.asked.contains(&"log".to_owned()));
+    w.show(Page::Support);
+    let report = w.data().field_text(Id::Report).unwrap().to_owned();
+    assert!(report.contains("ElevenClock-rs"));
+    w.click(Id::Copy);
+    assert_eq!(w.host.asked.last(), Some(&format!("copy {report}")));
+    w.click(Id::Refresh);
+    w.host.diagnostics.discovery_completed += 1;
+    w.session.runtime_changed(&mut w.host);
+    let Content::Support(support) = w.data().content else {
+        panic!("not Support")
+    };
+    assert_eq!(support.feedback, "Status refreshed.");
+    assert!(w.scene().widget(Id::Restart).is_none());
+
+    w.click(Id::CheckNow);
+    assert_eq!(w.data().status, "Checking\u{2026}");
+    assert!(!w.scene().widget(Id::CheckNow).unwrap().enabled);
+    w.host.checking = false;
+    w.session.update_check_ended(None);
+    assert_eq!(w.data().status, "");
+}
+
+/// Which version has something to announce is the build's, so the banner of an
+/// update is put into the page's values here.
+#[test]
+fn the_banner_of_an_update_comes_first_and_can_be_dismissed() {
+    for page in Page::ALL {
+        let mut w = Window::at(page);
+        let mut data = w.data();
+        data.banner = Some(Banner::Updated("10.20.30".into()));
+        check_layout("updated", &data);
+        let scene = scene_of(&data, PREFERRED_SIZE, 96, 0);
+        let first = scene.widgets.iter().find(|w| w.focusable()).unwrap();
+        assert_eq!(first.id, Id::BannerWhatsNew);
+    }
+    let mut w = Window::new();
+    w.perform(vec![Act::Press(Id::BannerDismiss)]);
+    assert_eq!(w.host.asked.last().unwrap(), "announcement ended");
 }
 
 #[test]
@@ -490,9 +935,9 @@ fn nothing_is_measured_without_a_change() {
         let _ = w.data();
         w.key(Key::Tab);
     }
-    w.session.set_format(&mut w.host, "%H:%M\n%g%V.%u");
+    w.set(Id::Format, "%H:%M\n%g%V.%u");
     assert_eq!(w.host.checks, checks, "the same text is no change");
-    w.session.set_format(&mut w.host, "%H:%M");
+    w.set(Id::Format, "%H:%M");
     assert_eq!(w.host.checks, checks + 1);
 }
 
@@ -520,17 +965,47 @@ fn an_unchanged_window_draws_the_same_commands() {
     );
 }
 
-/// Every state the page can be in: with all messages, and saved data blocking.
+const LONG: &str = "An Unusually Long Font Family Name Semibold Condensed Extended Display";
+
+/// Every message and long names, on whichever page this is.
 fn crowded(data: &mut PageData) {
-    data.format_message = "This does not fit the clock space on the primary taskbar (needs \
-        140 \u{d7} 40 px, 96 \u{d7} 48 px available) even at 6 pt. Use a shorter format or fewer \
-        lines."
+    let message = || {
+        "This does not fit the clock space on the primary taskbar (needs 140 \u{d7} 40 px, 96 \
+         \u{d7} 48 px available) even at 6 pt. Use a shorter format or fewer lines."
+            .to_owned()
+    };
+    data.status = "Settings were not saved. The settings file could not be written. Your \
+        previous settings are preserved."
         .into();
-    data.font_message = "Font family not found on this PC.".into();
-    data.color_warning = "The text color is hard to read on the background color.".into();
-    data.status = "Settings were not saved. The settings file could not be written. Your previous \
-        settings are preserved."
-        .into();
+    match &mut data.content {
+        Content::Clock(c) => {
+            c.format_message = message();
+            c.font_message = "Font family not found on this PC.".into();
+            c.color_warning = "The text color is hard to read on the background color.".into();
+            c.font = LONG.into();
+            c.start = LONG.into();
+            c.saved = LONG.into();
+        }
+        Content::Position(p) => {
+            p.extra_width.1 = message();
+            p.x_offset.1 = message();
+            p.y_offset.1 = message();
+        }
+        Content::Calendar(c) => {
+            c.path = format!(r"C:\{LONG}\{LONG}.exe");
+            c.path_message = message();
+            c.theme = LONG.into();
+            c.theme_notice = message();
+        }
+        Content::General(g) => {
+            g.startup_feedback = message();
+            g.links = message();
+        }
+        Content::Support(s) => {
+            s.feedback = message();
+            s.version = format!("ElevenClock-rs 10.20.30 (managed) {LONG}");
+        }
+    }
 }
 
 fn overlaps(a: ClientRect, b: ClientRect) -> bool {
@@ -539,77 +1014,101 @@ fn overlaps(a: ClientRect, b: ClientRect) -> bool {
 
 #[test]
 fn nothing_overlaps_or_is_cut_off_at_any_size_and_scaling() {
-    let mut w = Window::new();
-    let mut plain = w.data();
-    let mut full = plain.clone();
-    crowded(&mut full);
-    plain.font = "An Unusually Long Font Family Name Semibold Condensed".into();
-    for data in [&plain, &full] {
-        for dpi in [96, 120, 144, 192] {
-            for size in [MINIMUM_SIZE, (640, 480), PREFERRED_SIZE, (1200, 900)] {
-                let scene = scene_of(data, size, dpi, 0);
-                let measure = Approximate { dpi };
-                let (width, height) = px(size, dpi);
-                let what = format!("{size:?} at {dpi}");
-                let controls: Vec<_> = scene.widgets.iter().filter(|w| w.focusable()).collect();
-                for (at, a) in controls.iter().enumerate() {
-                    let r = a.rect;
-                    assert!(r.left >= 0 && r.right <= width, "{what}: {:?} {r:?}", a.id);
-                    if !a.scrolls {
-                        assert!(r.top >= 0 && r.bottom <= height, "{what}: {:?} {r:?}", a.id);
-                    }
-                    for b in &controls[at + 1..] {
-                        if a.scrolls == b.scrolls {
-                            assert!(!overlaps(r, b.rect), "{what}: {:?} on {:?}", a.id, b.id);
+    for (state, mut w) in states() {
+        let plain = w.data();
+        let mut full = plain.clone();
+        crowded(&mut full);
+        check_layout(state, &plain);
+        check_layout(state, &full);
+    }
+}
+
+fn check_layout(state: &str, data: &PageData) {
+    {
+        {
+            for dpi in [96, 120, 144, 192, 240] {
+                for size in [MINIMUM_SIZE, (640, 480), PREFERRED_SIZE, (1200, 900)] {
+                    let scene = scene_of(data, size, dpi, 0);
+                    let measure = Approximate { dpi };
+                    let (width, height) = px(size, dpi);
+                    let what = format!("{state} {size:?} at {dpi}");
+                    let controls: Vec<_> = scene.widgets.iter().filter(|w| w.focusable()).collect();
+                    for (at, a) in controls.iter().enumerate() {
+                        let r = a.rect;
+                        assert!(r.left >= 0 && r.right <= width, "{what}: {:?} {r:?}", a.id);
+                        if !a.scrolls {
+                            assert!(r.top >= 0 && r.bottom <= height, "{what}: {:?} {r:?}", a.id);
+                        }
+                        for b in &controls[at + 1..] {
+                            if a.scrolls == b.scrolls {
+                                assert!(!overlaps(r, b.rect), "{what}: {:?} on {:?}", a.id, b.id);
+                            }
                         }
                     }
-                }
-                // Buttons hold their captions.
-                for widget in &controls {
-                    if matches!(widget.kind, Kind::Button | Kind::Primary | Kind::Chip) {
+                    // No text is under a control.
+                    for text in scene.widgets.iter().filter(|w| {
+                        matches!(
+                            w.kind,
+                            Kind::Text { .. } | Kind::Message { .. } | Kind::Heading
+                        )
+                    }) {
+                        for control in controls.iter().filter(|c| c.scrolls == text.scrolls) {
+                            assert!(
+                                !overlaps(text.rect, control.rect),
+                                "{what}: {} under {:?}",
+                                text.text,
+                                control.id
+                            );
+                        }
+                    }
+                    // Buttons hold their captions.
+                    for widget in &controls {
+                        if matches!(widget.kind, Kind::Button | Kind::Primary | Kind::Chip) {
+                            assert!(
+                                measure.width(&widget.text, Font::Body) <= widget.rect.width()
+                                    || widget.kind == Kind::Chip,
+                                "{what}: {}",
+                                widget.text
+                            );
+                        }
+                    }
+                    // Text stays inside its card, and cards inside the window.
+                    let cards: Vec<_> = scene
+                        .widgets
+                        .iter()
+                        .filter(|w| w.kind == Kind::Card)
+                        .collect();
+                    for card in &cards {
+                        assert!(card.rect.right <= width, "{what}");
+                    }
+                    for widget in scene.widgets.iter().filter(|w| {
+                        matches!(w.kind, Kind::Text { .. } | Kind::Message { .. }) && w.scrolls
+                    }) {
                         assert!(
-                            measure.width(&widget.text, Font::Body) <= widget.rect.width()
-                                || widget.kind == Kind::Chip,
-                            "{what}: {}",
+                            cards.iter().any(|c| c.rect.left <= widget.rect.left
+                                && c.rect.right >= widget.rect.right
+                                && c.rect.top <= widget.rect.top
+                                && c.rect.bottom >= widget.rect.bottom),
+                            "{what}: {} leaves its card",
                             widget.text
                         );
                     }
-                }
-                // Text stays inside its card, and cards inside the window.
-                let cards: Vec<_> = scene
-                    .widgets
-                    .iter()
-                    .filter(|w| w.kind == Kind::Card)
-                    .collect();
-                for card in &cards {
-                    assert!(card.rect.right <= width, "{what}");
-                }
-                for widget in scene.widgets.iter().filter(|w| {
-                    matches!(w.kind, Kind::Text { .. } | Kind::Message { .. }) && w.scrolls
-                }) {
-                    assert!(
-                        cards.iter().any(|c| c.rect.left <= widget.rect.left
-                            && c.rect.right >= widget.rect.right
-                            && c.rect.top <= widget.rect.top
-                            && c.rect.bottom >= widget.rect.bottom),
-                        "{what}: {} leaves its card",
-                        widget.text
-                    );
-                }
-                // The footer holds its status.
-                if let Some(status) = scene.widget(Id::Status) {
-                    assert!(
-                        status.rect.bottom <= height && status.rect.top >= scene.viewport.bottom,
-                        "{what}"
-                    );
-                    for id in [Id::Reset, Id::Ok] {
+                    // The footer holds its status.
+                    if let Some(status) = scene.widget(Id::Status) {
                         assert!(
-                            !overlaps(status.rect, scene.widget(id).unwrap().rect),
+                            status.rect.bottom <= height
+                                && status.rect.top >= scene.viewport.bottom,
                             "{what}"
                         );
+                        for id in [Id::Reset, Id::Ok] {
+                            assert!(
+                                !overlaps(status.rect, scene.widget(id).unwrap().rect),
+                                "{what}"
+                            );
+                        }
                     }
+                    assert!(scene.viewport.height() > scale_dip(80, dpi), "{what}");
                 }
-                assert!(scene.viewport.height() > scale_dip(80, dpi), "{what}");
             }
         }
     }
@@ -617,22 +1116,26 @@ fn nothing_overlaps_or_is_cut_off_at_any_size_and_scaling() {
 
 #[test]
 fn every_control_can_be_scrolled_into_view_and_has_a_name() {
-    let mut w = Window::new();
-    w.size = MINIMUM_SIZE;
-    let ids: Vec<Id> = w
-        .scene()
-        .widgets
-        .iter()
-        .filter(|w| w.focusable())
-        .map(|w| w.id)
-        .collect();
-    for id in ids {
-        let scene = w.scene();
-        w.view.set_focus(&scene, id);
-        let scene = w.scene();
-        let widget = scene.widget(id).unwrap();
-        assert_eq!(scene.visible(widget), Some(widget.rect), "{id:?}");
-        assert!(!widget.name().is_empty(), "{id:?} has no name");
+    for (state, mut w) in states() {
+        w.size = MINIMUM_SIZE;
+        let ids: Vec<Id> = w
+            .scene()
+            .widgets
+            .iter()
+            .filter(|w| w.focusable())
+            .map(|w| w.id)
+            .collect();
+        for id in ids {
+            let scene = w.scene();
+            w.view.set_focus(&scene, id);
+            let scene = w.scene();
+            let widget = scene.widget(id).unwrap();
+            // A long text can be taller than a low window shows.
+            if widget.rect.height() <= scene.viewport.height() {
+                assert_eq!(scene.visible(widget), Some(widget.rect), "{state} {id:?}");
+            }
+            assert!(!widget.name().is_empty(), "{state} {id:?} has no name");
+        }
     }
 }
 
@@ -759,8 +1262,34 @@ fn svg(cmds: &[Cmd], (width, height): (i32, i32), dpi: u32, out: &mut String) {
                 font,
                 color,
             } => {
-                let lines: Vec<_> = text.split('\n').map(str::to_owned).collect();
-                text_lines(out, &measure, *rect, &lines, *font, *color, Align::Left);
+                // The control shows what fits, from the top.
+                let many = (rect.height() / measure.line(*font)).max(1) as usize;
+                let long = rect.height() >= measure.line(*font) * 2;
+                let mut lines: Vec<_> = if long {
+                    measure.wrap(text, *font, rect.width())
+                } else {
+                    text.split('\n').map(str::to_owned).collect()
+                };
+                lines.truncate(many);
+                let id = format!("e{}", out.len());
+                let _ = write!(
+                    out,
+                    r#"<clipPath id="{id}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><g clip-path="url(#{id})">"#,
+                    rect.left,
+                    rect.top,
+                    rect.width(),
+                    rect.height()
+                );
+                let shown = if long {
+                    ClientRect {
+                        bottom: rect.top + measure.line(*font) * lines.len() as i32,
+                        ..*rect
+                    }
+                } else {
+                    *rect
+                };
+                text_lines(out, &measure, shown, &lines, *font, *color, Align::Left);
+                out.push_str("</g>");
             }
             Cmd::Clip(r) => {
                 clips += 1;
@@ -821,55 +1350,118 @@ fn text_lines(
     }
 }
 
-/// The preview's clock, which the window draws with the clock's own code.
+/// The preview's clocks, which the window draws with the clock's own code.
 fn clock_svg(out: &mut String, scene: &Scene, data: &PageData, dpi: u32) {
-    let r = scene.clock;
     let p = &data.preview;
     let color = if p.stale {
-        session::dimmed(p.text, p.taskbar)
+        session::dimmed(p.text, p.background)
     } else {
         p.text
     };
     let line = scale_dip(16, dpi);
-    let top = r.top + (r.height() - line * p.lines.len() as i32) / 2;
-    for (at, text) in p.lines.iter().enumerate() {
+    for r in std::iter::once(scene.clock).chain(scene.second_clock) {
+        if p.background != p.taskbar {
+            let _ = write!(
+                out,
+                r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                hex(p.background)
+            );
+        }
+        let top = r.top + (r.height() - line * p.lines.len() as i32) / 2;
+        for (at, text) in p.lines.iter().enumerate() {
+            let _ = write!(
+                out,
+                r#"<text x="{}" y="{}" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', sans-serif" font-size="{}" fill="{}">{}</text>"#,
+                (r.left + r.right) / 2,
+                top + line * at as i32 + line * 3 / 4,
+                scale_dip(12, dpi),
+                hex(color),
+                escape(text)
+            );
+        }
+    }
+}
+
+/// A stand-in for the calendar, from the layout the real drawing uses: enough to
+/// see where it is and how large.
+fn calendar_svg(out: &mut String, scene: &Scene, data: &PageData, chrome: Chrome) {
+    let (Some((at, dpi)), Some(picture)) = (scene.calendar, data.preview.calendar.as_deref())
+    else {
+        return;
+    };
+    let layout = CalendarLayout::new(dpi, picture.options);
+    let colors = picture.style.colors;
+    let _ = write!(
+        out,
+        r#"<g transform="translate({} {})"><rect width="{}" height="{}" rx="{}" fill="{}" stroke="{}"/>"#,
+        at.left,
+        at.top,
+        at.width(),
+        at.height(),
+        layout.corner_radius_px,
+        hex(colors.background),
+        hex(chrome.line),
+    );
+    let mut text = |r: ClientRect, value: &str| {
+        let size = scale_dip(12, dpi);
         let _ = write!(
             out,
-            r#"<text x="{}" y="{}" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', sans-serif" font-size="{}" fill="{}">{}</text>"#,
+            r#"<text x="{}" y="{}" text-anchor="middle" font-family="'Noto Sans', sans-serif" font-size="{size}" fill="{}">{}</text>"#,
             (r.left + r.right) / 2,
-            top + line * at as i32 + line * 3 / 4,
-            scale_dip(12, dpi),
-            hex(color),
-            escape(text)
+            (r.top + r.bottom) / 2 + size / 3,
+            hex(colors.text),
+            escape(value)
         );
+    };
+    text(layout.header_title, "December 2026");
+    for (row, days) in layout.day_cells.iter().enumerate() {
+        for (column, cell) in days.iter().enumerate() {
+            text(*cell, &(row * 7 + column + 1).to_string());
+        }
     }
+    if let Some(button) = layout.today_button {
+        text(button, "Today");
+    }
+    if let Some(button) = layout.copy_button {
+        text(button, "Copy");
+    }
+    out.push_str("</g>");
 }
 
 fn picture(w: &mut Window, chrome: Chrome) -> String {
     let data = w.data();
-    let scene = w.scene();
-    let measure = Approximate { dpi: w.dpi };
+    picture_of(&w.view, w.dpi, w.size, &data, chrome)
+}
+
+fn picture_of(view: &View, dpi: u32, size: (i32, i32), data: &PageData, chrome: Chrome) -> String {
+    let scene = scene_of(data, size, dpi, view.scroll);
+    let measure = Approximate { dpi };
     let (width, height) = scene.size;
     let mut body = String::new();
     svg(
-        &paint(&scene, &w.view, chrome, &data.preview, &measure),
+        &paint(&scene, view, chrome, &data.preview, &measure),
         scene.size,
-        w.dpi,
+        dpi,
         &mut body,
     );
     if scene
         .widget(Id::Preview)
         .is_some_and(|p| scene.visible(p).is_some())
     {
-        clock_svg(&mut body, &scene, &data, w.dpi);
+        clock_svg(&mut body, &scene, data, dpi);
+        calendar_svg(&mut body, &scene, data, chrome);
     }
-    if let Some(popup) = &w.view.popup {
+    if let Some(popup) = &view.popup {
         let owner = scene.widget(popup.owner).unwrap().rect;
-        let (row, border) = list_metrics(w.dpi);
+        let (row, border) = list_metrics(dpi);
         let (rect, _) = place_list(
             owner,
             ClientRect::new(0, 0, width, height),
-            (scale_dip(230, w.dpi), row, border),
+            (scale_dip(230, dpi), row, border),
             popup.items.len(),
         );
         let _ = write!(
@@ -878,9 +1470,9 @@ fn picture(w: &mut Window, chrome: Chrome) -> String {
             rect.left, rect.top
         );
         svg(
-            &paint_popup(popup, (rect.width(), rect.height()), chrome, w.dpi),
+            &paint_popup(popup, (rect.width(), rect.height()), chrome, dpi),
             (rect.width(), rect.height()),
-            w.dpi,
+            dpi,
             &mut body,
         );
         body.push_str("</g>");
@@ -937,22 +1529,35 @@ fn pictures() {
     };
     for (theme, appearance, system) in appearances {
         let chrome = Chrome::new(appearance);
-        for (percent, dpi) in [(100, 96), (200, 192)] {
-            let mut w = Window::new();
-            w.dpi = dpi;
+        // Every page and state: as the window opens, and the whole of it.
+        for tall in [false, true] {
+            for (state, mut w) in states() {
+                let slug = state.replace(' ', "-");
+                w.host.system = system;
+                if tall {
+                    w.size = (PREFERRED_SIZE.0, 1400);
+                    w.view.focus = Id::Nav(w.view.page);
+                }
+                let height = if tall { "-tall" } else { "" };
+                save(format!("{slug}-{theme}{height}"), picture(&mut w, chrome));
+            }
+        }
+        for page in Page::ALL {
+            let slug = page.title().to_lowercase();
+            // At the smallest size, and scaled.
+            let mut w = Window::at(page);
             w.host.system = system;
-            save(format!("clock-{theme}-{percent}"), picture(&mut w, chrome));
-            // The whole page at once.
-            w.size = (PREFERRED_SIZE.0, 1040);
-            save(
-                format!("clock-{theme}-{percent}-tall"),
-                picture(&mut w, chrome),
-            );
+            w.size = MINIMUM_SIZE;
+            save(format!("{slug}-{theme}-small"), picture(&mut w, chrome));
+            let mut w = Window::at(page);
+            w.host.system = system;
+            w.dpi = 192;
+            save(format!("{slug}-{theme}-200"), picture(&mut w, chrome));
         }
         let mut w = Window::new();
         w.host.system = system;
         w.size = (PREFERRED_SIZE.0, 1100);
-        w.session.set_format(&mut w.host, "%H:%M %Q\n%g%V.%u");
+        w.set(Id::Format, "%H:%M %Q\n%g%V.%u");
         w.session
             .set_color(&mut w.host, Id::TextColor, FontColor::new(110, 110, 110));
         w.session
@@ -964,18 +1569,55 @@ fn pictures() {
         w.key_with(Key::Char('Y'), ALT);
         w.key(Key::Space);
         save(format!("clock-{theme}-list"), picture(&mut w, chrome));
-        let mut w = Window::new();
+        // The calendar at the other side, in its widest view, with a problem.
+        let mut w = Window::at(Page::Position);
         w.host.system = system;
-        w.key(Key::Tab);
-        w.key(Key::Tab);
-        w.key(Key::Tab);
-        save(format!("clock-{theme}-focus"), picture(&mut w, chrome));
-        let mut w = Window::new();
+        w.click(Id::OnLeft);
+        w.show(Page::Calendar);
+        w.choose(Id::Click, 1);
+        w.choose(Id::View, 3);
+        save(
+            format!("calendar-wide-left-{theme}"),
+            picture(&mut w, chrome),
+        );
+        let mut w = Window::at(Page::Position);
         w.host.system = system;
-        w.size = MINIMUM_SIZE;
-        w.session.set_font_size(&mut w.host, "99");
-        w.click(Id::Apply);
-        w.view.scroll = 0;
-        save(format!("clock-{theme}-small"), picture(&mut w, chrome));
+        w.click(Id::CoverNotifications);
+        w.set(Id::ExtraWidth, "60");
+        w.set(Id::Offset, "900");
+        let effects = w.click(Id::Apply);
+        assert!(!effects.is_empty());
+        save(format!("position-invalid-{theme}"), picture(&mut w, chrome));
+        let mut data = Window::new();
+        data.host.system = system;
+        let mut page = data.data();
+        page.banner = Some(Banner::Updated("10.20.30".into()));
+        save(
+            format!("updated-{theme}"),
+            picture_of(&data.view, data.dpi, data.size, &page, chrome),
+        );
+    }
+}
+
+#[test]
+fn the_startup_status_names_the_controls_this_window_has() {
+    let registered = r"C:\Old\elevenclock-rs.exe".to_owned();
+    for state in [
+        StartupState::DisabledInWindows,
+        StartupState::Stale(Stale::Unrecognised),
+        StartupState::Stale(Stale::Missing {
+            registered: registered.clone(),
+        }),
+        StartupState::Stale(Stale::OtherCopy { registered }),
+    ] {
+        let host = FakeHost {
+            startup: Some(state),
+            ..FakeHost::default()
+        };
+        let mut w = Window::with(host, controller());
+        w.show(Page::General);
+        let text = w.scene().widget(Id::StartupInfo).unwrap().text.clone();
+        assert!(!text.contains("checkbox"), "{text}");
+        assert!(!text.contains("startup entry to "), "{text}");
     }
 }
