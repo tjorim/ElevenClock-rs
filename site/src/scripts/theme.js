@@ -19,9 +19,9 @@ export const BUILT_INS = Object.fromEntries([
   ['Plum', '231A2E F4EEF8 B5A6C4 D9A7E0 FF9E9E 563A70 4A3A5C'],
 ].map(([name, colors]) => [name, Object.fromEntries(colors.split(' ').map((hex, i) => [COLOR_FIELDS[i], `#${hex}`]))]));
 
-// The colors of *Follow the clock*, with the two that a theme does not state:
+// The colors of *Follow Windows*, with the two that a theme does not state:
 // CalendarColors::LIGHT and DARK in crates/clock-windows/src/calendar.rs.
-export const CLOCK_COLORS = Object.fromEntries(Object.entries({
+export const WINDOWS_COLORS = Object.fromEntries(Object.entries({
   light: 'F3F3F3 1A1A1A 606060 606060 005FB8 005FB8 CCCCCC FFFFFF E5E5E5',
   dark: '202020 FFFFFF 9E9E9E A6A6A6 60CDFF 60CDFF 444444 000000 323232',
 }).map(([name, colors]) => [name, Object.fromEntries(colors.split(' ')

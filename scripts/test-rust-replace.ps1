@@ -153,7 +153,7 @@ function Assert-Preferences([bool]$migrated) {
     # The new app rewrites the file in its own version once it has read it.
     if ($migrated) { Wait-Until { (Get-Content -LiteralPath "$private\preferences.dat" -Raw | ConvertFrom-Json).version -gt $saved.version } 'The installed app did not read the preferences' }
     $now = Get-Content -LiteralPath "$private\preferences.dat" -Raw | ConvertFrom-Json
-    foreach ($name in 'format', 'monitors', 'font_size_pt', 'theme', 'first_run_completed', 'update_check_enabled') {
+    foreach ($name in 'format', 'monitors', 'font_size_pt', 'first_run_completed', 'update_check_enabled') {
         Assert ($now.$name -eq $saved.$name) "The switch changed the preference '$name'"
     }
     Assert ((Get-Content -LiteralPath "$private\inventory\keep.txt") -eq 'keep-inventory') 'The inventory folder changed'

@@ -19,7 +19,7 @@ ordering within each reconciliation phase.
 | SessionUnlocked | Invalidate old visibility and time; request discovery. Runtime supplies a fresh Tick/TimeChanged as well as discovery before showing. |
 | Tick / TimeChanged | Replace wall snapshot for all clocks, render once, paint changed text only; replace the one-shot timer even for repeated snapshots. |
 | ThemeChanged { revision } | A distinct resolved appearance revision dirties overlays; repeated revisions do nothing. Hidden overlays defer painting. |
-| PreferencesApplied(validated) | Commit the validated value; compare preferences, reconcile monitor selection, repaint changed text/font/theme, rearm changed cadence. |
+| PreferencesApplied(validated) | Commit the validated value; compare preferences, reconcile monitor selection, repaint changed text/font, rearm changed cadence. |
 | ExplorerLost | Destroy overlays, invalidate keys, increment generation, request discovery. Repeated loss while awaiting recovery does nothing. Generation exhaustion terminates safely. |
 | Quit | Destroy overlays, terminal state; runtime cancels timer and discovery work. Late inputs do nothing. |
 
@@ -42,7 +42,7 @@ invalid geometry/unknown visibility, shell loss or quit.
   and resolved appearance. Never show on creation. Duplicate keys are a reducer bug.
 - DestroyOverlay: release the keyed native overlay; do not reuse its key in another
   generation. SetBounds changes physical geometry for an existing window.
-- Paint: draw supplied text with current committed font/theme/resolved appearance
+- Paint: draw supplied text with current committed font/resolved appearance
   and show that eligible window. Showing a previously hidden window requires Paint
   even when text is unchanged. Hide retains the window and its last paint.
   The reducer records the requested frame without a native success acknowledgement.

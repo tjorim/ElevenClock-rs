@@ -8,7 +8,8 @@ pub mod bindings;
 #[cfg(windows)]
 mod apartment;
 #[cfg(windows)]
-mod sampler;
+#[doc(hidden)]
+pub mod sampler;
 #[cfg(windows)]
 mod settings;
 pub mod taskbar;
@@ -23,6 +24,7 @@ pub mod inventory_facts;
 mod inventory_version;
 pub mod logging;
 pub mod managed;
+pub mod matching;
 pub mod preferences_store;
 pub mod report_files;
 pub mod settings_model;

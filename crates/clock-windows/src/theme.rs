@@ -1,10 +1,12 @@
-//! Clock palettes resolved from the preference and the platform appearance.
+//! The colors of the clock: those of its taskbar, or those of the platform
+//! appearance while the taskbar's are not known.
 //!
-//! The resolution rules are portable and unit tested. Only the system query at
-//! the bottom touches Win32. No screen pixels are ever sampled: opaque colors come
-//! from per-user shell settings or high-contrast system colors. The accent is
-//! an opaque approximation, not the taskbar's wallpaper/transparency composition.
-use clock_core::{FontColor, Theme};
+//! The rules are portable and unit tested. Only the system query at the bottom
+//! touches Win32. The taskbar's color is read from the screen (see
+//! [`crate::matching`]); without it, and under high contrast, the opaque colors
+//! come from per-user shell settings or high-contrast system colors. The accent
+//! is an approximation, not the taskbar's wallpaper/transparency composition.
+use clock_core::FontColor;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Rgb {
@@ -99,64 +101,135 @@ fn taskbar_appearance(light: bool, accent_enabled: bool, accent: Option<Rgb>) ->
     }
 }
 
-/// High contrast first, then an explicit Light/Dark choice, then the system.
-pub fn resolve(preference: Theme, system: SystemAppearance) -> Palette {
-    match (system, preference) {
-        (
-            SystemAppearance::HighContrast {
-                background,
-                foreground,
-            },
-            _,
-        ) => Palette {
+const BLACK: Rgb = Rgb::new(0, 0, 0);
+const WHITE: Rgb = Rgb::new(255, 255, 255);
+/// The text of the Windows mode is kept down to this contrast.
+const READABLE: f64 = 4.5;
+/// Once the other text is in use, the mode's own returns only from this contrast,
+/// so that a color near the limit does not make the text flip back and forth.
+const READABLE_AGAIN: f64 = 5.0;
+
+/// Black or white, whichever contrasts with `background` more.
+fn readable(background: Rgb) -> Rgb {
+    if contrast_ratio(background, BLACK) > contrast_ratio(background, WHITE) {
+        BLACK
+    } else {
+        WHITE
+    }
+}
+
+fn high_contrast_palette(system: SystemAppearance) -> Option<Palette> {
+    match system {
+        SystemAppearance::HighContrast {
+            background,
+            foreground,
+        } => Some(Palette {
+            kind: PaletteKind::HighContrast,
+            background,
+            foreground,
+        }),
+        _ => None,
+    }
+}
+
+/// The colors of the platform appearance alone: what a clock shows while its
+/// taskbar's color is not known, and under high contrast.
+pub fn fallback(system: SystemAppearance) -> Palette {
+    match system {
+        SystemAppearance::Light => Palette::LIGHT,
+        SystemAppearance::Dark => Palette::DARK,
+        SystemAppearance::Accent { background } => Palette {
+            kind: PaletteKind::Accent,
+            background,
+            foreground: readable(background),
+        },
+        SystemAppearance::HighContrast {
+            background,
+            foreground,
+        } => Palette {
             kind: PaletteKind::HighContrast,
             background,
             foreground,
         },
-        (SystemAppearance::Accent { background }, Theme::System | Theme::TaskbarMatch) => {
-            let black = Rgb::new(0, 0, 0);
-            let white = Rgb::new(255, 255, 255);
-            Palette {
-                kind: PaletteKind::Accent,
-                background,
-                foreground: if contrast_ratio(background, black) > contrast_ratio(background, white)
-                {
-                    black
-                } else {
-                    white
-                },
-            }
-        }
-        (_, Theme::Light) | (SystemAppearance::Light, Theme::System | Theme::TaskbarMatch) => {
-            Palette::LIGHT
-        }
-        (_, Theme::Dark) | (SystemAppearance::Dark, Theme::System | Theme::TaskbarMatch) => {
-            Palette::DARK
-        }
     }
 }
 
-/// The palette for a sampled taskbar background: the sample is the background,
-/// the text colour is whichever of black/white contrasts with it more.
-/// High contrast is never sampled into: the system palette still wins there.
-pub fn sampled_palette(background: Rgb) -> Palette {
-    let black = Rgb::new(0, 0, 0);
-    let white = Rgb::new(255, 255, 255);
-    let foreground = if contrast_ratio(background, black) > contrast_ratio(background, white) {
-        black
+/// The text on a taskbar of color `background`: black in the light Windows mode
+/// and white in the dark one, like the taskbar's icons, and the other one only
+/// when that is hard to read. `previous` is the text now in use.
+pub fn text_color(system: SystemAppearance, background: Rgb, previous: Option<Rgb>) -> Rgb {
+    let (usual, other) = if system == SystemAppearance::Light {
+        (BLACK, WHITE)
     } else {
-        white
+        (WHITE, BLACK)
     };
-    let kind = if foreground == black {
-        PaletteKind::Light
+    let needed = if previous == Some(other) {
+        READABLE_AGAIN
     } else {
-        PaletteKind::Dark
+        READABLE
     };
+    if contrast_ratio(background, usual) < needed {
+        other
+    } else {
+        usual
+    }
+}
+
+/// What was read from one taskbar, and the text that goes with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskbarColors {
+    pub background: Rgb,
+    /// The taskbar's 1px line along the clock's top.
+    pub edge: Rgb,
+    pub text: Rgb,
+}
+
+fn painted(background: Rgb, foreground: Rgb) -> Palette {
     Palette {
-        kind,
+        kind: if foreground == BLACK {
+            PaletteKind::Light
+        } else {
+            PaletteKind::Dark
+        },
         background,
         foreground,
     }
+}
+
+/// The colors of one taskbar and, when they were read from it, its 1px edge
+/// line. High contrast always wins.
+pub fn taskbar_palette(
+    system: SystemAppearance,
+    taskbar: Option<TaskbarColors>,
+) -> (Palette, Option<Rgb>) {
+    match taskbar {
+        Some(colors) if high_contrast_palette(system).is_none() => {
+            (painted(colors.background, colors.text), Some(colors.edge))
+        }
+        _ => (fallback(system), None),
+    }
+}
+
+/// [`taskbar_palette`] for a clock window. A custom background takes the place of
+/// the taskbar's color, with black or white text, whichever reads better on it.
+/// It has no taskbar edge line. The cover over the Windows clock is not a clock
+/// window and keeps [`taskbar_palette`].
+pub fn clock_palette(
+    system: SystemAppearance,
+    taskbar: Option<TaskbarColors>,
+    background: Option<Rgb>,
+) -> (Palette, Option<Rgb>) {
+    match (background, high_contrast_palette(system)) {
+        (_, Some(palette)) => (palette, None),
+        (Some(color), None) => (painted(color, readable(color)), None),
+        (None, None) => taskbar_palette(system, taskbar),
+    }
+}
+
+/// Whether anything drawn on a taskbar uses its color. With a custom background
+/// only the cover over the Windows clock still does.
+pub fn needs_sample(system: SystemAppearance, background: Option<Rgb>, has_cover: bool) -> bool {
+    !matches!(system, SystemAppearance::HighContrast { .. }) && (background.is_none() || has_cover)
 }
 
 /// Turns repeated platform notifications into the resolved appearance revision.
@@ -294,117 +367,88 @@ mod native {
 #[cfg(windows)]
 pub use native::{is_appearance_message, system_appearance};
 
-/// What an overlay paints: its palette and, for `Match taskbar`, the sampled
-/// 1px top edge. High contrast never takes a sample.
-pub fn overlay_palette(
-    preference: Theme,
-    system: SystemAppearance,
-    sample: Option<(Rgb, Rgb)>,
-) -> (Palette, Option<Rgb>) {
-    match sample {
-        Some((background, edge))
-            if preference == Theme::TaskbarMatch
-                && !matches!(system, SystemAppearance::HighContrast { .. }) =>
-        {
-            (sampled_palette(background), Some(edge))
-        }
-        _ => (resolve(preference, system), None),
-    }
-}
-
-/// What decides the clock's own colors. A custom background takes the place of a
-/// taskbar sample, whatever the theme: the text is then black or white, whichever
-/// reads better on it. High contrast still wins in [`overlay_palette`].
-pub fn clock_source(
-    preference: Theme,
-    sample: Option<(Rgb, Rgb)>,
-    background: Option<Rgb>,
-) -> (Theme, Option<(Rgb, Rgb)>) {
-    match background {
-        Some(color) => (Theme::TaskbarMatch, Some((color, color))),
-        None => (preference, sample),
-    }
-}
-
-/// [`overlay_palette`] for a clock window. A custom background has no taskbar
-/// edge line: the line belongs to the taskbar's own color. The cover over the
-/// Windows clock is not a clock window and keeps [`overlay_palette`].
-pub fn clock_palette(
-    preference: Theme,
-    system: SystemAppearance,
-    sample: Option<(Rgb, Rgb)>,
-    background: Option<Rgb>,
-) -> (Palette, Option<Rgb>) {
-    let (preference, sample) = clock_source(preference, sample, background);
-    let (palette, edge) = overlay_palette(preference, system, sample);
-    (palette, edge.filter(|_| background.is_none()))
-}
-
-/// Whether *Match taskbar* has any use for a sample on one taskbar. With a custom
-/// background only the cover over the Windows clock still shows the taskbar's color.
-pub fn needs_sample(system: SystemAppearance, background: Option<Rgb>, has_cover: bool) -> bool {
-    !matches!(system, SystemAppearance::HighContrast { .. }) && (background.is_none() || has_cover)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const TASKBAR: TaskbarColors = TaskbarColors {
+        background: Rgb::new(10, 20, 30),
+        edge: Rgb::new(40, 50, 60),
+        text: WHITE,
+    };
+
     #[test]
-    fn a_custom_background_replaces_the_theme_and_picks_the_readable_text() {
-        let black = Rgb::new(0, 0, 0);
-        let white = Rgb::new(255, 255, 255);
-        let sample = Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60)));
+    fn a_custom_background_replaces_the_taskbar_color_and_picks_the_readable_text() {
         let accent = SystemAppearance::Accent {
             background: Rgb::new(24, 80, 130),
         };
-        for preference in [
-            Theme::System,
-            Theme::Light,
-            Theme::Dark,
-            Theme::TaskbarMatch,
-        ] {
-            for system in [SystemAppearance::Light, SystemAppearance::Dark, accent] {
-                for (background, text) in [
-                    (Rgb::new(250, 220, 60), black),
-                    (Rgb::new(90, 0, 120), white),
-                    (Rgb::new(128, 128, 128), black),
-                ] {
-                    let (palette, edge) =
-                        clock_palette(preference, system, sample, Some(background));
-                    assert_eq!(palette.background, background);
-                    assert_eq!(palette.foreground, text, "{background:?}");
-                    assert_eq!(edge, None, "no taskbar line over a custom color");
-                }
+        for system in [SystemAppearance::Light, SystemAppearance::Dark, accent] {
+            for (background, text) in [
+                (Rgb::new(250, 220, 60), BLACK),
+                (Rgb::new(90, 0, 120), WHITE),
+                (Rgb::new(128, 128, 128), BLACK),
+            ] {
+                let (palette, edge) = clock_palette(system, Some(TASKBAR), Some(background));
+                assert_eq!(palette.background, background);
+                assert_eq!(palette.foreground, text, "{background:?}");
+                assert_eq!(edge, None, "no taskbar line over a custom color");
             }
         }
     }
 
     #[test]
-    fn without_a_custom_background_a_clock_looks_as_before() {
-        let sample = Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60)));
-        for preference in [
-            Theme::System,
-            Theme::Light,
-            Theme::Dark,
-            Theme::TaskbarMatch,
-        ] {
-            for system in [SystemAppearance::Light, SystemAppearance::Dark, HC_BLACK] {
-                assert_eq!(
-                    clock_palette(preference, system, sample, None),
-                    overlay_palette(preference, system, sample)
-                );
-            }
+    fn a_clock_matches_its_taskbar_and_falls_back_to_the_windows_colors() {
+        for system in [SystemAppearance::Light, SystemAppearance::Dark] {
+            let (palette, edge) = clock_palette(system, Some(TASKBAR), None);
+            assert_eq!(palette.background, TASKBAR.background);
+            assert_eq!(palette.foreground, TASKBAR.text);
+            assert_eq!(edge, Some(TASKBAR.edge));
+            assert_eq!(clock_palette(system, None, None), (fallback(system), None));
         }
     }
 
     #[test]
-    fn high_contrast_ignores_a_custom_background() {
-        for preference in [Theme::System, Theme::Light, Theme::TaskbarMatch] {
-            assert_eq!(
-                clock_palette(preference, HC_BLACK, None, Some(Rgb::new(250, 220, 60))),
-                (resolve(preference, HC_BLACK), None)
-            );
+    fn high_contrast_wins_over_the_taskbar_and_a_custom_background() {
+        for background in [None, Some(Rgb::new(250, 220, 60))] {
+            let (palette, edge) = clock_palette(HC_BLACK, Some(TASKBAR), background);
+            assert_eq!(palette.kind, PaletteKind::HighContrast);
+            assert_eq!(palette.background, BLACK);
+            assert_eq!(palette.foreground, WHITE);
+            assert_eq!(edge, None);
+        }
+        assert_eq!(
+            taskbar_palette(HC_BLACK, Some(TASKBAR)),
+            (fallback(HC_BLACK), None)
+        );
+    }
+
+    #[test]
+    fn the_text_follows_the_windows_mode_until_it_is_hard_to_read() {
+        let gray = |value| Rgb::new(value, value, value);
+        let dark = SystemAppearance::Dark;
+        let light = SystemAppearance::Light;
+        // White on a mid gray that black would contrast with more, but which is
+        // still readable: the mode wins.
+        assert_eq!(text_color(dark, gray(118), None), WHITE);
+        assert_eq!(text_color(dark, gray(119), None), BLACK);
+        assert_eq!(text_color(light, gray(117), None), BLACK);
+        assert_eq!(text_color(light, gray(116), None), WHITE);
+        // Around the limit the text stays where it is.
+        assert_eq!(text_color(dark, gray(115), Some(BLACK)), BLACK);
+        assert_eq!(text_color(dark, gray(100), Some(BLACK)), WHITE);
+        assert_eq!(text_color(light, gray(120), Some(WHITE)), WHITE);
+        assert_eq!(text_color(light, gray(140), Some(WHITE)), BLACK);
+        // An accent taskbar is the dark mode.
+        let accent = SystemAppearance::Accent {
+            background: gray(60),
+        };
+        assert_eq!(text_color(accent, gray(60), None), WHITE);
+        // Either way the text in use is readable.
+        for value in 0..=255 {
+            for system in [light, dark] {
+                let text = text_color(system, gray(value), None);
+                assert!(contrast_ratio(gray(value), text) >= 4.5, "{value}");
+            }
         }
     }
 
@@ -417,45 +461,6 @@ mod tests {
         assert!(needs_sample(dark, color, true), "the cover still blends in");
         assert!(!needs_sample(dark, color, false));
         assert!(!needs_sample(HC_BLACK, None, true));
-    }
-
-    #[test]
-    fn taskbar_match_follows_system_until_a_sample_exists_and_samples_pick_contrasting_text() {
-        // No sample yet: the sampled preference behaves exactly like System.
-        assert_eq!(
-            resolve(Theme::TaskbarMatch, SystemAppearance::Dark),
-            resolve(Theme::System, SystemAppearance::Dark)
-        );
-        // A sampled light background gets black text; a dark one, white.
-        assert_eq!(
-            sampled_palette(Rgb::new(255, 255, 255)).foreground,
-            Rgb::new(0, 0, 0)
-        );
-        assert_eq!(
-            sampled_palette(Rgb::new(0, 0, 0)).foreground,
-            Rgb::new(255, 255, 255)
-        );
-    }
-
-    #[test]
-    fn a_sample_applies_only_to_taskbar_match_outside_high_contrast() {
-        let sample = Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60)));
-        assert_eq!(
-            overlay_palette(Theme::TaskbarMatch, SystemAppearance::Dark, sample),
-            (
-                sampled_palette(Rgb::new(10, 20, 30)),
-                Some(Rgb::new(40, 50, 60))
-            )
-        );
-        for (preference, system) in [
-            (Theme::TaskbarMatch, HC_BLACK),
-            (Theme::System, SystemAppearance::Dark),
-        ] {
-            assert_eq!(
-                overlay_palette(preference, system, sample),
-                (resolve(preference, system), None)
-            );
-        }
     }
 
     const HC_BLACK: SystemAppearance = SystemAppearance::HighContrast {
@@ -484,20 +489,17 @@ mod tests {
         );
     }
     #[test]
-    fn accent_palettes_have_readable_text_and_respect_explicit_choices() {
+    fn accent_palettes_have_readable_text() {
         for background in [
             Rgb::new(0, 0, 0),
             Rgb::new(255, 255, 255),
             Rgb::new(24, 80, 130),
             Rgb::new(130, 100, 180),
         ] {
-            let system = SystemAppearance::Accent { background };
-            let palette = resolve(Theme::System, system);
+            let palette = fallback(SystemAppearance::Accent { background });
             assert_eq!(palette.background, background);
             assert_eq!(palette.kind, PaletteKind::Accent);
             assert!(contrast_ratio(background, palette.foreground) >= 4.5);
-            assert_eq!(resolve(Theme::Light, system), Palette::LIGHT);
-            assert_eq!(resolve(Theme::Dark, system), Palette::DARK);
         }
     }
     #[test]
@@ -515,31 +517,6 @@ mod tests {
         assert_eq!(tracker.observe(SystemAppearance::Dark), Some(2));
     }
 
-    #[test]
-    fn explicit_theme_overrides_system_and_system_follows_it() {
-        assert_eq!(
-            resolve(Theme::Light, SystemAppearance::Dark),
-            Palette::LIGHT
-        );
-        assert_eq!(resolve(Theme::Dark, SystemAppearance::Light), Palette::DARK);
-        assert_eq!(
-            resolve(Theme::System, SystemAppearance::Light),
-            Palette::LIGHT
-        );
-        assert_eq!(
-            resolve(Theme::System, SystemAppearance::Dark),
-            Palette::DARK
-        );
-    }
-    #[test]
-    fn high_contrast_wins_over_every_cosmetic_choice() {
-        for theme in [Theme::System, Theme::Light, Theme::Dark] {
-            let palette = resolve(theme, HC_BLACK);
-            assert_eq!(palette.kind, PaletteKind::HighContrast);
-            assert_eq!(palette.background, Rgb::new(0, 0, 0));
-            assert_eq!(palette.foreground, Rgb::new(255, 255, 255));
-        }
-    }
     #[test]
     fn built_in_palettes_are_readable() {
         assert!(contrast_ratio(Palette::LIGHT.background, Palette::LIGHT.foreground) >= 7.0);

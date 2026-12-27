@@ -31,7 +31,7 @@ use crate::{
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, FontColor,
-    Monitors, TextAlignment, Theme, format::PRESETS, template::TemplateError,
+    Monitors, TextAlignment, format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -99,7 +99,6 @@ pub const ID_MONITORS_ALL: i32 = 1302;
 pub const ID_FONT: i32 = 1303;
 const ID_FONT_SPIN: i32 = 1304;
 const ID_FONT_ERROR: i32 = 1305;
-pub const ID_THEME: i32 = 1306;
 const ID_BOLD: i32 = 1307;
 const ID_COVER: i32 = 1317;
 const ID_ITALIC: i32 = 1308;
@@ -969,7 +968,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         let link = template.share_link();
                         set_text(control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_LINK), &link);
                         match WindowsClipboard::new(dialog).set_text(&link) {
-                            Ok(()) => "Template link copied. It includes your format text, font size and theme.".into(),
+                            Ok(()) => "Template link copied. It includes your format text and font size.".into(),
                             Err(_) => "Could not copy the link. Select and copy it from the Template link box.".into(),
                         }
                     }
@@ -1121,10 +1120,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             );
         }
         add_string(preset, "Custom format");
-        let theme = control(dialog, PAGE_APPEARANCE, ID_THEME);
-        for label in ["System (follow Windows)", "Light", "Dark", "Match taskbar"] {
-            add_string(theme, label);
-        }
         let alignment = control(dialog, PAGE_APPEARANCE, ID_ALIGNMENT);
         for label in ["Left", "Center", "Right"] {
             add_string(alignment, label);
@@ -1316,18 +1311,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 control(dialog, PAGE_APPEARANCE, ID_MONITORS_ALL),
                 draft.monitors == Monitors::All,
             );
-            let theme = match draft.theme {
-                Theme::System => 0,
-                Theme::Light => 1,
-                Theme::Dark => 2,
-                Theme::TaskbarMatch => 3,
-            };
-            send(
-                control(dialog, PAGE_APPEARANCE, ID_THEME),
-                CB_SETCURSEL as u32,
-                theme,
-                0,
-            );
             let alignment = match draft.text_style.alignment {
                 TextAlignment::Left => 0,
                 TextAlignment::Center => 1,
@@ -1452,7 +1435,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_FONT),
             (PAGE_APPEARANCE, ID_FONT_FAMILY),
             (PAGE_APPEARANCE, ID_FONT_SPIN),
-            (PAGE_APPEARANCE, ID_THEME),
             (PAGE_APPEARANCE, ID_BOLD),
             (PAGE_APPEARANCE, ID_ITALIC),
             (PAGE_APPEARANCE, ID_ALIGNMENT),
@@ -2660,21 +2642,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_MONITORS_ALL, _) => {
                     self.controller.set_monitors(Monitors::All);
-                    edited(self, runtime);
-                }
-                (ID_THEME, code) if code == CBN_SELCHANGE as u32 => {
-                    let theme = match send(
-                        control(dialog, PAGE_APPEARANCE, ID_THEME),
-                        CB_GETCURSEL as u32,
-                        0,
-                        0,
-                    ) {
-                        1 => Theme::Light,
-                        2 => Theme::Dark,
-                        3 => Theme::TaskbarMatch,
-                        _ => Theme::System,
-                    };
-                    self.controller.set_theme(theme);
                     edited(self, runtime);
                 }
                 (ID_SUPPORT_WHATS_NEW | ID_BANNER_WHATS_NEW, 0) => {

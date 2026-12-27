@@ -108,13 +108,13 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         27 December 2026 is <code>2652.7</code>. It works with the mouse
         and the keyboard, and tells screen readers what it shows.</p>
       <p><a href={siteUrl('design/?tab=calendar')}>Try the calendar</a>: its views, spacing and colors.
-        Follow the clock's colors, choose a built-in theme or
+        Follow Windows light or dark, choose a built-in theme or
         <a href={siteUrl('design/?tab=colors&theme=custom')}>make your own</a>, also
         <a href={siteUrl('docs/calendar-themes/')}>by hand</a>. The Windows calendar
         stays the default: switch in <strong>Settings &gt; Interaction</strong>.</p>
       <div class="calendars">
         {[
-          ['dark', 'Follow the clock', 'dark colors'],
+          ['dark', 'Follow Windows', 'dark colors'],
           ['paper', 'Paper', 'dark text on a cream background'],
           ['harbor', 'Harbor', 'light text on a navy background'],
         ].map(([file, name, colors]) => (

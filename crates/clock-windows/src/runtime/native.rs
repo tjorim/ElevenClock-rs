@@ -28,6 +28,7 @@ use crate::{
         self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION, click_help,
     },
     logging,
+    matching::{self, SampleRegion, TaskbarSample},
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{Fit, PaintOutcome, PaintRequest, PixelSize, RenderError, Renderer, WorstCase},
     sampler,
@@ -36,7 +37,7 @@ use crate::{
         probe::{current_shell, physical_rect, taskbar_handles},
         worker::{DEADLINE, DiscoveryWorker, TEARDOWN_LIMIT, same_executable},
     },
-    theme::{self, SystemAppearance},
+    theme::{self, SystemAppearance, TaskbarColors},
     tray::{Tray, WM_TRAYICON, interaction_for_message},
     ui_guard, whats_new,
 };
@@ -160,6 +161,8 @@ fn foreground() -> (Option<PhysicalRect>, bool) {
 struct TaskbarInfo {
     dpi: u32,
     clock_rect: Option<PhysicalRect>,
+    show_desktop: Option<PhysicalRect>,
+    monitor_rect: PhysicalRect,
 }
 struct PaintState {
     preferences: ValidatedPreferences,
@@ -182,11 +185,7 @@ pub struct NativePlatform {
     paint_state: Option<PaintState>,
     repaint_epoch: u64,
     overlay_failures: Vec<(TaskbarKey, Reason)>,
-    /// Phase 5a: `(background, top-edge)` sampled from the composited taskbar,
-    /// and the appearance the sample was taken for.
-    sampled: Option<(theme::Rgb, theme::Rgb)>,
-    sampled_appearance: Option<SystemAppearance>,
-    /// Where each overlay was last put, for its layout and the sample region.
+    /// Where each overlay was last put, for its layout and the sample regions.
     placements: HashMap<TaskbarKey, OverlayPlacement>,
     /// The calendar pop-up, only while it is open.
     popup: Option<CalendarPopup>,
@@ -202,6 +201,8 @@ struct OverlayGroup {
     clock: Overlay,
     second: Option<Overlay>,
     cover: Option<Overlay>,
+    /// What the windows were last painted with, for repaints.
+    colors: Option<TaskbarColors>,
 }
 impl OverlayGroup {
     fn windows(&self) -> impl Iterator<Item = &Overlay> {
@@ -243,6 +244,7 @@ fn create_group(
             .native_cover
             .map(|at| Overlay::create_cover(renderer, taskbar, at.0, strip(at, placed.vertical)))
             .transpose()?,
+        colors: None,
     })
 }
 
@@ -290,16 +292,9 @@ impl NativePlatform {
     }
 
     fn popup_style(&mut self, look: &PopupLook) -> CalendarStyle {
-        let (theme, sample) = theme::clock_source(
-            look.theme,
-            self.sampled,
-            look.background_color.map(Into::into),
-        );
         self.popup_theme.style(
             &look.calendar_theme,
-            theme,
             look.appearance,
-            sample,
             |name| {
                 let folder = themes::folder()
                     .map_err(|error| themes::ThemeError::Unreadable(error.kind()))?;
@@ -362,8 +357,8 @@ impl NativePlatform {
             if !group.clock.is_shown() || (minimized_only && !minimized) {
                 continue;
             }
-            let (palette, edge) =
-                theme::overlay_palette(state.preferences.theme(), state.appearance, self.sampled);
+            let colors = group.colors;
+            let (palette, edge) = theme::taskbar_palette(state.appearance, colors);
             let mut restored = false;
             let mut failure = None;
             for overlay in group.windows_mut() {
@@ -394,7 +389,7 @@ impl NativePlatform {
                         state.appearance,
                         dpi,
                         layouts[usize::from(second)],
-                        self.sampled,
+                        colors,
                     );
                     failure = match overlay.paint(&self.renderer, &request) {
                         Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => None,
@@ -481,12 +476,11 @@ fn paint_request<'a>(
     appearance: SystemAppearance,
     dpi: u32,
     layout: OverlayLayout,
-    sample: Option<(theme::Rgb, theme::Rgb)>,
+    colors: Option<TaskbarColors>,
 ) -> PaintRequest<'a> {
     let (palette, edge) = theme::clock_palette(
-        preferences.theme(),
         appearance,
-        sample,
+        colors,
         preferences.background_color().map(Into::into),
     );
     // The sampled line is the top of a horizontal taskbar.
@@ -515,36 +509,56 @@ impl NativePlatform {
         }
     }
 
-    /// Phase 5a: capture the composited taskbar colour once per resolved
-    /// appearance change, from the region of the overlay about to be painted. If
-    /// that overlay is shown it hides for a frame, so the capture sees the shell
-    /// and not us, and then returns; no other overlay changes visibility. Theme
-    /// changes are rare, so the brief sleep is not on a hot path.
-    fn sample_taskbar(&mut self, key: TaskbarKey, appearance: SystemAppearance) {
-        if self.sampled_appearance == Some(appearance) {
-            return;
-        }
-        let Some(placed) = self.placements.get(&key).copied() else {
-            return;
-        };
+    /// The first usable read of a free piece of this taskbar beside our windows.
+    fn sample_free_pieces(&self, key: TaskbarKey) -> Option<TaskbarSample> {
+        let taskbar = self.taskbar_window(key)?;
+        let rect = window_rect(taskbar)?;
+        let info = self.info.get(&key)?;
+        let placed = self.placements.get(&key)?;
+        let windows: Vec<_> = [Some(placed.clock), placed.second, placed.native_cover]
+            .into_iter()
+            .flatten()
+            .map(|window| window.0)
+            .collect();
+        matching::free_regions(
+            rect,
+            info.monitor_rect,
+            &windows,
+            info.clock_rect,
+            info.show_desktop,
+            info.dpi,
+        )
+        .into_iter()
+        .find_map(|region| read_region(taskbar, region, matching::FREE_SHARE))
+    }
+
+    /// Hide this taskbar's windows for a moment and read the Windows clock's own
+    /// place, when no free piece could be read. Only for a first read and after an
+    /// announced change, never for the regular check.
+    fn sample_covered(&mut self, key: TaskbarKey) -> Option<TaskbarSample> {
+        let taskbar = self.taskbar_window(key)?;
+        let placed = self.placements.get(&key).copied()?;
         let clock = self.info.get(&key).and_then(|info| info.clock_rect);
-        // A clock off the taskbar would sample whatever is behind it; the
-        // Windows clock's own place is always taskbar.
-        let region = match (clock, placed.native_cover) {
+        // A clock off the taskbar would read whatever is behind it; the Windows
+        // clock's own place is always taskbar.
+        let rect = match (clock, placed.native_cover) {
             (Some(clock), _) if placed.layer != Layer::Taskbar => clock,
             (Some(clock), Some(cover)) if cover.0.left() <= clock.left() => cover.0,
             _ => placed.clock.0,
         };
-        let Some(group) = self.overlays.get_mut(&key) else {
-            return;
+        let region = SampleRegion {
+            rect,
+            skip_rows: 0,
+            edge: !placed.vertical
+                && window_rect(taskbar).is_some_and(|bar| bar.top() == rect.top()),
         };
+        let group = self.overlays.get_mut(&key)?;
         let shown = group_shown(group);
         if shown {
             hide_group(group);
             std::thread::sleep(Duration::from_millis(24));
         }
-        self.sampled = sampler::sample(region);
-        self.sampled_appearance = Some(appearance);
+        let sample = read_region(taskbar, region, matching::COVERED_SHARE);
         if shown
             && let Some(group) = self.overlays.get_mut(&key)
             && let Err(error) = show_group(group)
@@ -553,7 +567,26 @@ impl NativePlatform {
             self.overlay_failures
                 .push((key, Reason::PlacementFailed(error.to_string())));
         }
+        sample
     }
+}
+
+/// Capture and read one region, unless something else is over it: a menu, a
+/// tooltip or another program's window would give its own color.
+fn read_region(taskbar: HWND, region: SampleRegion, share: usize) -> Option<TaskbarSample> {
+    let rect = region.rect;
+    let on_taskbar = |x, y| {
+        // SAFETY: read-only hit tests of screen points.
+        unsafe {
+            let hit = WindowFromPoint(POINT { x, y });
+            !hit.is_invalid() && GetAncestor(hit, GA_ROOT as u32) == taskbar
+        }
+    };
+    let y = rect.bottom() - 1;
+    if !on_taskbar(rect.left(), y) || !on_taskbar(rect.right() - 1, y) {
+        return None;
+    }
+    matching::read(&sampler::capture(rect)?, region, share)
 }
 
 impl Platform for NativePlatform {
@@ -602,6 +635,8 @@ impl Platform for NativePlatform {
                     TaskbarInfo {
                         dpi: s.dpi,
                         clock_rect: s.clock_rect,
+                        show_desktop: s.show_desktop,
+                        monitor_rect: s.monitor_rect,
                     },
                 )
             })
@@ -688,6 +723,7 @@ impl Platform for NativePlatform {
                     .clocks_mut()
                     .for_each(|(_, clock)| clock.remember_text(text));
             }
+            rebuilt.colors = group.colors;
             *group = rebuilt;
             return Ok(());
         }
@@ -748,7 +784,6 @@ impl Platform for NativePlatform {
         let Some(group) = self.overlays.get_mut(&key) else {
             return PaintResult::Failed("no overlay window".into());
         };
-        let has_cover = group.cover.is_some();
         let restored = group
             .windows_mut()
             .try_for_each(|overlay| overlay.restore_if_minimized().map(drop));
@@ -756,25 +791,8 @@ impl Platform for NativePlatform {
             hide_group(group);
             return PaintResult::Failed(format!("restore: {error}"));
         }
-        // A restored overlay is still hidden, so a sample taken now sees the shell.
-        if context.preferences.theme() != clock_core::Theme::TaskbarMatch {
-            // Choosing it again takes a fresh sample.
-            self.sampled_appearance = None;
-        } else if theme::needs_sample(
-            context.appearance,
-            context.preferences.background_color().map(Into::into),
-            has_cover,
-        ) {
-            self.sample_taskbar(key, context.appearance);
-        }
-        let (palette, edge) = theme::overlay_palette(
-            context.preferences.theme(),
-            context.appearance,
-            self.sampled,
-        );
-        let Some(group) = self.overlays.get_mut(&key) else {
-            return PaintResult::Failed("no overlay window".into());
-        };
+        group.colors = context.colors;
+        let (palette, edge) = theme::taskbar_palette(context.appearance, context.colors);
         if let Some(cover) = &mut group.cover {
             match cover.fill(&self.renderer, palette, edge.filter(|_| !vertical)) {
                 Ok(PaintOutcome::Overflow(overflow)) => {
@@ -800,7 +818,7 @@ impl Platform for NativePlatform {
                 context.appearance,
                 dpi,
                 layouts[usize::from(second)],
-                self.sampled,
+                context.colors,
             );
             match overlay.paint(&self.renderer, &request) {
                 Ok(PaintOutcome::Painted | PaintOutcome::Unchanged) => {
@@ -829,6 +847,10 @@ impl Platform for NativePlatform {
         };
         self.remember(context);
         result
+    }
+    fn sample_taskbar(&mut self, key: TaskbarKey, may_hide: bool) -> Option<TaskbarSample> {
+        self.sample_free_pieces(key)
+            .or_else(|| may_hide.then(|| self.sample_covered(key)).flatten())
     }
     fn hide(&mut self, key: TaskbarKey) {
         if let Some(group) = self.overlays.get_mut(&key) {
@@ -1303,8 +1325,6 @@ pub fn run<S: PreferencesStore>(
         shell: None,
         paint_state: None,
         overlay_failures: Vec::new(),
-        sampled: None,
-        sampled_appearance: None,
         placements: HashMap::new(),
         popup: None,
         update_announced: false,

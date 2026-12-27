@@ -23,7 +23,7 @@ export function setupShare(editor, onLoad = () => {}) {
   const load = createTemplateLoader(
     editor.read,
     template => editor.write(template),
-    () => window.confirm('Replace your current format and appearance edits with this shared template?'),
+    () => window.confirm('Replace your current format and size edits with this shared template?'),
   );
   function loadHash() {
     if (location.hash.startsWith(FORMAT_HASH)) {
@@ -50,7 +50,7 @@ export function setupShare(editor, onLoad = () => {}) {
     if (!links) return;
     try {
       await navigator.clipboard.writeText(links.web);
-      status.textContent = 'Template link copied. It includes your format text, font size and clock theme.';
+      status.textContent = 'Template link copied. It includes your format text and font size.';
     } catch {
       status.textContent = 'Clipboard unavailable. Select the text and copy it manually.';
       shared.focus();

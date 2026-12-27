@@ -1,6 +1,6 @@
 //! Public, versioned templates contain presentation only. Links never fetch data
 //! or carry startup, monitor selection, update consent or organization settings.
-use crate::{Preferences, Theme};
+use crate::{CLOCK_THEME, Preferences, is_clock_theme};
 use std::fmt;
 
 pub const APP_PREFIX: &str = "elevenclock://template?";
@@ -11,7 +11,6 @@ pub const MAX_LINK_BYTES: usize = 4096;
 pub struct ClockTemplate {
     format: String,
     font_size_pt: u8,
-    theme: Theme,
 }
 
 /// Maximum number of nonempty lines in a template. This is a template rule: the
@@ -39,11 +38,10 @@ impl fmt::Display for TemplateError {
 impl std::error::Error for TemplateError {}
 
 impl ClockTemplate {
-    pub fn new(format: &str, font_size_pt: u8, theme: Theme) -> Result<Self, TemplateError> {
+    pub fn new(format: &str, font_size_pt: u8) -> Result<Self, TemplateError> {
         let validated = Preferences {
             format: format.into(),
             font_size_pt,
-            theme,
             ..Preferences::default()
         }
         .validate()
@@ -80,7 +78,6 @@ impl ClockTemplate {
         Ok(Self {
             format: validated.format_source().into(),
             font_size_pt,
-            theme,
         })
     }
     pub fn format(&self) -> &str {
@@ -89,19 +86,10 @@ impl ClockTemplate {
     pub fn font_size_pt(&self) -> u8 {
         self.font_size_pt
     }
-    pub fn theme(&self) -> Theme {
-        self.theme
-    }
-
+    /// A version 1 link needs a theme, and every clock matches the taskbar.
     fn query(&self, version_key: &str) -> String {
-        let theme = match self.theme {
-            Theme::System => "system",
-            Theme::Light => "light",
-            Theme::Dark => "dark",
-            Theme::TaskbarMatch => "taskbar",
-        };
         format!(
-            "{version_key}=1&format={}&font={}&theme={theme}",
+            "{version_key}=1&format={}&font={}&theme={CLOCK_THEME}",
             encode(&self.format),
             self.font_size_pt
         )
@@ -151,11 +139,10 @@ impl ClockTemplate {
             .ok_or(TemplateError::Invalid)?
             .parse::<u8>()
             .map_err(|_| TemplateError::Invalid)?;
-        let theme = theme
-            .ok_or(TemplateError::Invalid)?
-            .parse::<Theme>()
-            .map_err(|_| TemplateError::Invalid)?;
-        Self::new(&format.ok_or(TemplateError::Invalid)?, font, theme)
+        if !theme.is_some_and(|theme| is_clock_theme(&theme)) {
+            return Err(TemplateError::Invalid);
+        }
+        Self::new(&format.ok_or(TemplateError::Invalid)?, font)
     }
 }
 
@@ -198,7 +185,7 @@ mod tests {
     use super::*;
     #[test]
     fn presentation_round_trips_without_other_preferences() {
-        let template = ClockTemplate::new("%H:%M\né & 日 %%", 12, Theme::Dark).unwrap();
+        let template = ClockTemplate::new("%H:%M\né & 日 %%", 12).unwrap();
         for link in [template.app_link(), template.share_link()] {
             assert_eq!(ClockTemplate::from_link(&link), Ok(template.clone()));
             assert!(!link.contains("startup"));
@@ -247,7 +234,7 @@ mod tests {
             Err(TemplateError::TooManyLines)
         );
         assert_eq!(
-            ClockTemplate::new("%H\n%M\n%S", 12, Theme::System),
+            ClockTemplate::new("%H\n%M\n%S", 12),
             Err(TemplateError::TooManyLines)
         );
         assert_eq!(
@@ -258,16 +245,13 @@ mod tests {
         let room = "%B".repeat(56) + "日日";
         for token in ["%j", "%-j"] {
             let fits = format!("{room}{token}{token}");
-            assert!(ClockTemplate::new(&fits, 12, Theme::System).is_ok());
+            assert!(ClockTemplate::new(&fits, 12).is_ok());
             assert_eq!(
-                ClockTemplate::new(&(fits + "x"), 12, Theme::System),
+                ClockTemplate::new(&(fits + "x"), 12),
                 Err(TemplateError::TooLong)
             );
         }
-        assert_eq!(
-            ClockTemplate::new("%Q", 12, Theme::System),
-            Err(TemplateError::Invalid)
-        );
+        assert_eq!(ClockTemplate::new("%Q", 12), Err(TemplateError::Invalid));
         assert_eq!(
             TemplateError::TooManyLines.to_string(),
             "Templates support at most two lines."
@@ -278,7 +262,6 @@ mod tests {
 #[cfg(test)]
 mod shared_vectors {
     use super::*;
-    use crate::Theme;
     /// The website (`site/src/scripts/template.js`) runs the same vectors in
     /// `scripts/template-editor.test.mjs`, so the two implementations cannot drift.
     const VECTORS: &str = include_str!("../tests/fixtures/template-vectors.json");
@@ -292,14 +275,9 @@ mod shared_vectors {
                 u64::from(template.font_size_pt()),
                 case["font"].as_u64().unwrap()
             );
-            let theme = match case["theme"].as_str().unwrap() {
-                "light" => Theme::Light,
-                "dark" => Theme::Dark,
-                "taskbar" => Theme::TaskbarMatch,
-                _ => Theme::System,
-            };
-            assert_eq!(template.theme(), theme);
-            assert_eq!(template.app_link(), case["link"].as_str().unwrap());
+            // Every theme loads; a link is written with `taskbar`.
+            let written = case["written"].as_str().or_else(|| case["link"].as_str());
+            assert_eq!(template.app_link(), written.unwrap());
         }
         for link in vectors["reject"].as_array().unwrap() {
             assert!(

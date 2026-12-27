@@ -30,13 +30,15 @@ export function validateTemplate(value) {
   if (maximum > 512) throw Error('The rendered clock would be too long.');
   const font = Number(value.font);
   if (!Number.isInteger(font) || font < 6 || font > 24) throw Error('Choose a size from 6 to 24 pt.');
-  if (!['system', 'light', 'dark', 'taskbar'].includes(value.theme)) throw Error('Choose a supported theme.');
-  return { format, font, theme: value.theme };
+  return { format, font };
 }
+// Version 1 links need a theme. The clock always matches the taskbar now, so
+// they are written with `taskbar`; older links name another one.
+const THEMES = ['system', 'light', 'dark', 'taskbar'];
 const encode = text => encodeURIComponent(text).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 export function templateLinks(value) {
   const t = validateTemplate(value);
-  const query = `1&format=${encode(t.format)}&font=${t.font}&theme=${t.theme}`;
+  const query = `1&format=${encode(t.format)}&font=${t.font}&theme=taskbar`;
   return { web: `${WEB_PREFIX}template=${query}`, app: `${APP_PREFIX}v=${query}` };
 }
 export function parseTemplateLink(link) {
@@ -55,6 +57,7 @@ export function parseTemplateLink(link) {
     values[key] = decodeURIComponent(raw.replace(/\+/g, ' '));
   }
   if (values[version] !== '1' || !/^[+]?\d+$/.test(values.font ?? '') || values.format === undefined) throw Error('Invalid or unsupported template version.');
+  if (!THEMES.includes(values.theme)) throw Error('Invalid or unsupported template theme.');
   return validateTemplate(values);
 }
 

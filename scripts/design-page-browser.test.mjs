@@ -135,7 +135,7 @@ test('the calendar is used with keyboard, pointer and wheel, and names its days 
 });
 
 test('tabs have addresses, and a usable template link on the home page goes on to the design page', { timeout: 80_000 }, (t) => {
-  const link = new URL(templateLinks({ format: '%H', font: 9, theme: 'dark' }).web).hash;
+  const link = new URL(templateLinks({ format: '%H', font: 9 }).web).hash;
   passes(t, checks(
     `import { setupTabs } from ${siteScript('design.js')};
      import { forwardTemplate } from ${siteScript('home.js')};`,

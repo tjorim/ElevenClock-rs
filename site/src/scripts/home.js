@@ -33,7 +33,7 @@ export function setupHome() {
   function read() {
     const value = input.value;
     try {
-      validateTemplate({ format: value, font: 9, theme: 'system' });
+      validateTemplate({ format: value, font: 9 });
       format = value;
       error.textContent = '';
       input.removeAttribute('aria-invalid');

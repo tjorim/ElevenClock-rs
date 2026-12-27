@@ -11,6 +11,7 @@ on:
       - 'scripts/test-rust-calendar.ps1'
       - 'scripts/test-rust-lifecycle.ps1'
       - 'scripts/test-rust-taskbar.ps1'
+      - 'scripts/test-rust-taskbar-match.ps1'
       - 'scripts/test-rust-overlay*.ps1'
       - '.github/workflows/runtime-lifecycle.yml'
   workflow_dispatch:
@@ -64,6 +65,17 @@ jobs:
       - name: Lifecycle, second launch, close-to-background, Exit and Explorer restarts
         shell: pwsh
         run: ./scripts/test-rust-lifecycle.ps1 -Executable 'target/${{ matrix.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle' -ObserveOverlays -ClickCalendar
+      # The clock takes a changed taskbar color without being told and without
+      # hiding; also the cost of one read and the idle CPU time.
+      - name: Matching the taskbar, and what a check costs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          ./scripts/test-rust-taskbar-match.ps1 -Executable 'target/${{ matrix.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle/match'
+          $cost = cargo +stable test -p clock-windows --test sample_cost --target ${{ matrix.target }} --locked -- --ignored --nocapture | Select-String 'taskbar color read'
+          if ($LASTEXITCODE -ne 0 -or !$cost) { throw 'The cost of a read was not measured' }
+          $cost.Line | Tee-Object -FilePath native-evidence/lifecycle/match/read-cost.txt
+          "### ${{ matrix.runner }} ${{ matrix.target }}", $cost.Line, (Get-Content native-evidence/lifecycle/match/taskbar-match.json -Raw) | Add-Content $env:GITHUB_STEP_SUMMARY
       # Real UI Automation calls against a controlled provider (hung, killed mid-call,
       # retained elements) and, with ELEVENCLOCK_RS_UIA_EXPLORER, against real Explorer
       # killed while a taskbar call is outstanding. Evidence JSON is uploaded.

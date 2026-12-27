@@ -5,10 +5,9 @@ and optionally its font and corners. It does not change the clock on the taskbar
 Windows calendar.
 
 Choose one in **Settings > Interaction > Calendar theme**, after choosing
-*Open the ElevenClock calendar*, and click **Apply**. **Follow the clock**, the default,
-gives the light or dark colors that match the clock's text. With a custom clock
-background, the background decides: light colors for a light one, dark colors for a dark
-one. The built-in themes are
+*Open the ElevenClock calendar*, and click **Apply**. **Follow Windows**, the default,
+gives light or dark colors with the Windows mode, like the taskbar's own flyouts. The
+built-in themes are
 **Harbor**, **Paper**, **Forest** and **Plum**.
 
 Under Windows high contrast the calendar always uses your system colors, whatever theme
@@ -54,7 +53,7 @@ the folder if needed and opens it. One file is one theme:
 | `corner_radius` | No | Rounding of highlights and buttons, 0 to 12 pixels at 100% scaling |
 
 Colors are written as `#RRGGBB`. All seven are required, so a theme never mixes its own
-colors with the clock's. There are no separate light and dark colors in one file.
+colors with others. There are no separate light and dark colors in one file.
 
 Two colors are derived, not written in the file:
 
@@ -84,10 +83,10 @@ The choice is saved as the file name, so a renamed file has to be chosen again.
 ## Changes and problems
 
 The calendar reads the chosen file each time it opens: save the file, then open the
-calendar again. Nothing watches the folder, and with *Follow the clock* or a built-in
+calendar again. Nothing watches the folder, and with *Follow Windows* or a built-in
 theme no file is read. Settings reads the folder again when you go to the theme list.
 
-If the chosen file is missing or unusable, the calendar opens with *Follow the clock* and
+If the chosen file is missing or unusable, the calendar opens with *Follow Windows* and
 the app log says why, without the file's name or location. Settings shows the reason
 below the list. It also warns when a color is hard to read on the background (a contrast
 below 4.5 to 1); you can still apply the theme.

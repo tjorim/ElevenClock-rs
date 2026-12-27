@@ -443,6 +443,11 @@ pub unsafe fn GdiFlush() -> windows_core::BOOL {
     unsafe { GdiFlush() }
 }
 #[inline]
+pub unsafe fn GetAncestor(hwnd: HWND, gaflags: UINT) -> HWND {
+    windows_core::link!("user32.dll" "system" fn GetAncestor(hwnd : HWND, gaflags : UINT) -> HWND);
+    unsafe { GetAncestor(hwnd, gaflags) }
+}
+#[inline]
 pub unsafe fn GetAsyncKeyState(vkey: i32) -> SHORT {
     windows_core::link!("user32.dll" "system" fn GetAsyncKeyState(vkey : i32) -> SHORT);
     unsafe { GetAsyncKeyState(vkey) }
@@ -1918,6 +1923,11 @@ pub unsafe fn WinHttpSetTimeouts(
         )
     }
 }
+#[inline]
+pub unsafe fn WindowFromPoint(point: POINT) -> HWND {
+    windows_core::link!("user32.dll" "system" fn WindowFromPoint(point : POINT) -> HWND);
+    unsafe { WindowFromPoint(point) }
+}
 pub type ACCESS_MASK = u32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2372,6 +2382,7 @@ pub const FSCTL_GET_REPARSE_POINT: i32 = 589992;
 pub const FSCTL_SET_REPARSE_POINT: i32 = 589988;
 pub const FileDispositionInformation: FILE_INFORMATION_CLASS = 13;
 pub const FileRenameInformation: FILE_INFORMATION_CLASS = 10;
+pub const GA_ROOT: i32 = 2;
 pub const GENERIC_READ: u32 = 2147483648;
 pub const GENERIC_WRITE: i32 = 1073741824;
 pub const GMEM_MOVEABLE: i32 = 2;
@@ -6712,7 +6723,9 @@ impl Default for SID_AND_ATTRIBUTES {
 pub type SID_NAME_USE = i32;
 pub type SIZE_T = usize;
 pub const SMTO_ABORTIFHUNG: i32 = 2;
+pub const SM_CXSCREEN: i32 = 0;
 pub const SM_CXSMICON: i32 = 49;
+pub const SM_CYSCREEN: i32 = 1;
 pub const SM_CYSMICON: i32 = 50;
 pub const SPI_GETHIGHCONTRAST: i32 = 66;
 pub const SPI_GETNONCLIENTMETRICS: i32 = 41;

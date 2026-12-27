@@ -55,7 +55,7 @@ have seen it; it opens in your browser.
 | Settings page | What you can change |
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
-| Appearance | Primary display only or all displays; font family, size 6–24 pt, bold, italic and alignment; theme System, Light, Dark or Match taskbar; a custom text color and background color |
+| Appearance | Primary display only or all displays; font family, size 6–24 pt, bold, italic and alignment; the colors of its taskbar, or your own text and background color |
 | Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md), spacing, view and parts for the ElevenClock calendar |
 | Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
@@ -72,7 +72,7 @@ keyboard controls, try the calendar's views and spacing, make your own colors an
 share link. Open a compatible link in the app, select **Review template**, then
 **Apply** when it looks right. The installer and the managed version register these
 links; in the portable version, **Website editor** offers to turn them on. Templates
-include format text, font size and theme; startup and organization settings stay local. See [templates and sharing](docs/design/templates.md)
+include format text and font size; startup and organization settings stay local. See [templates and sharing](docs/design/templates.md)
 for registration, privacy and local preset details.
 
 On the taskbar:

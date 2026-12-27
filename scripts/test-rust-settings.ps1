@@ -293,7 +293,7 @@ try {
     # 2. Structure: every page and control the contract names exists.
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
-    foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319, 1309, 1310, 1340, 1341, 1342) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
+    foreach ($id in 1301, 1302, 1303, 1304, 1305, 1319, 1309, 1310, 1340, 1341, 1342) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
     foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331, 1351, 1352, 1353, 1354, 1355) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
@@ -430,7 +430,7 @@ try {
     Click (Control $window $PAGE.Interaction 1318)
     Wait-Until { [SettingsNative]::IsWindowEnabled($combo) } 'The ElevenClock calendar must enable the theme list'
     Assert ([SettingsNative]::AccessibleName($combo) -like 'Calendar theme*') "Theme list is named '$([SettingsNative]::AccessibleName($combo))'"
-    Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow the clock') "Following the clock must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
+    Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow Windows') "Following Windows must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
     Focus-Themes
     Wait-Until { (Entries) -eq 6 } 'The theme file was not listed'
     Wait-Until { (Theme-Line) -like 'harness-broken.json cannot be used:*' } 'The broken file is not named'
@@ -445,7 +445,7 @@ try {
     [IO.File]::WriteAllText($goodFile, '{ "version": 1, "name": "Harness theme" }')
     Restart-Settings
     Assert ((Chosen-Theme) -eq 'harness-good.json (cannot be used)') "The broken choice shows as '$(Chosen-Theme)'"
-    Wait-Until { (Theme-Line) -like 'This theme cannot be used:*follows the clock.' } 'Problem not named'
+    Wait-Until { (Theme-Line) -like 'This theme cannot be used:*follows Windows.' } 'Problem not named'
     Capture-Window $window 'theme-broken.png'
 
     Focus-Themes
@@ -565,8 +565,8 @@ try {
 
     # Back to the defaults for the steps that follow.
     Focus-Themes
-    Press 0x24                     # Home: Follow the clock
-    Wait-Until { (Chosen-Theme) -eq 'Follow the clock' } "Home chose '$(Chosen-Theme)'"
+    Press 0x24                     # Home: Follow Windows
+    Wait-Until { (Chosen-Theme) -eq 'Follow Windows' } "Home chose '$(Chosen-Theme)'"
     Click (Control $window $PAGE.Interaction 1312)
     Click (Control $window 0 1105)
     Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_theme|app_calendar' } 'The default calendar was not saved'
@@ -933,13 +933,12 @@ try {
     Assert ([SettingsNative]::Settings($app.Id) -eq $window) 'Template must reuse the existing Settings window'
     Assert ([SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq $draftBefore) 'Receiving a template replaced unsaved edits'
     $received = [SettingsNative]::Text((Control $window $PAGE.Templates 1607))
-    Assert ($received -like 'https://tjorim.github.io/ElevenClock-rs/#template=1*font=11*theme=dark') 'Template payload did not reach Settings'
+    Assert ($received -like 'https://tjorim.github.io/ElevenClock-rs/#template=1*font=11*theme=taskbar') 'Template payload did not reach Settings'
     Assert ((Focused-Id $window) -eq 1608) 'Template arrival must focus its Review action'
     Capture-Window $window 'templates-received.png'
     Click (Control $window $PAGE.Templates 1608)
     Assert ([SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%H:%M') 'Review did not stage the format'
     Assert ([SettingsNative]::Text((Control $window $PAGE.Appearance 1303)) -eq '11') 'Review did not stage the font size'
-    Assert ([SettingsNative]::SendMessageW((Control $window $PAGE.Appearance 1306), 0x0147, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]2) 'Review did not stage the dark theme'
     Assert ([IO.File]::ReadAllText($preferences) -eq $preferencesBefore) 'Review saved before Apply'
     1..3 | ForEach-Object { Press 0x21 0x11 } # Date and time -> Templates (wrap backwards past Position and Interaction)
     $templateOrder = @(1602,1604,1605,1601,1603,1606,1609,1610,1607,1608)
