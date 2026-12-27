@@ -655,3 +655,4 @@ Windows.Win32.ToggleState_On
 Windows.Win32.ToggleState_Off
 Windows.Win32.ExpandCollapseState_Expanded
 Windows.Win32.ExpandCollapseState_Collapsed
+Windows.Win32.WM_SYSKEYUP

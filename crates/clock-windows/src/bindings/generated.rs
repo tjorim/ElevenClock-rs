@@ -7554,6 +7554,7 @@ pub const WM_SETTINGCHANGE: i32 = 26;
 pub const WM_SIZE: i32 = 5;
 pub const WM_SYSCOLORCHANGE: i32 = 21;
 pub const WM_SYSKEYDOWN: i32 = 260;
+pub const WM_SYSKEYUP: i32 = 261;
 pub const WM_THEMECHANGED: i32 = 794;
 pub const WM_TIMECHANGE: i32 = 30;
 pub const WM_TIMER: i32 = 275;

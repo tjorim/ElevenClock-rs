@@ -87,6 +87,8 @@ thread_local! {
     /// Text color, background color and brush of the edit controls.
     static EDIT_COLORS: Cell<(u32, u32, usize)> = const { Cell::new((0, 0, 0)) };
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
+    /// What was last read from the taskbar, until something may have changed it.
+    static TASKBAR: Cell<Option<PreviewTaskbar>> = const { Cell::new(None) };
     static ACCESSIBLE: RefCell<Option<Rc<SettingsAccessible>>> = const { RefCell::new(None) };
     static SNAPSHOT: RefCell<Snapshot> = RefCell::new(Snapshot::default());
 }
@@ -220,8 +222,21 @@ pub fn system_appearance() -> Appearance {
 }
 
 /// The taskbar on the monitor of the open window, or the main one, as its clock
-/// would see it: for [`Host::preview_taskbar`].
+/// would see it: for [`Host::preview_taskbar`]. The screen is read once and
+/// again only after the window moved or an appearance setting changed.
 pub fn preview_taskbar() -> PreviewTaskbar {
+    if let Some(known) = TASKBAR.get() {
+        return known;
+    }
+    let read = read_taskbar();
+    // Without a window there is nothing that would forget it again.
+    if !main_window().is_null() {
+        TASKBAR.set(Some(read));
+    }
+    read
+}
+
+fn read_taskbar() -> PreviewTaskbar {
     let system = theme::system_appearance();
     let window = main_window();
     // SAFETY: plain window queries.
@@ -1151,6 +1166,7 @@ impl Drop for Window {
             let _ = unsafe { DeleteObject(brush as HGDIOBJ) };
         }
         MAIN.set(0);
+        TASKBAR.set(None);
         EVENTS.with_borrow_mut(VecDeque::clear);
     }
 }
@@ -1163,6 +1179,8 @@ pub struct SettingsWindow<S: PreferencesStore, H: Host> {
     session: Session<S>,
     host: H,
     open: bool,
+    /// An access key was used while Alt is still down.
+    alt_used: bool,
     started: Instant,
 }
 
@@ -1326,6 +1344,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
             session,
             host,
             open: true,
+            alt_used: false,
             started: Instant::now(),
         })
     }
@@ -1366,7 +1385,16 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                 });
                 true
             }
-            WM_KEYDOWN | WM_SYSKEYDOWN => self.key(message),
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let used = self.key(message);
+                if used && message.message == WM_SYSKEYDOWN as u32 {
+                    self.alt_used = true;
+                }
+                used
+            }
+            // Windows would take Alt, released after a key it never saw, as a
+            // call for the window menu.
+            WM_SYSKEYUP if message.wParam == VK_MENU as usize => std::mem::take(&mut self.alt_used),
             _ => false,
         }
     }
@@ -1484,7 +1512,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                 Effect::Focus(id, selection) => {
                     // The layout has to know about the message first.
                     self.refresh(false);
-                    with_surface(|surface| {
+                    let edit = with_surface(|surface| {
                         surface.view.keyboard = true;
                         surface.view.set_focus(&surface.scene, id);
                         if let (Some(edit), Some(range)) = (surface.edit_of(id), selection) {
@@ -1498,7 +1526,17 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                                 );
                             }
                         }
+                        surface.edit_of(id)
                     });
+                    if let Some(edit) = edit.flatten() {
+                        // SAFETY: moves the keyboard between our own windows,
+                        // only while this window has it.
+                        unsafe {
+                            if GetForegroundWindow() == hwnd {
+                                let _ = SetFocus(Some(edit));
+                            }
+                        }
+                    }
                 }
                 Effect::Close => self.open = false,
             }
@@ -1541,12 +1579,25 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
     /// Act on what the window procedures queued. Returns whether the window is
     /// still open.
     pub fn service(&mut self) -> Result<bool, RenderError> {
+        // Whether the values may have changed, or only what is under the pointer.
         let mut changed = false;
+        let mut pointed = false;
         let mut focus = false;
         while self.open
             && let Some(event) = next_event()
         {
-            changed = true;
+            if matches!(
+                event,
+                Event::PointerMove(..)
+                    | Event::PointerLeave
+                    | Event::CancelPress
+                    | Event::ListHover(_)
+                    | Event::Paint
+            ) {
+                pointed = true;
+            } else {
+                changed = true;
+            }
             match event {
                 Event::Edited => self.pull_edits(),
                 Event::Close => {
@@ -1554,6 +1605,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                     self.apply(effects);
                 }
                 Event::Refresh => {
+                    TASKBAR.set(None);
                     let taskbar = self.host.preview_taskbar();
                     let appearance = system_appearance();
                     with_surface(|surface| {
@@ -1642,6 +1694,8 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
         }
         if changed {
             self.refresh(focus);
+        } else if pointed {
+            with_surface(Surface::render);
         }
         if let Some(error) = with_surface(|s| s.failure.take()).flatten() {
             self.open = false;
