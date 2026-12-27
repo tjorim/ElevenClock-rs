@@ -536,7 +536,14 @@ try {
     Wait-For { (Checked 1340) -and [SettingsNative]::IsWindowEnabled((Control $window 0 1105)) } 'The chosen background was not staged'
     Click (Control $window 0 1105)
     Assert-Saved '"background_color"\s*:\s*\[\s*90\s*,\s*0\s*,\s*120\s*\]' 'The background was not persisted'
-    Wait-For { (Clock-Share $background) -gt 0.5 } 'The clock on the taskbar does not show the chosen background'
+    if ([Windows.Forms.SystemInformation]::HighContrast) {
+        # High contrast decides the colors, so the chosen one must not appear.
+        Start-Sleep -Seconds 2
+        $share = Clock-Share $background
+        Assert ($share -ge 0 -and $share -lt 0.1) "High contrast must override the chosen background (share $share)"
+    } else {
+        Wait-For { (Clock-Share $background) -gt 0.5 } 'The clock on the taskbar does not show the chosen background'
+    }
     Clock-Share $background 'background-clock.png' | Out-Null
 
     # Two chosen colors that are hard to read together are named, not blocked.
