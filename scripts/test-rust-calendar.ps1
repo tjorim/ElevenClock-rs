@@ -74,9 +74,11 @@ $layout = @{
     copyEdges = @{ left = 226; top = 302; right = 290; bottom = 330 }
 }
 # The same for each spacing and hidden parts. Keys of the height are hidden Today and
-# hidden selected day; a part that is not shown has no point. On the 1024 by 768 test
-# display at 100% every spacing fits above the clock: Large needs 454 and a gap of 8.
-function New-Layout([string]$Spacing, [bool]$NoToday, [bool]$NoDay) {
+# hidden selected day; a part that is not shown has no point. Without week numbers their
+# column and the gap beside it are gone, and what was right of it is that far left. On
+# the 1024 by 768 test display at 100% every spacing fits above the clock: Large needs
+# 454 and a gap of 8.
+function New-Layout([string]$Spacing, [bool]$NoToday, [bool]$NoDay, [bool]$NoWeeks) {
     $shown = "$([int]!$NoToday)$([int]!$NoDay)"
     if ($Spacing -eq 'compact') {
         $new = @{
@@ -111,6 +113,17 @@ function New-Layout([string]$Spacing, [bool]$NoToday, [bool]$NoDay) {
         $top = if ($NoToday) { $copyTop - $copyUp } else { $copyTop }
         $new.copyButton = @((($copyLeft + $right) / 2), ($top + $button / 2))
         $new.copyEdges = @{ left = $copyLeft; top = $top; right = $right; bottom = $top + $button }
+    }
+    if ($NoWeeks) {
+        $column = if ($Spacing -eq 'large') { 52 } else { 40 }
+        $new.width -= $column
+        foreach ($point in 'day9December', 'previousMonth', 'nextMonth', 'todayButton', 'copyButton') {
+            if ($new[$point]) { $new[$point] = @(($new[$point][0] - $column), $new[$point][1]) }
+        }
+        foreach ($edges in 'todayEdges', 'copyEdges') {
+            if ($new[$edges]) { $new[$edges].left -= $column; $new[$edges].right -= $column }
+        }
+        $new.title.right -= $column
     }
     $new
 }
@@ -537,6 +550,18 @@ try {
             }
         }
     }
+    # Without week numbers: each spacing with the other parts, and one with nothing else hidden too.
+    foreach ($case in @(@('compact', $false), @('comfortable', $false), @('large', $false), @('compact', $true))) {
+        $spacing, $bare = $case
+        $flags = @('--hide-week-numbers') + @(if ($bare) { '--hide-today'; '--hide-selected-day' })
+        $name = "layout-$spacing$(($flags -join '') -replace '--', '-')"
+        Invoke-Scenario $name {
+            $parts = New-Layout $spacing $bare $bare $true
+            $run = Open-Calendar $name (@('--no-dismiss', '--spacing', $spacing) + $flags)
+            Assert-Placed $run $parts $name
+            Assert-Painted $run 'dark' '' $parts $name
+        }
+    }
     foreach ($spacing in 'compact', 'large') {
         Invoke-Scenario "$spacing clicks" {
             $parts = New-Layout $spacing $false $false
@@ -824,6 +849,70 @@ try {
         } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }
         Send-Key $run '{RIGHT}'
         Assert-Check 'a hidden day: another day brings the month back' (Wait-Title $run $parts $month $true) 'the title stayed changed'
+    }
+    # After the resource checks, for the copy status it reads.
+    Invoke-Scenario 'clicks without week numbers' {
+        $parts = New-Layout 'compact' $false $false $true
+        $run = Open-Calendar 'weeks-clicks' @('--no-dismiss', '--spacing', 'compact', '--hide-week-numbers')
+        Start-Sleep -Milliseconds 500
+        Set-Clipboard -Value $untouched
+        Send-Click $run $parts.day9December '9 December'
+        Send-Click $run $parts.copyButton 'Copy'
+        Assert-Clipboard 'no week numbers: Copy copies the clicked day' '2650.3'
+        Send-Click $run $parts.nextMonth 'Next month'
+        Send-Click $run $parts.todayButton 'Today'
+        Send-Click $run $parts.previousMonth 'Previous month'
+        # The longest kind of message, in the narrowest window.
+        if (![CalendarEvidence]::OpenClipboard([IntPtr]::Zero)) { throw 'The harness could not hold the clipboard' }
+        try {
+            Send-Key $run '^c'
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while (!($failed = Find-Id $run 'CopyStatus') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+            if (!$failed) { throw 'No copy status after a copy' }
+            $status = Wait-Name $failed 'The clipboard is in use. Nothing was copied.'
+            Assert-Check 'no week numbers: a busy clipboard is reported' ($status -eq 'The clipboard is in use. Nothing was copied.') $status
+            Capture-Desktop 'copy-busy-no-week-numbers'
+        } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar without week numbers closes with exit code 0' 'clicks without week numbers select the expected date' '2026-11-27'
+    }
+    # A UI Automation client too: what it sees without week numbers, and what becomes of
+    # a week header it holds while the choice is applied.
+    Invoke-Scenario 'week numbers hidden while open' {
+        $run = Open-Calendar 'applied-weeks' @('--no-dismiss', '--hide-week-numbers', '--apply-after', '8000')
+        Assert-Placed $run (New-Layout 'comfortable' $false $false) 'before hiding week numbers'
+        $held = Find-Id $run 'Week-2026-11-30'
+        Assert-Check 'a week header before hiding' ($null -ne $held) 'none found'
+        Assert-Placed $run (New-Layout 'comfortable' $false $false $true) 'after hiding week numbers'
+        $root = [Windows.Automation.AutomationElement]::FromHandle($run.Window)
+        $grid = @(Find-Elements $root ([Windows.Automation.ControlType]::Calendar))[0]
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $headers = @(Find-Elements $grid ([Windows.Automation.ControlType]::HeaderItem) | ForEach-Object { $_.Current.Name }) -join ' '
+            if ($headers -notlike '*Week *') { break }
+            Start-Sleep -Milliseconds 50
+        } while ([DateTime]::UtcNow -lt $deadline)
+        Assert-Check 'only weekday headers are listed' ($headers -eq 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday') $headers
+        $table = (Get-Pattern $grid ([Windows.Automation.TablePattern])).Current
+        $rows = @($table.GetRowHeaders())
+        Assert-Check 'the table has no row headers' (!$rows.Count) "$($rows.Count)"
+        $days = @(Find-Elements $grid ([Windows.Automation.ControlType]::DataItem))
+        Assert-Check 'still 42 days' ($days.Count -eq 42) "$($days.Count)"
+        $item = (Get-Pattern $days[0] ([Windows.Automation.TableItemPattern])).Current
+        $of = "$(@($item.GetRowHeaderItems()).Count) row and $(@($item.GetColumnHeaderItems() | ForEach-Object { $_.Current.Name }) -join ' ') column headers"
+        Assert-Check 'a day has a weekday header and no week header' ($of -eq '0 row and Monday column headers') $of
+        Assert-Check 'days are named without their week' ($days[0].Current.Name -eq 'Monday 30 November 2026') $days[0].Current.Name
+        # A method, not .Current: PowerShell hides what a property throws.
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $said = $null
+            try { if ($held) { $said = $held.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::NameProperty) } } catch {}
+            if (!$said) { break }
+            Start-Sleep -Milliseconds 50
+        } while ([DateTime]::UtcNow -lt $deadline)
+        Assert-Check 'a held week header is gone' (!$said) "it still says '$said'"
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after hiding week numbers with exit code 0' 'hiding week numbers keeps the date' $today
     }
     # The example starts with the default layout and then applies the flags, as the
     # app does when Settings are applied while the calendar is open.

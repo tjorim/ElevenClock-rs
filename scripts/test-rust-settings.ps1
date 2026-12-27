@@ -294,7 +294,7 @@ try {
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
     foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319, 1309, 1310, 1340, 1341, 1342) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
-    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331, 1351, 1352, 1353) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331, 1351, 1352, 1353, 1354) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
     Assert ((Control $window $PAGE.Support 1501) -ne [IntPtr]::Zero) 'Missing Support page'
@@ -421,7 +421,7 @@ try {
     Show-Page $window 5
     $combo = Control $window $PAGE.Interaction 1329
     Assert (-not [SettingsNative]::IsWindowEnabled($combo)) 'The theme list must be disabled for the Windows calendar'
-    foreach ($id in 1353, 1351, 1352) {
+    foreach ($id in 1353, 1354, 1351, 1352) {
         Assert (-not [SettingsNative]::IsWindowEnabled((Control $window $PAGE.Interaction $id))) "Calendar layout control $id must be disabled for the Windows calendar"
     }
     Click (Control $window $PAGE.Interaction 1318)
@@ -454,21 +454,21 @@ try {
     # Tab order of the page, with Apply disabled again.
     Foreground $window
     [SettingsNative]::SendMessageW($window, 0x0028, (Control $window 0 1100), [IntPtr]1) | Out-Null
-    $themeOrder = 1100, 1318, 1329, 1330, 1353, 1351, 1352, 1003, 1104, 1, 2
+    $themeOrder = 1100, 1318, 1329, 1330, 1353, 1354, 1351, 1352, 1003, 1104, 1, 2
     $visited = @(Focused-Id $window)
     1..($themeOrder.Count - 1) | ForEach-Object { Press 9; $visited += Focused-Id $window }
     Assert (($visited -join ',') -eq ($themeOrder -join ',')) "Interaction Tab order was $($visited -join ',')"
 
-    # The layout: comfortable with both parts shown at first, saved when changed,
+    # The layout: comfortable with every part shown at first, saved when changed,
     # shown again after reopening, and left out of the file when changed back.
     function Chosen-Spacing { [SettingsNative]::Text((Control $window $PAGE.Interaction 1353)) }
     function Layout-Checks {
-        $boxes = @(1351, 1352 | ForEach-Object {
+        $boxes = @(1354, 1351, 1352 | ForEach-Object {
             [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction $_), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # BM_GETCHECK
         }) -join ''
         "$(Chosen-Spacing)/$boxes"
     }
-    function Toggle-Parts { foreach ($id in 1351, 1352) { Click (Control $window $PAGE.Interaction $id) } }
+    function Toggle-Parts { foreach ($id in 1354, 1351, 1352) { Click (Control $window $PAGE.Interaction $id) } }
     function Focus-Spacing {
         Foreground $window
         [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1353), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
@@ -479,25 +479,26 @@ try {
         Press $Key
         Wait-Until { (Chosen-Spacing) -eq $Expected } "The key chose '$(Chosen-Spacing)', not $Expected"
     }
-    foreach ($control in @(@(1353, 'Spacing*'), @(1351, 'Show Today button*'), @(1352, 'Show selected day and Copy*'))) {
+    foreach ($control in @(@(1353, 'Spacing*'), @(1354, 'Show week numbers*'), @(1351, 'Show Today button*'), @(1352, 'Show selected day and Copy*'))) {
         $box = Control $window $PAGE.Interaction $control[0]
         Assert ([SettingsNative]::IsWindowEnabled($box)) "The ElevenClock calendar must enable control $($control[0])"
         Assert ([SettingsNative]::AccessibleName($box) -like $control[1]) "Control $($control[0]) is named '$([SettingsNative]::AccessibleName($box))'"
     }
-    Assert ((Layout-Checks) -eq 'Comfortable/11') "The default layout shows as $(Layout-Checks)"
+    Assert ((Layout-Checks) -eq 'Comfortable/111') "The default layout shows as $(Layout-Checks)"
     $spacings = [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1353), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # CB_GETCOUNT
     Assert ($spacings -eq 3) "The spacing list has $spacings entries"
     Foreground $window
     Press 80 18 # Alt+P
     Wait-Until { (Focused-Id $window) -eq 1353 } "Alt+P focused $(Focused-Id $window), not the spacing list"
-    # The three fit beside each other: inside the window, apart, and with room for
-    # the box or the arrow and the text in the dialog's font (9 pt).
+    # The list, and below it the three boxes beside each other: inside the window,
+    # apart, and with room for the box or the arrow and the text in the dialog's font (9 pt).
     $scale = [SettingsNative]::GetDpiForWindow($window) / 96
     $font = New-Object Drawing.Font 'Segoe UI Variable Text', ([single](12 * $scale)), ([Drawing.GraphicsUnit]::Pixel)
     $frame = New-Object SettingsNative+Rect
     Assert ([SettingsNative]::GetWindowRect($window, [ref]$frame)) 'Could not measure Settings window'
     $right = $frame.Left
-    foreach ($item in @(@(1353, 'Comfortable', 24), @(1351, '', 18), @(1352, '', 18))) {
+    $row = 0
+    foreach ($item in @(@(1353, 'Comfortable', 24), @(1354, '', 18), @(1351, '', 18), @(1352, '', 18))) {
         $id, $label, $extra = $item
         $box = Control $window $PAGE.Interaction $id
         $area = New-Object SettingsNative+Rect
@@ -505,6 +506,8 @@ try {
         if (!$label) { $label = [SettingsNative]::Text($box).Replace('&', '') }
         $needed = [Windows.Forms.TextRenderer]::MeasureText($label, $font, [Drawing.Size]::Empty, [Windows.Forms.TextFormatFlags]::NoPadding).Width + $extra * $scale
         Assert ($area.Right - $area.Left -ge $needed) "'$label' is clipped: $($area.Right - $area.Left) px, needs $([int]$needed)"
+        if ($area.Top -ge $row) { $right = $frame.Left } # A new row.
+        $row = $area.Bottom
         Assert ($area.Left -ge $right -and $area.Right -le $frame.Right) "'$label' overlaps its neighbour or leaves the window"
         $right = $area.Right
     }
@@ -513,17 +516,17 @@ try {
     Toggle-Parts
     Click (Control $window 0 1105)
     Assert-Saved '"calendar_spacing"\s*:\s*"large"' 'Large spacing was not persisted'
-    foreach ($field in 'calendar_hide_today', 'calendar_hide_selected_day') {
+    foreach ($field in 'calendar_hide_week_numbers', 'calendar_hide_today', 'calendar_hide_selected_day') {
         Assert-Saved "`"$field`"\s*:\s*true" "$field was not persisted"
     }
     Restart-Settings
-    Assert ((Layout-Checks) -eq 'Large/00') "The saved layout shows as $(Layout-Checks)"
+    Assert ((Layout-Checks) -eq 'Large/000') "The saved layout shows as $(Layout-Checks)"
     Capture-Window $window 'calendar-layout.png'
     Choose-Spacing 0x24 'Compact'  # Home
     Click (Control $window 0 1105)
     Assert-Saved '"calendar_spacing"\s*:\s*"compact"' 'Compact spacing was not persisted'
     Restart-Settings
-    Assert ((Layout-Checks) -eq 'Compact/00') "The saved layout shows as $(Layout-Checks)"
+    Assert ((Layout-Checks) -eq 'Compact/000') "The saved layout shows as $(Layout-Checks)"
     Choose-Spacing 0x28 'Comfortable' # Down
     Toggle-Parts
     Click (Control $window 0 1105)
