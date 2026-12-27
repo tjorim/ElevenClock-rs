@@ -73,6 +73,38 @@ $layout = @{
     todayEdges = @{ left = 214; top = 268; right = 290; bottom = 296 }
     copyEdges = @{ left = 226; top = 302; right = 290; bottom = 330 }
 }
+# The same for compact spacing and hidden parts. Keys are compact, hidden Today and
+# hidden selected day; a part that is not shown has no point.
+function New-Layout([bool]$Compact, [bool]$NoToday, [bool]$NoDay) {
+    $shown = "$([int]!$NoToday)$([int]!$NoDay)"
+    if ($Compact) {
+        $new = @{
+            width = 280; height = @{ '11' = 298; '01' = 270; '10' = 262; '00' = 230 }[$shown]
+            day9December = @(128, 105); previousMonth = @(232, 24); nextMonth = @(260, 24)
+            title = @{ left = 8; top = 8; right = 216; bottom = 40 }
+        }
+        $todayTop = 230; $copyTop = 262; $copyUp = 28
+        $todayLeft = 200; $copyLeft = 216; $right = 272; $button = 24
+    } else {
+        $new = @{
+            width = 302; height = @{ '11' = 344; '01' = 312; '10' = 308; '00' = 272 }[$shown]
+            day9December = @(137, 125); previousMonth = @(244, 28); nextMonth = @(276, 28)
+            title = @{ left = 12; top = 12; right = 226; bottom = 44 }
+        }
+        $todayTop = 268; $copyTop = 302; $copyUp = 32
+        $todayLeft = 214; $copyLeft = 226; $right = 290; $button = 28
+    }
+    if (!$NoToday) {
+        $new.todayButton = @((($todayLeft + $right) / 2), ($todayTop + $button / 2))
+        $new.todayEdges = @{ left = $todayLeft; top = $todayTop; right = $right; bottom = $todayTop + $button }
+    }
+    if (!$NoDay) {
+        $top = if ($NoToday) { $copyTop - $copyUp } else { $copyTop }
+        $new.copyButton = @((($copyLeft + $right) / 2), ($top + $button / 2))
+        $new.copyEdges = @{ left = $copyLeft; top = $top; right = $right; bottom = $top + $button }
+    }
+    $new
+}
 # A leak of one object per open adds 20 between 2 and 22 opens, so these tolerances still
 # catch it. Kernel handles also move with system thread pools; GDI and USER objects do not.
 $tolerance = @{ handles = 10; gdi = 4; user = 4 }
@@ -278,30 +310,32 @@ function Get-BrokenEdges($Bitmap, $Edges, [double]$Scale) {
 
 # Saves the desktop and the calendar alone, and checks what was painted.
 # A theme's own background is also compared with the pixel that was painted.
-function Assert-Painted($Run, [string]$Theme, [string]$Background = '') {
+function Assert-Painted($Run, [string]$Theme, [string]$Background = '', $Parts = $layout, [string]$Name = $Theme) {
     # Keep the pointer off the buttons and let the opening animation finish.
     [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
     Start-Sleep -Milliseconds 800
-    Assert-InFront $Run "the $Theme screenshot"
-    Capture-Desktop "desktop-$Theme"
+    Assert-InFront $Run "the $Name screenshot"
+    Capture-Desktop "desktop-$Name"
     $rect = Get-WindowRectangle $Run.Window
     $bitmap = New-Object Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     try {
         $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
-        $bitmap.Save((Join-Path $output "calendar-$Theme.png"), [Drawing.Imaging.ImageFormat]::Png)
+        $bitmap.Save((Join-Path $output "calendar-$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
         $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
         $pixel = $bitmap.GetPixel([int](6 * $scale), [int]($bitmap.Height / 2))
         $brightness = $pixel.GetBrightness()
-        Assert-Check "$Theme theme is drawn" $(if ($Theme -in 'light', 'paper') { $brightness -gt 0.5 } else { $brightness -lt 0.5 }) "background brightness $brightness"
+        Assert-Check "$Name theme is drawn" $(if ($Theme -in 'light', 'paper') { $brightness -gt 0.5 } else { $brightness -lt 0.5 }) "background brightness $brightness"
         if ($Background) {
             $wanted = [Drawing.ColorTranslator]::FromHtml($Background)
             $same = [math]::Abs($pixel.R - $wanted.R) -le 3 -and [math]::Abs($pixel.G - $wanted.G) -le 3 -and [math]::Abs($pixel.B - $wanted.B) -le 3
-            Assert-Check "$Theme theme has its background color" $same ('expected {0}, got #{1:X2}{2:X2}{3:X2}' -f $Background, $pixel.R, $pixel.G, $pixel.B)
+            Assert-Check "$Name theme has its background color" $same ('expected {0}, got #{1:X2}{2:X2}{3:X2}' -f $Background, $pixel.R, $pixel.G, $pixel.B)
         }
         foreach ($button in 'Today', 'Copy') {
-            $broken = @(Get-BrokenEdges $bitmap $layout["$($button.ToLower())Edges"] $scale)
-            Assert-Check "$Theme $button button is not cut off" (!$broken.Count) "no outline along: $($broken -join ', ')"
+            $edges = $Parts["$($button.ToLower())Edges"]
+            if (!$edges) { continue }
+            $broken = @(Get-BrokenEdges $bitmap $edges $scale)
+            Assert-Check "$Name $button button is not cut off" (!$broken.Count) "no outline along: $($broken -join ', ')"
         }
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
@@ -324,6 +358,60 @@ function Assert-Window($Run) {
     $asExpected = [math]::Abs($width - $layout.width * $scale) -le 2 -and [math]::Abs($height - $layout.height * $scale) -le 2
     Assert-Check 'window size matches the layout the click points assume' $asExpected "${width}x$height at scale $scale"
     $context.results.window = [ordered]@{ width = $width; height = $height; scale = $scale }
+}
+
+# Waits for the window to have the layout's size, then checks that it stands above
+# the clock it opened beside, whose top is the bottom of the work area.
+function Assert-Placed($Run, $Parts, [string]$Name) {
+    $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $rect = Get-WindowRectangle $Run.Window
+        $width = $rect.Right - $rect.Left; $height = $rect.Bottom - $rect.Top
+        $sized = [math]::Abs($width - $Parts.width * $scale) -le 2 -and [math]::Abs($height - $Parts.height * $scale) -le 2
+        if ($sized) { break }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Assert-Check "$Name has its size" $sized "${width}x$height at scale $scale"
+    $work = [Windows.Forms.Screen]::FromHandle($Run.Window).WorkingArea
+    $beside = [math]::Abs($work.Bottom - 8 * $scale - $rect.Bottom) -le 2 -and
+        $rect.Left -ge $work.Left -and $rect.Top -ge $work.Top -and $rect.Right -le $work.Right
+    Assert-Check "$Name stays beside the clock, inside the work area" $beside "window $($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom); work area $work"
+}
+
+# The pixels of the month title, to see whether something else is written there.
+function Get-TitlePixels($Run, $Parts) {
+    $rect = Get-WindowRectangle $Run.Window
+    $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
+    $area = $Parts.title
+    $size = [Drawing.Size]::new([int](($area.right - $area.left) * $scale), [int](($area.bottom - $area.top) * $scale))
+    $bitmap = New-Object Drawing.Bitmap $size.Width, $size.Height
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $stream = New-Object IO.MemoryStream
+    try {
+        $graphics.CopyFromScreen([int]($rect.Left + $area.left * $scale), [int]($rect.Top + $area.top * $scale), 0, 0, $size)
+        $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Bmp)
+        [Convert]::ToBase64String($stream.ToArray())
+    } finally { $graphics.Dispose(); $bitmap.Dispose(); $stream.Dispose() }
+}
+function Wait-Title($Run, $Parts, [string]$Before, [bool]$Same) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        if (((Get-TitlePixels $Run $Parts) -ceq $Before) -eq $Same) { return $true }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    $false
+}
+
+# The automation ids of the pop-up's children, in order, as a client lists them.
+function Get-PartIds($Run) {
+    $root = [Windows.Automation.AutomationElement]::FromHandle($Run.Window)
+    @($root.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Automation]::ControlViewCondition) |
+        ForEach-Object { $_.Current.AutomationId }) -join ' '
+}
+function Find-Id($Run, [string]$Id) {
+    $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    [Windows.Automation.AutomationElement]::FromHandle($Run.Window).FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
 # Handles and objects of one process after its calendar was opened and closed repeatedly.
@@ -423,6 +511,45 @@ try {
             Start-Sleep -Milliseconds 50
         } while ([DateTime]::UtcNow -lt $deadline)
         Assert-Check 'a broken theme file is reported' ($said -like '*theme not used*') $said
+    }
+    # Every spacing and choice of parts, as screenshots and sizes.
+    foreach ($bits in 1..7) {
+        $compact = [bool]($bits -band 1); $noToday = [bool]($bits -band 2); $noDay = [bool]($bits -band 4)
+        $flags = @(if ($compact) { '--compact' }; if ($noToday) { '--hide-today' }; if ($noDay) { '--hide-selected-day' })
+        $name = "layout$($flags -join '')" -replace '--', '-'
+        Invoke-Scenario $name {
+            $parts = New-Layout $compact $noToday $noDay
+            $run = Open-Calendar $name (@('--no-dismiss') + $flags)
+            Assert-Placed $run $parts $name
+            Assert-Painted $run 'dark' '' $parts $name
+        }
+    }
+    Invoke-Scenario 'compact clicks' {
+        $parts = New-Layout $true $false $false
+        $run = Open-Calendar 'compact-clicks' @('--no-dismiss', '--compact')
+        Start-Sleep -Milliseconds 500
+        Set-Clipboard -Value $untouched
+        Send-Click $run $parts.day9December '9 December'
+        Send-Click $run $parts.copyButton 'Copy'
+        Assert-Clipboard 'compact: Copy copies the clicked day' '2650.3'
+        Send-Click $run $parts.nextMonth 'Next month'
+        Send-Click $run $parts.todayButton 'Today'
+        Send-Click $run $parts.previousMonth 'Previous month'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'compact calendar closes with exit code 0' 'compact clicks select the expected date' '2026-11-27'
+    }
+    Invoke-Scenario 'T and Ctrl+C with hidden parts' {
+        $run = Open-Calendar 'hidden-keys' @('--no-dismiss', '--hide-today', '--hide-selected-day')
+        Start-Sleep -Milliseconds 500
+        Set-Clipboard -Value $untouched
+        Send-Key $run '{RIGHT}'
+        Send-Key $run '^c'
+        Assert-Clipboard 'Ctrl+C copies without the selected day shown' '2653.1'
+        Send-Key $run 't'
+        Send-Key $run '^c'
+        Assert-Clipboard 'T goes to today without the Today button' '2652.7'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar with hidden parts closes with exit code 0' 'T returns to today' $today
     }
     Invoke-Scenario 'keyboard' {
         $run = Open-Calendar 'keyboard' @('--no-dismiss')
@@ -583,20 +710,16 @@ try {
         # The client does this: by default UI Automation calls SetFocus before Invoke
         # (IUIAutomation2::AutoSetFocus). The pop-up's own Invoke leaves the focus alone.
         Assert-Check 'the client focuses the button it invokes' ((Get-FocusedName) -eq 'Next month') (Get-FocusedName)
-        function Find-Id([string]$Id) {
-            $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
-            $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-        }
-        $day = (Find-Id 'SelectedDay').Current.Name
+        $day = (Find-Id $run 'SelectedDay').Current.Name
         Assert-Check 'the selected day is read in the clock format' ($day -eq '2704.3') $day
-        Assert-Check 'no copy status before a copy' ($null -eq (Find-Id 'CopyStatus')) 'it is listed'
-        $copy = Get-Pattern (Find-Id 'Copy') ([Windows.Automation.InvokePattern])
+        Assert-Check 'no copy status before a copy' ($null -eq (Find-Id $run 'CopyStatus')) 'it is listed'
+        $copy = Get-Pattern (Find-Id $run 'Copy') ([Windows.Automation.InvokePattern])
         Set-Clipboard -Value $untouched
         $copy.Invoke()
         Assert-Clipboard 'Invoke on Copy copies what is read' $day
         # The status follows the clipboard a moment later, and is not listed before that.
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
-        while (!($confirmation = Find-Id 'CopyStatus') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        while (!($confirmation = Find-Id $run 'CopyStatus') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
         if (!$confirmation) { throw 'No copy status after a copy' }
         $status = $confirmation.Current.Name
         Assert-Check 'the copy is confirmed' ($status -eq 'Copied to the clipboard.') $status
@@ -612,6 +735,66 @@ try {
         Assert-Clipboard 'a busy clipboard is left as it was' $untouched
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
+    }
+    # Also a UI Automation client, so after the resource checks too.
+    Invoke-Scenario 'UI Automation with hidden parts' {
+        foreach ($case in @(
+                @{ name = 'no-today'; flags = @('--hide-today'); ids = 'Month PreviousMonth NextMonth Grid SelectedDay Copy'; tab = @('Copy', 'Previous month') },
+                @{ name = 'no-day'; flags = @('--hide-selected-day'); ids = 'Month PreviousMonth NextMonth Grid Today'; tab = @('Today', 'Previous month') },
+                @{ name = 'neither'; flags = @('--hide-today', '--hide-selected-day'); ids = 'Month PreviousMonth NextMonth Grid'; tab = @('Previous month', 'Next month') })) {
+            $run = Open-Calendar "automation-$($case.name)" (@('--no-dismiss') + $case.flags)
+            Start-Sleep -Milliseconds 500
+            $ids = Get-PartIds $run
+            Assert-Check "$($case.name): only the shown parts are listed" ($ids -eq $case.ids) $ids
+            foreach ($expected in $case.tab) {
+                Send-Key $run '{TAB}'
+                Assert-Check "$($case.name): Tab reaches $expected" ((Get-FocusedName) -eq $expected) (Get-FocusedName)
+            }
+            Stop-Calendar $run.Process
+        }
+        # Without the selected day a copy is still confirmed, and a failure is also
+        # written where the month was.
+        $parts = New-Layout $false $false $true
+        $run = Open-Calendar 'automation-copy' @('--no-dismiss', '--hide-selected-day')
+        [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
+        Start-Sleep -Milliseconds 800
+        $month = Get-TitlePixels $run $parts
+        Set-Clipboard -Value $untouched
+        Send-Key $run '^c'
+        Assert-Clipboard 'Ctrl+C copies with the selected day hidden' '2652.7'
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        while (!($confirmation = Find-Id $run 'CopyStatus') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        if (!$confirmation) { throw 'No copy status after a copy' }
+        Assert-Check 'a hidden day: the copy is confirmed' ($confirmation.Current.Name -eq 'Copied to the clipboard.') $confirmation.Current.Name
+        Assert-Check 'a hidden day: a copy that worked keeps the month' (Wait-Title $run $parts $month $true) 'the title changed'
+        Set-Clipboard -Value $untouched
+        if (![CalendarEvidence]::OpenClipboard([IntPtr]::Zero)) { throw 'The harness could not hold the clipboard' }
+        try {
+            Send-Key $run '^c'
+            $status = Wait-Name $confirmation 'The clipboard is in use. Nothing was copied.'
+            Assert-Check 'a hidden day: a busy clipboard is reported' ($status -eq 'The clipboard is in use. Nothing was copied.') $status
+            Assert-Check 'a hidden day: the failure is visible' (Wait-Title $run $parts $month $false) 'the title did not change'
+            Capture-Desktop 'copy-busy-hidden-day'
+        } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }
+        Send-Key $run '{RIGHT}'
+        Assert-Check 'a hidden day: another day brings the month back' (Wait-Title $run $parts $month $true) 'the title stayed changed'
+    }
+    # The example starts with the default layout and then applies the flags, as the
+    # app does when Settings are applied while the calendar is open.
+    Invoke-Scenario 'applied while open' {
+        $run = Open-Calendar 'applied' @('--no-dismiss', '--compact', '--hide-today', '--hide-selected-day', '--apply-after', '8000')
+        Assert-Placed $run (New-Layout $false $false $false) 'before applying'
+        Send-Key $run '{TAB}'
+        Assert-Check 'Today has the focus before applying' ((Get-FocusedName) -eq 'Today') (Get-FocusedName)
+        Assert-Placed $run (New-Layout $true $true $true) 'after applying'
+        $selected = 'Sunday 27 December 2026, week 52, today'
+        $name = Get-FocusedName
+        Assert-Check 'the focus moves from the hidden part to the day' ($name -eq $selected) $name
+        $ids = Get-PartIds $run
+        Assert-Check 'the applied parts leave the tree' ($ids -eq 'Month PreviousMonth NextMonth Grid') $ids
+        Send-Key $run '{RIGHT}'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after applying with exit code 0' 'the keys still work after applying' '2026-12-28'
     }
     # A frame drawn right after the window is shown can be lost while other windows appear,
     # which leaves the calendar open, focused and invisible. The terminal of wsl.exe and a
