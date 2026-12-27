@@ -3,7 +3,7 @@ import { setupEditor } from './editor.js';
 import { setupShare } from './share.js';
 import { setupThemeEditor } from './theme-editor.js';
 import { createCalendar, todayNumber } from './calendar-view.js';
-import { BUILT_INS, CLOCK_COLORS, derivedColors, cssFontFamily } from './theme.js';
+import { BUILT_INS, WINDOWS_COLORS, derivedColors, cssFontFamily } from './theme.js';
 import { render } from './format.js';
 
 const TABS = ['clock', 'calendar', 'colors'];
@@ -44,14 +44,27 @@ export function setupDesign() {
   const select = setupTabs();
   const dark = window.matchMedia('(prefers-color-scheme: dark)');
 
-  // The clock on the taskbar keeps the last format, size and theme that worked.
-  let clock = { format: byId('format').value, font: 9, theme: 'system' };
+  // The clock on the taskbar keeps the last format and size that worked.
+  let clock = { format: byId('format').value, font: 9 };
   const clockText = byId('preview-clock');
   function drawClock(now = new Date()) {
     clockText.textContent = render(clock.format, now);
     clockText.style.fontSize = `${clock.font}pt`;
-    clockText.closest('.taskbar').dataset.theme = clock.theme;
   }
+
+  // A light or dark taskbar to look at the design on. It follows the visitor's
+  // own mode until they choose, and is no part of the design or its link.
+  const taskbars = [...document.querySelectorAll('input[name="preview-taskbar"]')];
+  const taskbarMode = () => taskbars.find(radio => radio.checked).value;
+  function showTaskbar() {
+    clockText.closest('.taskbar').dataset.theme = taskbarMode();
+  }
+  let chosenTaskbar = false;
+  function followVisitor() {
+    if (!chosenTaskbar) taskbars.find(radio => radio.value === (dark.matches ? 'dark' : 'light')).checked = true;
+    showTaskbar();
+  }
+  followVisitor();
 
   const view = byId('calendar-view'), spacing = byId('calendar-spacing');
   const parts = {
@@ -66,7 +79,7 @@ export function setupDesign() {
     control.addEventListener('change', () => calendar.setOptions(options()));
   }
 
-  // Colors: those of the clock, a built-in theme or your own.
+  // Colors: those of the Windows mode, a built-in theme or your own.
   const source = () => document.querySelector('input[name="calendar-theme"]:checked').value;
   const ownPanel = byId('theme-own');
   let own, builtIn = 'Harbor';
@@ -76,9 +89,8 @@ export function setupDesign() {
     if (chosen === 'custom') { calendar.paint(own); return; }
     let colors;
     if (chosen === 'follow') {
-      // *System* and *Match taskbar* go by the light or dark mode of Windows.
-      const mode = clock.theme === 'light' || clock.theme === 'dark' ? clock.theme : dark.matches ? 'dark' : 'light';
-      colors = CLOCK_COLORS[mode];
+      // *Follow Windows*: the mode that the preview's taskbar stands for.
+      colors = WINDOWS_COLORS[taskbarMode()];
     } else {
       colors = { ...BUILT_INS[chosen], ...derivedColors(BUILT_INS[chosen]) };
     }
@@ -97,18 +109,19 @@ export function setupDesign() {
   if (new URLSearchParams(location.search).get('theme') === 'custom') {
     document.querySelector('input[name="calendar-theme"][value="custom"]').checked = true;
   }
-  dark.addEventListener('change', paint);
+  for (const radio of taskbars) {
+    radio.addEventListener('change', () => { chosenTaskbar = true; showTaskbar(); paint(); });
+  }
+  dark.addEventListener('change', () => { followVisitor(); paint(); });
 
   let share, last;
   function changed(value) {
     last = value;
     share?.update(value && { clock: value });
     if (!value) return;
-    const themed = value.theme !== clock.theme;
     clock = value;
     drawClock();
     calendar.setFormat(clock.format);
-    if (themed) paint();
   }
   const editor = setupEditor(changed);
   share = setupShare(editor, () => select('clock'));

@@ -1,6 +1,7 @@
 //! Deterministic coordinator tests. No test sleeps, reads live time or touches
 //! the OS: every platform answer is scripted, so each rule is checked on any host.
 use super::*;
+use crate::matching::{CHECK_INTERVAL, SETTLE};
 use crate::settings_model::FitQuery;
 use crate::{
     calendar::CloseCause,
@@ -10,7 +11,7 @@ use crate::{
 };
 use clock_core::{
     ClickAction, ClockLocation, DiscoveryStrategy, MonitorId, Monitors, Preferences, TaskbarId,
-    TextStyle, Theme,
+    TextStyle,
 };
 use std::collections::{BTreeMap, HashSet};
 use time::format_description::well_known::Rfc3339;
@@ -91,6 +92,12 @@ struct Fake {
     now: OffsetDateTime,
     appearance: SystemAppearance,
     font_changed: bool,
+    /// What each taskbar reads as, and every read asked for with whether the
+    /// clock could be hidden for it.
+    taskbar_colors: BTreeMap<u64, u8>,
+    reads: Vec<(u64, bool)>,
+    /// The colors each taskbar was last painted with.
+    painted_colors: BTreeMap<u64, Option<TaskbarColors>>,
     /// Every family override handed to the renderer.
     families: Vec<Option<String>>,
     inventory_changed: bool,
@@ -136,6 +143,9 @@ impl Fake {
             now: wall("2026-10-14T12:00:30+00:00"),
             appearance: SystemAppearance::Light,
             font_changed: false,
+            taskbar_colors: BTreeMap::new(),
+            reads: Vec::new(),
+            painted_colors: BTreeMap::new(),
             families: Vec::new(),
             inventory_changed: false,
             user_away: false,
@@ -245,10 +255,20 @@ impl Platform for Fake {
     fn paint(&mut self, key: TaskbarKey, context: &PaintContext<'_>) -> PaintResult {
         self.calls
             .push(Call::Paint(key, context.text.lines.clone()));
+        self.painted_colors.insert(key.id.0, context.colors);
         self.paint_result
             .get(&key.id.0)
             .cloned()
             .unwrap_or(PaintResult::Painted)
+    }
+    fn sample_taskbar(&mut self, key: TaskbarKey, may_hide: bool) -> Option<TaskbarSample> {
+        self.reads.push((key.id.0, may_hide));
+        let value = *self.taskbar_colors.get(&key.id.0)?;
+        let color = crate::theme::Rgb::new(value, value, value);
+        Some(TaskbarSample {
+            background: color,
+            edge: color,
+        })
     }
     fn hide(&mut self, key: TaskbarKey) {
         self.calls.push(Call::Hide(key));
@@ -1264,7 +1284,6 @@ fn preference_changes_apply_to_the_running_clock() {
     let format = Preferences {
         format: "%Y".into(),
         monitors: Monitors::All,
-        theme: Theme::Dark,
         ..Preferences::default()
     }
     .validate()
@@ -2368,15 +2387,17 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
 fn only_a_changed_format_source_resamples_the_worst_case() {
     let mut runtime = runtime(Monitors::All);
     discover(&mut runtime, 0, vec![bar(0, 1, true), bar(0, 2, true)]);
-    let apply = |runtime: &mut Runtime<Fake>, format: &str, font_size_pt: u8, theme: Theme| {
+    let apply = |runtime: &mut Runtime<Fake>, format: &str, font_size_pt: u8, bold: bool| {
         let preferences = Preferences {
             update_check_enabled: false,
             format: format.into(),
             font_size_pt,
-            theme,
             monitors: Monitors::All,
             font_color: None,
-            text_style: TextStyle::default(),
+            text_style: TextStyle {
+                bold,
+                ..TextStyle::default()
+            },
             font_family: None,
             cover_notifications: false,
             click_action: ClickAction::default(),
@@ -2390,23 +2411,23 @@ fn only_a_changed_format_source_resamples_the_worst_case() {
         .unwrap();
         runtime.handle(Input::Preferences(preferences));
     };
-    apply(&mut runtime, "%H:%M", 9, Theme::System);
+    apply(&mut runtime, "%H:%M", 9, false);
     take(&mut runtime);
     let builds = WorstCase::builds();
 
-    apply(&mut runtime, "%H:%M", 9, Theme::System);
+    apply(&mut runtime, "%H:%M", 9, false);
     assert_eq!(paints(&take(&mut runtime)), 0, "identical preferences");
-    apply(&mut runtime, "%H:%M", 12, Theme::Dark);
+    apply(&mut runtime, "%H:%M", 12, true);
     assert_eq!(paints(&take(&mut runtime)), 2, "one repaint per display");
-    assert_eq!(WorstCase::builds(), builds, "font and theme keep the sweep");
-    apply(&mut runtime, "%H:%M:%S", 12, Theme::Dark);
+    assert_eq!(WorstCase::builds(), builds, "font and style keep the sweep");
+    apply(&mut runtime, "%H:%M:%S", 12, true);
     assert_eq!(paints(&take(&mut runtime)), 2);
     assert_eq!(
         WorstCase::builds(),
         builds + 1,
         "a new format resamples once"
     );
-    apply(&mut runtime, "%H:%M:%S", 12, Theme::Dark);
+    apply(&mut runtime, "%H:%M:%S", 12, true);
     assert_eq!(paints(&take(&mut runtime)), 0);
     assert_eq!(WorstCase::builds(), builds + 1);
 }
@@ -4142,24 +4163,6 @@ fn an_open_popup_follows_a_newly_applied_theme() {
 }
 
 #[test]
-fn an_open_popup_follows_a_newly_applied_clock_background() {
-    let mut runtime = popup_open();
-    let color = Some(clock_core::FontColor::new(90, 0, 120));
-    apply(
-        &mut runtime,
-        Preferences {
-            background_color: color,
-            ..app_calendar()
-        },
-    );
-    let calls = popup_calls(&take(&mut runtime));
-    let [Call::UpdatePopup(look)] = &calls[..] else {
-        panic!("{calls:?}");
-    };
-    assert_eq!(look.background_color, color);
-}
-
-#[test]
 fn an_open_popup_follows_newly_applied_layout_options() {
     let mut runtime = popup_open();
     use clock_core::CalendarSpacing::{Comfortable, Compact, Large};
@@ -4292,4 +4295,133 @@ fn the_platform_is_told_the_click_action_for_the_help_text() {
         runtime.platform.click_actions,
         vec![ClickAction::Calendar, ClickAction::AppCalendar, launch]
     );
+}
+
+// ---- matching the taskbar -----------------------------------------------
+
+/// Both clocks up, the primary taskbar dark and the other one bright.
+fn matched() -> Runtime<Fake> {
+    let mut runtime = runtime(Monitors::All);
+    runtime.platform.appearance = SystemAppearance::Dark;
+    runtime.handle(Input::Signal(Signal::SettingsChanged));
+    runtime.platform.taskbar_colors = BTreeMap::from([(1, 30), (2, 220)]);
+    // Past the settle time of the appearance change above.
+    advance(&mut runtime, SETTLE);
+    discover(&mut runtime, 0, vec![bar(0, 1, true), bar(0, 2, true)]);
+    take(&mut runtime);
+    runtime
+}
+/// The background and text value painted on a taskbar.
+fn painted_on(runtime: &Runtime<Fake>, id: u64) -> Option<(u8, u8)> {
+    let colors = runtime.platform.painted_colors[&id]?;
+    Some((colors.background.r, colors.text.r))
+}
+fn reads(runtime: &mut Runtime<Fake>) -> Vec<(u64, bool)> {
+    std::mem::take(&mut runtime.platform.reads)
+}
+
+#[test]
+fn each_taskbar_is_read_and_painted_with_its_own_color() {
+    let mut runtime = matched();
+    assert_eq!(reads(&mut runtime), [(1, true), (2, true)]);
+    assert_eq!(painted_on(&runtime, 1), Some((30, 255)));
+    assert_eq!(painted_on(&runtime, 2), Some((220, 0)));
+}
+
+#[test]
+fn the_regular_check_never_hides_and_repaints_only_a_real_change() {
+    let mut runtime = matched();
+    reads(&mut runtime);
+    advance(&mut runtime, CHECK_INTERVAL - Duration::from_secs(1));
+    assert_eq!(reads(&mut runtime), []);
+    runtime.platform.taskbar_colors.insert(1, 32);
+    advance(&mut runtime, Duration::from_secs(1));
+    assert_eq!(reads(&mut runtime), [(1, false), (2, false)]);
+    assert_eq!(paints(&take(&mut runtime)), 0, "noise");
+    runtime.platform.taskbar_colors.insert(1, 90);
+    advance(&mut runtime, CHECK_INTERVAL);
+    let calls = take(&mut runtime);
+    assert_eq!(paints(&calls), 1);
+    assert!(!calls.iter().any(|call| matches!(call, Call::Hide(_))));
+    assert_eq!(painted_on(&runtime, 1), Some((90, 255)));
+    assert!(reads(&mut runtime).iter().all(|(_, may_hide)| !may_hide));
+}
+
+#[test]
+fn a_new_wallpaper_is_read_after_the_cross_fade() {
+    let mut runtime = matched();
+    reads(&mut runtime);
+    runtime.handle(Input::Signal(Signal::WallpaperChanged));
+    advance(&mut runtime, Duration::from_millis(500));
+    assert_eq!(reads(&mut runtime), []);
+    runtime.platform.taskbar_colors.insert(2, 40);
+    advance(&mut runtime, SETTLE);
+    assert_eq!(reads(&mut runtime), [(1, true), (2, true)]);
+    assert_eq!(painted_on(&runtime, 2), Some((40, 255)));
+    advance(&mut runtime, RECOVERY_POLL);
+    assert_eq!(reads(&mut runtime), [], "once");
+}
+
+#[test]
+fn an_appearance_change_uses_the_windows_colors_until_the_new_color_is_read() {
+    let mut runtime = matched();
+    runtime.platform.appearance = SystemAppearance::Light;
+    runtime.handle(Input::Signal(Signal::AppearanceMaybeChanged));
+    assert_eq!(painted_on(&runtime, 1), None);
+    runtime.platform.taskbar_colors = BTreeMap::from([(1, 230), (2, 240)]);
+    advance(&mut runtime, SETTLE);
+    assert_eq!(painted_on(&runtime, 1), Some((230, 0)));
+    assert_eq!(painted_on(&runtime, 2), Some((240, 0)));
+}
+
+#[test]
+fn nothing_is_read_while_hidden_locked_or_unused() {
+    let idle = |runtime: &mut Runtime<Fake>| {
+        reads(runtime);
+        advance(runtime, CHECK_INTERVAL);
+        reads(runtime)
+    };
+    let mut runtime = matched();
+    observe_bar(&mut runtime, |observation| observation.fullscreen = true);
+    assert_eq!(idle(&mut runtime), [(2, false)], "the other one only");
+
+    let mut runtime = matched();
+    runtime.handle(Input::Signal(Signal::SessionLocked));
+    assert_eq!(idle(&mut runtime), []);
+
+    let mut runtime = matched();
+    runtime.platform.appearance = SystemAppearance::HighContrast {
+        background: crate::theme::Rgb::new(0, 0, 0),
+        foreground: crate::theme::Rgb::new(255, 255, 255),
+    };
+    runtime.handle(Input::Signal(Signal::AppearanceMaybeChanged));
+    assert_eq!(idle(&mut runtime), []);
+
+    let mut runtime = matched();
+    let own = Preferences {
+        background_color: Some(clock_core::FontColor::new(90, 0, 120)),
+        ..all_monitors()
+    };
+    apply(&mut runtime, own.clone());
+    assert_eq!(idle(&mut runtime), []);
+    // A cover over the Windows clock still shows the taskbar's color.
+    apply(
+        &mut runtime,
+        Preferences {
+            clock_on_left: true,
+            cover_windows_clock: true,
+            ..own
+        },
+    );
+    assert_eq!(idle(&mut runtime), [(1, false), (2, false)]);
+}
+
+#[test]
+fn a_replaced_explorer_takes_its_taskbar_colors_with_it() {
+    let mut runtime = matched();
+    reads(&mut runtime);
+    runtime.handle(Input::Signal(Signal::TaskbarCreated));
+    advance(&mut runtime, TOPOLOGY_SETTLE);
+    discover(&mut runtime, 1, vec![bar(1, 1, true)]);
+    assert_eq!(reads(&mut runtime), [(1, true)], "a first read again");
 }

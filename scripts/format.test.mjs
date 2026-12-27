@@ -5,7 +5,7 @@ import { render, renderDay } from '../site/src/scripts/format.js';
 import { TOKENS, splitFormat, validateTemplate } from '../site/src/scripts/template.js';
 
 const vectors = JSON.parse(await readFile(new URL('../crates/clock-core/tests/fixtures/format-vectors.json', import.meta.url), 'utf8'));
-const validate = format => validateTemplate({ format, font: 9, theme: 'system' });
+const validate = format => validateTemplate({ format, font: 9 });
 
 test('website and app support the same tokens (crates/clock-core/tests/fixtures/format-vectors.json)', () => {
   assert.deepEqual(Object.keys(TOKENS).sort(), [...vectors.tokens].sort());

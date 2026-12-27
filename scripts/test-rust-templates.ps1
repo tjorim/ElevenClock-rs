@@ -79,7 +79,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 100
-        $offered = (Text 115 1607) -eq 'https://tjorim.github.io/ElevenClock-rs/#template=1&format=%25H%3A%25M&font=9&theme=dark'
+        $offered = (Text 115 1607) -eq 'https://tjorim.github.io/ElevenClock-rs/#template=1&format=%25H%3A%25M&font=9&theme=taskbar'
     } while (!$offered -and [DateTime]::UtcNow -lt $deadline)
     Assert ($offered) 'first-launch link is offered for review before any resend'
     [IO.File]::WriteAllText($library, '{"version":1,"presets":[]}')
@@ -110,7 +110,7 @@ try {
     $second = 'elevenclock://template?v=1&format=%25g%25V.%25u&font=11&theme=light'
     Launch-Link $second
     Assert ((Text 111 1202) -eq '%d') "second-instance link preserves unsaved edits (found: $(Text 111 1202))"
-    Assert ((Text 115 1607) -like '*font=11&theme=light') 'second-instance handoff transfers appearance'
+    Assert ((Text 115 1607) -like '*font=11&theme=taskbar') 'second-instance handoff transfers appearance'
     Click 115 1608
     Assert ((Text 111 1202) -eq '%g%V.%u' -and (Text 112 1303) -eq '11') 'second template stages format and font'
     Assert ([IO.File]::ReadAllText($preferences) -eq $saved) 'Review never persists before Apply'
@@ -134,8 +134,8 @@ try {
         Assert ((Get-Item -LiteralPath ($protocol + '\shell\open\command')).GetValue('') -eq $ownedCommand) 'template protocol is quoted and registered per-user'
         Start-Process -FilePath $first -WindowStyle Hidden
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
-        while ((Text 115 1607) -notlike '*font=9&theme=dark' -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-        Assert ((Text 115 1607) -like '*font=9&theme=dark') 'Windows protocol dispatch delivers a template to the running app'
+        while ((Text 115 1607) -notlike '*font=9&theme=taskbar' -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        Assert ((Text 115 1607) -like '*font=9&theme=taskbar') 'Windows protocol dispatch delivers a template to the running app'
         $unicode = 'elevenclock://template?v=1&format=%25H%3A%25M%0A%C3%A9%20%26%20%E6%97%A5%20%25%25&font=9&theme=dark'
         Start-Process -FilePath $unicode -WindowStyle Hidden
         $deadline = [DateTime]::UtcNow.AddSeconds(10)

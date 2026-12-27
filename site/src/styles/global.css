@@ -214,7 +214,6 @@ main section > * { max-width: 1000px; margin-left: auto; margin-right: auto; }
 #template-error { color: #ffd3c7; min-height: 1.5rem; }
 .taskbar[data-theme="light"] { background: #edf0f4; color: #172b42; }
 .taskbar[data-theme="dark"] { background: #17212d; color: #fff; }
-@media (prefers-color-scheme: light) { .taskbar:is([data-theme="system"], [data-theme="taskbar"]) { background: #edf0f4; color: #172b42; } }
 .playground {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -374,6 +373,9 @@ main section.design { padding-top: 2.5rem; }
 .stage > .cal { flex: none; margin: auto 0 0 auto; }
 .design-desktop .taskbar.small { height: auto; min-height: 56px; }
 .design-desktop .taskbar .tray { position: static; margin-left: auto; padding: 4px 12px; }
+.preview-taskbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1.2rem; border: 0; margin: 0.6rem 0 0; padding: 0; font-size: 0.88rem; }
+.preview-taskbar legend { float: left; margin-right: 1.2rem; padding: 0; font-weight: 600; }
+.preview-taskbar p { flex-basis: 100%; margin: 0; opacity: 0.75; }
 .share-bar p { margin: 0.6rem 0 0; font-size: 0.88rem; }
 .share-bar .editor-actions { margin-top: 0.8rem; }
 .share-bar p:empty { display: none; }

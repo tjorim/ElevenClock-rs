@@ -4,14 +4,13 @@ import { templateLinks } from '../site/src/scripts/template.js';
 import { runInBrowser, siteScript } from './headless-browser.mjs';
 
 test('editor loads initial template hashes and handles real hashchange events without discarding dirty edits', { timeout: 80_000 }, (t) => {
-  const first = { format: '%H:%M', font: 12, theme: 'dark' };
-  const second = { format: '%g%V.%u', font: 11, theme: 'light' };
-  const third = { format: '%d', font: 9, theme: 'taskbar' };
+  const first = { format: '%H:%M', font: 12 };
+  const second = { format: '%g%V.%u', font: 11 };
+  const third = { format: '%d', font: 9 };
   // Actual browser elements and events exercise the editor and the links
   // themselves, without replacing DOM APIs.
   const output = runInBrowser(t, `<section><textarea id="format">%H</textarea>
       <input id="template-font" type="number" value="9">
-      <select id="template-theme"><option>system</option><option>light</option><option>dark</option><option>taskbar</option></select>
       <ol id="format-parts"></ol><div id="token-palette"></div><div id="token-palette-short"></div>
       <select id="format-preset"><option value="%g%V.%u">Week</option><option value="%H:%M&#10;%g%V.%u">Time and week</option><option value="" disabled>Your own format</option></select>
       <span id="template-error"></span><span id="template-status"></span><span id="editor-status"></span>
@@ -27,7 +26,7 @@ test('editor loads initial template hashes and handles real hashchange events wi
         const secondHash = ${JSON.stringify(new URL(templateLinks(second).web).hash)};
         const thirdHash = ${JSON.stringify(new URL(templateLinks(third).web).hash)};
         const fields = () => ({ format: document.getElementById('format').value,
-          font: Number(document.getElementById('template-font').value), theme: document.getElementById('template-theme').value });
+          font: Number(document.getElementById('template-font').value) });
         const check = (expected, label) => { if (JSON.stringify(fields()) !== JSON.stringify(expected)) throw Error(label); };
         const navigate = hash => new Promise((resolve, reject) => {
           const timeout = setTimeout(() => reject(Error('hashchange was not delivered')), 2000);

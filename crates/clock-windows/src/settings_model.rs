@@ -24,8 +24,7 @@ use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
     FontColor, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError,
-    TextAlignment, TextStyle, Theme, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX,
-    format::PRESETS,
+    TextAlignment, TextStyle, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -81,14 +80,13 @@ pub struct Draft {
     /// typed. Existence is checked against the machine in `evaluate`.
     pub font_family: String,
     pub monitors: Monitors,
-    pub theme: Theme,
     pub update_check_enabled: bool,
     /// Phase 5b: grow the overlay right across the notification area.
     pub cover_notifications: bool,
     pub text_style: TextStyle,
-    /// `None` follows the theme's text color.
+    /// `None` uses the text color that goes with the background.
     pub font_color: Option<FontColor>,
-    /// `None` follows the theme's background.
+    /// `None` matches the taskbar.
     pub background_color: Option<FontColor>,
     /// The left-click action.
     pub click: ClickChoice,
@@ -122,7 +120,6 @@ impl Draft {
             font_size: preferences.font_size_pt.to_string(),
             font_family: preferences.font_family.clone().unwrap_or_default(),
             monitors: preferences.monitors,
-            theme: preferences.theme,
             update_check_enabled: preferences.update_check_enabled,
             cover_notifications: preferences.cover_notifications,
             text_style: preferences.text_style,
@@ -185,7 +182,6 @@ impl Draft {
             format: self.format.clone(),
             monitors: self.monitors,
             font_size_pt: self.font().ok()?,
-            theme: self.theme,
             update_check_enabled: self.update_check_enabled,
             cover_notifications: self.cover_notifications,
             font_color: self.font_color,
@@ -215,7 +211,6 @@ impl Draft {
         self.update_check_enabled == other.update_check_enabled
             && self.format == other.format
             && self.monitors == other.monitors
-            && self.theme == other.theme
             && self.text_style == other.text_style
             && self.font_color == other.font_color
             && self.background_color == other.background_color
@@ -459,9 +454,6 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn keep_saved_update_choice(&mut self) {
         self.draft.update_check_enabled = self.active().update_check_enabled();
     }
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.draft.theme = theme;
-    }
     pub fn set_bold(&mut self, bold: bool) {
         self.draft.text_style.bold = bold;
     }
@@ -492,13 +484,11 @@ impl<S: PreferencesStore> SettingsController<S> {
             self.draft
                 .font()
                 .map_err(|_| clock_core::template::TemplateError::Invalid)?,
-            self.draft.theme,
         )
     }
     pub fn stage_template(&mut self, template: &clock_core::template::ClockTemplate) {
         self.draft.format = template.format().into();
         self.draft.font_size = template.font_size_pt().to_string();
-        self.draft.theme = template.theme();
     }
     /// Stage a preset's format. Returns false for an unknown index.
     pub fn select_preset(&mut self, index: usize) -> bool {
@@ -1106,7 +1096,7 @@ mod tests {
         c.set_monitors(Monitors::All);
         c.set_update_check_enabled(true);
         let active = c.active().clone();
-        let template = clock_core::template::ClockTemplate::new("%H:%M", 12, Theme::Dark).unwrap();
+        let template = clock_core::template::ClockTemplate::new("%H:%M", 12).unwrap();
         c.stage_template(&template);
         assert_eq!(c.template(), Ok(template));
         assert_eq!(c.draft().monitors, Monitors::All);
@@ -1409,7 +1399,7 @@ mod tests {
             ApplyOutcome::Applied(ref applied) if *applied.calendar_theme() == missing
         ));
         c.reset_to_defaults();
-        assert_eq!(c.draft().calendar_theme, CalendarTheme::FollowClock);
+        assert_eq!(c.draft().calendar_theme, CalendarTheme::FollowWindows);
     }
 
     #[test]
@@ -1517,7 +1507,7 @@ mod tests {
         c.set_format("%y%V.%u");
         c.set_font_size("12");
         c.set_monitors(Monitors::All);
-        c.set_theme(Theme::Dark);
+        c.set_bold(true);
         assert!(c.is_dirty());
         let ApplyOutcome::Applied(value) = c.apply(&mut layout, now(), false) else {
             panic!("expected Applied");
@@ -1526,7 +1516,7 @@ mod tests {
         assert_eq!(value.format_source(), "%y%V.%u");
         assert_eq!(value.font_size_pt(), 12);
         assert_eq!(value.monitors(), Monitors::All);
-        assert_eq!(value.theme(), Theme::Dark);
+        assert!(value.text_style().bold);
         assert_eq!(c.active(), &value);
         assert!(!c.is_dirty());
     }
@@ -1572,10 +1562,10 @@ mod tests {
         let (mut c, log) = fresh();
         let mut layout = FakeLayout::default();
         c.set_font_size("14");
-        c.set_theme(Theme::Light);
+        c.set_bold(true);
         c.discard();
         assert_eq!(c.draft().font_size, "9");
-        assert_eq!(c.draft().theme, Theme::System);
+        assert!(!c.draft().text_style.bold);
         assert!(!c.is_dirty());
 
         // Apply something, then stage defaults: live values stay until Apply.
@@ -1710,9 +1700,9 @@ mod tests {
         assert!(c.is_dirty());
         c.set_monitors(Monitors::Primary);
         assert!(!c.is_dirty());
-        c.set_theme(Theme::Dark);
+        c.set_bold(true);
         assert!(c.is_dirty());
-        c.set_theme(Theme::System);
+        c.set_bold(false);
         c.set_font_size("");
         assert!(c.is_dirty());
     }

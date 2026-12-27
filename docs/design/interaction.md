@@ -242,8 +242,8 @@ The preview differs in these ways:
 - The browser draws the text, so it can look a little different.
 - It stays open: there is no Escape, placement or focus handling of a window.
 - A view that does not fit is scaled down, or scrolls sideways. The app shows one month.
-- *Follow the clock* goes by the clock theme, or the browser's light or dark mode. It
-  cannot sample the taskbar, and there is no custom clock background.
+- *Follow Windows* goes by the light or dark **Preview taskbar**, which starts with the
+  browser's own mode. It is for the preview only and no part of the design or the link.
 - The wheel is left to the page when a scroll only passes over the calendar.
 
 ### Screen reader
@@ -316,11 +316,9 @@ window is destroyed the provider is disconnected; later calls return
 
 The window, its class and its Direct2D surface exist only while it is open, and it
 has no timer. Its colors are one set (`CalendarColors`): the two system colors under
-high contrast, otherwise those of the chosen theme, or with *Follow the clock* (the
-default) the light or dark set that matches the clock's text, including *Match taskbar*.
-With a custom clock background, *Follow the clock* goes by that background: the set for
-black text on a light one, the set for white text on a dark one, whatever text color is
-chosen.
+high contrast, otherwise those of the chosen theme, or with *Follow Windows* (the
+default) the light or dark set of the Windows mode, that of the taskbar and its flyouts.
+The wallpaper and the clock's own colors do not change them.
 
 ### Themes
 
@@ -329,10 +327,10 @@ The [theme format](../calendar-themes.md) is described for users. In the code
 
 | Case | What happens |
 | --- | --- |
-| *Follow the clock*, or high contrast | No theme file or folder is read |
+| *Follow Windows*, or high contrast | No theme file or folder is read |
 | A theme file is chosen | It is read once when the calendar opens; a change shows at the next opening |
 | Another theme is applied while the calendar is open | The open calendar is redrawn with it |
-| The file is missing or invalid | The calendar follows the clock; the log says why, without a name or path |
+| The file is missing or invalid | The calendar follows Windows; the log says why, without a name or path |
 
 Theme files are untrusted: size, number of files and name lengths are capped, only
 regular files directly in the folder are opened, never through a link, and the saved

@@ -8,7 +8,7 @@ location, the left-of-taskbar, second-clock, desktop-pin and Windows-clock cover
 flags, and the format string, normalizing CRLF. `ValidatedPreferences` has
 private fields and carries the compiled format. Runtime consumers borrow it;
 `draft()` returns a separate editable copy. Initial preferences are primary,
-9 pt, system theme, automatic update checks off and `%H:%M\n%g%V.%u`.
+9 pt, automatic update checks off and `%H:%M\n%g%V.%u`.
 
 `clock-windows::preferences_store::PreferenceSession` loads safe defaults on
 missing data or an error. `load_error()` is the recoverable Settings status.
@@ -46,8 +46,8 @@ Version 13 added the optional `app_calendar` flag: a left click opens the Eleven
 calendar. With neither it nor `click_action`, a click opens the Windows calendar, so
 upgrades keep that; a file with both is damaged.
 Version 14 added the optional `calendar_theme`: a built-in theme's identifier or
-`file:` and the file name of a [theme](../calendar-themes.md); absent means *Follow the
-clock*. A value that is unknown or not an allowed file name is read as *Follow the
+`file:` and the file name of a [theme](../calendar-themes.md); absent means *Follow
+Windows*. A value that is unknown or not an allowed file name is read as *Follow the
 clock*, and the rest of the preferences is kept. Version 14 also added the optional
 `background_color`, the clock's custom background as red, green and blue (absent means
 off), and for the calendar's [layout](interaction.md#layout) `calendar_spacing` (`compact`
@@ -70,10 +70,12 @@ keep them, and any later start writes nothing for them. A value that is not text
 version counts as absent and costs nothing else; the next write replaces it.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.
-The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
+The `theme` value is always written as `taskbar`, as the clock matches its taskbar.
+`system`, `light` and `dark` from older files load and mean the same. No legacy import is
+supported.
 
 Opening an older file copies and flushes the original before atomically committing
-version 14. A version 1 file retains format, monitors, font, theme and onboarding;
+version 14. A version 1 file retains format, monitors, font and onboarding;
 `update_check_enabled` is false and the update history starts empty. A version 2
 file also retains its update consent and history. A failed preservation or commit
 leaves the original intact, keeps its values in use and blocks background writes

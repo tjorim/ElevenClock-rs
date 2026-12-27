@@ -1,9 +1,9 @@
-use clock_core::{ClockText, PhysicalRect, TextStyle, Theme};
+use clock_core::{ClockText, PhysicalRect, TextStyle};
 use clock_windows::bindings::*;
 use clock_windows::overlay::{BandAction, band_action, may_show};
 use clock_windows::{
     render::{ClockSurface, PaintOutcome, PaintRequest, RenderError, Renderer, WorstCase},
-    theme::{AppearanceTracker, Palette, Rgb, is_appearance_message, resolve, system_appearance},
+    theme::{AppearanceTracker, Palette, Rgb, fallback, is_appearance_message, system_appearance},
 };
 use std::{
     sync::{
@@ -63,17 +63,12 @@ static REPAINT_EPOCH: AtomicU64 = AtomicU64::new(0);
 static APPEARANCE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// The overlay evidence script verifies coverage by exact black corner pixels, so the
-/// harness paints fixed black/white unless `ELEVENCLOCK_RS_THEME` selects a
-/// preference (`system`, `light` or `dark`) to exercise live theme/high contrast.
+/// harness paints fixed black/white unless `ELEVENCLOCK_RS_THEME=system` asks for
+/// the live Windows colors, to exercise theme and high contrast changes.
 const HARNESS_TEXT: &str = "2642.2";
 const HARNESS_FONT_PT: u8 = 9;
-fn harness_theme() -> Option<Theme> {
-    match std::env::var("ELEVENCLOCK_RS_THEME").ok()?.as_str() {
-        "system" => Some(Theme::System),
-        "light" => Some(Theme::Light),
-        "dark" => Some(Theme::Dark),
-        _ => None,
-    }
+fn harness_follows_windows() -> bool {
+    std::env::var("ELEVENCLOCK_RS_THEME").is_ok_and(|value| value == "system")
 }
 fn render_error(error: RenderError) -> windows_core::Error {
     let code = match error {
@@ -218,7 +213,7 @@ pub fn run(
             name: class.lpszClassName,
         };
         let mut renderer = Renderer::new().map_err(render_error)?;
-        let theme = harness_theme();
+        let follows_windows = harness_follows_windows();
         let mut appearance = AppearanceTracker::new(system_appearance());
         let mut appearance_epoch = APPEARANCE_EPOCH.load(Ordering::Relaxed);
         let mut repaint_epoch = REPAINT_EPOCH.load(Ordering::Relaxed);
@@ -328,9 +323,10 @@ pub fn run(
                     window.surface.mark_dirty();
                 }
             }
-            let palette = match theme {
-                Some(preference) => resolve(preference, appearance.current()),
-                None => Palette::fixed(Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)),
+            let palette = if follows_windows {
+                fallback(appearance.current())
+            } else {
+                Palette::fixed(Rgb::new(0, 0, 0), Rgb::new(255, 255, 255))
             };
             let fg = GetForegroundWindow();
             let fg_bounds = bounds(fg);

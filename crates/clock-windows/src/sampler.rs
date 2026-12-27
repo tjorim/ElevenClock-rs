@@ -1,25 +1,17 @@
-//! One-shot capture of the composited taskbar colours (phase 5a).
+//! Capture of a small part of the composited screen (see [`crate::matching`]).
 //!
 //! The screen DC capture includes DWM's acrylic blending; a `GetDC` on Explorer's
-//! own window may not. Call it while our overlay is hidden, so the capture sees the
-//! shell and not us. Pixels are reduced by *mode* (most frequent exact RGB), never
-//! by a single pixel: DWM/acrylic dithering makes one pixel noisy, and the taskbar
-//! background is the majority colour in the clock area (the native clock's glyph
-//! strokes are the minority).
-
+//! own window may not. What the pixels mean is decided by the portable rules.
 use crate::bindings::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, HGDIOBJ, ReleaseDC, SRCCOPY,
     SelectObject,
 };
-use crate::theme::Rgb;
 use clock_core::PhysicalRect;
-use std::collections::HashMap;
 
-/// `(background, top-edge)` sampled from the screen region, or `None` when the
-/// capture fails. The edge is the mode of the region's first screen row: the
-/// taskbar's own 1px line, which the overlay must reproduce where it sits.
-pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
+/// The pixels of a screen region, row by row from the top, as 32-bit B,G,R words.
+/// `None` when the capture fails.
+pub fn capture(region: PhysicalRect) -> Option<Vec<u32>> {
     let width = region.width();
     let height = region.height();
     if width <= 0 || height <= 0 {
@@ -75,15 +67,10 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
             region.top(),
             SRCCOPY,
         );
-        let mut result = None;
         // GDI batches drawing: flush before reading the section's memory.
-        if copied.as_bool() && GdiFlush().as_bool() {
-            let pixels = std::slice::from_raw_parts(bits as *const u32, (width * height) as usize);
-            if let (Some(background), Some(edge)) = (mode(pixels), mode(&pixels[..width as usize]))
-            {
-                result = Some((to_rgb(background), to_rgb(edge)));
-            }
-        }
+        let result = (copied.as_bool() && GdiFlush().as_bool()).then(|| {
+            std::slice::from_raw_parts(bits as *const u32, (width * height) as usize).to_vec()
+        });
         // A bitmap still selected into a DC cannot be deleted.
         SelectObject(memory, original);
         let _ = DeleteObject(section as HGDIOBJ);
@@ -91,29 +78,4 @@ pub fn sample(region: PhysicalRect) -> Option<(Rgb, Rgb)> {
         let _ = ReleaseDC(None, screen);
         result
     }
-}
-
-/// The most frequent raw pixel word; ties take the first seen. A 32bpp DIB stores
-/// B,G,R order, so the word is counted as-is and unpacked once at the end.
-fn mode(pixels: &[u32]) -> Option<u32> {
-    let mut counts: HashMap<u32, u32> = HashMap::new();
-    let mut best = 0;
-    let mut winner = 0;
-    for &pixel in pixels {
-        let entry = counts.entry(pixel).or_insert(0);
-        *entry += 1;
-        if *entry > best {
-            best = *entry;
-            winner = pixel;
-        }
-    }
-    (best > 0).then_some(winner)
-}
-
-fn to_rgb(packed: u32) -> Rgb {
-    Rgb::new(
-        ((packed >> 16) & 0xff) as u8,
-        ((packed >> 8) & 0xff) as u8,
-        (packed & 0xff) as u8,
-    )
 }
