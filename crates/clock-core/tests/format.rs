@@ -277,3 +277,64 @@ fn multiple_lines_share_snapshot_and_normalize_crlf() {
         ["00:00", "Friday", "2653.5"]
     );
 }
+
+fn day_lines(format: &str) -> Vec<String> {
+    let date = time::Date::from_calendar_date(2026, time::Month::October, 13).unwrap();
+    CompiledFormat::parse(format)
+        .unwrap()
+        .render_day(date)
+        .lines
+}
+
+#[test]
+fn a_day_leaves_out_every_line_with_a_time() {
+    // Date only.
+    assert_eq!(day_lines("%A %d %B %Y"), ["Tuesday 13 October 2026"]);
+    // Every time token; with no line left, the ISO week date.
+    for format in ["%H", "%I", "%M", "%S", "%p", "%H:%M:%S %p", "%H:%M\n%I %p"] {
+        assert_eq!(day_lines(format), ["2642.2"], "{format}");
+    }
+    // A time and a date on one line: the whole line goes, wherever the time is.
+    for format in ["%d/%m %H:%M", "%H:%M, %A", "week %V at %I"] {
+        assert_eq!(day_lines(format), ["2642.2"], "{format}");
+        assert_eq!(
+            day_lines(&format!("{format}\n%Y")),
+            ["2026"],
+            "{format} first"
+        );
+        assert_eq!(
+            day_lines(&format!("%Y\r\n{format}")),
+            ["2026"],
+            "{format} last"
+        );
+    }
+    // Several lines, in order.
+    assert_eq!(
+        day_lines("%A\n%H:%M\n%d %B\nweek %V\n%S\n%Y"),
+        ["Tuesday", "13 October", "week 42", "2026"]
+    );
+    // Text without any token is kept like a date.
+    assert_eq!(day_lines("Today:\n%H:%M"), ["Today:"]);
+}
+
+#[test]
+fn an_escaped_percent_is_not_a_time_token() {
+    assert_eq!(day_lines("%%H %%M %d"), ["%H %M 13"]);
+    assert_eq!(day_lines("100%%S\n%H:%M"), ["100%S"]);
+    // An escaped percent followed by a real time token.
+    assert_eq!(day_lines("%%%H\n%V"), ["42"]);
+}
+
+#[test]
+fn every_preset_gives_one_line_for_a_day() {
+    for preset in clock_core::format::PRESETS {
+        assert_eq!(day_lines(preset.format), ["2642.2"], "{}", preset.name);
+    }
+}
+
+#[test]
+fn a_day_is_not_limited_by_the_clocks_output_bound() {
+    let format = "%A ".repeat(85);
+    let text = day_lines(&format);
+    assert_eq!(text, ["Tuesday ".repeat(85)]);
+}
