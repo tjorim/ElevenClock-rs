@@ -50,7 +50,8 @@ With `CalendarKind::Popup`:
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock or appearance change | Redrawn by the existing clock and signal wake-ups |
-| It cannot be created, drawn or given the focus | Logged, and the Windows calendar opens instead. The overlays stay |
+| Windows refuses it the focus | Logged, and it stays open without the keyboard. A click on it gives it the keyboard; until then only a second click on the clock closes it |
+| It cannot be created or drawn | Logged, and the Windows calendar opens instead. The overlays stay |
 
 ### Keyboard
 
