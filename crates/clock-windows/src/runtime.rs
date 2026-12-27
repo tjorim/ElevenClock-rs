@@ -346,17 +346,6 @@ pub struct PopupLook {
     pub appearance: SystemAppearance,
 }
 
-/// Which calendar a click on the clock opens when the click action is the
-/// calendar. Not a user setting yet, so the app always uses the default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum CalendarKind {
-    /// The Windows calendar and notification center (Win+N).
-    #[default]
-    Windows,
-    /// The app's own pop-up beside the clicked clock.
-    Popup,
-}
-
 /// Which of a taskbar's overlay windows was clicked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClockSlot {
@@ -397,6 +386,8 @@ pub trait Platform {
     fn set_font_family(&mut self, _family: Option<&str>) -> bool {
         false
     }
+    /// Tell the clock what a click does, for its screen-reader help text.
+    fn set_click_action(&mut self, _action: &ClickAction) {}
     /// What the discovery helpers did so far, for diagnostics.
     fn discovery_health(&self) -> Health {
         Health::default()
@@ -658,7 +649,6 @@ pub struct Runtime<P: Platform> {
     discovery_disabled: bool,
     activation: ActivationGate,
     menu: ActivationGate,
-    calendar: CalendarKind,
     popup: Option<OpenPopup>,
     finished: bool,
     update_suspended: bool,
@@ -740,6 +730,7 @@ impl<P: Platform> Runtime<P> {
         let tracker = AppearanceTracker::new(platform.system_appearance());
         // A saved family override must reach the renderer before the first paint.
         platform.set_font_family(preferences.font_family());
+        platform.set_click_action(preferences.click_action());
         Self {
             worst_case: WorstCase::for_format(preferences.format()),
             platform,
@@ -772,7 +763,6 @@ impl<P: Platform> Runtime<P> {
             discovery_disabled: false,
             activation: ActivationGate::default(),
             menu: ActivationGate::default(),
-            calendar: CalendarKind::default(),
             popup: None,
             finished: false,
             update_suspended: false,
@@ -810,13 +800,6 @@ impl<P: Platform> Runtime<P> {
             monotonic: self.platform.monotonic(),
         }
     }
-    /// Choose what a calendar click opens. See [`CalendarKind`].
-    pub fn set_calendar(&mut self, calendar: CalendarKind) {
-        self.calendar = calendar;
-        if calendar == CalendarKind::Windows {
-            self.close_popup();
-        }
-    }
     pub fn is_finished(&self) -> bool {
         self.finished
     }
@@ -852,6 +835,9 @@ impl<P: Platform> Runtime<P> {
                 }
                 if self.state().preferences().font_family() != preferences.font_family() {
                     self.platform.set_font_family(preferences.font_family());
+                }
+                if self.state().preferences().click_action() != preferences.click_action() {
+                    self.platform.set_click_action(preferences.click_action());
                 }
                 self.dispatch(Event::PreferencesApplied(preferences));
                 self.reconcile_placement();
@@ -1695,11 +1681,12 @@ impl<P: Platform> Runtime<P> {
             self.activation.record(now);
             return;
         }
-        // The click action is the user's choice: the calendar, or launching a
-        // program or document. A failed launch never removes overlays — the
-        // native clock was never involved — it is logged generically (no path)
-        // and surfaced by the platform (a tray balloon on Windows).
+        // The click action is the user's choice. The notification strip is not
+        // the clock: it always opens notifications.
         match self.state().preferences().click_action() {
+            // A failed launch never removes overlays — the native clock was never
+            // involved — it is logged generically (no path) and surfaced by the
+            // platform (a tray balloon on Windows).
             ClickAction::Launch(path) if !notifications => {
                 let path = path.clone();
                 if self.platform.launch_program(&path) {
@@ -1709,19 +1696,17 @@ impl<P: Platform> Runtime<P> {
                 }
                 return;
             }
-            _ => {}
-        }
-        if !notifications && self.calendar == CalendarKind::Popup {
-            match self.open_popup(key, slot) {
+            ClickAction::AppCalendar if !notifications => match self.open_popup(key, slot) {
                 Ok(()) => {
                     self.activation.record(now);
                     return;
                 }
-                // The clock is fine, so it stays: only the calendar differs.
+                // The clock is fine, so it stays: the Windows calendar opens instead.
                 Err(reason) => logging::log(&format!(
                     "calendar pop-up could not open, using the Windows calendar: {reason}"
                 )),
-            }
+            },
+            _ => {}
         }
         match self.platform.open_calendar(key) {
             CalendarOutcome::Sent => self.activation.record(now),
@@ -1784,9 +1769,10 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
-    /// Close the pop-up once its clock is no longer where it was opened, and
-    /// redraw it when the date or appearance changed. The clock timer already
-    /// wakes at midnight, so the pop-up needs no timer of its own.
+    /// Close the pop-up once it is no longer the chosen action or its clock is no
+    /// longer where it was opened, and redraw it when the date or appearance
+    /// changed. The clock timer already wakes at midnight, so the pop-up needs no
+    /// timer of its own.
     fn sync_popup(&mut self) {
         let Some(popup) = self.popup else {
             return;
@@ -1798,6 +1784,7 @@ impl<P: Platform> Runtime<P> {
             OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
         );
         if !shown
+            || *self.state().preferences().click_action() != ClickAction::AppCalendar
             || self.faults.contains_key(&popup.key)
             || self.anchor(popup.key, popup.slot) != Some(popup.anchor)
         {

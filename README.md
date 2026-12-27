@@ -54,7 +54,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
 | Appearance | Primary display only or all displays; font size 6–24 pt; theme System, Light or Dark |
-| Interaction | What a left click on the clock does |
+| Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document |
 | Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
 | Support | Status, **Copy diagnostics**, the app version and update checks |
@@ -73,7 +73,10 @@ for registration, privacy and local preset details.
 
 On the taskbar:
 
-- **Left-click** the clock to open the Windows calendar and notifications.
+- **Left-click** the clock to open the Windows calendar and notifications. In
+  **Settings > Interaction** you can choose the ElevenClock calendar, which shows
+  ISO week numbers, instead; a left click then no longer opens Windows notifications,
+  so press **Win+N** for those.
 - **Right-click** the clock or the tray icon for **Settings**, **Pause clock
   replacement** (shows the Windows clock until you resume) and **Exit**.
 - Starting ElevenClock-rs again from the Start menu opens Settings for the clock that

@@ -4,7 +4,7 @@
 
 | Source | Result | Notes |
 | --- | --- | --- |
-| Left press **and** release inside an overlay | The configured click action: the Windows calendar (default — a single `SendInput` batch Win down, N down, N up, Win up) or `ShellExecuteW "open"` on the user's launch path (Settings → Interaction; surrounding quotes are dropped) | Mouse capture pairs press and release; release outside the slot or lost capture does nothing. A failed launch keeps the overlays, logs one generic line (no path) and shows a tray balloon, held until the icon returns if it is missing. When the clock is on the left of the taskbar and the Windows clock is covered, a click on that cover does the same thing. When covering is off, a click on the Windows clock reaches Windows |
+| Left press **and** release inside an overlay | The configured click action (Settings → Interaction): the Windows calendar (default — a single `SendInput` batch Win down, N down, N up, Win up), the [ElevenClock calendar](#elevenclock-calendar) or `ShellExecuteW "open"` on the user's launch path (surrounding quotes are dropped) | Mouse capture pairs press and release; release outside the slot or lost capture does nothing. A failed launch keeps the overlays, logs one generic line (no path) and shows a tray balloon, held until the icon returns if it is missing. When the clock is on the left of the taskbar and the Windows clock is covered, a click on that cover does the same thing. When covering is off, a click on the Windows clock reaches Windows |
 | A second activation within 400 ms | Ignored | Win+N toggles the flyout; a double click must not open and close it |
 | A click inside the grown notification-area strip ("Cover the notification area" on) | The overlay owns the click and opens the notification center (the Win+N batch the calendar action already sends): `HTTRANSPARENT` fallthrough proved unreliable for clicks on the field shell, so the strip is an ordinary part of the window and the loop synthesizes the action | One window, no extra surface; the tray buttons under the strip are not clickable; Show Desktop is never covered |
 | Calendar or notification-center activation while Ctrl, Shift, Alt, Win or N is physically held | Nothing sent, overlay unchanged, cooldown not consumed | A held modifier would form a different shortcut; the user's keys are never released by the app. A configured program or document launches regardless |
@@ -31,13 +31,13 @@ thread, needs no COM and cannot block the message loop; UIA is not used to *disc
 *invoke* the native clock from the click path. If a later build proves a supported UIA
 invoke, only `Platform::open_calendar` changes.
 
-## Built-in calendar pop-up (not offered yet)
+## ElevenClock calendar
 
-The app has its own month pop-up with ISO week numbers
-(`clock-windows::calendar`). No setting reaches it: `Runtime` keeps
-`CalendarKind::Windows`, so a click behaves as in the table above. It has keyboard and
-screen-reader support (below), which nobody has listened to with Narrator yet.
-With `CalendarKind::Popup`:
+*Open the ElevenClock calendar* (Settings → Interaction) opens the app's own month pop-up
+with ISO week numbers (`clock-windows::calendar`) instead of the Windows calendar. It is
+not the default. A left click then no longer opens Windows notifications: Win+N does, as
+does a click on the covered notification area. It has keyboard and screen-reader support
+(below), which nobody has listened to with Narrator yet. With this action:
 
 | Event | Result |
 | --- | --- |
@@ -47,6 +47,7 @@ With `CalendarKind::Popup`:
 | Escape, or focus going elsewhere | Closes it. A click that arrives within 400 ms of a focus loss is ignored |
 | It closes while it has the focus (Escape, the clock) | The focus returns to the window that had it before. After a click elsewhere it stays where the user put it |
 | Menu, notification-area strip | Closes it first |
+| Another click action is applied in Settings | Closes it |
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock or appearance change | Redrawn by the existing clock and signal wake-ups |
@@ -130,8 +131,10 @@ client.
   cover used when the custom clock is elsewhere is not a second clock element. A second
   clock is one.
 * **Name** = displayed text in reading order (`"12:34, 14/10/2026"`, trimmed, at most 256
-  characters). **ControlType** = Button. **AutomationId** = `ElevenClock.Clock`. Help text
-  "Opens the calendar and notifications, or the program chosen in Settings". Not keyboard focusable.
+  characters). **ControlType** = Button. **AutomationId** = `ElevenClock-rs.Clock`. Not keyboard focusable.
+* **Help text** says what the chosen action does: "Opens the Windows calendar and
+  notifications", "Opens the ElevenClock calendar" or "Opens the program or document
+  chosen in Settings" (never the path).
 * **Pattern choice: Invoke only.** There is no Value pattern (a second copy of the same
   text) and **no UIA event is ever raised**, so a per-second format cannot produce a
   stream of announcements; a screen reader reads the current text on demand.

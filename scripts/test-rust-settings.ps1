@@ -248,7 +248,7 @@ try {
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
     foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
-    foreach ($id in 1312, 1313, 1314, 1315, 1316) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
     Assert ((Control $window $PAGE.Support 1501) -ne [IntPtr]::Zero) 'Missing Support page'

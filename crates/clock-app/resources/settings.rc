@@ -111,14 +111,17 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI Variable Text"
 BEGIN
-    GROUPBOX "When the clock is clicked", -1, 4, 4, 316, 56
+    GROUPBOX "When the clock is clicked", -1, 4, 4, 316, 78
     AUTORADIOBUTTON "Open Windows ca&lendar (default)", 1312, 12, 18, 300, 12, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "&Open a program or document", 1313, 12, 32, 300, 12
-    LTEXT "Program or document pat&h:", -1, 4, 68, 150, 10
-    EDITTEXT 1314, 4, 80, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
-    PUSHBUTTON "&Browse…", 1315, 276, 79, 44, 16, WS_TABSTOP
-    LTEXT "", 1316, 4, 98, 316, 10
-    LTEXT "The action applies to every overlay; the tray menu and screen-reader Invoke do the same thing. A launch that fails keeps the overlay and says so in the tray.", -1, 4, 116, 316, 22
+    AUTORADIOBUTTON "Ope&n the ElevenClock calendar, with ISO week numbers", 1318, 12, 32, 300, 12
+    AUTORADIOBUTTON "&Open a program or document", 1313, 12, 62, 300, 12
+    // Drawn below the ElevenClock calendar. Text starts a new group, so it comes after the buttons.
+    LTEXT "A left click then no longer opens Windows notifications. Press Win+N to open them.", -1, 24, 46, 292, 12
+    LTEXT "Program or document pat&h:", -1, 4, 90, 150, 10
+    EDITTEXT 1314, 4, 102, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Browse…", 1315, 276, 101, 44, 16, WS_TABSTOP
+    LTEXT "", 1316, 4, 120, 316, 10
+    LTEXT "The action applies to every clock, and to Invoke from a screen reader. A launch that fails keeps the clock and says so in the tray.", -1, 4, 138, 316, 22
 END
 
 // Page 7: where the clock goes, on the taskbar or off it.

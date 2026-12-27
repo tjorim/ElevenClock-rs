@@ -63,7 +63,7 @@ jobs:
       # not a pass/fail check.
       - name: Lifecycle, second launch, close-to-background, Exit and Explorer restarts
         shell: pwsh
-        run: ./scripts/test-rust-lifecycle.ps1 -Executable 'target/${{ matrix.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle' -ObserveOverlays
+        run: ./scripts/test-rust-lifecycle.ps1 -Executable 'target/${{ matrix.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle' -ObserveOverlays -ClickCalendar
       # Real UI Automation calls against a controlled provider (hung, killed mid-call,
       # retained elements) and, with ELEVENCLOCK_RS_UIA_EXPLORER, against real Explorer
       # killed while a taskbar call is outstanding. Evidence JSON is uploaded.
@@ -85,7 +85,9 @@ jobs:
         with:
           name: calendar-${{ matrix.runner }}-${{ matrix.target }}
           retention-days: 14
-          path: native-evidence/calendar/
+          path: |
+            native-evidence/calendar/
+            native-evidence/lifecycle/
           if-no-files-found: warn
       # Run last because the overlay harness changes display scaling. Still collect
       # overlay evidence if an earlier desktop check fails; the job remains failed.

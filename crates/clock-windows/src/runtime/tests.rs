@@ -107,6 +107,8 @@ struct Fake {
     bounds_error: bool,
     overlay_failures: Vec<(TaskbarKey, Reason)>,
     calendar: CalendarOutcome,
+    /// Every click action announced for the help text.
+    click_actions: Vec<ClickAction>,
     /// Opening or redrawing the calendar pop-up fails.
     popup_fails: bool,
     /// Whether the next launch request is accepted by the shell.
@@ -147,6 +149,7 @@ impl Fake {
             bounds_error: false,
             overlay_failures: Vec::new(),
             calendar: CalendarOutcome::Sent,
+            click_actions: Vec::new(),
             popup_fails: false,
             launch_ok: false,
             menu_choice: None,
@@ -175,6 +178,9 @@ impl Platform for Fake {
     fn set_font_family(&mut self, family: Option<&str>) -> bool {
         self.families.push(family.map(str::to_owned));
         true
+    }
+    fn set_click_action(&mut self, action: &ClickAction) {
+        self.click_actions.push(action.clone());
     }
     fn shell_identity(&mut self) -> Option<ShellIdentity> {
         self.shell
@@ -3736,8 +3742,15 @@ fn placement_preferences_move_overlays_without_a_restart() {
 /// Two shown clocks with the pop-up chosen.
 fn with_popup() -> Runtime<Fake> {
     let mut runtime = shown(Monitors::All);
-    runtime.set_calendar(CalendarKind::Popup);
+    apply(&mut runtime, app_calendar());
+    take(&mut runtime);
     runtime
+}
+fn app_calendar() -> Preferences {
+    Preferences {
+        click_action: ClickAction::AppCalendar,
+        ..all_monitors()
+    }
 }
 /// The same, with the pop-up open beside the primary clock and the activation
 /// cooldown over.
@@ -3843,7 +3856,7 @@ fn the_popup_opens_beside_the_clicked_window_of_one_taskbar() {
         &mut runtime,
         Preferences {
             second_clock: true,
-            ..all_monitors()
+            ..app_calendar()
         },
     );
     let second = runtime.placed[&1].1.second.expect("a second clock").0;
@@ -3870,7 +3883,7 @@ fn the_popup_opens_beside_the_clicked_window_of_one_taskbar() {
         Preferences {
             clock_on_left: true,
             cover_windows_clock: true,
-            ..all_monitors()
+            ..app_calendar()
         },
     );
     let cover = runtime.placed[&1].1.native_cover.expect("a cover").0;
@@ -3974,7 +3987,7 @@ fn a_preference_that_moves_the_clock_closes_the_popup() {
         &mut runtime,
         Preferences {
             x_offset_dip: -40,
-            ..all_monitors()
+            ..app_calendar()
         },
     );
     assert_eq!(popup_calls(&take(&mut runtime)), vec![Call::ClosePopup]);
@@ -4092,8 +4105,64 @@ fn a_launch_click_action_never_opens_the_popup() {
 }
 
 #[test]
-fn going_back_to_the_windows_calendar_closes_the_popup() {
+fn choosing_another_action_closes_the_popup_and_is_used_by_the_next_click() {
+    for (action, expected) in [
+        (ClickAction::Calendar, Call::OpenCalendar(key(0, 1))),
+        (
+            ClickAction::Launch("C:\\Tools\\clock.bat".into()),
+            Call::Launch("C:\\Tools\\clock.bat".into()),
+        ),
+    ] {
+        let mut runtime = popup_open();
+        apply(
+            &mut runtime,
+            Preferences {
+                click_action: action,
+                ..all_monitors()
+            },
+        );
+        assert_eq!(popup_calls(&take(&mut runtime)), vec![Call::ClosePopup]);
+        // The pop-up that was open does not make this click a "close".
+        click(&mut runtime, 1);
+        assert_eq!(popup_calls(&take(&mut runtime)), vec![expected]);
+    }
+}
+
+#[test]
+fn applying_other_settings_leaves_the_popup_open() {
     let mut runtime = popup_open();
-    runtime.set_calendar(CalendarKind::Windows);
-    assert_eq!(take(&mut runtime), vec![Call::ClosePopup]);
+    apply(
+        &mut runtime,
+        Preferences {
+            update_check_enabled: true,
+            ..app_calendar()
+        },
+    );
+    assert!(popup_calls(&take(&mut runtime)).is_empty());
+}
+
+#[test]
+fn the_platform_is_told_the_click_action_for_the_help_text() {
+    let mut runtime = shown(Monitors::All);
+    apply(&mut runtime, app_calendar());
+    // Unrelated settings do not repeat it.
+    apply(
+        &mut runtime,
+        Preferences {
+            update_check_enabled: true,
+            ..app_calendar()
+        },
+    );
+    let launch = ClickAction::Launch("C:\\Tools\\clock.bat".into());
+    apply(
+        &mut runtime,
+        Preferences {
+            click_action: launch.clone(),
+            ..all_monitors()
+        },
+    );
+    assert_eq!(
+        runtime.platform.click_actions,
+        vec![ClickAction::Calendar, ClickAction::AppCalendar, launch]
+    );
 }
