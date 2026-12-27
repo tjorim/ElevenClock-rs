@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateTemplate, templateLinks, parseTemplateLink, splitFormat, createTemplateLoader } from '../site/src/scripts/template.js';
+import {
+  validateTemplate, templateLinks, parseTemplateLink, splitFormat, createTemplateLoader,
+  sharedLinks, parseSharedLink, VIEWS, SPACINGS, HIDEABLE, CALENDAR_THEMES,
+} from '../site/src/scripts/template.js';
+import { COLOR_FIELDS } from '../site/src/scripts/theme.js';
+import { designLinks } from '../site/src/scripts/share.js';
+import { readFile } from 'node:fs/promises';
+
+// clock-core's design tests read the same file.
+const designs = JSON.parse(await readFile(new URL('../crates/clock-core/tests/fixtures/share-link-vectors.json', import.meta.url), 'utf8'));
+const WEB = 'https://tjorim.github.io/ElevenClock-rs/#';
 test('template codec matches the app contract and retains literal Unicode text', () => {
   const value = { format: '%H:%M\né & 日 %%', font: 12 };
   const links = templateLinks(value);
@@ -55,4 +65,79 @@ test('website and app share one template contract (crates/clock-core/tests/fixtu
     assert.equal(templateLinks({ format, font }).app, written);
   }
   for (const link of vectors.reject) assert.throws(() => parseTemplateLink(link));
+});
+
+test('website and app agree on version 2 links', () => {
+  for (const { about, link, written = link, design } of designs.accept) {
+    const web = written.replace('elevenclock://template?v=', `${WEB}template=`);
+    assert.deepEqual(parseSharedLink(link), design, about);
+    assert.deepEqual(sharedLinks(design), { web, app: written }, about);
+    assert.deepEqual(parseSharedLink(web), design, about);
+  }
+  for (const { about, link } of designs.reject) {
+    assert.throws(() => parseSharedLink(link), error => {
+      // Fixed words, whatever the link says.
+      assert.match(error.message, /^(Invalid template link|This template link is too long|Use an ElevenClock template link)\.$/, about);
+      return true;
+    }, about);
+  }
+});
+
+test('the website neither opens nor offers version 2 yet', () => {
+  for (const { about, link, design } of designs.accept) {
+    assert.throws(() => parseTemplateLink(link), about);
+    assert.match(designLinks({ clock: design, calendar: design.calendar }).web, /#template=1&/, about);
+  }
+});
+
+test('without a calendar a design is a version 1 link', () => {
+  const clock = { format: '%H:%M', font: 12 };
+  assert.deepEqual(sharedLinks(clock), templateLinks(clock));
+  assert.deepEqual(parseSharedLink(sharedLinks(clock).web), clock);
+});
+
+test('the writer refuses what no link can hold', () => {
+  const colors = Object.fromEntries(COLOR_FIELDS.map(field => [field, '#000000']));
+  const calendar = { view: 'month', spacing: 'comfortable', hide: [], theme: 'custom', custom: { name: 'a', ...colors } };
+  const write = change => () => sharedLinks({ format: '%H', font: 9, calendar: { ...calendar, ...change } });
+  write({})();
+  for (const change of [{ view: 'week' }, { spacing: 'cosy' }, { hide: ['clock'] }, { theme: 'Harbor' },
+    { custom: { ...calendar.custom, name: ' a' } }, { custom: { ...calendar.custom, text: 'red' } },
+    { custom: { ...calendar.custom, corner_radius: 13 } }]) assert.throws(write(change), JSON.stringify(change));
+  const long = '\u{1F550}';
+  assert.throws(() => sharedLinks({ format: long.repeat(256), font: 9, calendar: { ...calendar,
+    custom: { name: long.repeat(48), ...colors, font: long.repeat(128) } } }), /too long/);
+});
+
+test('generated designs survive both link forms', () => {
+  // A fixed seed, so that a failure happens again.
+  let state = 284;
+  const random = below => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor(state / 2 ** 32 * below);
+  };
+  const pick = list => list[random(list.length)];
+  const some = (list, length) => Array.from({ length }, () => pick(list)).join('');
+  const text = [...'aZ09 &=#%+?/\\<>"\'.,~é日\u{1F550}\u00A0\uFEFF'];
+  const name = longest => `n${some(text, random(longest - 2))}n`;
+  const color = () => `#${some([...'0123456789ABCDEF'], 6)}`;
+  for (let round = 0; round < 500; round++) {
+    const design = {
+      format: some(['%H', '%M', '%-d', '%B', '%%', ' ', ':', '&', '=', '#', '+', 'é', '日'], 1 + random(20))
+        + pick(['', '\n%a', '\nx']),
+      font: 6 + random(19),
+    };
+    if (random(4)) {
+      const theme = pick(CALENDAR_THEMES);
+      design.calendar = {
+        view: pick(VIEWS), spacing: pick(SPACINGS), hide: HIDEABLE.filter(() => random(2)), theme,
+      };
+      if (theme === 'custom') {
+        design.calendar.custom = { name: name(48), ...Object.fromEntries(COLOR_FIELDS.map(field => [field, color()])) };
+        if (random(2)) design.calendar.custom.font = name(64);
+        if (random(2)) design.calendar.custom.corner_radius = random(13);
+      }
+    }
+    for (const link of Object.values(sharedLinks(design))) assert.deepEqual(parseSharedLink(link), design, link);
+  }
 });
