@@ -193,6 +193,19 @@ Any other argument is passed on to the app unchanged.
   you move the files, users who start the launcher from the new location pick up the new
   source; for the others, run `--source <new path>` once.
 
+## What users see after an update
+
+A managed copy shows no update controls, but tells users what changed in releases that have
+something to tell: a banner in Settings and an item in the clock's menu until they open or
+dismiss it, and for some releases one Windows notification, typically at the sign-in that
+installed the update. Only a click makes a request: the user's browser opens
+`https://tjorim.github.io/ElevenClock-rs/docs/whats-new/`. Someone who has
+never opened Settings hears nothing of the update from 0.5.0, which left no trace of its
+use, but does hear of later ones. To turn off the notification for every user of a PC, set
+`DisableWhatsNewNotification` (`REG_DWORD` 1) under
+`HKLM\Software\Policies\ElevenClock-rs`; see
+[Notification after an update](design/interaction.md#notification-after-an-update).
+
 ## Login startup
 
 Users turn this on themselves in **Settings > Startup**, as with the normal app. It is off

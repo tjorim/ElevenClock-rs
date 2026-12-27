@@ -61,6 +61,7 @@ public static class PolicyWindow {
 '@
 $updateControls = 1108, 1109, 1110  # GitHub Releases, Check now, the automatic checkbox
 $policyNote = 1111
+$whatsNew = 1510
 function Item([int]$Id) { [PolicyWindow]::GetDlgItem($window, $Id) }
 function Page-Item([int]$Page, [int]$Id) { [PolicyWindow]::GetDlgItem((Item $Page), $Id) }
 function Click([IntPtr]$Button) { [PolicyWindow]::SendMessageW($Button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }  # BM_CLICK
@@ -91,7 +92,8 @@ function Assert-Available([string]$When) {
     foreach ($id in $updateControls) {
         Assert ([PolicyWindow]::IsWindowVisible((Page-Item 114 $id))) "Update control $id must be visible ($When)"
     }
-    Assert (($cycle -join ',') -like '*,1506,1108,1109,1110,1003,*') "The update controls must be the last Support tab stops ($When): $($cycle -join ',')"
+    Assert ([PolicyWindow]::IsWindowVisible((Page-Item 114 $whatsNew))) "What's new must be visible ($When)"
+    Assert (($cycle -join ',') -like '*,1506,1510,1108,1109,1110,1003,*') "The update controls must be the last Support tab stops ($When): $($cycle -join ',')"
     Assert (![PolicyWindow]::IsWindowVisible((Page-Item 114 $policyNote))) "The policy note must be hidden ($When)"
 }
 function Assert-Blocked([string]$When) {
@@ -99,6 +101,9 @@ function Assert-Blocked([string]$When) {
     Wait-Until { (Report).Contains('Update checks: disabled (policy)') } "the policy in diagnostics ($When)"
     $cycle = [PolicyWindow]::TabCycle($window)
     Assert ($cycle -contains 1003) "The tab cycle must reach Exit ($When): $($cycle -join ',')"
+    # What's new does not depend on the update check.
+    Assert ([PolicyWindow]::IsWindowVisible((Page-Item 114 $whatsNew))) "What's new must stay visible ($When)"
+    Assert ($cycle -contains $whatsNew) "What's new must stay a tab stop ($When): $($cycle -join ',')"
     foreach ($id in $updateControls) {
         Assert (![PolicyWindow]::IsWindowVisible((Page-Item 114 $id))) "The policy must hide update control $id ($When)"
         Assert ($cycle -notcontains $id) "Hidden update control $id must not be a tab stop ($When)"

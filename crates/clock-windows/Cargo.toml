@@ -6,6 +6,11 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Debug builds for the desktop checks: there is something to announce whatever the
+# release versions in `whats_new` are.
+whats-new-test = []
+
 [dependencies]
 # RFC 2822 `Date` headers from the manual release check.
 time = { workspace = true, features = ["parsing"] }
