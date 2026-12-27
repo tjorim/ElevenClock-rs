@@ -268,7 +268,7 @@ pub trait RunKey {
     fn remove(&mut self) -> Result<(), StartupError>;
 }
 
-/// What the Startup page reads and does, built over a [`RunKey`].
+/// What the General page reads and does, built over a [`RunKey`].
 pub struct StartupController<K> {
     key: K,
     executable: PathBuf,
