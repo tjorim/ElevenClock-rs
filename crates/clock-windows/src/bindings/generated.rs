@@ -344,6 +344,11 @@ pub unsafe fn DispatchMessageW(lpmsg: *const MSG) -> LRESULT {
     unsafe { DispatchMessageW(lpmsg) }
 }
 #[inline]
+pub unsafe fn DwmFlush() -> windows_core::HRESULT {
+    windows_core::link!("dwmapi.dll" "system" fn DwmFlush() -> windows_core::HRESULT);
+    unsafe { DwmFlush() }
+}
+#[inline]
 pub unsafe fn DwmSetWindowAttribute(
     hwnd: HWND,
     dwattribute: DWORD,
