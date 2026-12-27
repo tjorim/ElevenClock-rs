@@ -806,7 +806,7 @@ mod tests {
         preferences_store::{MemoryPreferencesStore, StoredPreferences},
         render::PixelSize,
     };
-    use clock_core::CalendarSpacing;
+    use clock_core::{CalendarSpacing, CalendarView};
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -1388,13 +1388,13 @@ mod tests {
             CalendarSpacing::Compact,
             CalendarSpacing::Comfortable,
         ] {
-            for bits in (0..16u8).rev() {
+            for bits in (0..32u8).rev() {
                 let options = CalendarOptions {
                     spacing,
                     hide_today: bits & 1 != 0,
                     hide_selected_day: bits & 2 != 0,
                     hide_week_numbers: bits & 4 != 0,
-                    three_months: bits & 8 != 0,
+                    view: CalendarView::ALL[usize::from(bits / 8)],
                 };
                 c.set_calendar_options(options);
                 assert!(c.is_dirty(), "{options:?}");

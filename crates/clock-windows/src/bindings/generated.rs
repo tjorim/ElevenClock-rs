@@ -2110,6 +2110,7 @@ pub type D2D1_SIZE_U = D2D_SIZE_U;
 pub type D2D1_TAG = u64;
 pub type D2D1_TEXT_ANTIALIAS_MODE = i32;
 pub const D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE: D2D1_TEXT_ANTIALIAS_MODE = 1;
+pub const D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE: D2D1_TEXT_ANTIALIAS_MODE = 2;
 pub const D2DERR_RECREATE_TARGET: windows_core::HRESULT =
     windows_core::HRESULT(0x8899000C_u32 as _);
 #[repr(C)]
@@ -2668,6 +2669,14 @@ impl ID2D1RenderTarget {
             );
         }
     }
+    pub unsafe fn SetTransform(&self, transform: *const windows_numerics::Matrix3x2) {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTransform)(
+                windows_core::Interface::as_raw(self),
+                transform,
+            );
+        }
+    }
     pub unsafe fn SetTextAntialiasMode(&self, textantialiasmode: D2D1_TEXT_ANTIALIAS_MODE) {
         unsafe {
             (windows_core::Interface::vtable(self).SetTextAntialiasMode)(
@@ -2775,7 +2784,8 @@ pub struct ID2D1RenderTarget_Vtbl {
         D2D1_DRAW_TEXT_OPTIONS,
     ),
     DrawGlyphRun: usize,
-    SetTransform: usize,
+    pub SetTransform:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *const windows_numerics::Matrix3x2),
     GetTransform: usize,
     SetAntialiasMode: usize,
     GetAntialiasMode: usize,
@@ -3782,6 +3792,17 @@ impl IDWriteTextLayout {
             )
         }
     }
+    pub unsafe fn GetOverhangMetrics(
+        &self,
+        overhangs: *mut DWRITE_OVERHANG_METRICS,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetOverhangMetrics)(
+                windows_core::Interface::as_raw(self),
+                overhangs as _,
+            )
+        }
+    }
 }
 #[repr(C)]
 pub struct IDWriteTextLayout_Vtbl {
@@ -3822,7 +3843,10 @@ pub struct IDWriteTextLayout_Vtbl {
         *mut core::ffi::c_void,
         *mut DWRITE_TEXT_METRICS,
     ) -> windows_core::HRESULT,
-    GetOverhangMetrics: usize,
+    pub GetOverhangMetrics: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut DWRITE_OVERHANG_METRICS,
+    ) -> windows_core::HRESULT,
     GetClusterMetrics: usize,
     DetermineMinWidth: usize,
     HitTestPoint: usize,
@@ -6978,6 +7002,7 @@ pub const WM_LBUTTONUP: i32 = 514;
 pub const WM_MOUSEACTIVATE: i32 = 33;
 pub const WM_MOUSELEAVE: i32 = 675;
 pub const WM_MOUSEMOVE: i32 = 512;
+pub const WM_MOUSEWHEEL: i32 = 522;
 pub const WM_NCDESTROY: i32 = 130;
 pub const WM_NEXTDLGCTL: i32 = 40;
 pub const WM_NOTIFY: i32 = 78;

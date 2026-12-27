@@ -420,7 +420,7 @@ impl IGridProvider_Impl for ElementProvider_Impl {
                 snapshot
                     .state
                     .grid_at(place)?
-                    .weeks
+                    .weeks()
                     .get(row)?
                     .days
                     .get(column)
@@ -897,11 +897,11 @@ mod tests {
         wide.layout = CalendarLayout::new(
             96,
             clock_core::CalendarOptions {
-                three_months: true,
+                view: clock_core::CalendarView::SideBySide,
                 ..Default::default()
             },
         );
-        wide.state.set_months(3);
+        wide.state.set_view(clock_core::CalendarView::SideBySide);
         accessible.set(wide.clone());
         let root = root(&accessible);
         let top = children(&root);
@@ -958,7 +958,7 @@ mod tests {
         assert_eq!(name(november).err().map(|error| error.code()), Some(gone));
         assert_eq!(name(december).unwrap(), "December 2026");
         // One month again: none of the three is left.
-        wide.state.set_months(1);
+        wide.state.set_view(clock_core::CalendarView::Month);
         accessible.set(wide);
         assert_eq!(name(december).err().map(|error| error.code()), Some(gone));
     }
@@ -1082,6 +1082,60 @@ mod tests {
                     .map(|e| e.code()),
                 Some(gone)
             );
+        }
+    }
+
+    #[test]
+    fn the_tall_views_serve_their_grids_and_months() {
+        use clock_core::{CalendarOptions, CalendarView};
+        let accessible = accessible(std::ptr::null_mut());
+        let tall = |view| {
+            let mut tall = snapshot(d(2026, 12, 27));
+            tall.layout = CalendarLayout::new(
+                96,
+                CalendarOptions {
+                    view,
+                    ..Default::default()
+                },
+            );
+            tall.state.set_view(view);
+            tall
+        };
+        accessible.set(tall(CalendarView::Continuous));
+        let fragments = children(&root(&accessible));
+        let grid = &fragments[3];
+        let cells: IGridProvider = pattern(grid, UIA_GridPatternId).unwrap();
+        let table: ITableProvider = pattern(grid, UIA_TablePatternId).unwrap();
+        let month = children(grid).swap_remove(7);
+        assert_eq!(name(&month).unwrap(), "November 2026");
+        assert!(pattern::<IGridItemProvider>(&month, UIA_GridItemPatternId).is_err());
+        // SAFETY: in-process providers.
+        unsafe {
+            assert_eq!(cells.RowCount().unwrap(), 10);
+            assert_eq!(names(table.GetRowHeaders().unwrap()).len(), 10);
+            let day: IRawElementProviderFragment = cells.GetItem(9, 6).unwrap().cast().unwrap();
+            assert_eq!(name(&day).unwrap(), "Sunday 24 January 2027, week 3");
+        }
+
+        accessible.set(tall(CalendarView::Stacked));
+        let gone = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+        assert_eq!(name(&month).err().map(|error| error.code()), Some(gone));
+        assert_eq!(name(grid).err().map(|error| error.code()), Some(gone));
+        let fragments = children(&root(&accessible));
+        let november = &fragments[3];
+        let cells: IGridProvider = pattern(november, UIA_GridPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            assert_eq!(cells.RowCount().unwrap(), 3);
+            assert!(cells.GetItem(3, 0).is_err());
+            assert!(cells.GetItem(2, 1).is_err(), "1 December is December's");
+            let day: IRawElementProviderFragment = cells.GetItem(2, 0).unwrap().cast().unwrap();
+            assert_eq!(name(&day).unwrap(), "Monday 30 November 2026, week 49");
+            let item: IGridItemProvider = pattern(&day, UIA_GridItemPatternId).unwrap();
+            assert_eq!((item.Row().unwrap(), item.Column().unwrap()), (2, 0));
+            let headers: ITableItemProvider = pattern(&day, UIA_TableItemPatternId).unwrap();
+            assert_eq!(names(headers.GetRowHeaderItems().unwrap()), ["Week 49"]);
+            assert_eq!(names(headers.GetColumnHeaderItems().unwrap()), ["Monday"]);
         }
     }
 }

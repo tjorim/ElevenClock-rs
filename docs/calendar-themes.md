@@ -41,11 +41,11 @@ the folder if needed and opens it. One file is one theme:
 | `name` | Yes | The name in the list: 1 to 48 characters, without spaces at either end |
 | `background` | Yes | The calendar's background |
 | `text` | Yes | Month, days of the month, buttons and the selected day's text box |
-| `muted_text` | Yes | Weekday names and days of the neighbouring months |
+| `muted_text` | Yes | Weekday names, days of other months and the line between months |
 | `week_numbers` | Yes | ISO week numbers |
 | `today` | Yes | The mark and text of today |
 | `selected` | Yes | The fill of the selected day |
-| `border` | Yes | Outlines of the buttons and the box of the selected day, and the dividing lines |
+| `border` | Yes | Outlines of the buttons, the box of the selected day and the current month's name strip, and the dividing lines |
 | `font` | No | The family name of an installed font, 1 to 128 characters |
 | `corner_radius` | No | Rounding of highlights and buttons, 0 to 12 pixels at 100% scaling |
 

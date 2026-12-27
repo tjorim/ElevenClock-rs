@@ -54,7 +54,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
 | Appearance | Primary display only or all displays; font family, size 6–24 pt, bold, italic and alignment; theme System, Light, Dark or Match taskbar; a custom text color and background color |
-| Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md), spacing, months and parts for the ElevenClock calendar |
+| Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md), spacing, view and parts for the ElevenClock calendar |
 | Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
 | Support | Status, **Copy diagnostics**, the app version and update checks |
@@ -83,10 +83,12 @@ On the taskbar:
   clipboard; selecting a day copies nothing. Lines of your format that show a time are
   left out, and if no date is left, you get the ISO week date.
 - The ElevenClock calendar has built-in and [custom themes](docs/calendar-themes.md).
-  It shows one month, or the previous and next month beside it where the display has
-  room. Its spacing can be compact, comfortable or large, with larger text. The week numbers,
-  the **Today** button and the selected day with **Copy** can each be hidden; without week
-  numbers the window is narrower, and **T** and **Ctrl+C** keep working.
+  It shows one month, or where the display has room ten weeks in a tall window (as
+  continuous weeks or as months stacked) or the previous and next month beside it. The
+  mouse wheel changes the month. Its spacing can be compact, comfortable or large, with
+  larger text. The week numbers, the **Today** button and the selected day with **Copy**
+  can each be hidden; without week numbers the window is narrower, and **T** and
+  **Ctrl+C** keep working.
 - **Right-click** the clock or the tray icon for **Settings**, **Pause clock
   replacement** (shows the Windows clock until you resume) and **Exit**.
 - Starting ElevenClock-rs again from the Start menu opens Settings for the clock that

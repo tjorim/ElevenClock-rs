@@ -213,8 +213,58 @@ impl CalendarSpacing {
     }
 }
 
-/// How the ElevenClock calendar is spaced, which of its parts it shows and how
-/// many months. The default is comfortable, with everything shown, one month.
+/// Which days the ElevenClock calendar has on screen.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarView {
+    /// The six weeks of one month.
+    #[default]
+    Month,
+    /// Ten weeks in one grid, around the month of the selected day.
+    Continuous,
+    /// Ten rows under month headings: the selected day's month, the end of the
+    /// one before and the start of the one after.
+    Stacked,
+    /// The previous, the selected day's and the next month beside each other.
+    SideBySide,
+}
+
+impl CalendarView {
+    /// In the order Settings lists them.
+    pub const ALL: [Self; 4] = [
+        Self::Month,
+        Self::Continuous,
+        Self::Stacked,
+        Self::SideBySide,
+    ];
+
+    /// The view that `stored` names; the default is never stored.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored {
+            "continuous" => Some(Self::Continuous),
+            "stacked" => Some(Self::Stacked),
+            "side_by_side" => Some(Self::SideBySide),
+            _ => None,
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Month => None,
+            Self::Continuous => Some("continuous"),
+            Self::Stacked => Some("stacked"),
+            Self::SideBySide => Some("side_by_side"),
+        }
+    }
+
+    /// Whether it is one of the two that show ten rows of weeks.
+    pub const fn is_tall(self) -> bool {
+        matches!(self, Self::Continuous | Self::Stacked)
+    }
+}
+
+/// How the ElevenClock calendar is spaced, which of its parts it shows and which
+/// view. The default is comfortable, with everything shown, one month.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct CalendarOptions {
     pub spacing: CalendarSpacing,
@@ -224,8 +274,7 @@ pub struct CalendarOptions {
     pub hide_selected_day: bool,
     /// Leave out the column of ISO week numbers and its dividing line.
     pub hide_week_numbers: bool,
-    /// Show the previous and next month beside the selected day's.
-    pub three_months: bool,
+    pub view: CalendarView,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
