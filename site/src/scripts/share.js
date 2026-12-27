@@ -1,7 +1,7 @@
 // The links of the design page: making them and opening them. This is the one
-// place that knows what a link carries. Version 1 carries the clock only; a
-// version that carries the calendar and its colors is added here and in
-// template.js.
+// place that says what the page's link carries: the clock only, as version 1.
+// template.js also has the version with the calendar (sharedLinks and
+// parseSharedLink), which the page does not offer until the app opens it.
 import { WEB_PREFIX, MAX_FORMAT_CHARS, templateLinks, createTemplateLoader } from './template.js';
 
 export const designLinks = design => templateLinks(design.clock);

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod calendar;
+pub mod design;
 pub mod error;
 pub mod format;
 pub use format::{CompiledFormat, FormatError, FormatErrorKind};
@@ -11,6 +12,7 @@ pub use model::*;
 
 pub mod preferences;
 pub mod template;
+pub mod theme;
 pub use preferences::{
     BuiltInTheme, CLOCK_THEME, CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView,
     ClickAction, ClockLocation, EXTRA_WIDTH_MAX, FontColor, Monitors, Preferences,

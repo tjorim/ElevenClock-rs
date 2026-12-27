@@ -25,6 +25,8 @@ pub enum TemplateError {
     TooManyLines,
     /// The estimated expanded text exceeds the rendered-text limit.
     TooLong,
+    /// A [design](crate::design) whose link would exceed [`MAX_LINK_BYTES`].
+    LinkTooLong,
 }
 impl fmt::Display for TemplateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -32,6 +34,7 @@ impl fmt::Display for TemplateError {
             Self::Invalid => "This template is invalid or uses an unsupported version.",
             Self::TooManyLines => "Templates support at most two lines.",
             Self::TooLong => "This format expands to too much text for a template.",
+            Self::LinkTooLong => "This design is too long for a share link.",
         })
     }
 }
@@ -101,20 +104,15 @@ impl ClockTemplate {
         format!("{WEB_PREFIX}{}", self.query("template"))
     }
 
+    /// Read a link that reached the app. Every way in comes through here, and it
+    /// reads version 1 only: the app does not open version 2 links until Settings
+    /// can show what they change. [`SharedDesign`](crate::design::SharedDesign)
+    /// reads both.
     pub fn from_link(link: &str) -> Result<Self, TemplateError> {
         if link.len() > MAX_LINK_BYTES {
             return Err(TemplateError::Invalid);
         }
-        let (query, version_key) = if let Some(query) = link
-            .strip_prefix(APP_PREFIX)
-            .or_else(|| link.strip_prefix("elevenclock://template/?"))
-        {
-            (query, "v")
-        } else if let Some(query) = link.strip_prefix(WEB_PREFIX) {
-            (query, "template")
-        } else {
-            return Err(TemplateError::Invalid);
-        };
+        let (query, version_key) = split_prefix(link)?;
         let mut version = None;
         let mut format = None;
         let mut font = None;
@@ -146,7 +144,21 @@ impl ClockTemplate {
     }
 }
 
-fn encode(value: &str) -> String {
+/// The part after a supported prefix, and the name of its version field.
+pub(crate) fn split_prefix(link: &str) -> Result<(&str, &str), TemplateError> {
+    if let Some(query) = link
+        .strip_prefix(APP_PREFIX)
+        .or_else(|| link.strip_prefix("elevenclock://template/?"))
+    {
+        Ok((query, "v"))
+    } else if let Some(query) = link.strip_prefix(WEB_PREFIX) {
+        Ok((query, "template"))
+    } else {
+        Err(TemplateError::Invalid)
+    }
+}
+
+pub(crate) fn encode(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
@@ -158,7 +170,7 @@ fn encode(value: &str) -> String {
     }
     encoded
 }
-fn decode(value: &str) -> Result<String, TemplateError> {
+pub(crate) fn decode(value: &str) -> Result<String, TemplateError> {
     let mut bytes = Vec::new();
     let mut input = value.bytes();
     while let Some(byte) = input.next() {

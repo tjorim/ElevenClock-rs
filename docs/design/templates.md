@@ -79,6 +79,50 @@ Date and time page. The clock changes only after the normal validation, fit chec
 save and **Apply** path. Cancel discards the imported draft. Unsupported saved
 preference versions continue to block Apply, including template imports.
 
+## Version 2: the clock and the calendar
+
+**The app does not open version 2 links yet**, and the website offers none. Settings
+must first be able to show what such a link changes
+([#284](https://github.com/tjorim/ElevenClock-rs/issues/284)). The website and the app
+already read and write the format, so that both sides agree before either uses it.
+
+The prefixes are those of version 1, with `template=2` or `v=2`. These are a built-in
+theme and colors of your own:
+
+```text
+elevenclock://template?v=2&format=%25H%3A%25M&font=9&view=month&spacing=comfortable&hide=&calendar=harbor
+elevenclock://template?v=2&format=%25H%3A%25M&font=9&view=stacked&spacing=compact&hide=today,weeks&calendar=custom&name=Ocean&background=%230B1D2A&text=%23EEF6FB&muted_text=%239FB6C6&week_numbers=%236FD6C9&today=%23FFC15E&selected=%231F4E73&border=%232C4356&calendar_font=Segoe%20UI&corner_radius=8
+```
+
+The fields are written in the order below. Only the last two may be left out of a link
+with `calendar=custom`; the fields after `calendar` appear in no other link.
+
+| Field | Value |
+| --- | --- |
+| `format`, `font` | The clock's format and size, as in version 1. There is no `theme` |
+| `view` | `month`, `continuous`, `stacked` or `side_by_side` |
+| `spacing` | `compact`, `comfortable` or `large` |
+| `hide` | Any of `today`, `selected` and `weeks`, in this order, with commas; may be empty |
+| `calendar` | `follow`, `harbor`, `paper`, `forest`, `plum` or `custom` |
+| `name` | The theme's name |
+| `background`, `text`, `muted_text`, `week_numbers`, `today`, `selected`, `border` | A color as `#RRGGBB`, written in capitals |
+| `calendar_font` | Optional. The theme file's `font`; a link's `font` is the clock's size |
+| `corner_radius` | Optional, 0 to 12 |
+
+The name, colors, font and radius follow the rules of a
+[theme file](../calendar-themes.md), so that any accepted link can become one. Text is
+percent-encoded. The values of `view`, `spacing`, `hide` and `calendar` and all numbers
+are read only as written above, so that a comma or a field name cannot arrive in
+disguise. A theme's name may look like markup or a path: it is text to show, never a
+file name as it stands.
+
+Both forms of a design must fit in 4,096 bytes. Very long text outside the Latin
+alphabet can exceed that, and then there is no link at all, rather than one that only
+the app form can carry.
+
+A design without the calendar is a version 1 link: older apps refuse version 2, so
+including the calendar has to be the sender's choice.
+
 ## Windows link registration
 
 The per-user installer registers `elevenclock:` under
