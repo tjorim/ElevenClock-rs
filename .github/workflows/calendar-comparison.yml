@@ -1,0 +1,71 @@
+# Temporary: compares three builds of the calendar pop-up (issues #239 and #240) on real
+# Windows desktops. It belongs to the experiment and must not reach `main`.
+name: Calendar pop-up comparison
+
+on:
+  pull_request:
+    paths:
+      - 'experiments/settings-ui/**'
+      - 'crates/clock-core/**'
+      - 'crates/clock-windows/**'
+      - '.github/workflows/calendar-comparison.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calendar-comparison-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-11-arm
+            arch: arm64
+          - runner: windows-2025
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: experiments/settings-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: experiments/settings-ui
+          cache-on-failure: true
+      - run: cargo build --release --locked -p calendar-custom -p calendar-gpui -p calendar-winui
+      - name: Install the Windows App Runtime
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall.exe'
+          Invoke-WebRequest 'https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-${{ matrix.arch }}.exe' -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "Unexpected signature: $($signature.Status)" }
+          $time = Measure-Command { $script:p = Start-Process $installer -ArgumentList '--quiet' -PassThru -Wait }
+          "Installer: $((Get-Item $installer).Length) bytes, exit $($p.ExitCode), $([int]$time.TotalSeconds) s"
+          if ($p.ExitCode -ne 0) { throw 'Runtime install failed' }
+          powershell -NoProfile -Command 'Get-AppxPackage *WindowsAppRuntime* | ForEach-Object { "$($_.PackageFullName)" }'
+
+      - name: Open, use, measure and close each calendar
+        run: ./scripts/test-calendars.ps1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: calendar-${{ matrix.runner }}
+          retention-days: 30
+          path: experiments/settings-ui/results-calendar/
+          if-no-files-found: error
+      # The programs themselves, to try on a real PC later.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: calendar-programs-${{ matrix.arch }}
+          retention-days: 30
+          path: experiments/settings-ui/target/release/calendar-*.exe
