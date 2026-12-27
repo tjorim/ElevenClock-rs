@@ -222,6 +222,8 @@ pub struct CalendarOptions {
     pub hide_today: bool,
     /// Leave out the selected day in the clock format and its Copy button.
     pub hide_selected_day: bool,
+    /// Leave out the column of ISO week numbers and its dividing line.
+    pub hide_week_numbers: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

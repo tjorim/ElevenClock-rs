@@ -115,10 +115,10 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI Variable Text"
 BEGIN
-    GROUPBOX "When the clock is clicked", -1, 4, 4, 316, 124
+    GROUPBOX "When the clock is clicked", -1, 4, 4, 316, 139
     AUTORADIOBUTTON "Open Windows ca&lendar (default)", 1312, 12, 18, 300, 12, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Ope&n the ElevenClock calendar, with ISO week numbers", 1318, 12, 32, 300, 12
-    AUTORADIOBUTTON "&Open a program or document", 1313, 12, 112, 300, 12
+    AUTORADIOBUTTON "&Open a program or document", 1313, 12, 127, 300, 12
     // Drawn below the ElevenClock calendar. Text starts a new group, so it comes after the buttons.
     LTEXT "A left click then no longer opens Windows notifications. Press Win+N to open them.", -1, 24, 46, 292, 12
     LTEXT "Calendar &theme:", -1, 24, 62, 62, 10
@@ -127,13 +127,15 @@ BEGIN
     LTEXT "", 1331, 24, 77, 292, 18, SS_NOPREFIX
     LTEXT "S&pacing:", -1, 24, 99, 30, 10
     COMBOBOX 1353, 56, 97, 62, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "Show Toda&y button", 1351, 124, 97, 78, 12, WS_TABSTOP
-    AUTOCHECKBOX "Show selecte&d day and Copy", 1352, 206, 97, 112, 12, WS_TABSTOP
-    LTEXT "Program or document pat&h:", -1, 4, 136, 150, 10
-    EDITTEXT 1314, 4, 147, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
-    PUSHBUTTON "&Browse…", 1315, 276, 146, 44, 16, WS_TABSTOP
-    LTEXT "", 1316, 4, 164, 316, 10
-    LTEXT "The action applies to every clock, and to Invoke from a screen reader. A launch that fails keeps the clock and says so in the tray.", -1, 4, 178, 316, 22
+    // The calendar's parts, on a row of their own.
+    AUTOCHECKBOX "Show &week numbers", 1354, 24, 113, 82, 12, WS_TABSTOP
+    AUTOCHECKBOX "Show Toda&y button", 1351, 112, 113, 78, 12, WS_TABSTOP
+    AUTOCHECKBOX "Show selecte&d day and Copy", 1352, 196, 113, 118, 12, WS_TABSTOP
+    LTEXT "Program or document pat&h:", -1, 4, 147, 150, 10
+    EDITTEXT 1314, 4, 157, 268, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Browse…", 1315, 276, 156, 44, 16, WS_TABSTOP
+    LTEXT "", 1316, 4, 173, 316, 10
+    LTEXT "The action applies to every clock, and to Invoke from a screen reader. A launch that fails keeps the clock and says so in the tray.", -1, 4, 184, 316, 22
 END
 
 // Page 7: where the clock goes, on the taskbar or off it.
