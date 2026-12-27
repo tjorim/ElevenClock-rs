@@ -26,11 +26,15 @@ compare the candidates with each other. Memory was sampled for 10 seconds, not 6
 | High contrast | follows Windows | ignored: the page stays white |
 | Close with a dialog open | **crashes, 5 of 5** (`0xC0000005`) | fine, 5 of 5 |
 | The same without the custom title bar | fine, 5 of 5 | - |
-| Font kept after Tab through the page | **no**, the font is cleared; cause unknown | yes |
+| Font kept after Tab through the page | **no**, see below | yes |
 
 - The WinUI crash is [windows-rs#5440](https://github.com/microsoft/windows-rs/issues/5440).
   `window_frame` always adds the `TitleBar` that triggers it. Setting only `window_title`
   keeps the standard title bar and avoids it.
+- The WinUI font field is an `AutoSuggestBox`. Leaving it with Tab clears its text when it
+  has suggestions, even if nothing was typed. The same field without suggestions keeps its
+  text. Whether WinUI or `windows-reactor` causes it was not investigated. A normal
+  `ComboBox` (used for the presets) is the likely replacement; it was not tried for the font.
 - Runtime installer: 125 MB, silent with `--quiet`, 5 to 11 seconds. The Windows 11 image
   already had the runtime; Server 2025 did not. Without it, WinUI shows a prompt that offers
   the download page.

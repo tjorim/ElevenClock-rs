@@ -18,7 +18,7 @@ struct SettingsPage {
     options: LaunchOptions,
     format: String,
     font_family: String,
-    /// The same field without suggestions, to find out what clears `font_family`.
+    /// The same field without suggestions, which Tab does not clear.
     font_without_list: String,
     preview: String,
     error: String,
@@ -144,8 +144,8 @@ impl Component for SettingsPage {
             AutoSuggestBox::new()
                 .text(self.font_family.clone())
                 .automation_name("Font family")
-                // Tab through the page clears this box; the cause is not known yet. It is
-                // not the blank entry for the system font, which is left out here.
+                // Leaving this box with Tab clears it when it has suggestions, even if
+                // nothing was typed. The box below has none and keeps its text.
                 .items_source(fonts)
                 .placeholder_text("System font")
                 .on_text_changed(context.callback(|text: Rc<str>| Message::Font(text.to_string())))
