@@ -160,8 +160,10 @@ try {
         Show-Templates
         Wait-Until { (Text 0 1102) -like 'Another copy or program owns*' } 'Settings reports another copy'
         Click 115 1610
-        Wait-Until { (Text 0 1102) -like 'Another copy or program owns*' } 'Enable refuses while the other copy exists'
-        Assert ((Read-Handler) -eq ('"' + $otherCopy + '" --template "%1"')) 'the existing copy keeps its registration'
+        # The refusal shows the same words, so wait for the next action: clicks are handled in order.
+        Click 115 1606
+        Wait-Until { (Text 0 1102) -notlike 'Another copy or program owns*' } 'the click after Enable is handled'
+        Assert ((Read-Handler) -eq ('"' + $otherCopy + '" --template "%1"')) 'Enable refuses while the other copy exists, which keeps its registration'
         Remove-Item -LiteralPath $protocol -Recurse
     } else { Write-Output 'SKIP: existing URL handler preserved; scratch-key registration tests cover ownership' }
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
