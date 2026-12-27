@@ -283,3 +283,28 @@ app start, registry changes or new fact collection. It writes an atomic JSON sum
 outside the report tree, with distinct-user/installation counts, format adoption,
 support issues and latest snapshots. This uses the existing shipped managed launcher;
 no additional executable, runtime, service or scheduler is shipped.
+
+### Template links on by default (2026-12-27)
+
+The launcher now changes one thing by itself besides deploying: it registers the
+`elevenclock:` links of the local app, so that the website's **Open in ElevenClock-rs**
+button works without a step that users did not find.
+
+* After a successful app start, when `template-links.txt` is missing beside the app, the
+  launcher writes that file and registers the links under `HKCU` if nothing is in the
+  way. It is the same per-user registration that the installer and Settings write.
+* The file records that the decision was made, whatever it was: registered, already on,
+  or left to another copy or program. So the launcher writes links at most once, and a
+  user's **off** survives updates. The file is written first, so that an interruption
+  leaves links off rather than turning them on again later. A failed registry write
+  removes it, and the next start tries again.
+* The record is the launcher's own, not an app preference: the launcher does not write
+  preferences.
+* `--uninstall` removes the file with the app, and `/REPLACEOTHER` removes it with the
+  launcher's other files.
+* Failures are logged only. Startup stays the user's choice, unchanged.
+
+Rejected: registering on every run, which would undo the user's choice; a value in the
+app's preferences; and taking over an entry whose program is gone, which stays a user's
+action in Settings.
+
