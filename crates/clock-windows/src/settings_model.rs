@@ -19,9 +19,9 @@ use crate::{
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError, FormatErrorKind,
-    Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
-    X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
+    ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError,
+    FormatErrorKind, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
+    ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -56,6 +56,15 @@ ISO week and weekday: %V week (01 to 53)   %u weekday (Monday = 1 to Sunday = 7)
 %% shows a percent sign. Press Enter for another line. Text automatically shrinks to fit, down to 6 pt. Other \
 text is shown as typed.";
 
+/// The click-action radio buttons. The path is kept apart so that switching
+/// between them does not lose what was typed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClickChoice {
+    Calendar,
+    AppCalendar,
+    Launch,
+}
+
 /// What the user is editing. Text fields stay text so that half-typed input can be
 /// reported next to the control instead of being rejected by the control.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,9 +83,9 @@ pub struct Draft {
     pub text_style: TextStyle,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
-    /// The left-click action: the calendar, or launching `click_path`.
-    pub click_launch: bool,
-    /// The launch path text; only meaningful when `click_launch` is set.
+    /// The left-click action.
+    pub click: ClickChoice,
+    /// The launch path text; only meaningful with [`ClickChoice::Launch`].
     pub click_path: String,
     /// Extra clock width in 96-DPI pixels, as typed.
     pub extra_width: String,
@@ -107,10 +116,14 @@ impl Draft {
             cover_notifications: preferences.cover_notifications,
             text_style: preferences.text_style,
             font_color: preferences.font_color,
-            click_launch: matches!(preferences.click_action, clock_core::ClickAction::Launch(_)),
+            click: match preferences.click_action {
+                ClickAction::Calendar => ClickChoice::Calendar,
+                ClickAction::AppCalendar => ClickChoice::AppCalendar,
+                ClickAction::Launch(_) => ClickChoice::Launch,
+            },
             click_path: match &preferences.click_action {
-                clock_core::ClickAction::Launch(path) => path.clone(),
-                clock_core::ClickAction::Calendar => String::new(),
+                ClickAction::Launch(path) => path.clone(),
+                ClickAction::Calendar | ClickAction::AppCalendar => String::new(),
             },
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
@@ -165,10 +178,10 @@ impl Draft {
             text_style: self.text_style,
             font_family: (!self.font_family.trim().is_empty())
                 .then(|| self.font_family.trim().to_owned()),
-            click_action: if self.click_launch {
-                clock_core::ClickAction::Launch(self.click_path.clone())
-            } else {
-                clock_core::ClickAction::Calendar
+            click_action: match self.click {
+                ClickChoice::Calendar => ClickAction::Calendar,
+                ClickChoice::AppCalendar => ClickAction::AppCalendar,
+                ClickChoice::Launch => ClickAction::Launch(self.click_path.clone()),
             },
             extra_width_dip: self.extra_width().ok()?,
             x_offset_dip: self.x_offset().ok()?,
@@ -190,7 +203,7 @@ impl Draft {
             && self.font_color == other.font_color
             && self.font_family.trim() == other.font_family.trim()
             && self.cover_notifications == other.cover_notifications
-            && self.click_launch == other.click_launch
+            && self.click == other.click
             && self.click_path.trim() == other.click_path.trim()
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
@@ -375,8 +388,8 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_font_family(&mut self, text: &str) {
         self.draft.font_family = text.to_owned();
     }
-    pub fn set_click_launch(&mut self, launch: bool) {
-        self.draft.click_launch = launch;
+    pub fn set_click(&mut self, click: ClickChoice) {
+        self.draft.click = click;
     }
     pub fn set_click_path(&mut self, text: &str) {
         self.draft.click_path = text.to_owned();
@@ -500,7 +513,7 @@ impl<S: PreferencesStore> SettingsController<S> {
         }
         // The same structural rules the core validates; reported next to the
         // control before Apply ever runs.
-        if self.draft.click_launch {
+        if self.draft.click == ClickChoice::Launch {
             let path = clock_core::preferences::unquoted_path(&self.draft.click_path);
             if path.is_empty() || path.chars().count() > 1024 || path.chars().any(char::is_control)
             {
@@ -1192,7 +1205,7 @@ mod tests {
         let mut layout = FakeLayout::default();
         // The calendar action is the clean default and never dirty.
         assert!(!c.is_dirty());
-        c.set_click_launch(true);
+        c.set_click(ClickChoice::Launch);
         c.set_click_path("");
         let eval = c.evaluate(&mut layout, now());
         assert_eq!(
@@ -1218,17 +1231,40 @@ mod tests {
             c.apply(&mut layout, now(), false),
             ApplyOutcome::Applied(ref validated)
                 if *validated.click_action()
-                    == clock_core::ClickAction::Launch("C:\\Tools\\clock.bat".into())
+                    == ClickAction::Launch("C:\\Tools\\clock.bat".into())
         ));
-        c.set_click_launch(false);
+        c.set_click(ClickChoice::Calendar);
         // Back to the calendar is a change of its own: dirty until applied.
         assert!(c.is_dirty());
         assert!(matches!(
             c.apply(&mut layout, now(), false),
             ApplyOutcome::Applied(ref validated)
-                if *validated.click_action() == clock_core::ClickAction::Calendar
+                if *validated.click_action() == ClickAction::Calendar
         ));
         assert!(!c.is_dirty());
+    }
+
+    #[test]
+    fn the_app_calendar_round_trips_through_settings() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        // A half-typed path does not matter while another action is chosen.
+        c.set_click_path("relative\u{0}");
+        c.set_click(ClickChoice::AppCalendar);
+        assert!(c.is_dirty());
+        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert_eq!(*applied.click_action(), ClickAction::AppCalendar);
+        assert!(!c.is_dirty());
+        assert_eq!(
+            Draft::from_preferences(&applied.draft()).click,
+            ClickChoice::AppCalendar
+        );
+        // Reset stages the Windows calendar, the default.
+        c.reset_to_defaults();
+        assert_eq!(c.draft().click, ClickChoice::Calendar);
     }
 
     #[test]

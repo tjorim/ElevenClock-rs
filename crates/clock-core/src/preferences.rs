@@ -60,6 +60,8 @@ pub enum ClickAction {
     /// Open the Windows calendar (the historical behaviour).
     #[default]
     Calendar,
+    /// Open the app's own month pop-up, with ISO week numbers.
+    AppCalendar,
     /// Launch the user's program or document at this path via the shell.
     Launch(String),
 }
@@ -235,7 +237,7 @@ impl Preferences {
                     ClickAction::Launch(path.to_owned())
                 }
             }
-            ClickAction::Calendar => ClickAction::Calendar,
+            other => other,
         };
         Ok(ValidatedPreferences {
             draft: self,

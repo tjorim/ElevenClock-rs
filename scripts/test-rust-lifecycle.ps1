@@ -8,15 +8,22 @@
 # are recorded but never an acceptance check on their own.
 # With it, each Explorer restart also records how long the overlays took to come
 # back (#51). -RecoveryBoundSeconds turns that into a check, for a reviewed bound.
+# -ClickCalendar chooses the ElevenClock calendar in Settings and opens it from the
+# visible clock. It moves the pointer and saves preferences: ephemeral runners only.
 param(
     [string]$Executable = 'target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe',
     [string]$OutputDirectory = 'native-evidence/lifecycle',
     [int]$ExplorerRestarts = 3,
     [int]$IdleSeconds = 20,
     [switch]$ObserveOverlays,
+    [switch]$ClickCalendar,
     [int]$RecoveryBoundSeconds = 0
 )
 $ErrorActionPreference = 'Stop'
+if ($ClickCalendar) {
+    if ($env:GITHUB_ACTIONS -ne 'true') { throw '-ClickCalendar only runs on ephemeral GitHub runners' }
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+}
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -26,7 +33,7 @@ public static class Lifecycle {
     public delegate bool EnumProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int count);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string className, string title);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
@@ -54,6 +61,33 @@ public static class Lifecycle {
             if (owner != process || !IsWindowVisible(window)) return true;
             var title = new StringBuilder(256); GetWindowTextW(window, title, title.Capacity);
             if (title.ToString() == "ElevenClock-rs Settings") { found = window; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    public static bool Hits(int x, int y, IntPtr window) { return WindowFromPoint(new Point { X = x, Y = y }) == window; }
+    public static void Press() {
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(40);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
+    // The first visible window of a process with this class or title.
+    public static IntPtr Find(uint process, string name) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, parameter) => {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            if (owner != process || !IsWindowVisible(window)) return true;
+            var cls = new StringBuilder(128); var title = new StringBuilder(256);
+            GetClassNameW(window, cls, cls.Capacity); GetWindowTextW(window, title, title.Capacity);
+            if (cls.ToString() == name || title.ToString() == name) { found = window; return false; }
             return true;
         }, IntPtr.Zero);
         return found;
@@ -117,6 +151,78 @@ function Watch-Recovery([Diagnostics.Process]$P, [int]$Seconds, [int]$Expected, 
     return [ordered]@{ maxProcesses = $max; recoveredMs = $recovered; overlayCounts = $counts }
 }
 function Overlay-Count([Diagnostics.Process]$P) { [Lifecycle]::Count([uint32]$P.Id, 'ElevenClock-rs.Overlay', $true) }
+
+function Capture-Desktop([string]$Name) {
+    $bounds = [Windows.Forms.SystemInformation]::VirtualScreen
+    $bitmap = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save((Join-Path (Resolve-Path $OutputDirectory) "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+# Choose a click action (a radio button on the Interaction page) in the real Settings.
+function Set-ClickAction([Diagnostics.Process]$P, [int]$Radio) {
+    $launch = Start-Process $exe -PassThru
+    if (!$launch.WaitForExit(15000)) { $launch.Kill(); throw 'Launch to open Settings did not return' }
+    Wait-Until { Settings-Open $P } 15 'Settings for the click action'
+    $dialog = [Lifecycle]::Settings([uint32]$P.Id)
+    $button = [Lifecycle]::GetDlgItem([Lifecycle]::GetDlgItem($dialog, 116), $Radio)
+    if ($button -eq [IntPtr]::Zero) { throw "No click action $Radio in Settings" }
+    [Lifecycle]::SendMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # BM_CLICK
+    foreach ($id in 1312, 1313, 1318) {
+        $state = [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem([Lifecycle]::GetDlgItem($dialog, 116), $id), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32()
+        if ($state -ne [int]($id -eq $Radio)) { throw "Click action $id has state $state after choosing $Radio" }
+    }
+    # The Interaction tab, for a look at the page (TCM_SETCURFOCUS).
+    [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem($dialog, 1100), 0x1330, [IntPtr]5, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 500
+    Capture-Desktop "settings-interaction-$Radio"
+    [Lifecycle]::SendMessageW([Lifecycle]::GetDlgItem($dialog, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # OK
+    Wait-Until { !(Settings-Open $P) } 10 'OK to save and close Settings'
+}
+function Calendar([Diagnostics.Process]$P) { [Lifecycle]::Find([uint32]$P.Id, 'ElevenClock-rs Calendar') }
+function Get-ForegroundName {
+    [uint32]$owner = 0
+    [Lifecycle]::GetWindowThreadProcessId([Lifecycle]::GetForegroundWindow(), [ref]$owner) | Out-Null
+    "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName)"
+}
+# The middle of the visible clock, once nothing covers it.
+function Find-Clock([Diagnostics.Process]$P) {
+    $clock = [Lifecycle]::Find([uint32]$P.Id, 'ElevenClock-rs.Overlay')
+    $rect = New-Object Lifecycle+Rect
+    if (![Lifecycle]::GetWindowRect($clock, [ref]$rect)) { throw 'No visible clock to click' }
+    $x = [int](($rect.Left + $rect.Right) / 2); $y = [int](($rect.Top + $rect.Bottom) / 2)
+    # Windows 11 can open Start by itself after an Explorer restart. While it is open,
+    # Windows keeps the taskbar above the clock. The clock takes its place again on a
+    # later poll. Escape goes only to those shell panels, which can keep the foreground
+    # after they have closed.
+    foreach ($attempt in 1..10) {
+        if ([Lifecycle]::Hits($x, $y, $clock)) { return $x, $y }
+        if ((Get-ForegroundName) -in 'StartMenuExperienceHost', 'SearchHost', 'ShellExperienceHost') { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+        Start-Sleep -Seconds 1
+    }
+    throw "Another window covers the clock at $x,$y; foreground process: '$(Get-ForegroundName)'"
+}
+# Click an empty spot of the desktop, as in normal use. On a hosted desktop whose Explorer
+# was just restarted, a closed search panel can keep the foreground, and Windows can then
+# refuse the calendar the focus. The left edge is outside the runner's own console.
+function Click-Desktop {
+    $y = [int]([Windows.Forms.Screen]::PrimaryScreen.Bounds.Height * 0.8)
+    foreach ($attempt in 1..10) {
+        [Lifecycle]::SetCursorPos(3, $y) | Out-Null
+        [Lifecycle]::Press()
+        Start-Sleep -Milliseconds 500
+        if ((Get-ForegroundName) -eq 'explorer') { return }
+    }
+    throw "A click on the desktop did not activate it; foreground process: '$(Get-ForegroundName)'"
+}
+function Click-Clock([Diagnostics.Process]$P, [Diagnostics.Stopwatch]$Since) {
+    $x, $y = Find-Clock $P
+    [Lifecycle]::SetCursorPos($x, $y) | Out-Null
+    if ($Since) { $Since.Start() }
+    [Lifecycle]::Press()
+}
 
 $app = $null
 try {
@@ -212,7 +318,59 @@ try {
         if ($final.processes -gt 1) { throw "Helper processes remain: $($final.processes)" }
     }
 
-    # 6. Exit through Settings stops the application and everything it started.
+    # 6. The ElevenClock calendar, chosen in Settings and opened from the real clock.
+    if ($ClickCalendar) {
+        [Lifecycle]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
+        $preferences = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs/preferences.dat'
+        $steps = [ordered]@{}
+        $results.steps.calendar = $steps
+        try {
+            Wait-Until { (Overlay-Count $app) -gt 0 } 20 'a visible clock'
+            Find-Clock $app | Out-Null
+            Set-ClickAction $app 1318
+            if ((Get-Content $preferences -Raw) -notmatch '"app_calendar"\s*:\s*true') { throw 'The chosen calendar was not saved' }
+
+            Click-Desktop
+            $since = [Diagnostics.Stopwatch]::new()
+            Click-Clock $app $since
+            # Includes 40 ms with the button down and polling: evidence, not a limit.
+            while ((Calendar $app) -eq [IntPtr]::Zero -and $since.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 5 }
+            $steps.clickToWindowMs = $since.ElapsedMilliseconds
+            $window = Calendar $app
+            if ($window -eq [IntPtr]::Zero) { throw 'A click on the clock did not open the calendar' }
+            Start-Sleep -Milliseconds 500
+            if ([Lifecycle]::GetForegroundWindow() -ne $window) { throw "The calendar did not get the focus after a click on the clock; foreground process: '$(Get-ForegroundName)'" }
+            Capture-Desktop 'calendar-from-clock'
+            Click-Clock $app
+            Wait-Until { (Calendar $app) -eq [IntPtr]::Zero } 5 'a second click on the clock to close the calendar'
+            Start-Sleep -Milliseconds 600
+            if ((Calendar $app) -ne [IntPtr]::Zero) { throw 'The click that closed the calendar opened it again' }
+
+            $element = [Windows.Automation.AutomationElement]::FromHandle([Lifecycle]::Find([uint32]$app.Id, 'ElevenClock-rs.Overlay'))
+            $id = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ElevenClock-rs.Clock')
+            $element = $element.FindFirst([Windows.Automation.TreeScope]::Subtree, $id)
+            if (!$element) { throw 'UI Automation does not find the clock' }
+            if ($element.Current.HelpText -ne 'Opens the ElevenClock calendar') { throw "Help text is '$($element.Current.HelpText)'" }
+            $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Wait-Until { (Calendar $app) -ne [IntPtr]::Zero } 5 'Invoke to open the calendar'
+            Start-Sleep -Milliseconds 500
+            $steps.focusAfterInvoke = [Lifecycle]::GetForegroundWindow() -eq (Calendar $app) # Windows may refuse it
+            if ((Calendar $app) -eq [IntPtr]::Zero) { throw 'The calendar opened by Invoke did not stay' }
+            Click-Clock $app
+            Wait-Until { (Calendar $app) -eq [IntPtr]::Zero } 5 'a click on the clock to close the calendar opened by Invoke'
+
+            Set-ClickAction $app 1312
+            if ((Get-Content $preferences -Raw) -match 'app_calendar') { throw 'The Windows calendar was not saved' }
+            if ($element.Current.HelpText -ne 'Opens the Windows calendar and notifications') { throw "Help text is '$($element.Current.HelpText)' after going back" }
+        } catch {
+            $steps.windows = @([Lifecycle]::Describe([uint32]$app.Id))
+            Capture-Desktop 'calendar-failure'
+            throw
+        }
+        Write-Host "Calendar from the clock: $($steps.clickToWindowMs) ms from click to window, focus after Invoke: $($steps.focusAfterInvoke)"
+    }
+
+    # 7. Exit through Settings stops the application and everything it started.
     $third = Start-Process $exe -PassThru
     if (!$third.WaitForExit(15000)) { $third.Kill(); throw 'Launch before Exit did not return' }
     Wait-Until { Settings-Open $app } 15 'Settings before Exit'

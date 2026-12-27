@@ -30,7 +30,16 @@ use std::sync::{
 use windows_core::{BSTR, Error, HRESULT, IUnknown, IUnknownImpl, Result, implement};
 
 const AUTOMATION_ID: &str = "ElevenClock-rs.Clock";
-const HELP_TEXT: &str = "Opens the calendar and notifications, or the program chosen in Settings";
+/// Every clock does the same on Invoke, so one text serves all of them.
+static HELP_TEXT: Mutex<&str> = Mutex::new("");
+
+/// Say what Invoke does (`interaction::click_help`). Takes effect for existing
+/// and later elements; no event is raised.
+pub fn set_help_text(text: &'static str) {
+    *HELP_TEXT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = text;
+}
 
 /// State shared with whatever thread UIA calls on.
 struct Shared {
@@ -112,7 +121,11 @@ impl IRawElementProviderSimple_Impl for ClockProvider_Impl {
         Ok(match property {
             UIA_NamePropertyId => text_variant(&self.shared.name()),
             UIA_AutomationIdPropertyId => text_variant(AUTOMATION_ID),
-            UIA_HelpTextPropertyId => text_variant(HELP_TEXT),
+            UIA_HelpTextPropertyId => text_variant(
+                *HELP_TEXT
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            ),
             UIA_ControlTypePropertyId => int_variant(UIA_ButtonControlTypeId),
             UIA_IsControlElementPropertyId
             | UIA_IsContentElementPropertyId
@@ -264,6 +277,21 @@ mod tests {
         // A new minute replaces the name; no event machinery exists to flood a reader.
         accessible.set_text(&["12:35".to_string()]);
         assert_eq!(accessible.shared.name(), "12:35");
+    }
+
+    #[test]
+    fn the_help_text_follows_the_click_action_on_existing_elements() {
+        // Dropping it would end the element.
+        let accessible = provider(0x2222);
+        let element = accessible.provider();
+        for text in ["Opens one thing", "Opens another"] {
+            set_help_text(text);
+            let value = property(&element, UIA_HelpTextPropertyId).unwrap();
+            // SAFETY: the help text is a VT_BSTR variant.
+            let read =
+                unsafe { String::from_utf16_lossy(&value.Anonymous.Anonymous.Anonymous.bstrVal) };
+            assert_eq!(read, text);
+        }
     }
 
     #[test]

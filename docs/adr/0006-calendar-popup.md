@@ -2,8 +2,8 @@
 
 Date: 2026-12-27. Status: **Accepted**. Decision for
 [#240](https://github.com/tjorim/ElevenClock-rs/issues/240), part of
-[#239](https://github.com/tjorim/ElevenClock-rs/issues/239). No setting offers this
-calendar yet; [interaction.md](../design/interaction.md) describes how it behaves now.
+[#239](https://github.com/tjorim/ElevenClock-rs/issues/239). It is a click
+action in Settings; [interaction.md](../design/interaction.md) describes how it behaves.
 
 | Decision | |
 | --- | --- |
