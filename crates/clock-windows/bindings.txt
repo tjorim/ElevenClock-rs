@@ -658,3 +658,7 @@ Windows.Win32.ToggleState_Off
 Windows.Win32.ExpandCollapseState_Expanded
 Windows.Win32.ExpandCollapseState_Collapsed
 Windows.Win32.WM_SYSKEYUP
+Windows.Win32.SetWindowTheme
+Windows.Win32.ES_NUMBER
+Windows.Win32.ES_READONLY
+Windows.Win32.WS_VSCROLL

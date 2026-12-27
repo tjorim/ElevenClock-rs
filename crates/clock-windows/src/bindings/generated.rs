@@ -1639,6 +1639,25 @@ where
     unsafe { SetWindowTextW(hwnd, lpstring.param().abi()) }
 }
 #[inline]
+pub unsafe fn SetWindowTheme<P1, P2>(
+    hwnd: HWND,
+    pszsubappname: P1,
+    pszsubidlist: P2,
+) -> windows_core::HRESULT
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P2: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("uxtheme.dll" "system" fn SetWindowTheme(hwnd : HWND, pszsubappname : windows_core::PCWSTR, pszsubidlist : windows_core::PCWSTR) -> windows_core::HRESULT);
+    unsafe {
+        SetWindowTheme(
+            hwnd,
+            pszsubappname.param().abi(),
+            pszsubidlist.param().abi(),
+        )
+    }
+}
+#[inline]
 pub unsafe fn ShellExecuteW<P1, P2, P3, P4>(
     hwnd: Option<HWND>,
     lpoperation: P1,
@@ -2411,6 +2430,8 @@ pub const ERROR_PATH_NOT_FOUND: i32 = 3;
 pub const ES_AUTOHSCROLL: i32 = 128;
 pub const ES_AUTOVSCROLL: i32 = 64;
 pub const ES_MULTILINE: i32 = 4;
+pub const ES_NUMBER: i32 = 8192;
+pub const ES_READONLY: i32 = 2048;
 pub const ES_WANTRETURN: i32 = 4096;
 pub const EVENT_OBJECT_HIDE: i32 = 32771;
 pub const EVENT_OBJECT_LOCATIONCHANGE: i32 = 32779;
@@ -7601,6 +7622,7 @@ pub const WS_OVERLAPPED: i32 = 0;
 pub const WS_OVERLAPPEDWINDOW: i32 = 13565952;
 pub const WS_POPUP: u32 = 2147483648;
 pub const WS_VISIBLE: i32 = 268435456;
+pub const WS_VSCROLL: i32 = 2097152;
 #[repr(C, packed(8))]
 pub struct tagVARIANT {
     pub Anonymous: tagVARIANT_0,

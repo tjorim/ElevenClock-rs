@@ -29,12 +29,13 @@ use crate::{
         self, Clipboard, Environment, Progress, RefreshWatch, WindowsClipboard, copy_message,
     },
     template_protocol::{Links, should_offer},
+    ui::dialogs,
     update_check::{self, CheckResult, Failure, UpdateAccess, UpdateRuntime, native::Worker},
     update_policy, whats_new,
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, FontColor,
-    Monitors, TextAlignment, format::PRESETS, template::TemplateError,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, Monitors,
+    TextAlignment, format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -855,7 +856,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         if !should_offer(links, managed::detect(), declined) {
             return false;
         }
-        match ask_template_links(dialog) {
+        match dialogs::ask_template_links(
+            dialog,
+            "Turn on template links? Open in ElevenClock-rs on the website then opens this \
+             copy. This changes only your Windows account, and you can turn it off on the \
+             Templates page.",
+        ) {
             Some(true) => {
                 let failed = crate::template_protocol::set_enabled(&exe, true).is_err();
                 self.show_link_button(dialog, template_link_state());
@@ -932,7 +938,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             ID_TEMPLATE_DELETE => {
                 self.status = match (self.templates.as_mut(), saved) {
                     (Some(library), Some(entry)) => {
-                        if !confirm_delete_preset(dialog, &entry.name) {
+                        if !dialogs::confirm(dialog, &settings_model::delete_question(&entry.name))
+                        {
                             return;
                         }
                         match library.remove(&entry.name) {
@@ -966,20 +973,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     .template()
                     .map(|template| template.share_link())
                     .unwrap_or_else(|_| settings_model::WEBSITE_URL.into());
-                let url = wide(&link);
-                // SAFETY: hard-coded website or a validated template fragment;
-                // live NUL-terminated URL. No imported command/path is executed.
-                let opened = unsafe {
-                    ShellExecuteW(
-                        Some(dialog),
-                        w!("open"),
-                        PCWSTR(url.as_ptr()),
-                        None,
-                        None,
-                        SW_SHOW,
-                    )
-                };
-                self.status = settings_model::website_status(opened as isize > 32, links_failed);
+                // The website, or a validated template fragment of it. No imported
+                // command or path is executed.
+                let opened = dialogs::open_url(Some(dialog), &link);
+                self.status = settings_model::website_status(opened, links_failed);
             }
             ID_TEMPLATE_PROTOCOL => {
                 let done = current_executable().map(|exe| {
@@ -1212,21 +1209,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         &mut self,
         runtime: &mut Runtime<P>,
     ) -> Result<(), PlatformError> {
-        let url = wide(&whats_new::RELEASE.page());
-        let _com = crate::apartment::Apartment::enter();
-        // SAFETY: a fixed HTTPS address as a live NUL-terminated string; no borrowed
-        // state crosses the shell call, which runs outside window callbacks.
-        let result = unsafe {
-            ShellExecuteW(
-                open_dialog(),
-                w!("open"),
-                PCWSTR(url.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            )
-        };
-        let opened = result as isize > 32;
+        // A fixed HTTPS address; the shell call runs outside window callbacks.
+        let opened = dialogs::open_url(open_dialog(), &whats_new::RELEASE.page());
         if opened {
             self.end_announcement(open_dialog(), runtime);
         } else {
@@ -1661,24 +1645,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     fn open_log_folder(&self, dialog: HWND) {
-        let opened = logging::directory()
-            .filter(|folder| folder.is_dir())
-            .is_some_and(|folder| {
-                let path = wide(&folder.to_string_lossy());
-                // SAFETY: our own log folder as a live NUL-terminated path, checked to
-                // be a folder just above; nothing in it is run.
-                let result = unsafe {
-                    ShellExecuteW(
-                        Some(dialog),
-                        w!("open"),
-                        PCWSTR(path.as_ptr()),
-                        None,
-                        None,
-                        SW_SHOWNORMAL,
-                    )
-                };
-                result as isize > 32
-            });
+        let opened = dialogs::open_log_folder(Some(dialog));
         self.support_feedback(dialog, settings_model::log_folder_status(opened));
     }
 
@@ -1740,29 +1707,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// Create the themes folder if need be, and show it. The user asked for both.
     fn open_themes_folder(&mut self, dialog: HWND) {
-        let opened = themes::folder().is_ok_and(|folder| {
-            if std::fs::create_dir_all(&folder).is_err() || themes::check_folder(&folder).is_err() {
-                return false;
-            }
-            let path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(folder.as_os_str())
-                .chain(Some(0))
-                .collect();
-            // SAFETY: our own folder as a live NUL-terminated path, checked to be a
-            // real folder just above; nothing in it is run.
-            let result = unsafe {
-                ShellExecuteW(
-                    Some(dialog),
-                    w!("open"),
-                    PCWSTR(path.as_ptr()),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
-                )
-            };
-            result as isize > 32
-        });
-        if !opened {
-            logging::log("the themes folder could not be opened");
+        if !dialogs::open_themes_folder(Some(dialog)) {
             let notice = control(dialog, PAGE_INTERACTION, ID_THEME_NOTICE);
             set_text(notice, settings_model::THEMES_NOT_OPENED);
             announce(notice);
@@ -1774,21 +1719,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             self.support_feedback(dialog, settings_model::SHARE_WITH_IT);
             return;
         }
-        // SAFETY: the dialog is ours and the verb and URL are static UTF-16 strings.
-        // The URL contains no report text or system details.
-        let result = unsafe {
-            ShellExecuteW(
-                Some(dialog),
-                w!("open"),
-                w!(
-                    "https://github.com/tjorim/ElevenClock-rs/issues/new?template=taskbar-clock.yml"
-                ),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            )
-        };
-        let message = settings_model::problem_form_status(result as isize > 32);
+        // The address contains no report text or system details.
+        let opened = dialogs::open_url(Some(dialog), settings_model::PROBLEM_URL);
+        let message = settings_model::problem_form_status(opened);
         self.support_feedback(dialog, message);
     }
 
@@ -2014,66 +1947,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
     }
 
-    /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
-    /// on OK, `None` on cancel or error.
-    fn pick_color(&self, dialog: HWND, start: Option<FontColor>) -> Option<FontColor> {
-        // Start from the draft's colour, not from black.
-        let current = start.map_or(0, |c| {
-            COLORREF::from(c.r) | COLORREF::from(c.g) << 8 | COLORREF::from(c.b) << 16
-        });
-        // ChooseColorW requires lpCustColors to point at 16 valid values; a
-        // NULL there crashes the dialog on Windows. The array need not outlive
-        // the call.
-        let mut cust = [0 as COLORREF; 16];
-        let mut cc = CHOOSECOLORW {
-            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-            hwndOwner: dialog,
-            rgbResult: current,
-            lpCustColors: cust.as_mut_ptr(),
-            Flags: (CC_FULLOPEN | CC_RGBINIT) as u32,
-            ..Default::default()
-        };
-        // SAFETY: ChooseColorW fills in rgbResult; no borrowed state crosses the
-        // call and it runs on the dialog thread outside any window callback.
-        let ok = unsafe { ChooseColorW(&mut cc) };
-        ok.as_bool().then(|| {
-            FontColor::new(
-                (cc.rgbResult & 0xff) as u8,
-                ((cc.rgbResult >> 8) & 0xff) as u8,
-                ((cc.rgbResult >> 16) & 0xff) as u8,
-            )
-        })
-    }
-
-    /// The standard file picker, for the click-action path. `None` on cancel.
-    fn browse_path(&self, dialog: HWND) -> Option<String> {
-        let mut buffer = vec![0u16; 1024];
-        // Double-NUL-terminated filter list, plus its own terminating NUL.
-        let filter: Vec<u16> = "Programs and documents\0*.exe;*.lnk;*.bat;*.cmd;*.msc;*\0\0"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let mut ofn = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: dialog,
-            lpstrFilter: PCWSTR(filter.as_ptr()),
-            lpstrFile: PWSTR(buffer.as_mut_ptr()),
-            nMaxFile: buffer.len() as u32,
-            Flags: (OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR) as u32,
-            ..Default::default()
-        };
-        let _com = crate::apartment::Apartment::enter();
-        // SAFETY: GetOpenFileNameW fills in lpstrFile; the buffers outlive the
-        // call and no borrowed state crosses it.
-        let ok = unsafe { GetOpenFileNameW(&mut ofn) };
-        ok.as_bool()
-            .then(|| {
-                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-                String::from_utf16_lossy(&buffer[..len])
-            })
-            .filter(|text| !text.trim().is_empty())
-    }
-
     /// Take the text of the edit controls as the draft. Multi-line edits send no
     /// notification when their text is set from outside (for example by assistive
     /// technology), so the controls, not the notifications, are the source of truth.
@@ -2245,7 +2118,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                     ) == 1;
                     if on {
-                        match self.pick_color(dialog, self.controller.draft().font_color) {
+                        match dialogs::choose_color(dialog, self.controller.draft().font_color) {
                             Some(color) => self.controller.set_font_color(Some(color)),
                             // Closing the dialog without choosing leaves nothing
                             // checked and no colour set.
@@ -2260,7 +2133,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_COLOR_PICK, 0) => {
                     let start = self.controller.draft().font_color;
-                    if let Some(color) = self.pick_color(dialog, start) {
+                    if let Some(color) = dialogs::choose_color(dialog, start) {
                         checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR), true);
                         self.controller.set_font_color(Some(color));
                         edited(self, runtime);
@@ -2270,7 +2143,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     let checkbox = control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND);
                     let color = if send(checkbox, BM_GETCHECK as u32, 0, 0) == 1 {
                         let color =
-                            self.pick_color(dialog, self.controller.draft().background_color);
+                            dialogs::choose_color(dialog, self.controller.draft().background_color);
                         // As for the text: cancelling the dialog leaves it off.
                         checked(checkbox, color.is_some());
                         color
@@ -2282,7 +2155,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_BACKGROUND_PICK, 0) => {
                     let start = self.controller.draft().background_color;
-                    if let Some(color) = self.pick_color(dialog, start) {
+                    if let Some(color) = dialogs::choose_color(dialog, start) {
                         checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND), true);
                         self.controller.set_background_color(Some(color));
                         edited(self, runtime);
@@ -2301,22 +2174,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 }
                 (ID_CHECK_NOW, 0) => self.start_update(dialog, runtime),
                 (ID_UPDATES, 0) if self.read_update_access().is_available() => {
-                    let url: Vec<u16> = self.release_url.encode_utf16().chain(Some(0)).collect();
-                    // SAFETY: validated URL, NUL-terminated strings; no borrowed state crosses
-                    // the shell call. This runs on the dialog thread outside callbacks.
-                    let result = unsafe {
-                        ShellExecuteW(
-                            Some(dialog),
-                            w!("open"),
-                            PCWSTR(url.as_ptr()),
-                            None,
-                            None,
-                            SW_SHOW,
-                        )
-                    };
-                    // ShellExecute returns a value greater than 32 on success,
-                    // not an owned instance handle or a GetLastError result.
-                    self.status = settings_model::releases_status(result as isize > 32).into();
+                    let opened = dialogs::open_url(Some(dialog), &self.release_url);
+                    self.status = settings_model::releases_status(opened).into();
                     self.show_status(dialog, runtime);
                 }
                 (ID_RESET, _) => {
@@ -2498,7 +2357,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     edited(self, runtime);
                 }
                 (ID_CLICK_BROWSE, 0) => {
-                    if let Some(path) = self.browse_path(dialog) {
+                    if let Some(path) = dialogs::browse_program(dialog) {
                         set_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH), &path);
                         self.controller.set_click_path(&path);
                         edited(self, runtime);
@@ -2552,7 +2411,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         let now = runtime.platform_mut().local_now();
         let mut outcome = self.controller.apply(runtime, now, false);
         if outcome == ApplyOutcome::RecoveryRequired {
-            outcome = if confirm_recovery(dialog) {
+            outcome = if dialogs::confirm(dialog, RECOVERY_QUESTION) {
                 self.controller.apply(runtime, now, true)
             } else {
                 self.status = DAMAGED_KEPT_STATUS.into();
@@ -2709,54 +2568,4 @@ fn is_link_sentence(text: &str) -> bool {
     ]
     .into_iter()
     .any(|links| link_sentence(links) == text)
-}
-
-/// `None` when the box could not be shown, so that nothing is remembered. No is the
-/// default button: registering needs a deliberate Yes.
-fn ask_template_links(dialog: HWND) -> Option<bool> {
-    // SAFETY: modal message box owned by our dialog; static strings.
-    let answer = unsafe {
-        MessageBoxW(
-            Some(dialog),
-            w!(
-                "Turn on template links? Open in ElevenClock-rs on the website then opens \
-                 this copy. This changes only your Windows account, and you can turn it off \
-                 on the Templates page."
-            ),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) as u32,
-        )
-    };
-    match answer {
-        IDYES => Some(true),
-        IDNO => Some(false),
-        _ => None,
-    }
-}
-
-fn confirm_delete_preset(dialog: HWND, name: &str) -> bool {
-    let text = wide(&settings_model::delete_question(name));
-    // SAFETY: modal message box owned by our dialog; `text` is NUL-terminated and outlives the call.
-    unsafe {
-        MessageBoxW(
-            Some(dialog),
-            PCWSTR(text.as_ptr()),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION) as u32,
-        ) == IDYES
-    }
-}
-
-fn confirm_recovery(dialog: HWND) -> bool {
-    let text = wide(RECOVERY_QUESTION);
-    // SAFETY: modal message box owned by our dialog; `text` is NUL-terminated and
-    // outlives the call.
-    unsafe {
-        MessageBoxW(
-            Some(dialog),
-            PCWSTR(text.as_ptr()),
-            w!("ElevenClock-rs"),
-            (MB_YESNO | MB_ICONQUESTION) as u32,
-        ) == IDYES
-    }
 }
