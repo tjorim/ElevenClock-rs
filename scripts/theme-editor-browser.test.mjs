@@ -31,8 +31,20 @@ test('the theme editor opens files, keeps edits when it refuses one and download
           if (actual !== expected) throw Error(label + ': ' + JSON.stringify(actual) + ' instead of ' + JSON.stringify(expected));
         };
         const type = (id, value) => { $(id).value = value; $(id).dispatchEvent(new Event('input', { bubbles: true })); };
+        // The browser's clock is a virtual one that runs ahead while a file is still being
+        // read. It stands still during a request, so each try makes one to let real time pass.
+        const request = () => new Promise(done => {
+          const real = new XMLHttpRequest();
+          real.open('GET', ${siteScript('theme-editor.js')});
+          real.onloadend = done;
+          real.send();
+        });
         const settle = async done => {
-          for (let tries = 0; tries < 3000; tries++) { if (done()) return; await new Promise(r => setTimeout(r, 10)); }
+          for (let tries = 0; tries < 400; tries++) {
+            if (done()) return;
+            await request();
+            await new Promise(r => setTimeout(r, 10));
+          }
           throw Error('nothing happened; message: ' + $('theme-message').textContent);
         };
         const open = async (name, content) => {
@@ -96,8 +108,11 @@ test('the theme editor opens files, keeps edits when it refuses one and download
           $('theme-download').click();
           check(downloads.length, 1, 'download');
           check(downloads[0].name, 'deep-sea.json', 'file name');
-          result.dataset.download = encodeURIComponent(await downloads[0].blob.text());
-          check($('theme-text').value, await downloads[0].blob.text(), 'the shown text is what is downloaded');
+          let written;
+          downloads[0].blob.text().then(text => { written = text; });
+          await settle(() => written !== undefined);
+          result.dataset.download = encodeURIComponent(written);
+          check($('theme-text').value, written, 'the shown text is what is downloaded');
 
           answer = true;
           document.querySelector('[data-theme-name="Paper"]').click();
