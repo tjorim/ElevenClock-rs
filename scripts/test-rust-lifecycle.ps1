@@ -346,6 +346,19 @@ try {
             Start-Sleep -Milliseconds 600
             if ((Calendar $app) -ne [IntPtr]::Zero) { throw 'The click that closed the calendar opened it again' }
 
+            # One click can be slow for reasons outside the app, so more are timed.
+            $steps.moreClicksToWindowMs = @(foreach ($click in 1..6) {
+                $since = [Diagnostics.Stopwatch]::new()
+                Click-Clock $app $since
+                while ((Calendar $app) -eq [IntPtr]::Zero -and $since.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 5 }
+                $since.ElapsedMilliseconds
+                if ((Calendar $app) -eq [IntPtr]::Zero) { throw "Click $click on the clock did not open the calendar again" }
+                Start-Sleep -Milliseconds 500
+                Click-Clock $app
+                Wait-Until { (Calendar $app) -eq [IntPtr]::Zero } 5 "click $click to close the calendar"
+                Start-Sleep -Milliseconds 600
+            })
+
             $element = [Windows.Automation.AutomationElement]::FromHandle([Lifecycle]::Find([uint32]$app.Id, 'ElevenClock-rs.Overlay'))
             $id = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ElevenClock-rs.Clock')
             $element = $element.FindFirst([Windows.Automation.TreeScope]::Subtree, $id)
@@ -367,7 +380,7 @@ try {
             Capture-Desktop 'calendar-failure'
             throw
         }
-        Write-Host "Calendar from the clock: $($steps.clickToWindowMs) ms from click to window, focus after Invoke: $($steps.focusAfterInvoke)"
+        Write-Host "Calendar from the clock: $($steps.clickToWindowMs) ms from click to window, then $($steps.moreClicksToWindowMs -join ', ') ms, focus after Invoke: $($steps.focusAfterInvoke)"
     }
 
     # 7. Exit through Settings stops the application and everything it started.

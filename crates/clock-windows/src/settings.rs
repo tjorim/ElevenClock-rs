@@ -14,6 +14,7 @@
 //! and lets the same loop that serves the clock serve this window.
 use crate::bindings::*;
 use crate::{
+    calendar::themes,
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     runtime::{Diagnostics, Input, Platform, Reason, Runtime},
@@ -24,12 +25,13 @@ use crate::{
     support::{
         self, Clipboard, Environment, Progress, RefreshWatch, WindowsClipboard, copy_message,
     },
+    template_protocol::{Links, should_offer},
     update_check::{self, CheckResult, Failure, UpdateAccess, UpdateRuntime, native::Worker},
     update_policy,
 };
 use clock_core::{
-    ClockLocation, FontColor, Monitors, TextAlignment, Theme, format::PRESETS,
-    template::TemplateError,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClockLocation, FontColor,
+    Monitors, TextAlignment, Theme, format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -100,12 +102,23 @@ const ID_ALIGNMENT: i32 = 1319;
 const ID_CUSTOM_COLOR: i32 = 1309;
 const ID_COLOR_PICK: i32 = 1310;
 const ID_FONT_FAMILY: i32 = 1311;
+const ID_CUSTOM_BACKGROUND: i32 = 1340;
+const ID_BACKGROUND_PICK: i32 = 1341;
+const ID_COLOR_WARNING: i32 = 1342;
 const ID_CLICK_CALENDAR: i32 = 1312;
 const ID_CLICK_LAUNCH: i32 = 1313;
 const ID_CLICK_PATH: i32 = 1314;
 const ID_CLICK_BROWSE: i32 = 1315;
 const ID_CLICK_ERROR: i32 = 1316;
 const ID_CLICK_APP_CALENDAR: i32 = 1318;
+const ID_CALENDAR_THEME: i32 = 1329;
+const ID_THEMES_FOLDER: i32 = 1330;
+const ID_THEME_NOTICE: i32 = 1331;
+const ID_CALENDAR_TODAY: i32 = 1351;
+const ID_CALENDAR_DAY: i32 = 1352;
+const ID_CALENDAR_SPACING: i32 = 1353;
+const ID_CALENDAR_WEEKS: i32 = 1354;
+const ID_CALENDAR_VIEW: i32 = 1355;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -120,6 +133,17 @@ const LOCATIONS: [(ClockLocation, &str); 3] = [
     (ClockLocation::Taskbar, "On the taskbar"),
     (ClockLocation::ScreenTop, "Top of the screen"),
     (ClockLocation::ScreenBottom, "Bottom of the screen"),
+];
+const VIEWS: [(CalendarView, &str); 4] = [
+    (CalendarView::Month, "One month"),
+    (CalendarView::Continuous, "Continuous weeks"),
+    (CalendarView::Stacked, "Months, stacked"),
+    (CalendarView::SideBySide, "Months, side by side"),
+];
+const SPACINGS: [(CalendarSpacing, &str); 3] = [
+    (CalendarSpacing::Compact, "Compact"),
+    (CalendarSpacing::Comfortable, "Comfortable"),
+    (CalendarSpacing::Large, "Large"),
 ];
 
 /// Startup page: the status text, the checkbox that is the registration itself,
@@ -527,6 +551,10 @@ pub struct SettingsWindow<S> {
     update_worker: Option<Worker>,
     release_url: String,
     templates: Option<crate::templates::Library>,
+    /// The theme files, once this window has read them.
+    themes: Option<themes::Scan>,
+    /// What each entry of the theme list stands for.
+    theme_choices: Vec<CalendarTheme>,
 }
 
 /// Startup page state. Nothing here is a preference: the registry is read each time
@@ -577,6 +605,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 update_worker: None,
                 release_url: update_check::RELEASES_URL.into(),
                 templates: crate::templates::Library::open().ok(),
+                themes: None,
+                theme_choices: Vec::new(),
                 welcome: false,
                 support: SupportPage {
                     environment: support::detect_environment(),
@@ -615,6 +645,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             }
         }
         self.controller.open();
+        self.themes = None;
         self.status.clear();
         self.support.shown = None;
         self.support.refresh = None;
@@ -745,17 +776,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 self.templates.is_some(),
             );
         }
-        let enabled = current_executable()
-            .and_then(|exe| crate::template_protocol::enabled(&exe).ok())
-            .unwrap_or(false);
-        set_text(
-            control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_PROTOCOL),
-            if enabled {
-                "Disable template lin&ks"
-            } else {
-                "Enable template lin&ks"
-            },
-        );
+        self.show_link_button(dialog, template_link_state());
         send(
             control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_LINK),
             EM_LIMITTEXT as u32,
@@ -768,6 +789,61 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             96,
             0,
         );
+    }
+
+    fn show_link_button(&self, dialog: HWND, links: Option<Links>) {
+        set_text(
+            control(dialog, PAGE_TEMPLATES, ID_TEMPLATE_PROTOCOL),
+            if links == Some(Links::On) {
+                "Disable template lin&ks"
+            } else {
+                "Enable template lin&ks"
+            },
+        );
+    }
+
+    /// Say on the status line what holds the links now. The registration can change
+    /// outside this window, so this runs whenever the Templates page is opened.
+    fn show_link_state(&mut self, dialog: HWND) {
+        let links = template_link_state();
+        self.show_link_button(dialog, links);
+        // A notice that saving is blocked stays in view.
+        if self.controller.notice().is_none() {
+            self.status = link_sentence(links).to_owned();
+        }
+    }
+
+    /// The offer of a copy that is not managed: before the website opens, where links
+    /// could be turned on and the user has not declined. Returns whether turning them
+    /// on failed.
+    fn offer_template_links(&mut self, dialog: HWND) -> bool {
+        let Some(exe) = current_executable() else {
+            return false;
+        };
+        let Ok(links) = crate::template_protocol::state(&exe) else {
+            return false;
+        };
+        let declined = self.controller.template_links_declined();
+        if !should_offer(links, managed::detect(), declined) {
+            return false;
+        }
+        match ask_template_links(dialog) {
+            Some(true) => {
+                let failed = crate::template_protocol::set_enabled(&exe, true).is_err();
+                self.show_link_button(dialog, template_link_state());
+                failed
+            }
+            Some(false) => {
+                if let Err(error) = self.controller.decline_template_links() {
+                    logging::log(&format!(
+                        "the template link answer was not saved: {}",
+                        error.log_text()
+                    ));
+                }
+                false
+            }
+            None => false,
+        }
     }
 
     fn template_action<P: Platform>(&mut self, dialog: HWND, id: i32, runtime: &mut Runtime<P>) {
@@ -856,6 +932,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 };
             }
             ID_TEMPLATE_WEBSITE => {
+                let links_failed = self.offer_template_links(dialog);
                 let link = self
                     .controller
                     .template()
@@ -880,20 +957,28 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     "Could not open the website editor."
                 }
                 .into();
+                if links_failed {
+                    self.status
+                        .push_str(" Template links could not be turned on.");
+                }
             }
             ID_TEMPLATE_PROTOCOL => {
                 self.status = match current_executable() {
                     Some(exe) => {
-                        let result = crate::template_protocol::enabled(&exe)
-                            .and_then(|on| crate::template_protocol::set_enabled(&exe, !on));
-                        match result {
-                            Ok(()) => "Template link registration updated for your Windows account.".into(),
-                            Err(_) => "Could not change template links. Any other program's registration was preserved.".into(),
+                        let result = crate::template_protocol::state(&exe).and_then(|links| {
+                            crate::template_protocol::set_enabled(&exe, links != Links::On)
+                        });
+                        let now = template_link_state();
+                        if result.is_ok() || now == Some(Links::Taken) {
+                            link_sentence(now)
+                        } else {
+                            "Could not change template links. Any other program's registration was preserved."
                         }
                     }
-                    None => "Could not determine this executable's location.".into(),
-                };
-                self.refresh_templates(dialog, None);
+                    None => "Could not determine this executable's location.",
+                }
+                .into();
+                self.show_link_button(dialog, template_link_state());
             }
             _ => return,
         }
@@ -978,6 +1063,14 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         for (_, label) in LOCATIONS {
             add_string(location, label);
         }
+        let spacing = control(dialog, PAGE_INTERACTION, ID_CALENDAR_SPACING);
+        for (_, label) in SPACINGS {
+            add_string(spacing, label);
+        }
+        let view = control(dialog, PAGE_INTERACTION, ID_CALENDAR_VIEW);
+        for (_, label) in VIEWS {
+            add_string(view, label);
+        }
         let spin = control(dialog, PAGE_APPEARANCE, ID_FONT_SPIN);
         send(spin, UDM_SETBUDDY as u32, font as usize, 0);
         // The arrows are a separate accessible object; give them a name of their own.
@@ -1003,7 +1096,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     /// Controls from the draft. Used when the code, not the user, changed it.
-    fn sync_all(&self, dialog: HWND) {
+    fn sync_all(&mut self, dialog: HWND) {
         let draft = self.controller.draft();
         quietly(|| {
             checked(
@@ -1064,6 +1157,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 draft.font_color.is_some(),
             );
             checked(
+                control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND),
+                draft.background_color.is_some(),
+            );
+            checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_CALENDAR),
                 draft.click == ClickChoice::Calendar,
             );
@@ -1071,6 +1168,35 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 control(dialog, PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
                 draft.click == ClickChoice::AppCalendar,
             );
+            // Stored as what is hidden, asked as what is shown.
+            let calendar = draft.calendar_options;
+            let spacing = SPACINGS
+                .iter()
+                .position(|(spacing, _)| *spacing == calendar.spacing)
+                .unwrap_or(0);
+            send(
+                control(dialog, PAGE_INTERACTION, ID_CALENDAR_SPACING),
+                CB_SETCURSEL as u32,
+                spacing,
+                0,
+            );
+            let view = VIEWS
+                .iter()
+                .position(|(view, _)| *view == calendar.view)
+                .unwrap_or(0);
+            send(
+                control(dialog, PAGE_INTERACTION, ID_CALENDAR_VIEW),
+                CB_SETCURSEL as u32,
+                view,
+                0,
+            );
+            for (id, on) in [
+                (ID_CALENDAR_WEEKS, !calendar.hide_week_numbers),
+                (ID_CALENDAR_TODAY, !calendar.hide_today),
+                (ID_CALENDAR_DAY, !calendar.hide_selected_day),
+            ] {
+                checked(control(dialog, PAGE_INTERACTION, id), on);
+            }
             checked(
                 control(dialog, PAGE_POSITION, ID_COVER),
                 draft.cover_notifications,
@@ -1137,9 +1263,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_ALIGNMENT),
             (PAGE_APPEARANCE, ID_CUSTOM_COLOR),
             (PAGE_APPEARANCE, ID_COLOR_PICK),
+            (PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND),
+            (PAGE_APPEARANCE, ID_BACKGROUND_PICK),
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
+            (PAGE_INTERACTION, ID_CALENDAR_THEME),
+            (PAGE_INTERACTION, ID_CALENDAR_SPACING),
+            (PAGE_INTERACTION, ID_CALENDAR_VIEW),
+            (PAGE_INTERACTION, ID_CALENDAR_WEEKS),
+            (PAGE_INTERACTION, ID_CALENDAR_TODAY),
+            (PAGE_INTERACTION, ID_CALENDAR_DAY),
             (PAGE_POSITION, ID_COVER),
             (PAGE_POSITION, ID_SECOND_CLOCK),
             (PAGE_POSITION, ID_EXTRA_WIDTH),
@@ -1150,7 +1284,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
-        // The path field follows its radio button.
+        // The path field and the calendar's controls follow their radio buttons.
+        self.enable_calendar_choices(dialog);
+        self.show_themes(dialog);
         let launch_on = self.controller.draft().click == ClickChoice::Launch && editable;
         enable(
             dialog,
@@ -1181,6 +1317,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             control(dialog, PAGE_POSITION, ID_COVER_CLOCK),
             editable && draft.leaves_windows_clock_place(),
         );
+    }
+
+    /// Name two chosen colors that are hard to read together, and say it once.
+    fn show_color_warning(&self, dialog: HWND) {
+        let warning = control(dialog, PAGE_APPEARANCE, ID_COLOR_WARNING);
+        let text = self.controller.color_warning().unwrap_or("");
+        if set_text(warning, text) && !text.is_empty() {
+            announce(warning);
+        }
     }
 
     /// Messages, preview and button states from the draft. Never rewrites an edit
@@ -1234,6 +1379,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         enable(dialog, item(dialog, ID_APPLY), evaluation.dirty && !blocked);
         enable(dialog, item(dialog, ID_RESET), !blocked);
         self.enable_placement_options(dialog);
+        self.show_color_warning(dialog);
         self.show_status(dialog, runtime);
     }
 
@@ -1466,6 +1612,94 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 "Could not open the log folder. The newest log lines are in the report text."
             },
         );
+    }
+
+    /// Read the theme files. True if the list or what it says may have changed.
+    fn read_themes(&mut self) -> bool {
+        let found = themes::folder().map_or_else(|_| Default::default(), |f| themes::scan(&f));
+        let changed = self.themes.as_ref() != Some(&found);
+        self.themes = Some(found);
+        changed
+    }
+
+    /// Fill the theme list and select the draft's choice.
+    fn show_themes(&mut self, dialog: HWND) {
+        let chosen = self.controller.draft().calendar_theme.clone();
+        // A chosen file needs its name, and its problem if it has one.
+        if matches!(chosen, CalendarTheme::File(_)) && self.themes.is_none() {
+            self.read_themes();
+        }
+        let menu = themes::menu(self.themes.as_ref(), &chosen);
+        let combo = control(dialog, PAGE_INTERACTION, ID_CALENDAR_THEME);
+        quietly(|| {
+            send(combo, CB_RESETCONTENT as u32, 0, 0);
+            for (label, _) in &menu.entries {
+                add_string(combo, label);
+            }
+            send(combo, CB_SETCURSEL as u32, menu.selected, 0);
+        });
+        self.theme_choices = menu.entries.into_iter().map(|(_, choice)| choice).collect();
+        self.show_theme_notice(dialog, false);
+    }
+
+    fn show_theme_notice(&self, dialog: HWND, speak: bool) {
+        let (text, important) = themes::notice(
+            self.themes.as_ref(),
+            &self.controller.draft().calendar_theme,
+            crate::render::font_family_exists,
+        );
+        let notice = control(dialog, PAGE_INTERACTION, ID_THEME_NOTICE);
+        set_text(notice, &text);
+        if speak && important {
+            announce(notice);
+        }
+    }
+
+    /// The theme and layout only matter while the ElevenClock calendar is chosen.
+    fn enable_calendar_choices(&self, dialog: HWND) {
+        let on = self.controller.draft().click == ClickChoice::AppCalendar
+            && !self.controller.saving_blocked();
+        for id in [
+            ID_CALENDAR_THEME,
+            ID_CALENDAR_SPACING,
+            ID_CALENDAR_VIEW,
+            ID_CALENDAR_WEEKS,
+            ID_CALENDAR_TODAY,
+            ID_CALENDAR_DAY,
+        ] {
+            enable(dialog, control(dialog, PAGE_INTERACTION, id), on);
+        }
+    }
+
+    /// Create the themes folder if need be, and show it. The user asked for both.
+    fn open_themes_folder(&mut self, dialog: HWND) {
+        let opened = themes::folder().is_ok_and(|folder| {
+            if std::fs::create_dir_all(&folder).is_err() || themes::check_folder(&folder).is_err() {
+                return false;
+            }
+            let path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(folder.as_os_str())
+                .chain(Some(0))
+                .collect();
+            // SAFETY: our own folder as a live NUL-terminated path, checked to be a
+            // real folder just above; nothing in it is run.
+            let result = unsafe {
+                ShellExecuteW(
+                    Some(dialog),
+                    w!("open"),
+                    PCWSTR(path.as_ptr()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                )
+            };
+            result as isize > 32
+        });
+        if !opened {
+            logging::log("the themes folder could not be opened");
+            let notice = control(dialog, PAGE_INTERACTION, ID_THEME_NOTICE);
+            set_text(notice, "Could not open the themes folder.");
+            announce(notice);
+        }
     }
 
     fn open_problem_form(&self, dialog: HWND) {
@@ -1719,9 +1953,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
     /// on OK, `None` on cancel or error.
-    fn pick_color(&self, dialog: HWND) -> Option<FontColor> {
+    fn pick_color(&self, dialog: HWND, start: Option<FontColor>) -> Option<FontColor> {
         // Start from the draft's colour, not from black.
-        let current = self.controller.draft().font_color.map_or(0, |c| {
+        let current = start.map_or(0, |c| {
             COLORREF::from(c.r) | COLORREF::from(c.g) << 8 | COLORREF::from(c.b) << 16
         });
         // ChooseColorW requires lpCustColors to point at 16 valid values; a
@@ -1816,7 +2050,16 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 let selected =
                     usize::try_from(send(item(dialog, ID_TAB), TCM_GETCURSEL as u32, 0, 0)).ok();
                 if selected.and_then(|index| PAGES.get(index)) == Some(&PAGE_TEMPLATES) {
+                    let library_was_missing = self.templates.is_none();
                     self.retry_template_library(dialog);
+                    // A library that just came back has its own news.
+                    if !(library_was_missing && self.templates.is_some()) {
+                        self.show_link_state(dialog);
+                    }
+                    self.show_status(dialog, runtime);
+                } else if is_link_sentence(&self.status) {
+                    // It belongs to the Templates page.
+                    self.status.clear();
                     self.show_status(dialog, runtime);
                 }
             }
@@ -1934,7 +2177,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                     ) == 1;
                     if on {
-                        match self.pick_color(dialog) {
+                        match self.pick_color(dialog, self.controller.draft().font_color) {
                             Some(color) => self.controller.set_font_color(Some(color)),
                             // Closing the dialog without choosing leaves nothing
                             // checked and no colour set.
@@ -1948,9 +2191,32 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     edited(self, runtime);
                 }
                 (ID_COLOR_PICK, 0) => {
-                    if let Some(color) = self.pick_color(dialog) {
+                    let start = self.controller.draft().font_color;
+                    if let Some(color) = self.pick_color(dialog, start) {
                         checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR), true);
                         self.controller.set_font_color(Some(color));
+                        edited(self, runtime);
+                    }
+                }
+                (ID_CUSTOM_BACKGROUND, 0) => {
+                    let checkbox = control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND);
+                    let color = if send(checkbox, BM_GETCHECK as u32, 0, 0) == 1 {
+                        let color =
+                            self.pick_color(dialog, self.controller.draft().background_color);
+                        // As for the text: cancelling the dialog leaves it off.
+                        checked(checkbox, color.is_some());
+                        color
+                    } else {
+                        None
+                    };
+                    self.controller.set_background_color(color);
+                    edited(self, runtime);
+                }
+                (ID_BACKGROUND_PICK, 0) => {
+                    let start = self.controller.draft().background_color;
+                    if let Some(color) = self.pick_color(dialog, start) {
+                        checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND), true);
+                        self.controller.set_background_color(Some(color));
                         edited(self, runtime);
                     }
                 }
@@ -2082,8 +2348,86 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
                         launch && editable,
                     );
+                    self.enable_calendar_choices(dialog);
                     edited(self, runtime);
                 }
+                (ID_CALENDAR_SPACING, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_INTERACTION, ID_CALENDAR_SPACING),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let spacing = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| SPACINGS.get(index))
+                        .map_or(CalendarSpacing::default(), |(spacing, _)| *spacing);
+                    self.controller.set_calendar_options(CalendarOptions {
+                        spacing,
+                        ..self.controller.draft().calendar_options
+                    });
+                    edited(self, runtime);
+                }
+                (ID_CALENDAR_VIEW, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_INTERACTION, ID_CALENDAR_VIEW),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let view = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| VIEWS.get(index))
+                        .map_or(CalendarView::default(), |(view, _)| *view);
+                    self.controller.set_calendar_options(CalendarOptions {
+                        view,
+                        ..self.controller.draft().calendar_options
+                    });
+                    edited(self, runtime);
+                }
+                (ID_CALENDAR_WEEKS | ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
+                    let on = |id| {
+                        send(
+                            control(dialog, PAGE_INTERACTION, id),
+                            BM_GETCHECK as u32,
+                            0,
+                            0,
+                        ) == 1
+                    };
+                    self.controller.set_calendar_options(CalendarOptions {
+                        hide_week_numbers: !on(ID_CALENDAR_WEEKS),
+                        hide_today: !on(ID_CALENDAR_TODAY),
+                        hide_selected_day: !on(ID_CALENDAR_DAY),
+                        ..self.controller.draft().calendar_options
+                    });
+                    edited(self, runtime);
+                }
+                (ID_CALENDAR_THEME, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_INTERACTION, ID_CALENDAR_THEME),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let choice = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| self.theme_choices.get(index).cloned());
+                    if let Some(choice) = choice {
+                        self.controller.set_calendar_theme(choice);
+                        self.show_theme_notice(dialog, true);
+                        edited(self, runtime);
+                    }
+                }
+                // The folder is read when the user goes to choose, never before
+                // unless the chosen theme is a file in it.
+                (ID_CALENDAR_THEME, code)
+                    if code == CBN_SETFOCUS as u32 || code == CBN_DROPDOWN as u32 =>
+                {
+                    if self.read_themes() {
+                        self.show_themes(dialog);
+                    }
+                }
+                (ID_THEMES_FOLDER, 0) => self.open_themes_folder(dialog),
                 (ID_CLICK_PATH, EN_CHANGE) => {
                     let text = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
                     self.controller.set_click_path(&text);
@@ -2296,6 +2640,53 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             // SAFETY: destroys our own dialog on its owning thread.
             let _ = unsafe { DestroyWindow(dialog) };
         }
+    }
+}
+
+fn template_link_state() -> Option<Links> {
+    current_executable().and_then(|exe| crate::template_protocol::state(&exe).ok())
+}
+
+/// The status line's words for a state; `None` is a registry that cannot be read.
+fn link_sentence(links: Option<Links>) -> &'static str {
+    links.map_or(
+        "Could not read the template link registration.",
+        Links::describe,
+    )
+}
+
+fn is_link_sentence(text: &str) -> bool {
+    [
+        None,
+        Some(Links::On),
+        Some(Links::Off),
+        Some(Links::Taken),
+        Some(Links::Abandoned),
+    ]
+    .into_iter()
+    .any(|links| link_sentence(links) == text)
+}
+
+/// `None` when the box could not be shown, so that nothing is remembered. No is the
+/// default button: registering needs a deliberate Yes.
+fn ask_template_links(dialog: HWND) -> Option<bool> {
+    // SAFETY: modal message box owned by our dialog; static strings.
+    let answer = unsafe {
+        MessageBoxW(
+            Some(dialog),
+            w!(
+                "Turn on template links? Open in ElevenClock-rs on the website then opens \
+                 this copy. This changes only your Windows account, and you can turn it off \
+                 on the Templates page."
+            ),
+            w!("ElevenClock-rs"),
+            (MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) as u32,
+        )
+    };
+    match answer {
+        IDYES => Some(true),
+        IDNO => Some(false),
+        _ => None,
     }
 }
 

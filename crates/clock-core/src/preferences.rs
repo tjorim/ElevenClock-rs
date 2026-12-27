@@ -65,6 +65,218 @@ pub enum ClickAction {
     /// Launch the user's program or document at this path via the shell.
     Launch(String),
 }
+/// The colors that ship with the app for the ElevenClock calendar.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BuiltInTheme {
+    Harbor,
+    Paper,
+    Forest,
+    Plum,
+}
+impl BuiltInTheme {
+    pub const ALL: [Self; 4] = [Self::Harbor, Self::Paper, Self::Forest, Self::Plum];
+
+    /// The name stored in preferences.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Harbor => "harbor",
+            Self::Paper => "paper",
+            Self::Forest => "forest",
+            Self::Plum => "plum",
+        }
+    }
+
+    /// The name shown to the user.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Harbor => "Harbor",
+            Self::Paper => "Paper",
+            Self::Forest => "Forest",
+            Self::Plum => "Plum",
+        }
+    }
+}
+
+/// Longest theme file name, extension included, in characters.
+pub const THEME_FILE_NAME_MAX: usize = 64;
+
+/// The name of one `.json` file directly inside the themes folder. It can only be
+/// made from a name that cannot mean anything else to Windows: no separators,
+/// drive letters, alternate streams, `..` or device names.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ThemeFileName(String);
+impl ThemeFileName {
+    pub fn new(name: &str) -> Option<Self> {
+        let stem_length = name.len().checked_sub(".json".len())?;
+        let json = name
+            .get(stem_length..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(".json"));
+        let plain = |c: char| !c.is_control() && !r#"/\:*?"<>|"#.contains(c);
+        (json
+            && stem_length > 0
+            && name.chars().count() <= THEME_FILE_NAME_MAX
+            && !name.starts_with('.')
+            && name.chars().all(plain)
+            && !is_device_name(name))
+        .then(|| Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Windows treats these as devices in every folder, whatever follows a dot.
+fn is_device_name(name: &str) -> bool {
+    let first = name.split('.').next().unwrap_or_default();
+    let first = first.trim_end_matches(' ').to_ascii_uppercase();
+    matches!(
+        first.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || first
+        .strip_prefix("COM")
+        .or_else(|| first.strip_prefix("LPT"))
+        .is_some_and(|number| {
+            let mut digits = number.chars();
+            matches!(
+                digits.next(),
+                Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')
+            ) && digits.next().is_none()
+        })
+}
+
+/// What the ElevenClock calendar looks like.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarTheme {
+    /// Light or dark like the clock. No theme file or folder is read.
+    #[default]
+    FollowClock,
+    BuiltIn(BuiltInTheme),
+    /// A file in the themes folder beside the preferences.
+    File(ThemeFileName),
+}
+impl CalendarTheme {
+    const FILE_PREFIX: &str = "file:";
+
+    /// Read a stored choice. `None` for anything that is not one.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored.strip_prefix(Self::FILE_PREFIX) {
+            Some(name) => ThemeFileName::new(name).map(Self::File),
+            None => BuiltInTheme::ALL
+                .into_iter()
+                .find(|theme| theme.id() == stored)
+                .map(Self::BuiltIn),
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub fn stored(&self) -> Option<String> {
+        match self {
+            Self::FollowClock => None,
+            Self::BuiltIn(theme) => Some(theme.id().to_owned()),
+            Self::File(name) => Some(format!("{}{}", Self::FILE_PREFIX, name.as_str())),
+        }
+    }
+}
+
+/// The size of the ElevenClock calendar's cells, gaps and text.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarSpacing {
+    /// Smaller cells and gaps.
+    Compact,
+    #[default]
+    Comfortable,
+    /// Bigger cells, gaps and text.
+    Large,
+}
+
+impl CalendarSpacing {
+    /// From the smallest up.
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Large];
+
+    /// The spacing that `stored` names; the default is never stored.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored {
+            "compact" => Some(Self::Compact),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Compact => Some("compact"),
+            Self::Comfortable => None,
+            Self::Large => Some("large"),
+        }
+    }
+}
+
+/// Which days the ElevenClock calendar has on screen.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarView {
+    /// The six weeks of one month.
+    #[default]
+    Month,
+    /// Ten weeks in one grid, around the month of the selected day.
+    Continuous,
+    /// Ten rows under month headings: the selected day's month, the end of the
+    /// one before and the start of the one after.
+    Stacked,
+    /// The previous, the selected day's and the next month beside each other.
+    SideBySide,
+}
+
+impl CalendarView {
+    /// In the order Settings lists them.
+    pub const ALL: [Self; 4] = [
+        Self::Month,
+        Self::Continuous,
+        Self::Stacked,
+        Self::SideBySide,
+    ];
+
+    /// The view that `stored` names; the default is never stored.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored {
+            "continuous" => Some(Self::Continuous),
+            "stacked" => Some(Self::Stacked),
+            "side_by_side" => Some(Self::SideBySide),
+            _ => None,
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Month => None,
+            Self::Continuous => Some("continuous"),
+            Self::Stacked => Some("stacked"),
+            Self::SideBySide => Some("side_by_side"),
+        }
+    }
+
+    /// Whether it is one of the two that show ten rows of weeks.
+    pub const fn is_tall(self) -> bool {
+        matches!(self, Self::Continuous | Self::Stacked)
+    }
+}
+
+/// How the ElevenClock calendar is spaced, which of its parts it shows and which
+/// view. The default is comfortable, with everything shown, one month.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct CalendarOptions {
+    pub spacing: CalendarSpacing,
+    /// Leave out the Today button.
+    pub hide_today: bool,
+    /// Leave out the selected day in the clock format and its Copy button.
+    pub hide_selected_day: bool,
+    /// Leave out the column of ISO week numbers and its dividing line.
+    pub hide_week_numbers: bool,
+    pub view: CalendarView,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preferences {
     pub format: String,
@@ -74,6 +286,9 @@ pub struct Preferences {
     pub update_check_enabled: bool,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
+    /// Fills the clock and its notification-area strip in place of the theme's
+    /// background. `None` follows the theme.
+    pub background_color: Option<FontColor>,
     pub text_style: TextStyle,
     /// `None` uses the system message font. Whether the family exists on the
     /// machine is checked by the Windows settings layer, not here.
@@ -81,6 +296,10 @@ pub struct Preferences {
     /// What clicking the overlay does. Structural checks only; whether the path
     /// exists is the shell's answer at click time.
     pub click_action: ClickAction,
+    /// The colors of the ElevenClock calendar.
+    pub calendar_theme: CalendarTheme,
+    /// The spacing and parts of the ElevenClock calendar.
+    pub calendar_options: CalendarOptions,
     /// Phase 5b: grow the overlay right across the notification area so the
     /// strip reads clean. A click on the covered strip opens the notification
     /// center; Show Desktop is never covered.
@@ -124,9 +343,12 @@ impl Default for Preferences {
             update_check_enabled: false,
             cover_notifications: false,
             font_color: None,
+            background_color: None,
             text_style: TextStyle::default(),
             font_family: None,
             click_action: ClickAction::default(),
+            calendar_theme: CalendarTheme::default(),
+            calendar_options: CalendarOptions::default(),
             extra_width_dip: 0,
             x_offset_dip: 0,
             clock_on_left: false,
@@ -270,6 +492,9 @@ impl ValidatedPreferences {
     pub fn font_color(&self) -> Option<FontColor> {
         self.draft.font_color
     }
+    pub fn background_color(&self) -> Option<FontColor> {
+        self.draft.background_color
+    }
     pub fn text_style(&self) -> TextStyle {
         self.draft.text_style
     }
@@ -278,6 +503,12 @@ impl ValidatedPreferences {
     }
     pub fn click_action(&self) -> &ClickAction {
         &self.draft.click_action
+    }
+    pub fn calendar_theme(&self) -> &CalendarTheme {
+        &self.draft.calendar_theme
+    }
+    pub fn calendar_options(&self) -> CalendarOptions {
+        self.draft.calendar_options
     }
     pub fn cover_notifications(&self) -> bool {
         self.draft.cover_notifications
@@ -383,6 +614,73 @@ mod tests {
         }
         assert_eq!("top".parse::<ClockLocation>(), Ok(ClockLocation::ScreenTop));
         assert!("left".parse::<ClockLocation>().is_err());
+    }
+    #[test]
+    fn theme_file_names_cannot_become_anything_but_a_file_in_the_folder() {
+        for name in [
+            "ocean.json",
+            "My theme (2).JSON",
+            "a.b.json",
+            "console.json",
+            "com10.json",
+            "h\u{e9}t.json",
+        ] {
+            assert!(ThemeFileName::new(name).is_some(), "{name}");
+        }
+        let long = format!("{}.json", "a".repeat(THEME_FILE_NAME_MAX - 5));
+        assert!(ThemeFileName::new(&long).is_some());
+        assert!(ThemeFileName::new(&format!("a{long}")).is_none());
+        for name in [
+            "",
+            ".json",
+            "ocean",
+            "ocean.txt",
+            "..json",
+            "..\\x.json",
+            "../x.json",
+            "sub/x.json",
+            r"sub\x.json",
+            r"C:\x.json",
+            "C:x.json",
+            "x.json:stream",
+            "x:y.json",
+            ".hidden.json",
+            "a\0.json",
+            "a\n.json",
+            "a?.json",
+            "a*.json",
+            "CON.json",
+            "nul.json",
+            "Aux .json",
+            "com1.json",
+            "LPT9.old.json",
+            "COM\u{b9}.json",
+            "conin$.json",
+        ] {
+            assert!(ThemeFileName::new(name).is_none(), "{name:?}");
+        }
+    }
+    #[test]
+    fn theme_choices_round_trip_and_nonsense_is_none() {
+        assert_eq!(CalendarTheme::default().stored(), None);
+        let mut choices: Vec<_> = BuiltInTheme::ALL.map(CalendarTheme::BuiltIn).into();
+        choices.push(CalendarTheme::File(
+            ThemeFileName::new("ocean.json").unwrap(),
+        ));
+        for choice in choices {
+            let stored = choice.stored().unwrap();
+            assert_eq!(CalendarTheme::from_stored(&stored), Some(choice));
+        }
+        for stored in [
+            "",
+            "Harbor",
+            "unknown",
+            "file:",
+            r"file:..\x.json",
+            "ocean.json",
+        ] {
+            assert_eq!(CalendarTheme::from_stored(stored), None, "{stored}");
+        }
     }
     #[test]
     fn a_launch_path_loses_the_quotes_copy_as_path_adds() {

@@ -14,14 +14,17 @@
 //! Fit is checked through [`LayoutCheck`] (implemented by the runtime with the
 //! measured clock slots and DirectWrite), so the tests supply a fake layout.
 use crate::{
+    calendar::themes::READABLE,
     preferences_store::{PreferenceSession, PreferencesStore, StoreError},
     render::Overflow,
+    theme::contrast_ratio,
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError,
-    FormatErrorKind, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
-    ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
+    CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
+    FontColor, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError,
+    TextAlignment, TextStyle, Theme, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX,
+    format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -84,10 +87,16 @@ pub struct Draft {
     pub text_style: TextStyle,
     /// `None` follows the theme's text color.
     pub font_color: Option<FontColor>,
+    /// `None` follows the theme's background.
+    pub background_color: Option<FontColor>,
     /// The left-click action.
     pub click: ClickChoice,
     /// The launch path text; only meaningful with [`ClickChoice::Launch`].
     pub click_path: String,
+    /// The ElevenClock calendar's colors.
+    pub calendar_theme: CalendarTheme,
+    /// The ElevenClock calendar's spacing and parts.
+    pub calendar_options: CalendarOptions,
     /// Extra clock width in 96-DPI pixels, as typed.
     pub extra_width: String,
     /// Horizontal clock offset in 96-DPI pixels, as typed.
@@ -117,6 +126,7 @@ impl Draft {
             cover_notifications: preferences.cover_notifications,
             text_style: preferences.text_style,
             font_color: preferences.font_color,
+            background_color: preferences.background_color,
             click: match preferences.click_action {
                 ClickAction::Calendar => ClickChoice::Calendar,
                 ClickAction::AppCalendar => ClickChoice::AppCalendar,
@@ -126,6 +136,8 @@ impl Draft {
                 ClickAction::Launch(path) => path.clone(),
                 ClickAction::Calendar | ClickAction::AppCalendar => String::new(),
             },
+            calendar_theme: preferences.calendar_theme.clone(),
+            calendar_options: preferences.calendar_options,
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
             clock_on_left: preferences.clock_on_left,
@@ -176,6 +188,7 @@ impl Draft {
             update_check_enabled: self.update_check_enabled,
             cover_notifications: self.cover_notifications,
             font_color: self.font_color,
+            background_color: self.background_color,
             text_style: self.text_style,
             font_family: (!self.font_family.trim().is_empty())
                 .then(|| self.font_family.trim().to_owned()),
@@ -184,6 +197,8 @@ impl Draft {
                 ClickChoice::AppCalendar => ClickAction::AppCalendar,
                 ClickChoice::Launch => ClickAction::Launch(self.click_path.clone()),
             },
+            calendar_theme: self.calendar_theme.clone(),
+            calendar_options: self.calendar_options,
             extra_width_dip: self.extra_width().ok()?,
             x_offset_dip: self.x_offset().ok()?,
             clock_on_left: self.clock_on_left,
@@ -202,10 +217,13 @@ impl Draft {
             && self.theme == other.theme
             && self.text_style == other.text_style
             && self.font_color == other.font_color
+            && self.background_color == other.background_color
             && self.font_family.trim() == other.font_family.trim()
             && self.cover_notifications == other.cover_notifications
             && self.click == other.click
             && self.click_path.trim() == other.click_path.trim()
+            && self.calendar_theme == other.calendar_theme
+            && self.calendar_options == other.calendar_options
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
@@ -392,6 +410,12 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_click(&mut self, click: ClickChoice) {
         self.draft.click = click;
     }
+    pub fn set_calendar_theme(&mut self, theme: CalendarTheme) {
+        self.draft.calendar_theme = theme;
+    }
+    pub fn set_calendar_options(&mut self, options: CalendarOptions) {
+        self.draft.calendar_options = options;
+    }
     pub fn set_click_path(&mut self, text: &str) {
         self.draft.click_path = text.to_owned();
     }
@@ -449,6 +473,16 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_font_color(&mut self, color: Option<FontColor>) {
         self.draft.font_color = color;
     }
+    pub fn set_background_color(&mut self, color: Option<FontColor>) {
+        self.draft.background_color = color;
+    }
+    /// A warning about two chosen colors that are hard to read together. It never
+    /// blocks Apply. Without a chosen text color the text is picked to read well.
+    pub fn color_warning(&self) -> Option<&'static str> {
+        let (text, background) = (self.draft.font_color?, self.draft.background_color?);
+        (contrast_ratio(text.into(), background.into()) < READABLE)
+            .then_some("The text color is hard to read on the background color.")
+    }
     pub fn template(
         &self,
     ) -> Result<clock_core::template::ClockTemplate, clock_core::template::TemplateError> {
@@ -486,6 +520,13 @@ impl<S: PreferencesStore> SettingsController<S> {
         self.session.load_error().map(ToString::to_string)
     }
     /// A newer app version wrote the data: this version must not overwrite it.
+    pub fn template_links_declined(&self) -> bool {
+        self.session.template_links_declined()
+    }
+    /// Saved at once; the draft stays as the user left it.
+    pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
+        self.session.decline_template_links()
+    }
     pub fn saving_blocked(&self) -> bool {
         matches!(
             self.session.load_error(),
@@ -769,6 +810,7 @@ mod tests {
         preferences_store::{MemoryPreferencesStore, StoredPreferences},
         render::PixelSize,
     };
+    use clock_core::{CalendarSpacing, CalendarView};
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -1269,6 +1311,117 @@ mod tests {
         // Reset stages the Windows calendar, the default.
         c.reset_to_defaults();
         assert_eq!(c.draft().click, ClickChoice::Calendar);
+    }
+
+    #[test]
+    fn a_custom_background_is_applied_staged_off_by_reset_and_off_by_default() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        assert_eq!(c.draft().background_color, None);
+        let color = Some(FontColor::new(90, 0, 120));
+        c.set_background_color(color);
+        assert!(c.is_dirty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert_eq!(applied.background_color(), color);
+        assert_eq!(applied.font_color(), None);
+        assert!(!c.is_dirty());
+        c.reset_to_defaults();
+        assert_eq!(c.draft().background_color, None);
+        assert!(c.is_dirty());
+    }
+
+    #[test]
+    fn hard_to_read_chosen_colors_are_warned_about_but_applied_as_chosen() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        let gray = Some(FontColor::new(100, 100, 100));
+        let darker = Some(FontColor::new(80, 80, 80));
+        // One color alone is never warned about: the other is picked to read well,
+        // or belongs to the theme.
+        c.set_font_color(gray);
+        assert_eq!(c.color_warning(), None);
+        c.set_font_color(None);
+        c.set_background_color(darker);
+        assert_eq!(c.color_warning(), None);
+        c.set_font_color(gray);
+        assert!(c.color_warning().is_some());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("a warning does not block Apply");
+        };
+        assert_eq!(
+            (applied.font_color(), applied.background_color()),
+            (gray, darker)
+        );
+        c.set_font_color(Some(FontColor::new(255, 255, 255)));
+        assert_eq!(c.color_warning(), None);
+    }
+
+    #[test]
+    fn the_calendar_theme_is_applied_with_the_other_settings() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        let theme = CalendarTheme::BuiltIn(clock_core::BuiltInTheme::Forest);
+        c.set_calendar_theme(theme.clone());
+        assert!(c.is_dirty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert_eq!(*applied.calendar_theme(), theme);
+        assert!(!c.is_dirty());
+        // A file that does not exist does not block Apply: the calendar falls back.
+        let missing = CalendarTheme::File(clock_core::ThemeFileName::new("gone.json").unwrap());
+        c.set_calendar_theme(missing.clone());
+        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(ref applied) if *applied.calendar_theme() == missing
+        ));
+        c.reset_to_defaults();
+        assert_eq!(c.draft().calendar_theme, CalendarTheme::FollowClock);
+    }
+
+    #[test]
+    fn the_calendar_layout_is_applied_with_the_other_settings() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        // Every spacing and choice of parts, each a change from the one before.
+        for spacing in [
+            CalendarSpacing::Large,
+            CalendarSpacing::Compact,
+            CalendarSpacing::Comfortable,
+        ] {
+            for bits in (0..32u8).rev() {
+                let options = CalendarOptions {
+                    spacing,
+                    hide_today: bits & 1 != 0,
+                    hide_selected_day: bits & 2 != 0,
+                    hide_week_numbers: bits & 4 != 0,
+                    view: CalendarView::ALL[usize::from(bits / 8)],
+                };
+                c.set_calendar_options(options);
+                assert!(c.is_dirty(), "{options:?}");
+                let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+                    panic!("not applied");
+                };
+                assert_eq!(applied.calendar_options(), options);
+                assert_eq!(c.draft().calendar_options, options);
+                assert!(!c.is_dirty());
+            }
+        }
+        // The last one was the default; reset from another.
+        c.set_calendar_options(CalendarOptions {
+            hide_week_numbers: true,
+            ..Default::default()
+        });
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(_)
+        ));
+        c.reset_to_defaults();
+        assert_eq!(c.draft().calendar_options, CalendarOptions::default());
+        assert!(c.is_dirty());
     }
 
     #[test]

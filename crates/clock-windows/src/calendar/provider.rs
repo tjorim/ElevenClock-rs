@@ -7,12 +7,12 @@
 //! borrowed and no COM pointer crosses threads. No method panics. After the
 //! pop-up closed, or once its element left the grid, every call answers
 //! `UIA_E_ELEMENTNOTAVAILABLE`.
-use super::tree::{Action, Element, Kind, Notice, Snapshot, row_start};
+use super::tree::{Action, Element, Kind, Notice, Snapshot, row_start, rows, slot};
 use crate::{
     accessibility::{bool_variant, int_variant, text_variant},
     bindings::*,
 };
-use clock_core::calendar::{DAYS_PER_WEEK, GRID_WEEKS};
+use clock_core::calendar::DAYS_PER_WEEK;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -93,7 +93,7 @@ fn navigate(
     let snapshot = shared.read(element)?;
     #[allow(non_upper_case_globals)]
     let found = match direction {
-        NavigateDirection_Parent => element.parent(),
+        NavigateDirection_Parent => element.parent(&snapshot),
         NavigateDirection_NextSibling => element.sibling(&snapshot, true),
         NavigateDirection_PreviousSibling => element.sibling(&snapshot, false),
         NavigateDirection_FirstChild => element.children(&snapshot).first().copied(),
@@ -157,7 +157,7 @@ fn property(shared: &Arc<Shared>, element: Element, id: PROPERTYID) -> Result<VA
         // For the window itself these come from the host provider.
         UIA_IsKeyboardFocusablePropertyId if !root => bool_variant(element.is_focusable(&snapshot)),
         UIA_HasKeyboardFocusPropertyId if !root => bool_variant(element.has_focus(&snapshot)),
-        UIA_LiveSettingPropertyId if matches!(element, Element::Title | Element::CopyStatus) => {
+        UIA_LiveSettingPropertyId if matches!(element, Element::Title(_) | Element::CopyStatus) => {
             int_variant(LIVE_SETTING_POLITE)
         }
         _ => VARIANT::default(),
@@ -293,23 +293,33 @@ impl ElementProvider {
         self.shared.read(self.element)
     }
 
-    /// The snapshot and this day's date, row and column.
+    /// The snapshot and this day's date, row and column in its grid.
     fn day(&self) -> Result<(Snapshot, time::Date, usize, usize)> {
         let snapshot = self.read()?;
         let Element::Day(date) = self.element else {
             return Err(failure(UIA_E_INVALIDOPERATION));
         };
-        let (row, col, _) = super::tree::cell(&snapshot.state, date)
+        let (_, row, col, _) = super::tree::cell(&snapshot.state, date)
             .ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))?;
         Ok((snapshot, date, row, col))
     }
 
-    fn grid(&self) -> Result<Snapshot> {
+    /// The snapshot and this grid's place.
+    fn grid(&self) -> Result<(Snapshot, usize)> {
         let snapshot = self.read()?;
-        if self.element != Element::Grid {
+        let Element::Grid(key) = self.element else {
             return Err(failure(UIA_E_INVALIDOPERATION));
-        }
-        Ok(snapshot)
+        };
+        let place = slot(&snapshot.state, key).ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))?;
+        Ok((snapshot, place))
+    }
+
+    /// The selected day, if this grid holds it.
+    fn selection(&self) -> Result<Option<time::Date>> {
+        let (snapshot, _) = self.grid()?;
+        let selected = snapshot.state.selected();
+        let here = Element::grid_of(&snapshot, selected) == self.element;
+        Ok(here.then_some(selected))
     }
 }
 
@@ -401,26 +411,31 @@ impl IInvokeProvider_Impl for ElementProvider_Impl {
 
 impl IGridProvider_Impl for ElementProvider_Impl {
     fn GetItem(&self, row: i32, column: i32) -> Result<IRawElementProviderSimple> {
-        let snapshot = self.grid()?;
+        let (snapshot, place) = self.grid()?;
         let day = usize::try_from(row)
             .ok()
             .zip(usize::try_from(column).ok())
+            .filter(|(row, _)| *row < rows(&snapshot.state, place))
             .and_then(|(row, column)| {
                 snapshot
                     .state
-                    .grid()
-                    .weeks
+                    .grid_at(place)?
+                    .weeks()
                     .get(row)?
                     .days
                     .get(column)
                     .copied()
             })
             .ok_or_else(|| failure(E_INVALIDARG))?;
+        // A blank cell beside its month holds nothing.
+        if !snapshot.state.shows(&day) {
+            return none();
+        }
         Ok(simple(&self.shared, Element::Day(day.date)))
     }
     fn RowCount(&self) -> Result<i32> {
-        self.grid()?;
-        Ok(GRID_WEEKS as i32)
+        let (snapshot, place) = self.grid()?;
+        Ok(rows(&snapshot.state, place) as i32)
     }
     fn ColumnCount(&self) -> Result<i32> {
         self.grid()?;
@@ -430,17 +445,22 @@ impl IGridProvider_Impl for ElementProvider_Impl {
 
 impl ITableProvider_Impl for ElementProvider_Impl {
     fn GetRowHeaders(&self) -> Result<*mut SAFEARRAY> {
-        let snapshot = self.grid()?;
-        let weeks: Vec<_> = (0..GRID_WEEKS)
-            .filter_map(|row| row_start(&snapshot.state, row))
+        let (snapshot, place) = self.grid()?;
+        // None while the week numbers are hidden.
+        let weeks: Vec<_> = (0..rows(&snapshot.state, place))
+            .filter_map(|row| row_start(&snapshot.state, place, row))
             .map(Element::WeekHeader)
+            .filter(|header| header.exists(&snapshot))
             .collect();
         provider_array(&self.shared, &weeks)
     }
     fn GetColumnHeaders(&self) -> Result<*mut SAFEARRAY> {
         self.grid()?;
+        let Element::Grid(key) = self.element else {
+            return Err(failure(UIA_E_INVALIDOPERATION));
+        };
         let days: Vec<_> = (0..DAYS_PER_WEEK as u8)
-            .map(Element::ColumnHeader)
+            .map(|col| Element::ColumnHeader(key, col))
             .collect();
         provider_array(&self.shared, &days)
     }
@@ -452,16 +472,16 @@ impl ITableProvider_Impl for ElementProvider_Impl {
 
 impl ISelectionProvider_Impl for ElementProvider_Impl {
     fn GetSelection(&self) -> Result<*mut SAFEARRAY> {
-        let snapshot = self.grid()?;
-        provider_array(&self.shared, &[Element::Day(snapshot.state.selected())])
+        let selected = self.selection()?.map(Element::Day);
+        provider_array(&self.shared, selected.as_slice())
     }
     fn CanSelectMultiple(&self) -> Result<windows_core::BOOL> {
         self.grid()?;
         Ok(false.into())
     }
     fn IsSelectionRequired(&self) -> Result<windows_core::BOOL> {
-        self.grid()?;
-        Ok(true.into())
+        // Of three grids, only the one with the selected day has a selection.
+        Ok(self.selection()?.is_some().into())
     }
 }
 
@@ -481,21 +501,27 @@ impl IGridItemProvider_Impl for ElementProvider_Impl {
         Ok(1)
     }
     fn ContainingGrid(&self) -> Result<IRawElementProviderSimple> {
-        self.day()?;
-        Ok(simple(&self.shared, Element::Grid))
+        let (snapshot, date, ..) = self.day()?;
+        Ok(simple(&self.shared, Element::grid_of(&snapshot, date)))
     }
 }
 
 impl ITableItemProvider_Impl for ElementProvider_Impl {
     fn GetRowHeaderItems(&self) -> Result<*mut SAFEARRAY> {
-        let (snapshot, _, row, _) = self.day()?;
-        let first =
-            row_start(&snapshot.state, row).ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))?;
-        provider_array(&self.shared, &[Element::WeekHeader(first)])
+        let (snapshot, date, row, _) = self.day()?;
+        let place = super::tree::cell(&snapshot.state, date).map(|cell| cell.0);
+        let first = place
+            .and_then(|place| row_start(&snapshot.state, place, row))
+            .ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))?;
+        let header = Some(Element::WeekHeader(first)).filter(|header| header.exists(&snapshot));
+        provider_array(&self.shared, header.as_slice())
     }
     fn GetColumnHeaderItems(&self) -> Result<*mut SAFEARRAY> {
-        let (.., col) = self.day()?;
-        provider_array(&self.shared, &[Element::ColumnHeader(col as u8)])
+        let (snapshot, date, _, col) = self.day()?;
+        let Element::Grid(key) = Element::grid_of(&snapshot, date) else {
+            return Err(failure(UIA_E_ELEMENTNOTAVAILABLE));
+        };
+        provider_array(&self.shared, &[Element::ColumnHeader(key, col as u8)])
     }
 }
 
@@ -532,8 +558,8 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
         Ok((snapshot.state.selected() == date).into())
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        self.day()?;
-        Ok(simple(&self.shared, Element::Grid))
+        let (snapshot, date, ..) = self.day()?;
+        Ok(simple(&self.shared, Element::grid_of(&snapshot, date)))
     }
 }
 
@@ -574,10 +600,15 @@ impl CalendarAccessible {
         // SAFETY: in-process providers; no lock is held while raising.
         let _ = unsafe {
             match notice {
-                Notice::GridRebuilt => UiaRaiseStructureChangedEvent(
-                    &at(Element::Grid),
+                Notice::GridRebuilt(grid) => UiaRaiseStructureChangedEvent(
+                    &at(grid),
                     StructureChangeType_ChildrenInvalidated,
-                    &mut runtime_id(Element::Grid),
+                    &mut runtime_id(grid),
+                ),
+                Notice::PartsChanged => UiaRaiseStructureChangedEvent(
+                    &at(Element::Root),
+                    StructureChangeType_ChildrenInvalidated,
+                    &mut runtime_id(Element::Root),
                 ),
                 Notice::Focused(element) => {
                     UiaRaiseAutomationEvent(&at(element), UIA_AutomationFocusChangedEventId)
@@ -585,8 +616,8 @@ impl CalendarAccessible {
                 Notice::Selected(element) => {
                     UiaRaiseAutomationEvent(&at(element), UIA_SelectionItem_ElementSelectedEventId)
                 }
-                Notice::MonthAnnounced => {
-                    UiaRaiseAutomationEvent(&at(Element::Title), UIA_LiveRegionChangedEventId)
+                Notice::MonthAnnounced(title) => {
+                    UiaRaiseAutomationEvent(&at(title), UIA_LiveRegionChangedEventId)
                 }
                 Notice::CopyAnnounced => {
                     UiaRaiseAutomationEvent(&at(Element::CopyStatus), UIA_LiveRegionChangedEventId)
@@ -823,6 +854,116 @@ mod tests {
     }
 
     #[test]
+    fn hidden_week_numbers_leave_no_row_headers_and_a_held_one_is_gone() {
+        let accessible = accessible(std::ptr::null_mut());
+        let grid = children(&root(&accessible)).swap_remove(3);
+        let header = children(&grid).swap_remove(7);
+        assert_eq!(name(&header).unwrap(), "Week 49");
+
+        let mut hidden = snapshot(d(2026, 12, 27));
+        hidden.layout = CalendarLayout::new(
+            96,
+            clock_core::CalendarOptions {
+                hide_week_numbers: true,
+                ..Default::default()
+            },
+        );
+        accessible.set(hidden);
+        assert_eq!(
+            name(&header).err().map(|error| error.code()),
+            Some(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32))
+        );
+        assert_eq!(children(&grid).len(), 7 + 6 * 7);
+
+        let table: ITableProvider = pattern(&grid, UIA_TablePatternId).unwrap();
+        let cells: IGridProvider = pattern(&grid, UIA_GridPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            assert!(names(table.GetRowHeaders().unwrap()).is_empty());
+            assert_eq!(names(table.GetColumnHeaders().unwrap()).len(), 7);
+            assert_eq!(cells.ColumnCount().unwrap(), 7);
+            let first: IRawElementProviderFragment = cells.GetItem(0, 0).unwrap().cast().unwrap();
+            assert_eq!(name(&first).unwrap(), "Monday 30 November 2026");
+            let headers: ITableItemProvider = pattern(&first, UIA_TableItemPatternId).unwrap();
+            assert!(names(headers.GetRowHeaderItems().unwrap()).is_empty());
+            assert_eq!(names(headers.GetColumnHeaderItems().unwrap()), ["Monday"]);
+        }
+    }
+
+    #[test]
+    fn three_months_are_three_grids_with_blank_cells_and_one_selection() {
+        let accessible = accessible(std::ptr::null_mut());
+        let mut wide = snapshot(d(2026, 12, 27));
+        wide.layout = CalendarLayout::new(
+            96,
+            clock_core::CalendarOptions {
+                view: clock_core::CalendarView::SideBySide,
+                ..Default::default()
+            },
+        );
+        wide.state.set_view(clock_core::CalendarView::SideBySide);
+        accessible.set(wide.clone());
+        let root = root(&accessible);
+        let top = children(&root);
+        assert_eq!(
+            top.iter().map(|c| name(c).unwrap()).collect::<Vec<_>>(),
+            [
+                "November 2026",
+                "December 2026",
+                "January 2027",
+                "Previous month",
+                "Next month",
+                "November 2026",
+                "December 2026",
+                "January 2027",
+                "Today",
+                "2652.7",
+                "Copy",
+                ""
+            ]
+        );
+        let (november, december) = (&top[5], &top[6]);
+        let cells: IGridProvider = pattern(november, UIA_GridPatternId).unwrap();
+        let table: ITableProvider = pattern(november, UIA_TablePatternId).unwrap();
+        let empty: ISelectionProvider = pattern(november, UIA_SelectionPatternId).unwrap();
+        let chosen: ISelectionProvider = pattern(december, UIA_SelectionPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            // November 2026 starts on a Sunday and ends on a Monday.
+            assert_eq!(cells.RowCount().unwrap(), 6);
+            // Before the 1st there is nothing.
+            assert!(cells.GetItem(0, 0).is_err());
+            let first: IRawElementProviderFragment = cells.GetItem(0, 6).unwrap().cast().unwrap();
+            assert_eq!(name(&first).unwrap(), "Sunday 1 November 2026, week 44");
+            let item: ITableItemProvider = pattern(&first, UIA_TableItemPatternId).unwrap();
+            assert_eq!(names(item.GetRowHeaderItems().unwrap()), ["Week 44"]);
+            assert_eq!(names(item.GetColumnHeaderItems().unwrap()), ["Sunday"]);
+            let holder: IGridItemProvider = pattern(&first, UIA_GridItemPatternId).unwrap();
+            assert_eq!(
+                name(&holder.ContainingGrid().unwrap()).unwrap(),
+                "November 2026"
+            );
+            assert_eq!(names(table.GetRowHeaders().unwrap()).len(), 6);
+            assert!(names(empty.GetSelection().unwrap()).is_empty());
+            assert!(!empty.IsSelectionRequired().unwrap().as_bool());
+            assert_eq!(
+                names(chosen.GetSelection().unwrap()),
+                ["Sunday 27 December 2026, week 52, today"]
+            );
+        }
+        // The months move along: November is gone, December is the same grid.
+        let gone = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+        wide.state.select(d(2027, 2, 1));
+        accessible.set(wide.clone());
+        assert_eq!(name(november).err().map(|error| error.code()), Some(gone));
+        assert_eq!(name(december).unwrap(), "December 2026");
+        // One month again: none of the three is left.
+        wide.state.set_view(clock_core::CalendarView::Month);
+        accessible.set(wide);
+        assert_eq!(name(december).err().map(|error| error.code()), Some(gone));
+    }
+
+    #[test]
     fn focus_is_the_selected_day_or_the_focused_button() {
         let accessible = accessible(std::ptr::null_mut());
         let points: IRawElementProviderFragmentRoot = accessible.root().cast().unwrap();
@@ -941,6 +1082,60 @@ mod tests {
                     .map(|e| e.code()),
                 Some(gone)
             );
+        }
+    }
+
+    #[test]
+    fn the_tall_views_serve_their_grids_and_months() {
+        use clock_core::{CalendarOptions, CalendarView};
+        let accessible = accessible(std::ptr::null_mut());
+        let tall = |view| {
+            let mut tall = snapshot(d(2026, 12, 27));
+            tall.layout = CalendarLayout::new(
+                96,
+                CalendarOptions {
+                    view,
+                    ..Default::default()
+                },
+            );
+            tall.state.set_view(view);
+            tall
+        };
+        accessible.set(tall(CalendarView::Continuous));
+        let fragments = children(&root(&accessible));
+        let grid = &fragments[3];
+        let cells: IGridProvider = pattern(grid, UIA_GridPatternId).unwrap();
+        let table: ITableProvider = pattern(grid, UIA_TablePatternId).unwrap();
+        let month = children(grid).swap_remove(7);
+        assert_eq!(name(&month).unwrap(), "November 2026");
+        assert!(pattern::<IGridItemProvider>(&month, UIA_GridItemPatternId).is_err());
+        // SAFETY: in-process providers.
+        unsafe {
+            assert_eq!(cells.RowCount().unwrap(), 10);
+            assert_eq!(names(table.GetRowHeaders().unwrap()).len(), 10);
+            let day: IRawElementProviderFragment = cells.GetItem(9, 6).unwrap().cast().unwrap();
+            assert_eq!(name(&day).unwrap(), "Sunday 24 January 2027, week 3");
+        }
+
+        accessible.set(tall(CalendarView::Stacked));
+        let gone = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+        assert_eq!(name(&month).err().map(|error| error.code()), Some(gone));
+        assert_eq!(name(grid).err().map(|error| error.code()), Some(gone));
+        let fragments = children(&root(&accessible));
+        let november = &fragments[3];
+        let cells: IGridProvider = pattern(november, UIA_GridPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            assert_eq!(cells.RowCount().unwrap(), 3);
+            assert!(cells.GetItem(3, 0).is_err());
+            assert!(cells.GetItem(2, 1).is_err(), "1 December is December's");
+            let day: IRawElementProviderFragment = cells.GetItem(2, 0).unwrap().cast().unwrap();
+            assert_eq!(name(&day).unwrap(), "Monday 30 November 2026, week 49");
+            let item: IGridItemProvider = pattern(&day, UIA_GridItemPatternId).unwrap();
+            assert_eq!((item.Row().unwrap(), item.Column().unwrap()), (2, 0));
+            let headers: ITableItemProvider = pattern(&day, UIA_TableItemPatternId).unwrap();
+            assert_eq!(names(headers.GetRowHeaderItems().unwrap()), ["Week 49"]);
+            assert_eq!(names(headers.GetColumnHeaderItems().unwrap()), ["Monday"]);
         }
     }
 }

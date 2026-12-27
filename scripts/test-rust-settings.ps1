@@ -2,7 +2,8 @@
 # Drives the real window with the Windows input queue and reads the real controls:
 # structure, tab order and mnemonics, live preview (including the ISO year boundary),
 # format errors, Apply persistence, Cancel, close-to-background, second-launch focus
-# and Exit. It saves and restores the current user's preferences file.
+# and Exit. It saves and restores the current user's preferences file and calendar
+# themes folder.
 param(
     [string]$Executable = 'target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe',
     [string]$OutputDirectory = 'native-evidence',
@@ -33,6 +34,25 @@ public static class SettingsNative {
             return true;
         }, IntPtr.Zero);
         return found;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int count);
+    // The process' first visible window that matches, or zero.
+    static IntPtr Find(int process, Func<IntPtr, bool> matches) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, parameter) => {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            if (owner != (uint)process || !IsWindowVisible(window) || !matches(window)) return true;
+            found = window; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    // The standard color dialog is the window with the red edit field (COLOR_RED).
+    public static IntPtr ColorDialog(int process) { return Find(process, window => GetDlgItem(window, 706) != IntPtr.Zero); }
+    public static IntPtr Clock(int process) {
+        return Find(process, window => {
+            var name = new StringBuilder(64); GetClassNameW(window, name, name.Capacity);
+            return name.ToString() == "ElevenClock-rs.Overlay";
+        });
     }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
@@ -185,6 +205,10 @@ if (Test-Path $preferences) { $backup = [IO.File]::ReadAllBytes($preferences) }
 $templatesFile = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs\templates.json'
 $templatesBackup = if (Test-Path -LiteralPath $templatesFile) { [IO.File]::ReadAllBytes($templatesFile) } else { $null }
 
+$themes = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs\themes'
+$themesBackup = "$themes.harness-backup"
+if (Test-Path -LiteralPath $themesBackup) { throw "A themes backup from an earlier run is still there: $themesBackup" }
+
 # Processes of this executable that exist before the run (other tests, helpers).
 $baseline = @(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
 # --- Startup: the real per-user startup registration is saved, cleared and restored ---
@@ -201,10 +225,13 @@ function Clear-Startup {
 $startupBackup = @{ Run = Get-Registered; Approved = Get-Approved }
 $app = $null
 $isolated = $null
+$themesTouched = $false
 $startupTouched = $false
 try {
     if (Test-Path -LiteralPath $preferences) { Remove-Item -LiteralPath $preferences -Force }
     if (Test-Path -LiteralPath $templatesFile) { Remove-Item -LiteralPath $templatesFile }
+    if (Test-Path -LiteralPath $themes) { Move-Item -LiteralPath $themes -Destination $themesBackup }
+    $themesTouched = $true
     $startupTouched = $true
     Clear-Startup
     # A launcher beside the executable makes it a managed copy (ADR 0004), which registers
@@ -238,6 +265,14 @@ try {
         } while (!$saved -and [DateTime]::UtcNow -lt $deadline)
         Assert $saved "$Message; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
     }
+    # The same wait for any other result of a click.
+    function Assert-Soon([scriptblock]$Condition, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (!($met = & $Condition) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        Assert $met "$Message; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
+    }
+    # The saved presets, or nothing while the file is being replaced.
+    function Read-Library { try { [IO.File]::ReadAllText($templatesFile) | ConvertFrom-Json } catch { } }
     function Foreground([IntPtr]$Window) {
         [SettingsNative]::SetForegroundWindow($Window) | Out-Null
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -258,8 +293,8 @@ try {
     # 2. Structure: every page and control the contract names exists.
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
-    foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
-    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319, 1309, 1310, 1340, 1341, 1342) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
+    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331, 1351, 1352, 1353, 1354, 1355) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
     Assert ((Control $window $PAGE.Support 1501) -ne [IntPtr]::Zero) 'Missing Support page'
@@ -344,6 +379,282 @@ try {
     Assert ([SettingsNative]::GetForegroundWindow() -eq $window) 'The second launch must bring Settings to the front'
     $steps.cancel = 'Cancel discarded the draft, the clock kept running and a second launch refocused Settings'
 
+    # 8-theme. The calendar theme: the folder is read only when the list is reached,
+    #     a theme file can be chosen, a broken one is named and does not block, and
+    #     the button creates and opens the folder.
+    function Wait-Until([scriptblock]$Condition, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(& $Condition)) {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "$Message; the theme line says '$([SettingsNative]::Text((Control $window $PAGE.Interaction 1331)))'"
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    function Entries { [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1329), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() } # CB_GETCOUNT
+    function Chosen-Theme { [SettingsNative]::Text((Control $window $PAGE.Interaction 1329)) }
+    function Theme-Line { [SettingsNative]::Text((Control $window $PAGE.Interaction 1331)) }
+    function Focus-Themes {
+        Foreground $window
+        [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1329), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+        Wait-Until { (Focused-Id $window) -eq 1329 } 'The theme list did not take the keyboard'
+    }
+    function Restart-Settings {
+        Click (Control $window 0 2)
+        Wait-Settings $false 'Cancel to close Settings'
+        $again = Start-Process $Executable -PassThru
+        if (!$again.WaitForExit(15000)) { $again.Kill(); throw 'Relaunch did not exit' }
+        Wait-Settings $true 'relaunch to show Settings'
+        $script:window = [SettingsNative]::Settings($app.Id)
+        Show-Page $script:window 5
+    }
+    $good = [ordered]@{
+        version = 1; name = 'Harness theme'; background = '#102030'; text = '#FFFFFF'
+        muted_text = '#B0B8C0'; week_numbers = '#90E0C0'; today = '#FFC060'
+        selected = '#406080'; border = '#506070'; corner_radius = 10
+    } | ConvertTo-Json
+    New-Item -ItemType Directory -Path $themes | Out-Null
+    $goodFile = Join-Path $themes 'harness-good.json'
+    [IO.File]::WriteAllText($goodFile, $good)
+    [IO.File]::WriteAllText((Join-Path $themes 'harness-broken.json'), '{ "version": 1')
+
+    Show-Page $window 5
+    $combo = Control $window $PAGE.Interaction 1329
+    Assert (-not [SettingsNative]::IsWindowEnabled($combo)) 'The theme list must be disabled for the Windows calendar'
+    foreach ($id in 1353, 1355, 1354, 1351, 1352) {
+        Assert (-not [SettingsNative]::IsWindowEnabled((Control $window $PAGE.Interaction $id))) "Calendar layout control $id must be disabled for the Windows calendar"
+    }
+    Click (Control $window $PAGE.Interaction 1318)
+    Wait-Until { [SettingsNative]::IsWindowEnabled($combo) } 'The ElevenClock calendar must enable the theme list'
+    Assert ([SettingsNative]::AccessibleName($combo) -like 'Calendar theme*') "Theme list is named '$([SettingsNative]::AccessibleName($combo))'"
+    Assert ((Entries) -eq 5 -and (Chosen-Theme) -eq 'Follow the clock') "Following the clock must not read the folder: $(Entries) entries, '$(Chosen-Theme)'"
+    Focus-Themes
+    Wait-Until { (Entries) -eq 6 } 'The theme file was not listed'
+    Wait-Until { (Theme-Line) -like 'harness-broken.json cannot be used:*' } 'The broken file is not named'
+    Press 0x23                     # End: the last entry, the theme file
+    Wait-Until { (Chosen-Theme) -eq 'Harness theme' } "End chose '$(Chosen-Theme)'"
+    Capture-Window $window 'theme.png'
+    Click (Control $window 0 1105)
+    Assert-Saved '"calendar_theme"\s*:\s*"file:harness-good\.json"' 'The theme file choice was not persisted'
+
+    # Reopened, so that nothing remembers the earlier reading: the chosen file is
+    # now broken, and Settings says so beside the list.
+    [IO.File]::WriteAllText($goodFile, '{ "version": 1, "name": "Harness theme" }')
+    Restart-Settings
+    Assert ((Chosen-Theme) -eq 'harness-good.json (cannot be used)') "The broken choice shows as '$(Chosen-Theme)'"
+    Wait-Until { (Theme-Line) -like 'This theme cannot be used:*follows the clock.' } 'Problem not named'
+    Capture-Window $window 'theme-broken.png'
+
+    Focus-Themes
+    Press 0x24; Press 0x28         # Home, Down: the first built-in theme
+    Wait-Until { (Chosen-Theme) -eq 'Harbor' } "Home and Down chose '$(Chosen-Theme)'"
+    Click (Control $window 0 1105)
+    Assert-Saved '"calendar_theme"\s*:\s*"harbor"' 'The built-in theme was not persisted'
+
+    # Tab order of the page, with Apply disabled again.
+    Foreground $window
+    [SettingsNative]::SendMessageW($window, 0x0028, (Control $window 0 1100), [IntPtr]1) | Out-Null
+    $themeOrder = 1100, 1318, 1329, 1330, 1353, 1355, 1354, 1351, 1352, 1003, 1104, 1, 2
+    $visited = @(Focused-Id $window)
+    1..($themeOrder.Count - 1) | ForEach-Object { Press 9; $visited += Focused-Id $window }
+    Assert (($visited -join ',') -eq ($themeOrder -join ',')) "Interaction Tab order was $($visited -join ',')"
+
+    # The layout: one comfortable month with every part shown at first, saved when changed,
+    # shown again after reopening, and left out of the file when changed back.
+    function Chosen-Spacing { [SettingsNative]::Text((Control $window $PAGE.Interaction 1353)) }
+    function Chosen-View { [SettingsNative]::Text((Control $window $PAGE.Interaction 1355)) }
+    function Layout-Checks {
+        $boxes = @(1354, 1351, 1352 | ForEach-Object {
+            [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction $_), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # BM_GETCHECK
+        }) -join ''
+        "$(Chosen-Spacing)/$(Chosen-View)/$boxes"
+    }
+    function Toggle-Parts { foreach ($id in 1354, 1351, 1352) { Click (Control $window $PAGE.Interaction $id) } }
+    function Focus-Spacing {
+        Foreground $window
+        [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1353), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+        Wait-Until { (Focused-Id $window) -eq 1353 } 'The spacing list did not take the keyboard'
+    }
+    function Choose-Spacing([int]$Key, [string]$Expected) {
+        Focus-Spacing
+        Press $Key
+        Wait-Until { (Chosen-Spacing) -eq $Expected } "The key chose '$(Chosen-Spacing)', not $Expected"
+    }
+    function Choose-View([int]$Key, [string]$Expected) {
+        Foreground $window
+        [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1355), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+        Wait-Until { (Focused-Id $window) -eq 1355 } 'The view list did not take the keyboard'
+        Press $Key
+        Wait-Until { (Chosen-View) -eq $Expected } "The key chose '$(Chosen-View)', not $Expected"
+    }
+    foreach ($control in @(@(1353, 'Spacing*'), @(1355, 'View*'), @(1354, 'Show week numbers*'), @(1351, 'Show Today button*'), @(1352, 'Show selected day and Copy*'))) {
+        $box = Control $window $PAGE.Interaction $control[0]
+        Assert ([SettingsNative]::IsWindowEnabled($box)) "The ElevenClock calendar must enable control $($control[0])"
+        Assert ([SettingsNative]::AccessibleName($box) -like $control[1]) "Control $($control[0]) is named '$([SettingsNative]::AccessibleName($box))'"
+    }
+    Assert ((Layout-Checks) -eq 'Comfortable/One month/111') "The default layout shows as $(Layout-Checks)"
+    $spacings = [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1353), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # CB_GETCOUNT
+    Assert ($spacings -eq 3) "The spacing list has $spacings entries"
+    $views = [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1355), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # CB_GETCOUNT
+    Assert ($views -eq 4) "The view list has $views entries"
+    Foreground $window
+    Press 80 18 # Alt+P
+    Wait-Until { (Focused-Id $window) -eq 1353 } "Alt+P focused $(Focused-Id $window), not the spacing list"
+    Press 86 18 # Alt+V
+    Wait-Until { (Focused-Id $window) -eq 1355 } "Alt+V focused $(Focused-Id $window), not the view list"
+    # The two lists beside each other, and below them the three boxes beside each other: inside the window,
+    # apart, and with room for the box or the arrow and the text in the dialog's font (9 pt).
+    $scale = [SettingsNative]::GetDpiForWindow($window) / 96
+    $font = New-Object Drawing.Font 'Segoe UI Variable Text', ([single](12 * $scale)), ([Drawing.GraphicsUnit]::Pixel)
+    $frame = New-Object SettingsNative+Rect
+    Assert ([SettingsNative]::GetWindowRect($window, [ref]$frame)) 'Could not measure Settings window'
+    $right = $frame.Left
+    $row = 0
+    foreach ($item in @(@(1353, 'Comfortable', 24), @(1355, 'Months, side by side', 24), @(1354, '', 18), @(1351, '', 18), @(1352, '', 18))) {
+        $id, $label, $extra = $item
+        $box = Control $window $PAGE.Interaction $id
+        $area = New-Object SettingsNative+Rect
+        Assert ([SettingsNative]::GetWindowRect($box, [ref]$area)) "Could not measure control $id"
+        if (!$label) { $label = [SettingsNative]::Text($box).Replace('&', '') }
+        $needed = [Windows.Forms.TextRenderer]::MeasureText($label, $font, [Drawing.Size]::Empty, [Windows.Forms.TextFormatFlags]::NoPadding).Width + $extra * $scale
+        Assert ($area.Right - $area.Left -ge $needed) "'$label' is clipped: $($area.Right - $area.Left) px, needs $([int]$needed)"
+        if ($area.Top -ge $row) { $right = $frame.Left } # A new row.
+        $row = $area.Bottom
+        Assert ($area.Left -ge $right -and $area.Right -le $frame.Right) "'$label' overlaps its neighbour or leaves the window"
+        $right = $area.Right
+    }
+    $font.Dispose()
+    Choose-Spacing 0x23 'Large'    # End
+    Choose-View 0x23 'Months, side by side' # End
+    Toggle-Parts
+    Click (Control $window 0 1105)
+    Assert-Saved '"calendar_spacing"\s*:\s*"large"' 'Large spacing was not persisted'
+    Assert-Saved '"calendar_view"\s*:\s*"side_by_side"' 'The view was not persisted'
+    foreach ($field in 'calendar_hide_week_numbers', 'calendar_hide_today', 'calendar_hide_selected_day') {
+        Assert-Saved "`"$field`"\s*:\s*true" "$field was not persisted"
+    }
+    Restart-Settings
+    Assert ((Layout-Checks) -eq 'Large/Months, side by side/000') "The saved layout shows as $(Layout-Checks)"
+    Capture-Window $window 'calendar-layout.png'
+    Choose-Spacing 0x24 'Compact'  # Home
+    Choose-View 0x26 'Months, stacked' # Up
+    Click (Control $window 0 1105)
+    Assert-Saved '"calendar_spacing"\s*:\s*"compact"' 'Compact spacing was not persisted'
+    Assert-Saved '"calendar_view"\s*:\s*"stacked"' 'The stacked view was not persisted'
+    Restart-Settings
+    Assert ((Layout-Checks) -eq 'Compact/Months, stacked/000') "The saved layout shows as $(Layout-Checks)"
+    Choose-Spacing 0x28 'Comfortable' # Down
+    Choose-View 0x24 'One month'   # Home
+    Toggle-Parts
+    Click (Control $window 0 1105)
+    Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_spacing|calendar_view|calendar_hide' } 'The default layout was not saved'
+
+    # The button creates a missing folder and shows it.
+    Remove-Item -LiteralPath $themes -Recurse -Force
+    $shell = New-Object -ComObject Shell.Application
+    function Themes-Windows {
+        @($shell.Windows() | Where-Object { try { $_.Document.Folder.Self.Path -eq $themes } catch { $false } })
+    }
+    Click (Control $window $PAGE.Interaction 1330)
+    Wait-Until { Test-Path -LiteralPath $themes -PathType Container } 'The themes folder was not created'
+    Wait-Until { @(Themes-Windows).Count -gt 0 } 'The themes folder was not opened'
+    Themes-Windows | ForEach-Object { $_.Quit() }
+
+    # Back to the defaults for the steps that follow.
+    Focus-Themes
+    Press 0x24                     # Home: Follow the clock
+    Wait-Until { (Chosen-Theme) -eq 'Follow the clock' } "Home chose '$(Chosen-Theme)'"
+    Click (Control $window $PAGE.Interaction 1312)
+    Click (Control $window 0 1105)
+    Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_theme|app_calendar' } 'The default calendar was not saved'
+    Show-Page $window 0
+    $steps.calendarTheme = 'Lazy folder reading, theme file and built-in choice, broken files named, layout choices, Tab order and the folder button passed'
+
+    # 8-background. The clock's custom background: chosen in the Windows color
+    #     dialog like the text color, saved, and seen on the real clock.
+    function Wait-For([scriptblock]$Condition, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(& $Condition)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw $Message }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    function Appearance([int]$Id) { Control $window $PAGE.Appearance $Id }
+    function Checked([int]$Id) { [SettingsNative]::SendMessageW((Appearance $Id), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1 } # BM_GETCHECK
+    # Clicks a control that opens the color dialog, then answers it: $null cancels.
+    function Pick-Color([int]$Id, $Color) {
+        Click (Appearance $Id)
+        Wait-For { [SettingsNative]::ColorDialog($app.Id) -ne [IntPtr]::Zero } "Control $Id did not open the color dialog"
+        $picker = [SettingsNative]::ColorDialog($app.Id)
+        if ($null -eq $Color) { Click ([SettingsNative]::GetDlgItem($picker, 2)) }
+        else {
+            foreach ($channel in 0..2) { [SettingsNative]::SetText([SettingsNative]::GetDlgItem($picker, 706 + $channel), "$($Color[$channel])") }
+            Click ([SettingsNative]::GetDlgItem($picker, 1))
+        }
+        Wait-For { [SettingsNative]::ColorDialog($app.Id) -eq [IntPtr]::Zero } 'The color dialog did not close'
+    }
+    # The share of the visible clock's pixels on screen that have this color.
+    function Clock-Share($Color, [string]$Save) {
+        $clock = [SettingsNative]::Clock($app.Id)
+        $rect = New-Object SettingsNative+Rect
+        if ($clock -eq [IntPtr]::Zero -or ![SettingsNative]::GetWindowRect($clock, [ref]$rect)) { return -1 }
+        $bitmap = [Drawing.Bitmap]::new(($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top))
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try { $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size) } finally { $graphics.Dispose() }
+            if ($Save) { $bitmap.Save((Join-Path (Resolve-Path $OutputDirectory) $Save), [Drawing.Imaging.ImageFormat]::Png) }
+            $same = 0
+            for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                for ($y = 0; $y -lt $bitmap.Height; $y++) {
+                    $pixel = $bitmap.GetPixel($x, $y)
+                    if ([Math]::Abs($pixel.R - $Color[0]) -le 2 -and [Math]::Abs($pixel.G - $Color[1]) -le 2 -and [Math]::Abs($pixel.B - $Color[2]) -le 2) { $same++ }
+                }
+            }
+            $same / ($bitmap.Width * $bitmap.Height)
+        } finally { $bitmap.Dispose() }
+    }
+    $background = 90, 0, 120
+    Show-Page $window 1
+    Assert ([SettingsNative]::AccessibleName((Appearance 1340)) -like 'Custom background*') "Background check box is named '$([SettingsNative]::AccessibleName((Appearance 1340)))'"
+    Assert ([SettingsNative]::AccessibleName((Appearance 1341)) -like 'Choose background*') "Background button is named '$([SettingsNative]::AccessibleName((Appearance 1341)))'"
+    Assert (-not (Checked 1340)) 'The custom background must be off by default'
+    Foreground $window
+    [SettingsNative]::SendMessageW($window, 0x0028, (Appearance 1309), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+    Wait-For { (Focused-Id $window) -eq 1309 } 'The text color check box did not take the keyboard'
+    foreach ($id in 1310, 1340, 1341) { Press 9; Assert ((Focused-Id $window) -eq $id) "Appearance Tab must reach $id" }
+
+    Pick-Color 1340 $null
+    Wait-For { -not (Checked 1340) } 'Cancelling the color dialog must leave the background off'
+    Pick-Color 1340 $background
+    Wait-For { (Checked 1340) -and [SettingsNative]::IsWindowEnabled((Control $window 0 1105)) } 'The chosen background was not staged'
+    Click (Control $window 0 1105)
+    Assert-Saved '"background_color"\s*:\s*\[\s*90\s*,\s*0\s*,\s*120\s*\]' 'The background was not persisted'
+    if ([Windows.Forms.SystemInformation]::HighContrast) {
+        # High contrast decides the colors, so the chosen one must not appear.
+        Start-Sleep -Seconds 2
+        $share = Clock-Share $background
+        Assert ($share -ge 0 -and $share -lt 0.1) "High contrast must override the chosen background (share $share)"
+    } else {
+        Wait-For { (Clock-Share $background) -gt 0.5 } 'The clock on the taskbar does not show the chosen background'
+    }
+    Clock-Share $background 'background-clock.png' | Out-Null
+
+    # Two chosen colors that are hard to read together are named, not blocked.
+    Assert ([SettingsNative]::Text((Appearance 1342)) -eq '') 'No warning without a chosen text color'
+    Pick-Color 1310 (100, 0, 130)
+    Wait-For { [SettingsNative]::Text((Appearance 1342)) -like '*hard to read*' } 'The unreadable colors were not named'
+    Assert ([SettingsNative]::IsWindowEnabled((Control $window 0 1105))) 'The color warning must not block Apply'
+    Capture-Window $window 'appearance-colors.png'
+    Click (Appearance 1309)
+    Wait-For { [SettingsNative]::Text((Appearance 1342)) -eq '' } 'The warning stayed without a chosen text color'
+
+    Click (Appearance 1340)
+    Click (Control $window 0 1105)
+    Wait-For { (Get-Content $preferences -Raw) -notmatch 'background_color' } 'Turning the background off was not persisted'
+    Wait-For { $share = Clock-Share $background; $share -ge 0 -and $share -lt 0.1 } 'The clock kept the custom background'
+    Show-Page $window 0
+    $steps.background = 'Picker, cancel, names, Tab order, persistence, the color on the real clock and the contrast warning passed'
+
     # 8-consent. Automatic update checks are opt-in: enabling one is applied, persisted
     #     and shown again after reopening; it is switched back off so the run makes no
     #     further update traffic.
@@ -409,12 +720,15 @@ try {
     Assert ([SettingsNative]::GetForegroundWindow() -eq $window) 'Changing startup must not move the window'
     # What Windows would run at logon: the registered command, while the app already runs.
     $registered = Get-Registered
-    $before = @(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     $logon = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru
     if (!$logon.WaitForExit(15000)) { $logon.Kill(); throw 'The logon-style launch did not exit while the app was running' }
     Assert ($logon.ExitCode -eq 0) "Logon-style launch exit code $($logon.ExitCode)"
-    $after = @(Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    Assert (($after.Count -eq $before.Count) -and ($after -contains $app.Id)) 'A logon-style launch must not leave a second instance'
+    # The running app starts a short-lived helper from the same executable for each look at
+    # the taskbar, so its children come and go. Nothing else may be left.
+    Assert (!$app.HasExited) 'A logon-style launch must not end the running app'
+    $others = @(Get-CimInstance Win32_Process -Filter "Name = 'elevenclock-rs.exe'" |
+        Where-Object { $_.ProcessId -notin $app.Id, $logon.Id -and $_.ParentProcessId -ne $app.Id })
+    Assert ($others.Count -eq 0) "A logon-style launch must not leave a second instance; found $(@($others | ForEach-Object { "$($_.ProcessId) from $($_.ParentProcessId)" }) -join ', ')"
     Assert ((@(Get-Process -Name elevenclock-rs | Where-Object { [SettingsNative]::Settings($_.Id) -ne [IntPtr]::Zero })).Count -eq 1) 'A logon-style launch must not open another Settings window'
     # Disable: only the dedicated value goes away; the neighbour stays.
     Press 0x20; Start-Sleep -Milliseconds 500
@@ -631,21 +945,21 @@ try {
     $presetName = 'HarnessTemplate' + [guid]::NewGuid().ToString('N').Substring(0,16)
     [SettingsNative]::SetText((Control $window $PAGE.Templates 1601), $presetName)
     Click (Control $window $PAGE.Templates 1603)
-    $library = Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json
-    Assert ($library.presets.Count -eq 1 -and $library.presets[0].name -eq $presetName) 'Named preset was not saved'
+    Assert-Soon { $saved = Read-Library; $saved -and @($saved.presets).Count -eq 1 -and $saved.presets[0].name -eq $presetName } 'Named preset was not saved'
+    $library = Read-Library
     $templateClipboard = Get-Clipboard -Raw
     try {
         Click (Control $window $PAGE.Templates 1606)
-        Assert ((Get-Clipboard -Raw).Trim() -eq $library.presets[0].link) 'Shared template must match the saved presentation'
+        Assert-Soon { "$(Get-Clipboard -Raw)".Trim() -eq $library.presets[0].link } 'Shared template must match the saved presentation'
     } finally { if ([string]::IsNullOrEmpty($templateClipboard)) { [SettingsNative]::ClearClipboard() } else { Set-Clipboard -Value $templateClipboard } }
     Click (Control $window 0 1104)
     Click (Control $window $PAGE.Templates 1604)
-    Assert ([SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%H:%M') 'Saved preset did not load into the draft'
+    Assert-Soon { [SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%H:%M' } 'Saved preset did not load into the draft'
     1..3 | ForEach-Object { Press 0x21 0x11 }   # Load left us on Date and time: back to Templates
     Click-Confirm (Control $window $PAGE.Templates 1605) $window $false
     Assert (@((Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json).presets).Count -eq 1) 'Declining the delete confirmation must keep the preset'
     Click-Confirm (Control $window $PAGE.Templates 1605) $window $true
-    Assert (@((Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json).presets).Count -eq 0) 'Delete did not remove the named preset'
+    Assert-Soon { $saved = Read-Library; $saved -and @($saved.presets).Count -eq 0 } 'Delete did not remove the named preset'
     Assert ([IO.File]::ReadAllText($preferences) -eq $preferencesBefore) 'Template library actions wrote active preferences'
     $steps.templates = 'Second-instance link delivery, draft preservation, review, font/theme, keyboard order, save/load/delete and share clipboard passed'
 
@@ -763,6 +1077,12 @@ try {
                 if (!(Test-Path -LiteralPath $templatesFile) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($templatesFile)) -ne [Convert]::ToBase64String($templatesBackup)) { [IO.File]::WriteAllBytes($templatesFile, $templatesBackup) }
             }
             elseif (Test-Path -LiteralPath $templatesFile) { Remove-Item -LiteralPath $templatesFile }
+        },
+        {
+            if ($themesTouched) {
+                if (Test-Path -LiteralPath $themes) { Remove-Item -LiteralPath $themes -Recurse -Force }
+                if (Test-Path -LiteralPath $themesBackup) { Move-Item -LiteralPath $themesBackup -Destination $themes }
+            }
         }
     )) {
         try { & $cleanup } catch { $cleanupFailures += $_ }

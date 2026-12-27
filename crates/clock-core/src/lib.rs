@@ -12,9 +12,10 @@ pub use model::*;
 pub mod preferences;
 pub mod template;
 pub use preferences::{
-    ClickAction, ClockLocation, EXTRA_WIDTH_MAX, FontColor, Monitors, Preferences,
-    PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences, X_OFFSET_MAX,
-    Y_OFFSET_MAX,
+    BuiltInTheme, CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction,
+    ClockLocation, EXTRA_WIDTH_MAX, FontColor, Monitors, Preferences, PreferencesError,
+    THEME_FILE_NAME_MAX, TextAlignment, TextStyle, Theme, ThemeFileName, ValidatedPreferences,
+    X_OFFSET_MAX, Y_OFFSET_MAX,
 };
 
 pub mod schedule;

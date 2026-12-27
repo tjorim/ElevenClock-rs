@@ -205,6 +205,17 @@ In a managed copy the app registers the **local launcher** (`elevenclock-rs-laun
 The `--startup` start is quiet: no Settings window and no message boxes, only the log.
 The details are in [Startup](design/startup.md#managed-mode-the-launcher-is-the-registered-program).
 
+## Template links
+
+The website's **Open in ElevenClock-rs** button needs the `elevenclock:` links to be
+registered. The launcher registers them for the user's local copy the first time it sets
+that copy up, and once for a copy that was deployed earlier. It does this only once: a
+user who turns them off in **Settings > Templates** keeps them off, also after updates.
+It leaves another copy's or program's registration as it is. A failure is logged, does
+not stop the clock and is tried again at the next start. Only the user's own registry
+(`HKCU`) is written. There is no setting to turn the default off. The details are in
+[Templates](design/templates.md#windows-link-registration).
+
 ## Offline behavior
 
 The launcher probes the central folder for about 3 seconds. The checksum list and, when
@@ -257,9 +268,10 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
 ```
 
 It closes a running clock (only with `/CLOSEAPP` when silent), installs the app, removes the
-launcher, its `source.txt` and staged copies, and starts the clock again if it was running.
+launcher, its `source.txt`, `template-links.txt` and staged copies, and starts the clock again if it was running.
 Login startup stays as the user had it, but starts the app directly. Preferences, presets,
-logs and the inventory folder stay. The same command replaces a portable copy. Exit codes
+logs and the inventory folder stay. As every installation does, setup registers the
+`elevenclock:` links, also for a user who had turned them off. The same command replaces a portable copy. Exit codes
 and details are in [Replacing a managed or portable copy](releasing.md#replacing-a-managed-or-portable-copy).
 
 - **Keep the share until every account has moved.** Accounts that have not still update
@@ -283,8 +295,9 @@ and details are in [Replacing a managed or portable copy](releasing.md#replacing
 
 | What | Where |
 | --- | --- |
-| App, launcher, the launcher's state file (`source.txt`) and a staged update (`elevenclock-rs.exe.staged-<sha-256>`) | `%LOCALAPPDATA%\Programs\ElevenClock-rs\` (the folder an installed copy uses) |
+| App, launcher, the launcher's state files (`source.txt`, `template-links.txt`) and a staged update (`elevenclock-rs.exe.staged-<sha-256>`) | `%LOCALAPPDATA%\Programs\ElevenClock-rs\` (the folder an installed copy uses) |
 | Preferences | `%LOCALAPPDATA%\ElevenClock-rs\` |
+| Calendar themes the user added | `%LOCALAPPDATA%\ElevenClock-rs\themes\` |
 | App log | `%LOCALAPPDATA%\ElevenClock-rs\logs\elevenclock-rs.log` |
 | Launcher log | `%LOCALAPPDATA%\ElevenClock-rs\logs\launcher.log` |
 | Startup entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ElevenClockRust` (the same value as for a normal copy) |
@@ -300,8 +313,8 @@ Run the launcher from the **central folder** (not from the user's copy):
 \\fileserver\apps\ElevenClock-rs\elevenclock-rs-launcher.exe --uninstall
 ```
 
-It removes the app, the launcher, its state file, a leftover `.old` launcher and any
-staged copy (`*.tmp-*` of the app or launcher) and a staged update from the user's folder, and removes the `ElevenClockRust` Run value if it starts that copy. The
+It removes the app, the launcher, its state files, a leftover `.old` launcher and any
+staged copy (`*.tmp-*` of the app or launcher) and a staged update from the user's folder, and removes the `ElevenClockRust` Run value and the `elevenclock:` registration if they start that copy. The
 folder itself, **preferences and logs are kept**. It shows no window, so use the exit code
 and `launcher.log`. `--uninstall` does not combine with other arguments, and it does
 nothing while the app is running (exit code 6): the user exits the clock first, through

@@ -1,7 +1,8 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    ClickAction, ClockLocation, FontColor, Monitors, Preferences, PreferencesError, TextAlignment,
-    TextStyle, Theme, ValidatedPreferences,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction, ClockLocation,
+    FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
+    ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +13,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const VERSION: u64 = 13;
+const VERSION: u64 = 14;
 const MAX_BYTES: u64 = 64 * 1024;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -74,6 +75,7 @@ pub struct StoredPreferences {
     preferences: ValidatedPreferences,
     first_run_completed: bool,
     updates: UpdateHistory,
+    template_links_declined: bool,
     needs_migration: bool,
 }
 impl Default for StoredPreferences {
@@ -84,6 +86,7 @@ impl Default for StoredPreferences {
                 .expect("built-in defaults are valid"),
             first_run_completed: false,
             updates: UpdateHistory::default(),
+            template_links_declined: false,
             needs_migration: false,
         }
     }
@@ -108,6 +111,8 @@ pub struct PreferenceSession<S> {
     store: S,
     active: StoredPreferences,
     load_error: Option<StoreError>,
+    /// Kept when it could not be saved, so the question is not repeated in this run.
+    declined_unsaved: bool,
 }
 impl<S: PreferencesStore> PreferenceSession<S> {
     pub fn open(mut store: S) -> Self {
@@ -129,6 +134,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             store,
             active,
             load_error,
+            declined_unsaved: false,
         }
     }
     pub fn update_history(&self) -> &UpdateHistory {
@@ -144,6 +150,23 @@ impl<S: PreferencesStore> PreferenceSession<S> {
         }
         let mut next = self.active.clone();
         next.updates = updates;
+        self.store.save(&next)?;
+        self.active = next;
+        Ok(())
+    }
+    /// The user answered No to turning template links on.
+    pub fn template_links_declined(&self) -> bool {
+        self.declined_unsaved || self.active.template_links_declined
+    }
+    /// Remember that answer. Saves the committed preferences with it, so an unsaved
+    /// draft is neither applied nor lost; nothing is written while saving is blocked.
+    pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
+        self.declined_unsaved = true;
+        if self.load_error.is_some() {
+            return Err(StoreError::RecoveryRequired);
+        }
+        let mut next = self.active.clone();
+        next.template_links_declined = true;
         self.store.save(&next)?;
         self.active = next;
         Ok(())
@@ -193,6 +216,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             preferences,
             first_run_completed,
             updates: self.active.updates.clone(),
+            template_links_declined: self.template_links_declined(),
             needs_migration: false,
         };
         self.store.save(&next)?;
@@ -299,6 +323,31 @@ struct Document {
     // and never together with `click_action`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     app_calendar: Option<bool>,
+    // Version 14: the calendar's theme; absent means it follows the clock. Read
+    // as any value, so that a name this version cannot use, or something that is
+    // no name at all, costs only the theme and not the other preferences.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_theme: Option<serde_json::Value>,
+    // Version 14: the clock's background; absent means it follows the theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background_color: Option<[u8; 3]>,
+    // Also version 14: the calendar's layout. All absent in the default one.
+    // "compact" or "large"; read like the theme, so that anything else costs only
+    // the spacing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_spacing: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_hide_today: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_hide_selected_day: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_hide_week_numbers: Option<bool>,
+    // "continuous", "stacked" or "side_by_side"; read like the spacing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_view: Option<serde_json::Value>,
+    // Also version 14: the user declined template links. Stored only when so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_links_declined: Option<bool>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -342,6 +391,9 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             update_check_enabled: doc.update_check_enabled.unwrap_or(false),
             cover_notifications: doc.cover_notifications.unwrap_or(false),
             font_color: doc.font_color.map(|[r, g, b]| FontColor::new(r, g, b)),
+            background_color: doc
+                .background_color
+                .map(|[r, g, b]| FontColor::new(r, g, b)),
             text_style: TextStyle {
                 bold: doc.bold,
                 italic: doc.italic,
@@ -357,6 +409,29 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 Some(path) => ClickAction::Launch(path),
                 None if doc.app_calendar == Some(true) => ClickAction::AppCalendar,
                 None => ClickAction::Calendar,
+            },
+            calendar_theme: doc
+                .calendar_theme
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .and_then(CalendarTheme::from_stored)
+                .unwrap_or_default(),
+            calendar_options: CalendarOptions {
+                spacing: doc
+                    .calendar_spacing
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(CalendarSpacing::from_stored)
+                    .unwrap_or_default(),
+                hide_today: doc.calendar_hide_today.unwrap_or(false),
+                hide_selected_day: doc.calendar_hide_selected_day.unwrap_or(false),
+                hide_week_numbers: doc.calendar_hide_week_numbers.unwrap_or(false),
+                view: doc
+                    .calendar_view
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(CalendarView::from_stored)
+                    .unwrap_or_default(),
             },
             extra_width_dip: doc.extra_width_dip.unwrap_or(0),
             x_offset_dip: doc.x_offset_dip.unwrap_or(0),
@@ -384,6 +459,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         preferences,
         first_run_completed: doc.first_run_completed,
         updates: doc.updates.unwrap_or_default(),
+        template_links_declined: doc.template_links_declined.unwrap_or(false),
         needs_migration: version != VERSION,
     })
 }
@@ -417,6 +493,9 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
             TextAlignment::Right => Some("right".into()),
         },
         font_color: p.font_color().map(|color| [color.r, color.g, color.b]),
+        background_color: p
+            .background_color()
+            .map(|color| [color.r, color.g, color.b]),
         font_family: p.font_family().map(str::to_owned),
         click_action: match p.click_action() {
             ClickAction::Calendar | ClickAction::AppCalendar => None,
@@ -435,6 +514,13 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         y_offset_dip: (p.y_offset_dip() != 0).then_some(p.y_offset_dip()),
         pin_to_desktop: p.pin_to_desktop().then_some(true),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
+        calendar_theme: p.calendar_theme().stored().map(Into::into),
+        calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),
+        calendar_hide_today: p.calendar_options().hide_today.then_some(true),
+        calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
+        calendar_hide_week_numbers: p.calendar_options().hide_week_numbers.then_some(true),
+        calendar_view: p.calendar_options().view.stored().map(Into::into),
+        template_links_declined: value.template_links_declined.then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -791,7 +877,7 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
-            expected["version"] = 13.into();
+            expected["version"] = 14.into();
             expected["cover_notifications"] = false.into();
             expected["update_check_enabled"] = false.into();
             expected["updates"] = serde_json::json!({"last_update_check":null,"last_notified_version":null,"backoff_until":0});
@@ -806,19 +892,27 @@ mod tests {
         for (source, target) in [
             (
                 include_bytes!("../tests/fixtures/preferences/v1-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v13-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v14-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v13-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v14-custom.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v12-defaults.json").as_slice(),
-                include_bytes!("../tests/fixtures/preferences/v13-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v14-defaults.json").as_slice(),
             ),
             (
                 include_bytes!("../tests/fixtures/preferences/v12-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v14-custom.json").as_slice(),
+            ),
+            (
+                include_bytes!("../tests/fixtures/preferences/v13-defaults.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v14-defaults.json").as_slice(),
+            ),
+            (
                 include_bytes!("../tests/fixtures/preferences/v13-custom.json").as_slice(),
+                include_bytes!("../tests/fixtures/preferences/v14-custom.json").as_slice(),
             ),
         ] {
             let (_dir, store) = temporary();
@@ -933,7 +1027,7 @@ mod tests {
         );
         // Saving a v2 file upgrades it to the current version.
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 13.into();
+        expected["version"] = 14.into();
         expected["cover_notifications"] = false.into();
         expected["bold"] = false.into();
         expected["italic"] = false.into();
@@ -949,6 +1043,52 @@ mod tests {
         session.apply(changed()).unwrap();
         let reopened = PreferenceSession::open(session.store);
         assert_eq!(reopened.update_history(), &expected);
+    }
+
+    #[test]
+    fn a_declined_link_offer_is_saved_alone_and_kept_by_later_saves() {
+        let bytes =
+            include_bytes!("../tests/fixtures/preferences/v14-template-links-declined.json");
+        let stored = decode(bytes).unwrap();
+        assert!(stored.template_links_declined && !stored.needs_migration);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let (_dir, store) = temporary();
+        let path = store.path.clone();
+        let mut session = PreferenceSession::open(store);
+        session.apply(changed()).unwrap();
+        let written = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        };
+        let before = written(&path);
+        assert_eq!(before.get("template_links_declined"), None);
+        session.decline_template_links().unwrap();
+        let mut expected = before;
+        expected["template_links_declined"] = true.into();
+        assert_eq!(written(&path), expected);
+        session.apply(Preferences::default()).unwrap();
+        let reopened = PreferenceSession::open(LocalPreferencesStore::temporary(path));
+        assert!(reopened.template_links_declined());
+    }
+
+    #[test]
+    fn a_declined_link_offer_is_not_written_while_saving_is_blocked() {
+        for source in [&br#"{"version":999}"#[..], b"damaged"] {
+            let (_dir, store) = temporary();
+            fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+            fs::write(&store.path, source).unwrap();
+            let path = store.path.clone();
+            let mut session = PreferenceSession::open(store);
+            assert!(session.decline_template_links().is_err());
+            assert!(session.template_links_declined());
+            assert_eq!(fs::read(&path).unwrap(), source);
+        }
+        let mut failed = PreferenceSession::open(FailingStore(MemoryPreferencesStore::default()));
+        assert!(failed.decline_template_links().is_err());
+        assert!(failed.template_links_declined());
     }
 
     #[test]
@@ -1001,6 +1141,45 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_background_is_stored_and_absent_means_off() {
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-background.json");
+        let stored = decode(bytes).unwrap();
+        assert!(!stored.needs_migration);
+        assert_eq!(
+            stored.preferences.background_color(),
+            Some(FontColor::new(90, 0, 120))
+        );
+        let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        let expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(again, expected);
+
+        for older in [
+            include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
+            include_bytes!("../tests/fixtures/preferences/v13-custom.json"),
+            include_bytes!("../tests/fixtures/preferences/v14-custom.json"),
+        ] {
+            let stored = decode(older).unwrap();
+            assert_eq!(stored.preferences.background_color(), None);
+            let written: serde_json::Value =
+                serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+            assert!(written.get("background_color").is_none());
+        }
+
+        for bad in [
+            serde_json::json!([1, 2]),
+            serde_json::json!([1, 2, 256]),
+            serde_json::json!("#010203"),
+        ] {
+            let mut doc = expected.clone();
+            doc["background_color"] = bad;
+            assert!(matches!(
+                decode(&serde_json::to_vec(&doc).unwrap()),
+                Err(StoreError::DamagedData)
+            ));
+        }
+    }
+
+    #[test]
     fn text_alignment_round_trips_and_centred_is_not_written() {
         let mut doc: serde_json::Value = serde_json::from_slice(include_bytes!(
             "../tests/fixtures/preferences/v7-defaults.json"
@@ -1044,7 +1223,7 @@ mod tests {
         assert_eq!(stored.preferences.extra_width_dip(), 0);
         assert_eq!(stored.preferences.x_offset_dip(), 0);
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(encoded["version"], serde_json::json!(13));
+        assert_eq!(encoded["version"], serde_json::json!(14));
         assert!(encoded.get("extra_width_dip").is_none());
         assert!(encoded.get("x_offset_dip").is_none());
 
@@ -1086,7 +1265,7 @@ mod tests {
         assert!(stored.needs_migration);
         assert!(!stored.preferences.clock_on_left());
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(encoded["version"], serde_json::json!(13));
+        assert_eq!(encoded["version"], serde_json::json!(14));
         assert!(encoded.get("clock_on_left").is_none());
 
         let custom = decode(include_bytes!(
@@ -1114,7 +1293,7 @@ mod tests {
             assert!(stored.preferences.cover_windows_clock());
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-            assert_eq!(encoded["version"], serde_json::json!(13));
+            assert_eq!(encoded["version"], serde_json::json!(14));
             assert_eq!(encoded["cover_windows_clock"], serde_json::json!(true));
         }
 
@@ -1175,7 +1354,7 @@ mod tests {
         assert_eq!(custom.preferences.y_offset_dip(), -12);
         assert!(custom.preferences.pin_to_desktop());
         let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        expected["version"] = 13.into();
+        expected["version"] = 14.into();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&custom).unwrap()).unwrap(),
             expected
@@ -1202,7 +1381,7 @@ mod tests {
     #[test]
     fn a_current_file_without_the_covering_choice_is_damaged() {
         let mut doc: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../tests/fixtures/preferences/v13-defaults.json"
+            "../tests/fixtures/preferences/v14-defaults.json"
         ))
         .unwrap();
         doc.as_object_mut().unwrap().remove("cover_windows_clock");
@@ -1243,7 +1422,7 @@ mod tests {
             ClickAction::Launch("C:\\Tools\\clock.bat".into())
         );
         let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(again["version"], serde_json::json!(13));
+        assert_eq!(again["version"], serde_json::json!(14));
         assert_eq!(
             again["click_action"],
             serde_json::json!("C:\\Tools\\clock.bat")
@@ -1254,11 +1433,13 @@ mod tests {
     fn the_app_calendar_is_stored_and_never_beside_a_launch_path() {
         let bytes = include_bytes!("../tests/fixtures/preferences/v13-app-calendar.json");
         let stored = decode(bytes).unwrap();
-        assert!(!stored.needs_migration);
+        assert!(stored.needs_migration);
         assert_eq!(*stored.preferences.click_action(), ClickAction::AppCalendar);
+        let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        expected["version"] = 14.into();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
-            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+            expected
         );
 
         let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
@@ -1267,6 +1448,169 @@ mod tests {
             decode(&serde_json::to_vec(&doc).unwrap()),
             Err(StoreError::DamagedData)
         ));
+    }
+
+    #[test]
+    fn the_calendar_theme_is_stored_and_a_bad_one_costs_only_the_theme() {
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-calendar-theme.json");
+        let stored = decode(bytes).unwrap();
+        assert!(!stored.needs_migration);
+        assert_eq!(
+            stored.preferences.calendar_theme().stored().as_deref(),
+            Some("file:ocean.json")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        doc["calendar_theme"] = "harbor".into();
+        let built_in = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        assert_eq!(
+            *built_in.preferences.calendar_theme(),
+            CalendarTheme::BuiltIn(clock_core::BuiltInTheme::Harbor)
+        );
+        // Unknown names, paths and other kinds of value: the theme is dropped and
+        // everything else stays.
+        for bad in [
+            serde_json::json!("nonesuch"),
+            serde_json::json!("file:..\\..\\x.json"),
+            serde_json::json!(r"file:C:\x.json"),
+            serde_json::json!("file:con.json"),
+            serde_json::json!(7),
+            serde_json::json!({"name": "x"}),
+            serde_json::Value::Null,
+        ] {
+            doc["calendar_theme"] = bad.clone();
+            let stored = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(
+                *stored.preferences.calendar_theme(),
+                CalendarTheme::FollowClock,
+                "{bad}"
+            );
+            assert_eq!(stored.preferences.font_size_pt(), 24, "{bad}");
+            assert_eq!(*stored.preferences.click_action(), ClickAction::AppCalendar);
+        }
+    }
+
+    #[test]
+    fn the_calendar_layout_is_stored_and_absent_means_the_default() {
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-calendar-layout.json");
+        let stored = decode(bytes).unwrap();
+        assert!(!stored.needs_migration);
+        assert_eq!(
+            stored.preferences.calendar_options(),
+            CalendarOptions {
+                spacing: CalendarSpacing::Compact,
+                hide_today: true,
+                hide_selected_day: true,
+                hide_week_numbers: true,
+                view: CalendarView::SideBySide,
+            }
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let plain = include_bytes!("../tests/fixtures/preferences/v14-defaults.json");
+        assert_eq!(
+            decode(plain).unwrap().preferences.calendar_options(),
+            CalendarOptions::default()
+        );
+        // Each choice is its own, and only a chosen one is written.
+        for spacing in CalendarSpacing::ALL {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            if let Some(name) = spacing.stored() {
+                doc["calendar_spacing"] = name.into();
+            }
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(one.preferences.calendar_options().spacing, spacing);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{spacing:?}"
+            );
+        }
+        for view in CalendarView::ALL {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            if let Some(name) = view.stored() {
+                doc["calendar_view"] = name.into();
+            }
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(one.preferences.calendar_options().view, view);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{view:?}"
+            );
+        }
+        // An unknown view is one month, and everything else stays.
+        for bad in [
+            serde_json::json!("sideways"),
+            serde_json::json!("month "),
+            serde_json::json!(true),
+            serde_json::json!(["stacked"]),
+            serde_json::Value::Null,
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            doc["calendar_view"] = bad.clone();
+            let options = decode(&serde_json::to_vec(&doc).unwrap())
+                .unwrap()
+                .preferences
+                .calendar_options();
+            assert_eq!(options.view, CalendarView::Month, "{bad}");
+            assert_eq!(options.spacing, CalendarSpacing::Compact, "{bad}");
+            assert!(options.hide_today && options.hide_week_numbers, "{bad}");
+        }
+        // Unknown names and other kinds of value: the spacing is dropped and
+        // everything else stays.
+        for bad in [
+            serde_json::json!("huge"),
+            serde_json::json!("comfortable "),
+            serde_json::json!(true),
+            serde_json::json!({"name": "large"}),
+            serde_json::Value::Null,
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            doc["calendar_spacing"] = bad.clone();
+            let stored = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(
+                stored.preferences.calendar_options(),
+                CalendarOptions {
+                    spacing: CalendarSpacing::Comfortable,
+                    hide_today: true,
+                    hide_selected_day: true,
+                    hide_week_numbers: true,
+                    view: CalendarView::SideBySide,
+                },
+                "{bad}"
+            );
+            assert_eq!(stored.preferences.font_size_pt(), 24, "{bad}");
+        }
+        for field in [
+            "calendar_hide_today",
+            "calendar_hide_selected_day",
+            "calendar_hide_week_numbers",
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            doc[field] = true.into();
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{field}"
+            );
+            doc[field] = "yes".into();
+            assert!(
+                matches!(
+                    decode(&serde_json::to_vec(&doc).unwrap()),
+                    Err(StoreError::DamagedData)
+                ),
+                "{field}"
+            );
+        }
     }
 
     #[test]
@@ -1351,7 +1695,7 @@ mod tests {
             decode(&serde_json::to_vec(&raw).unwrap()),
             Err(StoreError::InvalidPreferences(PreferencesError::Format(_)))
         ));
-        for version in [0, 14, u64::MAX] {
+        for version in [0, 15, u64::MAX] {
             assert!(
                 matches!(decode(format!("{{\"version\":{version},\"future\":true}}").as_bytes()), Err(StoreError::UnsupportedVersion(v)) if v == version)
             );
@@ -1389,29 +1733,29 @@ mod tests {
     fn unsupported_version_cannot_be_overwritten() {
         let (_dir, mut store) = temporary();
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
-        let bytes = b"{\"version\":14,\"new_shape\":true}";
+        let bytes = b"{\"version\":15,\"new_shape\":true}";
         fs::write(&store.path, bytes).unwrap();
         assert!(matches!(
             store.save(&StoredPreferences::default()),
-            Err(StoreError::UnsupportedVersion(14))
+            Err(StoreError::UnsupportedVersion(15))
         ));
         assert!(matches!(
             store.preserve_for_recovery(),
-            Err(StoreError::UnsupportedVersion(14))
+            Err(StoreError::UnsupportedVersion(15))
         ));
         let path = store.path.clone();
         let mut session = PreferenceSession::open(store);
         assert!(matches!(
             session.apply(changed()),
-            Err(StoreError::UnsupportedVersion(14))
+            Err(StoreError::UnsupportedVersion(15))
         ));
         assert!(matches!(
             session.recover(changed()),
-            Err(StoreError::UnsupportedVersion(14))
+            Err(StoreError::UnsupportedVersion(15))
         ));
         assert!(matches!(
             session.complete_first_run(),
-            Err(StoreError::UnsupportedVersion(14))
+            Err(StoreError::UnsupportedVersion(15))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
@@ -1424,6 +1768,7 @@ mod tests {
             preferences: changed().validate().unwrap(),
             first_run_completed: true,
             updates: UpdateHistory::default(),
+            template_links_declined: false,
             needs_migration: false,
         };
         assert!(

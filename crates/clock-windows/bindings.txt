@@ -8,7 +8,9 @@ Windows.Win32.AssignProcessToJobObject
 Windows.Win32.BM_GETCHECK
 Windows.Win32.BM_SETCHECK
 Windows.Win32.BST_CHECKED
+Windows.Win32.CBN_DROPDOWN
 Windows.Win32.CBN_SELCHANGE
+Windows.Win32.CBN_SETFOCUS
 Windows.Win32.CB_ADDSTRING
 Windows.Win32.CB_GETCURSEL
 Windows.Win32.CB_RESETCONTENT
@@ -56,6 +58,7 @@ Windows.Win32.D2D1_RENDER_TARGET_TYPE_DEFAULT
 Windows.Win32.D2D1_RENDER_TARGET_USAGE_NONE
 Windows.Win32.D2D1_ROUNDED_RECT
 Windows.Win32.D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE
+Windows.Win32.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
 Windows.Win32.D2DERR_RECREATE_TARGET
 Windows.Win32.D2D_SIZE_U
 Windows.Win32.DELETE
@@ -75,6 +78,7 @@ Windows.Win32.DWRITE_TEXT_ALIGNMENT_CENTER
 Windows.Win32.DWRITE_TEXT_ALIGNMENT_LEADING
 Windows.Win32.DWRITE_TEXT_ALIGNMENT_TRAILING
 Windows.Win32.DWRITE_TEXT_METRICS
+Windows.Win32.DWRITE_OVERHANG_METRICS
 Windows.Win32.DWRITE_TRIMMING
 Windows.Win32.DWRITE_TRIMMING_GRANULARITY_CHARACTER
 Windows.Win32.DWRITE_WORD_WRAPPING_NO_WRAP
@@ -214,7 +218,7 @@ Windows.Win32.ICON_BIG
 Windows.Win32.ICON_SMALL
 Windows.Win32.ID2D1Factory::{CreateHwndRenderTarget}
 Windows.Win32.ID2D1HwndRenderTarget::{Resize}
-Windows.Win32.ID2D1RenderTarget::{BeginDraw, Clear, CreateSolidColorBrush, DrawRectangle, DrawRoundedRectangle, DrawTextLayout, EndDraw, FillRoundedRectangle, GetPixelSize, SetTextAntialiasMode}
+Windows.Win32.ID2D1RenderTarget::{BeginDraw, Clear, CreateSolidColorBrush, DrawRectangle, DrawRoundedRectangle, DrawTextLayout, EndDraw, FillRoundedRectangle, GetPixelSize, SetTextAntialiasMode, SetTransform}
 Windows.Win32.ID2D1Resource
 Windows.Win32.ID2D1SolidColorBrush::{SetColor}
 Windows.Win32.IDCANCEL
@@ -224,7 +228,7 @@ Windows.Win32.IDOK
 Windows.Win32.IDWriteFactory::{CreateEllipsisTrimmingSign, CreateTextFormat, CreateTextLayout}
 Windows.Win32.IDWriteInlineObject
 Windows.Win32.IDWriteTextFormat::{SetParagraphAlignment, SetTextAlignment, SetTrimming, SetWordWrapping}
-Windows.Win32.IDWriteTextLayout::{GetMetrics}
+Windows.Win32.IDWriteTextLayout::{GetMetrics, GetOverhangMetrics}
 Windows.Win32.IDYES
 Windows.Win32.IInvokeProvider
 Windows.Win32.IMAGE_ICON
@@ -496,6 +500,7 @@ Windows.Win32.WM_LBUTTONUP
 Windows.Win32.WM_MOUSEACTIVATE
 Windows.Win32.WM_MOUSELEAVE
 Windows.Win32.WM_MOUSEMOVE
+Windows.Win32.WM_MOUSEWHEEL
 Windows.Win32.WM_NCDESTROY
 Windows.Win32.WM_NEXTDLGCTL
 Windows.Win32.WM_NOTIFY
@@ -581,3 +586,8 @@ Windows.Win32.SafeArrayGetElement
 Windows.Win32.SafeArrayGetUBound
 Windows.Win32.VT_UNKNOWN
 Windows.Win32.WM_SETFOCUS
+Windows.Win32.DRIVE_FIXED
+Windows.Win32.GetDriveTypeW
+Windows.Win32.GetFileAttributesW
+Windows.Win32.MB_DEFBUTTON2
+Windows.Win32.IDNO

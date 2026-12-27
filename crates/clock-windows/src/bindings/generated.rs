@@ -503,9 +503,25 @@ pub unsafe fn GetDpiForWindow(hwnd: HWND) -> UINT {
     unsafe { GetDpiForWindow(hwnd) }
 }
 #[inline]
+pub unsafe fn GetDriveTypeW<P0>(lprootpathname: P0) -> UINT
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetDriveTypeW(lprootpathname : windows_core::PCWSTR) -> UINT);
+    unsafe { GetDriveTypeW(lprootpathname.param().abi()) }
+}
+#[inline]
 pub unsafe fn GetExitCodeProcess(hprocess: HANDLE, lpexitcode: LPDWORD) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn GetExitCodeProcess(hprocess : HANDLE, lpexitcode : LPDWORD) -> windows_core::BOOL);
     unsafe { GetExitCodeProcess(hprocess, lpexitcode as _) }
+}
+#[inline]
+pub unsafe fn GetFileAttributesW<P0>(lpfilename: P0) -> DWORD
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetFileAttributesW(lpfilename : windows_core::PCWSTR) -> DWORD);
+    unsafe { GetFileAttributesW(lpfilename.param().abi()) }
 }
 #[inline]
 pub unsafe fn GetFileVersionInfoSizeW<P0>(lptstrfilename: P0, lpdwhandle: Option<LPDWORD>) -> DWORD
@@ -1923,8 +1939,10 @@ pub const BM_SETCHECK: i32 = 241;
 pub type BOOLEAN = u8;
 pub const BST_CHECKED: i32 = 1;
 pub type BYTE = u8;
+pub const CBN_DROPDOWN: i32 = 7;
 pub const CBN_EDITCHANGE: i32 = 5;
 pub const CBN_SELCHANGE: i32 = 1;
+pub const CBN_SETFOCUS: i32 = 3;
 pub const CB_ADDSTRING: i32 = 323;
 pub const CB_GETCURSEL: i32 = 327;
 pub const CB_GETLBTEXT: i32 = 328;
@@ -2092,6 +2110,7 @@ pub type D2D1_SIZE_U = D2D_SIZE_U;
 pub type D2D1_TAG = u64;
 pub type D2D1_TEXT_ANTIALIAS_MODE = i32;
 pub const D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE: D2D1_TEXT_ANTIALIAS_MODE = 1;
+pub const D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE: D2D1_TEXT_ANTIALIAS_MODE = 2;
 pub const D2DERR_RECREATE_TARGET: windows_core::HRESULT =
     windows_core::HRESULT(0x8899000C_u32 as _);
 #[repr(C)]
@@ -2182,6 +2201,7 @@ pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT = -4
 pub struct DPI_AWARENESS_CONTEXT__ {
     pub unused: i32,
 }
+pub const DRIVE_FIXED: i32 = 3;
 pub const DWMSBT_MAINWINDOW: DWM_SYSTEMBACKDROP_TYPE = 2;
 pub const DWMWA_SYSTEMBACKDROP_TYPE: DWMWINDOWATTRIBUTE = 38;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = 33;
@@ -2649,6 +2669,14 @@ impl ID2D1RenderTarget {
             );
         }
     }
+    pub unsafe fn SetTransform(&self, transform: *const windows_numerics::Matrix3x2) {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTransform)(
+                windows_core::Interface::as_raw(self),
+                transform,
+            );
+        }
+    }
     pub unsafe fn SetTextAntialiasMode(&self, textantialiasmode: D2D1_TEXT_ANTIALIAS_MODE) {
         unsafe {
             (windows_core::Interface::vtable(self).SetTextAntialiasMode)(
@@ -2756,7 +2784,8 @@ pub struct ID2D1RenderTarget_Vtbl {
         D2D1_DRAW_TEXT_OPTIONS,
     ),
     DrawGlyphRun: usize,
-    SetTransform: usize,
+    pub SetTransform:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *const windows_numerics::Matrix3x2),
     GetTransform: usize,
     SetAntialiasMode: usize,
     GetAntialiasMode: usize,
@@ -2899,6 +2928,7 @@ impl windows_core::RuntimeName for ID2D1StrokeStyle {}
 pub const IDCANCEL: i32 = 2;
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const IDI_APPLICATION: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
+pub const IDNO: i32 = 7;
 pub const IDOK: i32 = 1;
 windows_core::imp::define_interface!(
     IDWriteFactory,
@@ -3762,6 +3792,17 @@ impl IDWriteTextLayout {
             )
         }
     }
+    pub unsafe fn GetOverhangMetrics(
+        &self,
+        overhangs: *mut DWRITE_OVERHANG_METRICS,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetOverhangMetrics)(
+                windows_core::Interface::as_raw(self),
+                overhangs as _,
+            )
+        }
+    }
 }
 #[repr(C)]
 pub struct IDWriteTextLayout_Vtbl {
@@ -3802,7 +3843,10 @@ pub struct IDWriteTextLayout_Vtbl {
         *mut core::ffi::c_void,
         *mut DWRITE_TEXT_METRICS,
     ) -> windows_core::HRESULT,
-    GetOverhangMetrics: usize,
+    pub GetOverhangMetrics: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut DWRITE_OVERHANG_METRICS,
+    ) -> windows_core::HRESULT,
     GetClusterMetrics: usize,
     DetermineMinWidth: usize,
     HitTestPoint: usize,
@@ -6189,6 +6233,7 @@ pub type LRESULT = isize;
 pub const LR_SHARED: i32 = 32768;
 pub type LSTATUS = i32;
 pub const MA_NOACTIVATE: i32 = 3;
+pub const MB_DEFBUTTON2: i32 = 256;
 pub const MB_ICONERROR: i32 = 16;
 pub const MB_ICONQUESTION: i32 = 32;
 pub const MB_OK: i32 = 0;
@@ -6957,6 +7002,7 @@ pub const WM_LBUTTONUP: i32 = 514;
 pub const WM_MOUSEACTIVATE: i32 = 33;
 pub const WM_MOUSELEAVE: i32 = 675;
 pub const WM_MOUSEMOVE: i32 = 512;
+pub const WM_MOUSEWHEEL: i32 = 522;
 pub const WM_NCDESTROY: i32 = 130;
 pub const WM_NEXTDLGCTL: i32 = 40;
 pub const WM_NOTIFY: i32 = 78;

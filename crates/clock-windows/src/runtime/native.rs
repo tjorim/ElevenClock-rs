@@ -17,7 +17,10 @@ use super::{
 };
 use crate::bindings::*;
 use crate::{
-    calendar::{CalendarColors, CalendarPopup, CloseCause},
+    calendar::{
+        CalendarPopup, CloseCause,
+        themes::{self, CalendarStyle, OpeningTheme},
+    },
     clock_time,
     events::{self, Notifications, WM_WAKE},
     instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
@@ -186,6 +189,8 @@ pub struct NativePlatform {
     placements: HashMap<TaskbarKey, OverlayPlacement>,
     /// The calendar pop-up, only while it is open.
     popup: Option<CalendarPopup>,
+    /// The open pop-up's theme, so that its file is read once.
+    popup_theme: OpeningTheme,
 }
 
 /// The visible clock, the one at the other end of the taskbar, and the
@@ -279,6 +284,26 @@ impl NativePlatform {
                 Some(CloseCause::Requested)
             }
         }
+    }
+
+    fn popup_style(&mut self, look: &PopupLook) -> CalendarStyle {
+        let (theme, sample) = theme::clock_source(
+            look.theme,
+            self.sampled,
+            look.background_color.map(Into::into),
+        );
+        self.popup_theme.style(
+            &look.calendar_theme,
+            theme,
+            look.appearance,
+            sample,
+            |name| {
+                let folder = themes::folder()
+                    .map_err(|error| themes::ThemeError::Unreadable(error.kind()))?;
+                themes::load(&folder, name)
+            },
+            logging::log,
+        )
     }
 
     fn remember(&mut self, context: &PaintContext<'_>) {
@@ -455,7 +480,12 @@ fn paint_request<'a>(
     layout: OverlayLayout,
     sample: Option<(theme::Rgb, theme::Rgb)>,
 ) -> PaintRequest<'a> {
-    let (palette, edge) = theme::overlay_palette(preferences.theme(), appearance, sample);
+    let (palette, edge) = theme::clock_palette(
+        preferences.theme(),
+        appearance,
+        sample,
+        preferences.background_color().map(Into::into),
+    );
     // The sampled line is the top of a horizontal taskbar.
     let edge = edge.filter(|_| !layout.off_taskbar && !layout.vertical);
     PaintRequest {
@@ -715,6 +745,7 @@ impl Platform for NativePlatform {
         let Some(group) = self.overlays.get_mut(&key) else {
             return PaintResult::Failed("no overlay window".into());
         };
+        let has_cover = group.cover.is_some();
         let restored = group
             .windows_mut()
             .try_for_each(|overlay| overlay.restore_if_minimized().map(drop));
@@ -726,7 +757,11 @@ impl Platform for NativePlatform {
         if context.preferences.theme() != clock_core::Theme::TaskbarMatch {
             // Choosing it again takes a fresh sample.
             self.sampled_appearance = None;
-        } else if !matches!(context.appearance, SystemAppearance::HighContrast { .. }) {
+        } else if theme::needs_sample(
+            context.appearance,
+            context.preferences.background_color().map(Into::into),
+            has_cover,
+        ) {
             self.sample_taskbar(key, context.appearance);
         }
         let (palette, edge) = theme::overlay_palette(
@@ -819,9 +854,17 @@ impl Platform for NativePlatform {
     fn open_popup(&mut self, anchor: PhysicalRect, look: &PopupLook) -> Result<(), String> {
         // Its window class is registered per pop-up, so the old one goes first.
         self.popup = None;
-        let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
-        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, colors, &look.format)
-            .map_err(|error| error.to_string())?;
+        self.popup_theme = OpeningTheme::default();
+        let style = self.popup_style(look);
+        let popup = CalendarPopup::open(
+            &self.renderer,
+            anchor,
+            look.today,
+            style,
+            look.calendar_options,
+            &look.format,
+        )
+        .map_err(|error| error.to_string())?;
         if !popup.is_open() {
             return Err("it was closed while opening".into());
         }
@@ -832,10 +875,19 @@ impl Platform for NativePlatform {
         Ok(())
     }
     fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
-        let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
+        if self.popup.is_none() {
+            return Ok(());
+        }
+        let style = self.popup_style(look);
         match &mut self.popup {
             Some(popup) => popup
-                .update(&self.renderer, look.today, colors, &look.format)
+                .update(
+                    &self.renderer,
+                    look.today,
+                    style,
+                    look.calendar_options,
+                    &look.format,
+                )
                 .map_err(|error| error.to_string()),
             None => Ok(()),
         }
@@ -1222,6 +1274,7 @@ pub fn run<S: PreferencesStore>(
         sampled_appearance: None,
         placements: HashMap::new(),
         popup: None,
+        popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };
     let mut runtime = Runtime::new(platform, initial);

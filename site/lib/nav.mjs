@@ -8,6 +8,7 @@ export const navigation = [
     ['docs/managed-deployment.md', 'Managed deployment'],
     ['docs/tested-configurations.md', 'Tested configurations'],
     ['crates/clock-core/FORMAT.md', 'Format strings'],
+    ['docs/calendar-themes.md', 'Calendar themes'],
   ]],
   ['Design', [
     ['docs/design/state-and-scheduling.md', 'State and scheduling'],

@@ -77,6 +77,7 @@ const
   ManagedLauncher = 'elevenclock-rs-launcher.exe';
   ManagedLauncherOld = 'elevenclock-rs-launcher.exe.old';
   ManagedState = 'source.txt';
+  ManagedLinks = 'template-links.txt';
   StagedUpdatePrefix = 'elevenclock-rs.exe.staged-';
   TemporaryMark = '.tmp-';
   TemplateKey = 'Software\Classes\elevenclock';
@@ -581,6 +582,7 @@ begin
   Result := RemoveLauncherFile(Folder + ManagedLauncher);
   Result := RemoveLauncherFile(Folder + ManagedLauncherOld) and Result;
   Result := RemoveLauncherFile(Folder + ManagedState) and Result;
+  Result := RemoveLauncherFile(Folder + ManagedLinks) and Result;
   if FindFirst(Folder + '*', Found) then
     try
       repeat

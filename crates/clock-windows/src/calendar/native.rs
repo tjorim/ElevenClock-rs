@@ -6,10 +6,12 @@
 //! exception). The window procedure only queues values; [`CalendarPopup::service`]
 //! acts on them outside the callback, and a panic never unwinds across FFI.
 use super::{
-    BUTTON_FONT_PT, CAPTION_FONT_PT, CalendarColors, CalendarLayout, ClientRect, CloseCause,
-    DAY_FONT_PT, DayLine, Focus, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome,
-    handle_click, handle_key, header_title, place_popup,
+    CalendarColors, CalendarLayout, ClientRect, CloseCause, DayLine, Focus, HitTarget, Key,
+    POPUP_GAP_DIP, PopupOutcome, Wheel, calendar_fonts, handle_click, handle_key, handle_wheel,
+    header_title, place_popup,
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
+    span_labels,
+    themes::CalendarStyle,
     tree::{Action, Snapshot, notices},
     weekday_header_label,
 };
@@ -25,20 +27,27 @@ use crate::{
     theme::Rgb,
 };
 use clock_core::{
-    CompiledFormat, PhysicalRect, TextAlignment, TextStyle,
-    calendar::{CalendarState, DAYS_PER_WEEK, GRID_WEEKS},
+    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect, TextAlignment,
+    TextStyle,
+    calendar::{CalendarState, DAYS_PER_WEEK, TALL_WEEKS, YearMonth},
 };
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::VecDeque,
     marker::PhantomData,
     rc::Rc,
+    sync::Arc,
 };
 use time::Date;
 use windows_core::{PCWSTR, w};
 
 const CLASS_NAME: PCWSTR = w!("ElevenClock-rs.CalendarPopup");
 const CYCLE_TIMER_ID: usize = 1;
+/// Ends [`CalendarPopup::serve_for`]; taken from the queue, never dispatched.
+const SERVE_TIMER_ID: usize = 2;
+/// Longer than any month's name in any font.
+const MEASURE_LENGTH: f32 = 10_000.0;
 /// Posted to our own window so that a message loop blocked in `GetMessageW`
 /// returns after a *sent* message (deactivation, close) queued an event.
 const WM_POPUP_WAKE: u32 = WM_APP as u32 + 1;
@@ -52,6 +61,7 @@ enum PopupEvent {
     MouseUp { x: i32, y: i32 },
     CancelPress,
     KeyDown { key: Key, shift_or_ctrl: bool },
+    Wheel { delta: i32 },
     Automation(Action),
     FocusGained,
     Deactivated,
@@ -156,7 +166,10 @@ fn to_d2d_stroke_rect(r: ClientRect, stroke_px: f32) -> D2D_RECT_F {
 
 struct CalendarFormats {
     dpi: u32,
+    spacing: CalendarSpacing,
     font_generation: u64,
+    /// The theme's font, if it names one.
+    family: Option<Arc<str>>,
     header: IDWriteTextFormat,
     button: IDWriteTextFormat,
     caption: IDWriteTextFormat,
@@ -164,31 +177,80 @@ struct CalendarFormats {
     day_bold: IDWriteTextFormat,
     /// The selected day in the user's format.
     value: IDWriteTextFormat,
+    view: CalendarView,
+    /// The month names of a tall view; nothing for the others.
+    labels: Option<MonthFormats>,
+}
+
+/// How a tall view writes its months: in the strip, or as headings.
+struct MonthFormats {
+    /// The selected day's month.
+    current: IDWriteTextFormat,
+    other: IDWriteTextFormat,
+    /// Another month's where there is no muted color to set it apart.
+    small: IDWriteTextFormat,
 }
 impl CalendarFormats {
-    fn create(renderer: &Renderer, dpi: u32) -> Result<Self, RenderError> {
+    fn create(
+        renderer: &Renderer,
+        dpi: u32,
+        spacing: CalendarSpacing,
+        family: Option<Arc<str>>,
+        view: CalendarView,
+    ) -> Result<Self, RenderError> {
+        let fonts = calendar_fonts(spacing);
         let make = |pt: u8, bold: bool, alignment: TextAlignment| {
             let px = font_size_px(pt, dpi).ok_or(RenderError::InvalidScale)?;
-            renderer.text_format(
-                px,
-                TextStyle {
-                    bold,
-                    italic: false,
-                    alignment,
-                },
-            )
+            let style = TextStyle {
+                bold,
+                italic: false,
+                alignment,
+            };
+            match &family {
+                Some(family) => renderer.text_format_family(family, px, style),
+                None => renderer.text_format(px, style),
+            }
         };
-        let value = make(DAY_FONT_PT, false, TextAlignment::Left)?;
+        let value = make(fonts.day, false, TextAlignment::Left)?;
         renderer.trim_with_ellipsis(&value)?;
+        let header = make(fonts.header, true, TextAlignment::Left)?;
+        // A theme's font may be wider than the fonts the layout was made for.
+        if family.is_some() {
+            renderer.trim_with_ellipsis(&header)?;
+        }
+        // Cut with an ellipsis where even the short name is too wide, as in a
+        // theme's font.
+        let label = |pt: u8, bold: bool, alignment: TextAlignment| {
+            let format = make(pt, bold, alignment)?;
+            renderer.trim_with_ellipsis(&format)?;
+            Ok::<_, RenderError>(format)
+        };
+        let labels = match view {
+            CalendarView::Continuous => Some(MonthFormats {
+                current: label(fonts.caption, true, TextAlignment::Center)?,
+                other: label(fonts.caption, false, TextAlignment::Center)?,
+                small: label(fonts.caption, false, TextAlignment::Center)?,
+            }),
+            CalendarView::Stacked => Some(MonthFormats {
+                current: label(fonts.day, true, TextAlignment::Left)?,
+                other: label(fonts.day, true, TextAlignment::Left)?,
+                small: label(fonts.caption, false, TextAlignment::Left)?,
+            }),
+            CalendarView::Month | CalendarView::SideBySide => None,
+        };
         Ok(Self {
+            view,
+            labels,
             value,
             dpi,
+            spacing,
             font_generation: renderer.font_generation(),
-            header: make(HEADER_FONT_PT, true, TextAlignment::Left)?,
-            button: make(BUTTON_FONT_PT, false, TextAlignment::Center)?,
-            caption: make(CAPTION_FONT_PT, false, TextAlignment::Center)?,
-            day: make(DAY_FONT_PT, false, TextAlignment::Center)?,
-            day_bold: make(DAY_FONT_PT, true, TextAlignment::Center)?,
+            header,
+            button: make(fonts.button, false, TextAlignment::Center)?,
+            caption: make(fonts.caption, false, TextAlignment::Center)?,
+            day: make(fonts.day, false, TextAlignment::Center)?,
+            day_bold: make(fonts.day, true, TextAlignment::Center)?,
+            family,
         })
     }
 }
@@ -198,8 +260,8 @@ struct PaintKey {
     state: CalendarState,
     day: DayLine,
     colors: CalendarColors,
-    dpi: u32,
-    size: PixelSize,
+    family: Option<Arc<str>>,
+    layout: CalendarLayout,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     focus: Focus,
@@ -287,13 +349,25 @@ impl CalendarSurface {
         ))
     }
 
-    fn ensure_formats(&mut self, renderer: &Renderer, dpi: u32) -> Result<(), RenderError> {
-        let matching = self
-            .formats
-            .as_ref()
-            .is_some_and(|f| f.dpi == dpi && f.font_generation == renderer.font_generation());
+    fn ensure_formats(
+        &mut self,
+        renderer: &Renderer,
+        dpi: u32,
+        spacing: CalendarSpacing,
+        family: Option<Arc<str>>,
+        view: CalendarView,
+    ) -> Result<(), RenderError> {
+        let matching = self.formats.as_ref().is_some_and(|f| {
+            f.view == view
+                && f.dpi == dpi
+                && f.spacing == spacing
+                && f.font_generation == renderer.font_generation()
+                && f.family == family
+        });
         if !matching {
-            self.formats = Some(CalendarFormats::create(renderer, dpi)?);
+            self.formats = Some(CalendarFormats::create(
+                renderer, dpi, spacing, family, view,
+            )?);
         }
         Ok(())
     }
@@ -305,16 +379,16 @@ impl CalendarSurface {
         renderer: &Renderer,
         state: &CalendarState,
         day: &DayLine,
-        colors: CalendarColors,
+        style: &CalendarStyle,
         layout: &CalendarLayout,
         input: InputState,
     ) -> Result<bool, RenderError> {
         let key = PaintKey {
             state: *state,
             day: day.clone(),
-            colors,
-            dpi: layout.dpi,
-            size: layout.size,
+            colors: style.colors,
+            family: style.font.clone(),
+            layout: *layout,
             hover: input.hover,
             pressed: input.pressed,
             focus: input.focus,
@@ -324,10 +398,11 @@ impl CalendarSurface {
         if self.painted.as_ref() == Some(&key) && self.target.is_some() {
             return Ok(false);
         }
-        self.ensure_formats(renderer, layout.dpi)?;
+        let CalendarOptions { spacing, view, .. } = layout.options;
+        self.ensure_formats(renderer, layout.dpi, spacing, style.font.clone(), view)?;
 
         for attempt in 0..2 {
-            match self.draw(renderer, state, day, colors, layout, input) {
+            match self.draw(renderer, state, day, style.colors, layout, input) {
                 Ok(()) => {
                     self.painted = Some(PaintKey {
                         device_generation: self.device_generation,
@@ -365,20 +440,47 @@ impl CalendarSurface {
         } = input;
         let (target, brush) = self.ensure_target(renderer, layout.size)?;
         let formats = self.formats.as_ref().expect("formats ensured above");
-        let grid = state.grid();
         let radius = layout.corner_radius_px as f32;
         let border_w = layout.border_px as f32;
         let focus_w = layout.focus_px as f32;
 
         // Pre-build text layouts before BeginDraw so DirectWrite errors never
         // leave a D2D BeginDraw/EndDraw pair unbalanced.
-        let title_text = header_title(state.shown());
-        let title_layout = renderer.text_layout(
-            &formats.header,
-            &title_text,
-            layout.header_title.width() as f32,
-            layout.header_title.height() as f32,
-        )?;
+        // Without the selected day there is no box for a failed copy: it is said
+        // in place of the month title until another day is selected.
+        let failure = (layout.day_text.is_none() && day_line.failed()).then(|| day_line.status());
+        let view = layout.options.view;
+        let grids: Vec<_> = (0..state.grids())
+            .filter_map(|slot| state.grid_at(slot))
+            .collect();
+        // Side by side every month has its title; otherwise there is one, the
+        // selected day's.
+        let columns = if view == CalendarView::SideBySide {
+            grids.len()
+        } else {
+            1
+        };
+        let mut title_layouts = Vec::with_capacity(columns);
+        for grid in grids.iter().take(columns) {
+            let month = if columns > 1 {
+                grid.month
+            } else {
+                state.shown()
+            };
+            // A failed copy takes the place of the selected day's month.
+            let failure = failure.filter(|_| month == state.shown());
+            let format = if failure.is_some() {
+                &formats.value
+            } else {
+                &formats.header
+            };
+            title_layouts.push(renderer.text_layout(
+                format,
+                &failure.map_or_else(|| header_title(month).into(), Cow::Borrowed),
+                layout.header_title.width() as f32,
+                layout.header_title.height() as f32,
+            )?);
+        }
         let prev_layout = renderer.text_layout(
             &formats.button,
             "\u{2039}",
@@ -391,34 +493,119 @@ impl CalendarSurface {
             layout.next_button.width() as f32,
             layout.next_button.height() as f32,
         )?;
-        let wk_header_layout = renderer.text_layout(
-            &formats.caption,
-            "Wk",
-            layout.week_header.width() as f32,
-            layout.week_header.height() as f32,
-        )?;
-        let today_btn_layout = renderer.text_layout(
-            &formats.button,
-            "Today",
-            layout.today_button.width() as f32,
-            layout.today_button.height() as f32,
-        )?;
+        // The tall views turn the same two characters up and down, around the
+        // middle of what is drawn of each.
+        let turned = if view.is_tall() {
+            Some([
+                turned_up_or_down(&prev_layout, layout.prev_button)?,
+                turned_up_or_down(&next_layout, layout.next_button)?,
+            ])
+        } else {
+            None
+        };
+        // The months beside the continuous view's weeks, or above the stacked
+        // view's grids.
+        let mut spans = Vec::new();
+        let mut headings = Vec::new();
+        if let Some(labels) = &formats.labels {
+            let small = colors.muted_text == colors.text;
+            let format = |month| {
+                if month == state.shown() {
+                    &labels.current
+                } else if small {
+                    &labels.small
+                } else {
+                    &labels.other
+                }
+            };
+            if view == CalendarView::Continuous {
+                for span in grids.iter().flat_map(|grid| grid.month_spans()) {
+                    let Some(rect) = layout.span_rect(span.row, span.rows) else {
+                        continue;
+                    };
+                    let inset = layout.border_px * 2;
+                    let rect = ClientRect {
+                        top: rect.top + inset,
+                        bottom: rect.bottom - inset,
+                        ..rect
+                    };
+                    let text = strip_label(renderer, format(span.month), span.month, rect)?;
+                    spans.push((span.month == state.shown(), rect, text));
+                }
+            } else {
+                for (slot, grid) in grids.iter().enumerate() {
+                    let row = layout.heading_rect(state, slot);
+                    let indent = layout.border_px * 4;
+                    let rect = ClientRect {
+                        left: row.left + indent,
+                        ..row
+                    };
+                    let text = renderer.text_layout(
+                        format(grid.month),
+                        &header_title(grid.month),
+                        rect.width() as f32,
+                        rect.height() as f32,
+                    )?;
+                    // The line runs from two indents past the name.
+                    let line = rect.left + text_width(&text)?.ceil() as i32 + indent * 2;
+                    headings.push((grid.month == state.shown(), rect, line, text));
+                }
+            }
+        }
+        // Hidden parts have no place, and so nothing to lay out or draw.
+        let button = |rect: ClientRect, label: &str| {
+            renderer
+                .text_layout(
+                    &formats.button,
+                    label,
+                    rect.width() as f32,
+                    rect.height() as f32,
+                )
+                .map(|text| (rect, text))
+        };
+        let today_button = layout
+            .today_button
+            .map(|rect| button(rect, "Today"))
+            .transpose()?;
+        let wk_header = layout
+            .week_header
+            .map(|rect| {
+                renderer
+                    .text_layout(
+                        &formats.caption,
+                        "Wk",
+                        rect.width() as f32,
+                        rect.height() as f32,
+                    )
+                    .map(|text| (rect, text))
+            })
+            .transpose()?;
+        let copy_button = layout
+            .copy_button
+            .map(|rect| button(rect, day_line.button_label()))
+            .transpose()?;
+        let day_text = layout
+            .day_text
+            .map(|rect| {
+                renderer
+                    .text_layout(
+                        &formats.value,
+                        &day_line.shown(),
+                        rect.width() as f32,
+                        rect.height() as f32,
+                    )
+                    .map(|text| (rect, text))
+            })
+            .transpose()?;
 
-        let day_text_layout = renderer.text_layout(
-            &formats.value,
-            &day_line.shown(),
-            layout.day_text.width() as f32,
-            layout.day_text.height() as f32,
-        )?;
-        let copy_layout = renderer.text_layout(
-            &formats.button,
-            day_line.button_label(),
-            layout.copy_button.width() as f32,
-            layout.copy_button.height() as f32,
-        )?;
-
+        // The column headers are the same above every month.
         let mut weekday_layouts = Vec::with_capacity(DAYS_PER_WEEK);
-        for (weekday, rect) in grid.rule.weekdays().into_iter().zip(layout.weekday_headers) {
+        for (weekday, rect) in state
+            .rule()
+            .weekdays()
+            .into_iter()
+            .zip(layout.weekday_headers)
+        {
             weekday_layouts.push((
                 rect,
                 renderer.text_layout(
@@ -430,42 +617,81 @@ impl CalendarSurface {
             ));
         }
 
-        let mut week_layouts = Vec::with_capacity(GRID_WEEKS);
-        let mut day_layouts = Vec::with_capacity(GRID_WEEKS * DAYS_PER_WEEK);
-        for (row, (week, week_rect)) in grid.weeks.iter().zip(layout.week_cells).enumerate() {
-            let label = format!("{:02}", week.iso_week.week);
-            week_layouts.push((
-                week_rect,
-                renderer.text_layout(
-                    &formats.caption,
-                    &label,
-                    week_rect.width() as f32,
-                    week_rect.height() as f32,
-                )?,
-            ));
-            for (col, (day, cell_rect)) in week.days.iter().zip(layout.day_cells[row]).enumerate() {
-                let is_today = day.date == state.today();
-                let format = if is_today {
-                    &formats.day_bold
-                } else if !day.in_shown_month && colors.muted_text == colors.text {
-                    // Without a muted color, neighbouring months are set smaller.
-                    &formats.caption
-                } else {
-                    &formats.day
-                };
-                let label = day.date.day().to_string();
-                day_layouts.push((
-                    row,
-                    col,
-                    *day,
-                    cell_rect,
-                    renderer.text_layout(
-                        format,
-                        &label,
-                        cell_rect.width() as f32,
-                        cell_rect.height() as f32,
-                    )?,
-                ));
+        let mut week_layouts = Vec::with_capacity(TALL_WEEKS * columns);
+        let mut day_layouts = Vec::with_capacity(TALL_WEEKS * DAYS_PER_WEEK * columns);
+        for (month, grid) in grids.iter().enumerate() {
+            for (row, week) in grid.weeks().iter().enumerate() {
+                // In a month's own grid, a row can hold nothing of it.
+                if !week.days.iter().any(|day| state.shows(day)) {
+                    continue;
+                }
+                if let Some(week_rect) = layout.week_rect(state, month, row) {
+                    let label = format!("{:02}", week.iso_week.week);
+                    week_layouts.push((
+                        week_rect,
+                        renderer.text_layout(
+                            &formats.caption,
+                            &label,
+                            week_rect.width() as f32,
+                            week_rect.height() as f32,
+                        )?,
+                    ));
+                }
+                let cells = week.days.iter().enumerate();
+                for (col, day) in cells.filter(|(_, day)| state.shows(day)) {
+                    let cell_rect = layout.day_rect(state, month, row, col);
+                    let is_today = day.date == state.today();
+                    let format = if is_today {
+                        &formats.day_bold
+                    } else if state.is_dimmed(day) && colors.muted_text == colors.text {
+                        // Without a muted color, neighbouring months are set smaller.
+                        &formats.caption
+                    } else {
+                        &formats.day
+                    };
+                    let label = day.date.day().to_string();
+                    day_layouts.push((
+                        HitTarget::Day { month, row, col },
+                        *day,
+                        cell_rect,
+                        renderer.text_layout(
+                            format,
+                            &label,
+                            cell_rect.width() as f32,
+                            cell_rect.height() as f32,
+                        )?,
+                    ));
+                }
+            }
+        }
+
+        // The line beside the week numbers, per month where they have their own;
+        // under the stacked view's headings there is none.
+        let mut dividers = Vec::new();
+        if let Some(divider) = layout.week_divider {
+            if view == CalendarView::Stacked {
+                dividers.push(ClientRect {
+                    bottom: layout.weekday_headers[0].bottom,
+                    ..divider
+                });
+                for slot in 0..grids.len() {
+                    let top = layout.heading_rect(state, slot).bottom;
+                    let height = layout.day_cells[0][0].height() * state.grid_rows(slot) as i32;
+                    dividers.push(ClientRect::new(divider.left, top, divider.width(), height));
+                }
+            } else {
+                dividers.extend((0..columns).map(|month| layout.in_month(month, divider)));
+            }
+        }
+        // Where each month starts in the continuous view, along the cell edges.
+        let mut steps = Vec::new();
+        if view == CalendarView::Continuous {
+            for (_, day, rect, _) in &day_layouts {
+                if day.date.day() == 1 {
+                    let left = layout.day_cells[0][0].left;
+                    let right = layout.day_cells[0][DAYS_PER_WEEK - 1].right;
+                    steps.extend(month_step(*rect, left, right, layout.border_px));
+                }
             }
         }
 
@@ -489,56 +715,82 @@ impl CalendarSurface {
                 );
             }
         };
-        let draw_button =
-            |rect: ClientRect, target_id: HitTarget, text_layout: &IDWriteTextLayout| {
-                let active = hover == Some(target_id) || pressed == Some(target_id);
-                // High contrast has no hover color: thicken the outline instead.
-                let outline = if active && colors.hover == colors.background {
-                    focus_w
-                } else {
-                    border_w
-                };
-                let rr = to_rounded_rect(rect, radius);
-                // SAFETY: called between BeginDraw and EndDraw.
+        // Text turned a quarter, which ClearType's colored edges do not suit.
+        let draw_turned =
+            |turn: &windows_numerics::Matrix3x2, text_layout: &IDWriteTextLayout, rgb: Rgb| {
+                set_brush(rgb);
+                // SAFETY: called between BeginDraw and EndDraw on the UI thread;
+                // both matrices outlive their calls.
                 unsafe {
-                    if active {
-                        set_brush(colors.hover);
-                        target.FillRoundedRectangle(&rr, &brush);
-                    }
-                    set_brush(colors.border);
-                    target.DrawRoundedRectangle(&rr, &brush, outline, None);
-                }
-                draw_text(rect, text_layout, colors.text);
-                if focus.button() == Some(target_id) {
-                    // Outside the button, with a gap, so that it stays apart
-                    // from the outline that hover thickens in high contrast.
-                    let by = layout.border_px * 2 + layout.focus_px;
-                    let ring = to_d2d_stroke_rect(rect.inset(-by), focus_w);
-                    // SAFETY: called between BeginDraw and EndDraw.
-                    unsafe {
-                        set_brush(colors.text);
-                        target.DrawRectangle(&ring, &brush, focus_w, None);
-                    }
+                    target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                    target.SetTransform(turn);
+                    target.DrawTextLayout(
+                        windows_numerics::Vector2 { x: 0.0, y: 0.0 },
+                        text_layout,
+                        &brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    );
+                    target.SetTransform(&windows_numerics::Matrix3x2 {
+                        m11: 1.0,
+                        m12: 0.0,
+                        m21: 0.0,
+                        m22: 1.0,
+                        m31: 0.0,
+                        m32: 0.0,
+                    });
+                    target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
                 }
             };
+        let draw_button = |rect: ClientRect,
+                           target_id: HitTarget,
+                           text_layout: &IDWriteTextLayout,
+                           turn: Option<windows_numerics::Matrix3x2>| {
+            let active = hover == Some(target_id) || pressed == Some(target_id);
+            // High contrast has no hover color: thicken the outline instead.
+            let outline = if active && colors.hover == colors.background {
+                focus_w
+            } else {
+                border_w
+            };
+            let rr = to_rounded_rect(rect, radius);
+            // SAFETY: called between BeginDraw and EndDraw.
+            unsafe {
+                if active {
+                    set_brush(colors.hover);
+                    target.FillRoundedRectangle(&rr, &brush);
+                }
+                set_brush(colors.border);
+                target.DrawRoundedRectangle(&rr, &brush, outline, None);
+            }
+            match turn {
+                None => draw_text(rect, text_layout, colors.text),
+                Some(turn) => draw_turned(&turn, text_layout, colors.text),
+            }
+            if focus.button() == Some(target_id) {
+                // Outside the button, with a gap, so that it stays apart
+                // from the outline that hover thickens in high contrast.
+                let by = layout.border_px * 2 + layout.focus_px;
+                let ring = to_d2d_stroke_rect(rect.inset(-by), focus_w);
+                // SAFETY: called between BeginDraw and EndDraw.
+                unsafe {
+                    set_brush(colors.text);
+                    target.DrawRectangle(&ring, &brush, focus_w, None);
+                }
+            }
+        };
 
         let bg = color(colors.background);
         let outer = to_d2d_stroke_rect(
             ClientRect::new(0, 0, layout.size.width, layout.size.height),
             border_w,
         );
-        let week_div = D2D_RECT_F {
-            left: layout.week_divider_x as f32,
-            top: layout.week_divider_top as f32,
-            right: (layout.week_divider_x + layout.border_px) as f32,
-            bottom: layout.week_divider_bottom as f32,
-        };
-        let footer_div = D2D_RECT_F {
-            left: layout.week_header.left as f32,
-            top: layout.footer_divider_y as f32,
-            right: layout.today_button.right as f32,
-            bottom: (layout.footer_divider_y + layout.border_px) as f32,
-        };
+        let months = 0..columns;
+        let footer_div = layout.footer_divider_y.map(|y| D2D_RECT_F {
+            left: layout.header_title.left as f32,
+            top: y as f32,
+            right: layout.next_button.right as f32,
+            bottom: (y + layout.border_px) as f32,
+        });
 
         // SAFETY: bracketed BeginDraw/EndDraw on the owning UI thread.
         unsafe {
@@ -548,18 +800,98 @@ impl CalendarSurface {
             // Window border and structural dividers.
             set_brush(colors.border);
             target.DrawRectangle(&outer, &brush, border_w, None);
-            target.FillRectangle(&week_div, &brush);
-            target.FillRectangle(&footer_div, &brush);
+            for divider in &dividers {
+                target.FillRectangle(&to_d2d_rect(*divider), &brush);
+            }
+            if let Some(footer_div) = &footer_div {
+                target.FillRectangle(footer_div, &brush);
+            }
 
-            // Header: month/year title + previous/next month buttons.
-            draw_text(layout.header_title, &title_layout, colors.text);
-            draw_button(layout.prev_button, HitTarget::PrevMonth, &prev_layout);
-            draw_button(layout.next_button, HitTarget::NextMonth, &next_layout);
+            // Header: month/year title + previous/next month buttons. Clipped, so
+            // that a theme's font cannot take a failed copy's lines out of it.
+            set_brush(colors.text);
+            for (month, title_layout) in title_layouts.iter().enumerate() {
+                let rect = layout.in_month(month, layout.header_title);
+                target.DrawTextLayout(
+                    windows_numerics::Vector2 {
+                        x: rect.left as f32,
+                        y: rect.top as f32,
+                    },
+                    title_layout,
+                    &brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+            let [prev_turn, next_turn] = turned.map_or([None, None], |turns| turns.map(Some));
+            draw_button(
+                layout.prev_button,
+                HitTarget::PrevMonth,
+                &prev_layout,
+                prev_turn,
+            );
+            draw_button(
+                layout.next_button,
+                HitTarget::NextMonth,
+                &next_layout,
+                next_turn,
+            );
 
             // Column headers: Wk | Mo Tu We Th Fr Sa Su.
-            draw_text(layout.week_header, &wk_header_layout, colors.week_numbers);
-            for (rect, text_layout) in &weekday_layouts {
-                draw_text(*rect, text_layout, colors.muted_text);
+            for month in months.clone() {
+                if let Some((rect, text_layout)) = &wk_header {
+                    let rect = layout.in_month(month, *rect);
+                    draw_text(rect, text_layout, colors.week_numbers);
+                }
+                for (rect, text_layout) in &weekday_layouts {
+                    let rect = layout.in_month(month, *rect);
+                    draw_text(rect, text_layout, colors.muted_text);
+                }
+            }
+
+            // The continuous view's strip: the selected day's month stands out
+            // by its outline and weight.
+            for (current, rect, text_layout) in &spans {
+                let rr = to_rounded_rect(*rect, radius.min(rect.width() as f32 / 4.0));
+                if colors.hover != colors.background {
+                    set_brush(colors.hover);
+                    target.FillRoundedRectangle(&rr, &brush);
+                }
+                // High contrast has no color to fill with: outlines alone.
+                if *current || colors.hover == colors.background {
+                    set_brush(colors.border);
+                    let width = if *current && colors.hover == colors.background {
+                        focus_w
+                    } else {
+                        border_w
+                    };
+                    target.DrawRoundedRectangle(&rr, &brush, width, None);
+                }
+                let color = if *current {
+                    colors.text
+                } else {
+                    colors.muted_text
+                };
+                draw_turned(&turned_upwards(*rect), text_layout, color);
+            }
+            for step in &steps {
+                set_brush(colors.muted_text);
+                target.FillRectangle(&to_d2d_rect(*step), &brush);
+            }
+            // The stacked view's headings, each with a line after its name.
+            for (current, rect, line, text_layout) in &headings {
+                let color = if *current {
+                    colors.text
+                } else {
+                    colors.muted_text
+                };
+                draw_text(*rect, text_layout, color);
+                let right = layout.next_button.right;
+                if *line < right {
+                    set_brush(colors.border);
+                    let top = rect.top + rect.height() / 2;
+                    let rule = ClientRect::new(*line, top, right - *line, layout.border_px);
+                    target.FillRectangle(&to_d2d_rect(rule), &brush);
+                }
             }
 
             // ISO week numbers.
@@ -569,26 +901,16 @@ impl CalendarSurface {
 
             // Day grid: today and selected are distinguished by shape, weight
             // and marker bar in addition to color.
-            for (row, col, day, rect, text_layout) in &day_layouts {
+            for (cell, day, rect, text_layout) in &day_layouts {
                 let is_today = day.date == state.today();
                 let is_selected = day.date == state.selected();
-                let is_hovered = day.in_range
-                    && (hover
-                        == Some(HitTarget::Day {
-                            row: *row,
-                            col: *col,
-                        })
-                        || pressed
-                            == Some(HitTarget::Day {
-                                row: *row,
-                                col: *col,
-                            }));
+                let is_hovered = day.in_range && (hover == Some(*cell) || pressed == Some(*cell));
 
                 let today_bar = |r: ClientRect, rgb: Rgb| {
                     let bar_w = (r.width() * 36 / 100).max(layout.focus_px * 3);
                     let bar_h = layout.focus_px;
                     let bar_left = r.left + (r.width() - bar_w) / 2;
-                    let bar_top = r.bottom - bar_h - layout.border_px * 2;
+                    let bar_top = r.bottom - bar_h - layout.today_bar_gap_px;
                     let bar = D2D_RECT_F {
                         left: bar_left as f32,
                         top: bar_top as f32,
@@ -613,7 +935,7 @@ impl CalendarSurface {
                         } else {
                             rect.inset(layout.border_px + layout.focus_px)
                         };
-                        let inner_rr = to_rounded_rect(inner_rect, (radius - 1.0).max(1.0));
+                        let inner_rr = to_rounded_rect(inner_rect, (radius - 1.0).max(0.0));
                         // The focus frame takes the place of today's ring; bold
                         // text and the bar still mark today.
                         if !has_focus {
@@ -663,10 +985,10 @@ impl CalendarSurface {
                                 target.DrawRoundedRectangle(&rr, &brush, border_w, None);
                             }
                         }
-                        let fg = if day.in_shown_month {
-                            colors.text
-                        } else {
+                        let fg = if state.is_dimmed(day) {
                             colors.muted_text
+                        } else {
+                            colors.text
                         };
                         draw_text(*rect, text_layout, fg);
                     }
@@ -683,26 +1005,115 @@ impl CalendarSurface {
             }
 
             // Footer: Today button.
-            draw_button(layout.today_button, HitTarget::Today, &today_btn_layout);
+            if let Some((rect, text_layout)) = &today_button {
+                draw_button(*rect, HitTarget::Today, text_layout, None);
+            }
 
             // The selected day. Clipped, so that no text can leave its box.
-            set_brush(colors.text);
-            target.DrawTextLayout(
-                windows_numerics::Vector2 {
-                    x: layout.day_text.left as f32,
-                    y: layout.day_text.top as f32,
-                },
-                &day_text_layout,
-                &brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            );
-            draw_button(layout.copy_button, HitTarget::Copy, &copy_layout);
+            if let Some((rect, text_layout)) = &day_text {
+                set_brush(colors.text);
+                target.DrawTextLayout(
+                    windows_numerics::Vector2 {
+                        x: rect.left as f32,
+                        y: rect.top as f32,
+                    },
+                    text_layout,
+                    &brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+            if let Some((rect, text_layout)) = &copy_button {
+                draw_button(*rect, HitTarget::Copy, text_layout, None);
+            }
 
             target.EndDraw(None, None)
         }
         .ok()
         .map_err(native("EndDraw"))
     }
+}
+
+fn text_width(layout: &IDWriteTextLayout) -> Result<f32, RenderError> {
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    // SAFETY: `metrics` is writable.
+    unsafe { layout.GetMetrics(&mut metrics) }
+        .ok()
+        .map_err(native("GetMetrics"))?;
+    Ok(metrics.widthIncludingTrailingWhitespace)
+}
+
+/// The name of `month` for the part `rect` of the strip, read from the bottom
+/// up: in full where that fits, and short, at worst cut, where not.
+fn strip_label(
+    renderer: &Renderer,
+    format: &IDWriteTextFormat,
+    month: YearMonth,
+    rect: ClientRect,
+) -> Result<IDWriteTextLayout, RenderError> {
+    let (length, width) = (rect.height() as f32, rect.width() as f32);
+    let [full, short] = span_labels(month);
+    // Measured in a box with room to spare, where nothing is cut.
+    let measured = renderer.text_layout(format, &full, MEASURE_LENGTH, width)?;
+    let text = if text_width(&measured)? <= length {
+        full
+    } else {
+        short
+    };
+    renderer.text_layout(format, &text, length, width)
+}
+
+/// Turns a layout made as long as `rect` is high, and as high as it is wide, to
+/// read upwards in it.
+fn turned_upwards(rect: ClientRect) -> windows_numerics::Matrix3x2 {
+    windows_numerics::Matrix3x2 {
+        m11: 0.0,
+        m12: -1.0,
+        m21: 1.0,
+        m22: 0.0,
+        m31: rect.left as f32,
+        m32: rect.bottom as f32,
+    }
+}
+
+/// Turns the arrow of a month button a quarter clockwise, so that the left one
+/// points up and the right one down, with what is drawn of it in the middle of
+/// `button`.
+fn turned_up_or_down(
+    layout: &IDWriteTextLayout,
+    button: ClientRect,
+) -> Result<windows_numerics::Matrix3x2, RenderError> {
+    let mut over = DWRITE_OVERHANG_METRICS::default();
+    // SAFETY: `over` is writable.
+    unsafe { layout.GetOverhangMetrics(&mut over) }
+        .ok()
+        .map_err(native("GetOverhangMetrics"))?;
+    // The overhangs are how far the ink reaches past the box, which is as large
+    // as the button.
+    let x = (button.width() as f32 + over.right - over.left) / 2.0;
+    let y = (button.height() as f32 + over.bottom - over.top) / 2.0;
+    Ok(windows_numerics::Matrix3x2 {
+        m11: 0.0,
+        m12: 1.0,
+        m21: -1.0,
+        m22: 0.0,
+        m31: (button.left + button.right) as f32 / 2.0 + y,
+        m32: (button.top + button.bottom) as f32 / 2.0 - x,
+    })
+}
+
+/// The line above and before the first of a month: along the top of its cell and
+/// of the cells after it, and, where it does not start a week, down its left
+/// side and along the bottom of the cells before it.
+fn month_step(first: ClientRect, left: i32, right: i32, width: i32) -> Vec<ClientRect> {
+    let top = ClientRect::new(first.left, first.top, right - first.left, width);
+    if first.left == left {
+        return vec![top];
+    }
+    vec![
+        top,
+        ClientRect::new(first.left, first.top, width, first.height() + width),
+        ClientRect::new(left, first.bottom, first.left - left, width),
+    ]
 }
 
 struct CalendarClass(HINSTANCE);
@@ -847,12 +1258,18 @@ pub struct CalendarPopup {
     state: CalendarState,
     format: CompiledFormat,
     day: DayLine,
-    colors: CalendarColors,
+    style: CalendarStyle,
     layout: CalendarLayout,
+    /// What it was opened beside.
+    anchor: PhysicalRect,
     bounds: PhysicalRect,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     focus: Focus,
+    /// Where the pointer is, while it is over the window.
+    pointer: Option<(i32, i32)>,
+    /// What is left of a wheel notch.
+    wheel: Wheel,
     focused: bool,
     /// Whether the window has the keyboard now.
     active: bool,
@@ -865,10 +1282,11 @@ impl CalendarPopup {
         renderer: &Renderer,
         anchor: PhysicalRect,
         today: Date,
-        colors: CalendarColors,
+        style: CalendarStyle,
+        options: CalendarOptions,
         format: &CompiledFormat,
     ) -> Result<Self, RenderError> {
-        Self::open_with_dismiss(renderer, anchor, today, colors, format, true)
+        Self::open_with_dismiss(renderer, anchor, today, style, options, format, true)
     }
 
     /// Create, place, paint and show the pop-up beside `anchor`, optionally
@@ -877,7 +1295,8 @@ impl CalendarPopup {
         renderer: &Renderer,
         anchor: PhysicalRect,
         today: Date,
-        colors: CalendarColors,
+        style: CalendarStyle,
+        options: CalendarOptions,
         format: &CompiledFormat,
         dismiss_on_focus_loss: bool,
     ) -> Result<Self, RenderError> {
@@ -918,7 +1337,12 @@ impl CalendarPopup {
             if d == 0 { BASE_DPI } else { d }
         };
         let mut dpi = query_dpi(window.hwnd);
-        let mut layout = CalendarLayout::for_dpi(dpi);
+        // In a smaller spacing than the chosen one where that does not fit.
+        let layout_for = |dpi| {
+            CalendarLayout::fitting(dpi, options, anchor, work_area)
+                .with_corners(style.corner_radius)
+        };
+        let mut layout = layout_for(dpi);
         let mut bounds = place_popup(
             anchor,
             work_area,
@@ -943,7 +1367,7 @@ impl CalendarPopup {
         let final_dpi = query_dpi(window.hwnd);
         if final_dpi != dpi {
             dpi = final_dpi;
-            layout = CalendarLayout::for_dpi(dpi);
+            layout = layout_for(dpi);
             bounds = place_popup(
                 anchor,
                 work_area,
@@ -978,12 +1402,13 @@ impl CalendarPopup {
             )
         };
 
-        let state = CalendarState::new(today);
+        let mut state = CalendarState::new(today);
+        state.set_view(layout.options.view);
         let day = DayLine::new(format, state.selected());
         let mut surface = CalendarSurface::new(window.hwnd);
         // Paint the first frame before exposing the window to avoid a blank flash.
         let input = InputState::default();
-        surface.paint(renderer, &state, &day, colors, &layout, input)?;
+        surface.paint(renderer, &state, &day, &style, &layout, input)?;
 
         // Placing the hidden window may itself report a DPI change.
         let _ = drain_events();
@@ -1021,7 +1446,7 @@ impl CalendarPopup {
             // SAFETY: takes no arguments. On failure there is nothing to wait for.
             let _ = unsafe { DwmFlush() };
             surface.mark_dirty();
-            surface.paint(renderer, &state, &day, colors, &layout, input)?;
+            surface.paint(renderer, &state, &day, &style, &layout, input)?;
         }
 
         snapshot.active = focused && open;
@@ -1035,12 +1460,15 @@ impl CalendarPopup {
             state,
             format: format.clone(),
             day,
-            colors,
+            style,
             layout,
+            anchor,
             bounds,
             hover: None,
             pressed: None,
             focus: input.focus,
+            pointer: None,
+            wheel: Wheel::default(),
             focused,
             active,
             dismiss_on_focus_loss,
@@ -1048,13 +1476,15 @@ impl CalendarPopup {
         })
     }
 
-    /// Move "today" (midnight, clock change), recolor (theme change) or take
-    /// the changed clock format, and redraw. A selection still on the old today follows it.
+    /// Move "today" (midnight, clock change), recolor (theme change), or take
+    /// the changed layout or clock format, and redraw. A selection still on the
+    /// old today follows it.
     pub fn update(
         &mut self,
         renderer: &Renderer,
         today: Date,
-        colors: CalendarColors,
+        style: CalendarStyle,
+        options: CalendarOptions,
         format: &CompiledFormat,
     ) -> Result<(), RenderError> {
         let follow = self.state.selected() == self.state.today();
@@ -1062,12 +1492,54 @@ impl CalendarPopup {
         if follow {
             self.state.select(today);
         }
-        self.colors = colors;
+        let work_area = monitor_work_area(self.anchor)?;
+        let layout = CalendarLayout::fitting(self.layout.dpi, options, self.anchor, work_area)
+            .with_corners(style.corner_radius);
+        if layout.options != self.layout.options {
+            // What was under the pointer has moved, and the focused part may be gone.
+            self.hover = None;
+            self.pressed = None;
+            self.focus = self.focus.within(options);
+        }
+        if layout.size != self.layout.size {
+            self.place(layout.size, work_area)?;
+        }
+        // In another view, the selected day's month is current, side by side in
+        // the middle. Otherwise the months stay where they are.
+        self.state.set_view(layout.options.view);
+        self.layout = layout;
+        self.style = style;
         self.format = format.clone();
         self.day.reformat(&self.format);
         self.day.follow(&self.format, self.state.selected());
         self.publish(&[]);
         self.repaint(renderer)
+    }
+
+    /// Size the open window anew, still beside its anchor and in the work area.
+    fn place(&mut self, size: PixelSize, work_area: PhysicalRect) -> Result<(), RenderError> {
+        let bounds = place_popup(
+            self.anchor,
+            work_area,
+            size,
+            scale_dip(POPUP_GAP_DIP, self.layout.dpi),
+        );
+        // SAFETY: moves and sizes our own window on its UI thread.
+        unsafe {
+            SetWindowPos(
+                self.window.hwnd,
+                None,
+                bounds.left(),
+                bounds.top(),
+                bounds.width(),
+                bounds.height(),
+                (SWP_NOACTIVATE | SWP_NOZORDER) as u32,
+            )
+        }
+        .ok()
+        .map_err(native("SetWindowPos"))?;
+        self.bounds = bounds;
+        Ok(())
     }
 
     fn publish(&self, invoked: &[Action]) {
@@ -1090,7 +1562,7 @@ impl CalendarPopup {
             renderer,
             &self.state,
             &self.day,
-            self.colors,
+            &self.style,
             &self.layout,
             InputState {
                 hover: self.hover,
@@ -1138,6 +1610,7 @@ impl CalendarPopup {
         let mut closed = None;
         let mut invoked = Vec::new();
         let copies = self.day.attempts();
+        let before = self.state;
         for event in drain_events() {
             match event {
                 PopupEvent::Paint => {
@@ -1145,19 +1618,21 @@ impl CalendarPopup {
                     need_paint = true;
                 }
                 PopupEvent::MouseMove { x, y } => {
-                    let next = self.layout.hit_test(x, y);
+                    self.pointer = Some((x, y));
+                    let next = self.layout.target_at(&self.state, x, y);
                     if next != self.hover {
                         self.hover = next;
                         need_paint = true;
                     }
                 }
                 PopupEvent::MouseLeave => {
+                    self.pointer = None;
                     if self.hover.take().is_some() {
                         need_paint = true;
                     }
                 }
                 PopupEvent::MouseDown { x, y } => {
-                    let target = self.layout.hit_test(x, y);
+                    let target = self.layout.target_at(&self.state, x, y);
                     if target != self.pressed {
                         self.pressed = target;
                         need_paint = true;
@@ -1170,7 +1645,7 @@ impl CalendarPopup {
                     }
                 }
                 PopupEvent::MouseUp { x, y } => {
-                    let released = self.layout.hit_test(x, y);
+                    let released = self.layout.target_at(&self.state, x, y);
                     let was_pressed = self.pressed.take();
                     if was_pressed.is_some() {
                         need_paint = true;
@@ -1191,15 +1666,31 @@ impl CalendarPopup {
                     }
                 }
                 PopupEvent::KeyDown { key, shift_or_ctrl } => {
-                    match handle_key(&mut self.state, &mut self.focus, key, shift_or_ctrl) {
+                    let options = self.layout.options;
+                    match handle_key(
+                        &mut self.state,
+                        &mut self.focus,
+                        key,
+                        shift_or_ctrl,
+                        options,
+                    ) {
                         PopupOutcome::Close => closed = Some(CloseCause::Requested),
                         PopupOutcome::Repaint => need_paint = true,
                         PopupOutcome::Copy => self.copy_day(),
                         PopupOutcome::Ignored => {}
                     }
                 }
+                PopupEvent::Wheel { delta } => {
+                    let months = self.wheel.turn(delta);
+                    if handle_wheel(&mut self.state, months) == PopupOutcome::Repaint {
+                        // A button held down is no longer on the day it was.
+                        self.pressed = None;
+                        need_paint = true;
+                    }
+                }
                 PopupEvent::Automation(action) => {
-                    match action.apply(&mut self.state, &mut self.focus) {
+                    let options = self.layout.options;
+                    match action.apply(&mut self.state, &mut self.focus, options) {
                         PopupOutcome::Repaint => need_paint = true,
                         PopupOutcome::Copy => self.copy_day(),
                         PopupOutcome::Close | PopupOutcome::Ignored => {}
@@ -1224,6 +1715,12 @@ impl CalendarPopup {
         }
         // A copy repaints: its result is part of what is shown.
         need_paint |= copies != self.day.attempts();
+        // Stacked, another month moves the cells under a pointer that rests.
+        if self.layout.options.view == CalendarView::Stacked && before != self.state {
+            self.hover = self
+                .pointer
+                .and_then(|(x, y)| self.layout.target_at(&self.state, x, y));
+        }
         self.day.follow(&self.format, self.state.selected());
         self.publish(&invoked);
         if need_paint {
@@ -1255,12 +1752,42 @@ impl CalendarPopup {
     /// Run a blocking Win32 message loop until the pop-up closes (Escape, loss
     /// of focus, DPI change, or window close). Creates no timers.
     pub fn run_until_closed(&mut self, renderer: &Renderer) -> Result<(), RenderError> {
+        self.run_loop(renderer)
+    }
+
+    /// As [`Self::run_until_closed`], but return after `duration` and leave the
+    /// pop-up open. Used by harnesses that change an open pop-up.
+    pub fn serve_for(
+        &mut self,
+        renderer: &Renderer,
+        duration: std::time::Duration,
+    ) -> Result<(), RenderError> {
+        let ms = duration.as_millis().clamp(1, u128::from(u32::MAX)) as u32;
+        // SAFETY: arms a wakeup timer on our own window and kills it below.
+        unsafe {
+            let _ = SetTimer(Some(self.window.hwnd), SERVE_TIMER_ID, ms, None);
+        }
+        let result = self.run_loop(renderer);
+        // SAFETY: cancels the timer on our own window before returning.
+        unsafe {
+            let _ = KillTimer(Some(self.window.hwnd), SERVE_TIMER_ID);
+        }
+        result
+    }
+
+    fn run_loop(&mut self, renderer: &Renderer) -> Result<(), RenderError> {
         let mut msg = MSG::default();
         while self.open {
             // SAFETY: standard UI-thread message loop.
             let status = unsafe { GetMessageW(&mut msg, None, 0, 0).0 };
             if status <= 0 {
                 self.open = false;
+                break;
+            }
+            if msg.message == WM_TIMER as u32
+                && msg.hwnd == self.window.hwnd
+                && msg.wParam == SERVE_TIMER_ID
+            {
                 break;
             }
             // SAFETY: dispatches the message received above.
@@ -1393,6 +1920,14 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 0
             }
+            // Sent to the window with the keyboard or under the pointer, which
+            // may give screen coordinates; only the turn is used.
+            WM_MOUSEWHEEL => {
+                let delta = i32::from((wp >> 16) as u16 as i16);
+                push_event(PopupEvent::Wheel { delta });
+                wake(hwnd);
+                0
+            }
             WM_KEYDOWN => {
                 let shift = GetKeyState(VK_SHIFT) < 0;
                 let ctrl = GetKeyState(VK_CONTROL) < 0;
@@ -1443,6 +1978,14 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Held by a test for as long as it has a pop-up open. An open pop-up owns its
+    /// window class, so a process has one at a time, and tests run in parallel.
+    fn only_popup() -> MutexGuard<'static, ()> {
+        static OPEN: Mutex<()> = Mutex::new(());
+        OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// Dispatch what is queued for this thread.
     fn pump() {
@@ -1460,13 +2003,15 @@ mod tests {
     #[test]
     fn a_client_invoke_reaches_the_open_window_and_nothing_outlives_it() {
         use windows_core::Interface;
+        let _only = only_popup();
         let renderer = Renderer::new().unwrap();
         let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
         let mut popup = CalendarPopup::open_with_dismiss(
             &renderer,
             default_anchor().unwrap(),
             today,
-            CalendarColors::DARK,
+            CalendarColors::DARK.into(),
+            CalendarOptions::default(),
             &CompiledFormat::parse("%g%V.%u").unwrap(),
             false,
         )
@@ -1511,13 +2056,193 @@ mod tests {
         assert!(SNAPSHOT.with_borrow(Option::is_none));
     }
 
+    /// Three months draw, and are what a client then finds; the option can be
+    /// switched off while the pop-up is open.
+    #[test]
+    fn three_months_open_and_become_one_when_applied() {
+        let _only = only_popup();
+        let renderer = Renderer::new().unwrap();
+        let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
+        let anchor = default_anchor().unwrap();
+        let format = CompiledFormat::parse("%g%V.%u").unwrap();
+        let options = CalendarOptions {
+            spacing: CalendarSpacing::Compact,
+            view: CalendarView::SideBySide,
+            ..Default::default()
+        };
+        let style = CalendarStyle::from(CalendarColors::DARK);
+        let mut popup = CalendarPopup::open_with_dismiss(
+            &renderer,
+            anchor,
+            today,
+            style.clone(),
+            options,
+            &format,
+            false,
+        )
+        .unwrap();
+        // One month where the test display has no room for three.
+        let fits = CalendarLayout::fitting(
+            popup.dpi(),
+            options,
+            anchor,
+            monitor_work_area(anchor).unwrap(),
+        );
+        assert_eq!(popup.state().view(), fits.options.view);
+        assert_eq!(popup.bounds().width(), fits.size.width);
+        popup
+            .update(&renderer, today, style, CalendarOptions::default(), &format)
+            .unwrap();
+        assert_eq!(popup.state().view(), CalendarView::Month);
+        assert_eq!(popup.state().selected(), today);
+    }
+
+    /// The tall views draw, take the wheel and become each other while open.
+    #[test]
+    fn the_tall_views_open_and_take_the_wheel() {
+        let _only = only_popup();
+        let renderer = Renderer::new().unwrap();
+        let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
+        let anchor = default_anchor().unwrap();
+        let format = CompiledFormat::parse("%g%V.%u").unwrap();
+        let style = CalendarStyle::from(CalendarColors::DARK);
+        let options = |view| CalendarOptions {
+            spacing: CalendarSpacing::Compact,
+            view,
+            ..Default::default()
+        };
+        let mut popup = CalendarPopup::open_with_dismiss(
+            &renderer,
+            anchor,
+            today,
+            style.clone(),
+            options(CalendarView::Continuous),
+            &format,
+            false,
+        )
+        .unwrap();
+        for view in [CalendarView::Continuous, CalendarView::Stacked] {
+            popup
+                .update(&renderer, today, style.clone(), options(view), &format)
+                .unwrap();
+            let fits = CalendarLayout::fitting(
+                popup.dpi(),
+                options(view),
+                anchor,
+                monitor_work_area(anchor).unwrap(),
+            );
+            assert_eq!(popup.state().view(), fits.options.view);
+            assert_eq!(popup.bounds().height(), fits.size.height);
+            // Half a notch towards the user twice: one month on.
+            let month = popup.state().shown();
+            for _ in 0..2 {
+                // SAFETY: a message to our own window on its thread.
+                unsafe {
+                    SendMessageW(
+                        popup.window.hwnd,
+                        WM_MOUSEWHEEL as u32,
+                        ((-60i16 as u16 as usize) << 16) as WPARAM,
+                        0,
+                    );
+                }
+            }
+            assert_eq!(popup.service(&renderer).unwrap(), None);
+            assert_eq!(popup.state().shown(), month.shift_months(1));
+            assert_eq!(popup.focus, Focus::Grid);
+        }
+    }
+
+    /// Every part of the strip holds its month's name, in the sizes a strip can
+    /// have, and every heading its own.
+    #[test]
+    fn month_names_of_the_tall_views_stay_in_their_places() {
+        let renderer = Renderer::new().unwrap();
+        for (dpi, spacing) in scales() {
+            for view in [CalendarView::Continuous, CalendarView::Stacked] {
+                let options = CalendarOptions {
+                    spacing,
+                    view,
+                    ..Default::default()
+                };
+                let layout = CalendarLayout::new(dpi, options);
+                let formats = CalendarFormats::create(&renderer, dpi, spacing, None, view).unwrap();
+                let labels = formats.labels.as_ref().unwrap();
+                for number in 1..=12 {
+                    let month = YearMonth::new(9998, time::Month::try_from(number).unwrap());
+                    let month = month.unwrap();
+                    for format in [&labels.current, &labels.other, &labels.small] {
+                        if view == CalendarView::Continuous {
+                            // The shortest part is two rows less its insets.
+                            for rows in 2..=6 {
+                                let rect = layout.span_rect(0, rows).unwrap();
+                                let rect = ClientRect {
+                                    bottom: rect.bottom - 4 * layout.border_px,
+                                    ..rect
+                                };
+                                let text = strip_label(&renderer, format, month, rect).unwrap();
+                                let mut metrics = DWRITE_TEXT_METRICS::default();
+                                // SAFETY: `metrics` is writable.
+                                unsafe { text.GetMetrics(&mut metrics) }.ok().unwrap();
+                                assert!(
+                                    metrics.widthIncludingTrailingWhitespace
+                                        <= rect.height() as f32
+                                        && metrics.height <= rect.width() as f32,
+                                    "dpi={dpi} {spacing:?} {month:?} {rows}"
+                                );
+                                // Nothing is cut in the usual font.
+                                let [_, short] = span_labels(month);
+                                let whole = renderer
+                                    .text_layout(format, &short, MEASURE_LENGTH, 100.0)
+                                    .unwrap();
+                                assert!(
+                                    text_width(&whole).unwrap() <= rect.height() as f32,
+                                    "dpi={dpi} {spacing:?} {short} in {rows} rows"
+                                );
+                            }
+                        } else {
+                            let title = header_title(month);
+                            let text = renderer
+                                .text_layout(format, &title, MEASURE_LENGTH, 100.0)
+                                .unwrap();
+                            let mut metrics = DWRITE_TEXT_METRICS::default();
+                            // SAFETY: `metrics` is writable.
+                            unsafe { text.GetMetrics(&mut metrics) }.ok().unwrap();
+                            let room = layout.next_button.right - layout.header_title.left;
+                            assert!(
+                                metrics.widthIncludingTrailingWhitespace < room as f32
+                                    && metrics.height <= layout.heading_height as f32,
+                                "dpi={dpi} {spacing:?} {title}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 100%, 125%, 150% and 200%, in every spacing.
+    fn scales() -> impl Iterator<Item = (u32, CalendarSpacing)> {
+        [96, 120, 144, 192]
+            .into_iter()
+            .flat_map(|dpi| CalendarSpacing::ALL.map(|spacing| (dpi, spacing)))
+    }
+
     /// Lines too wide for the box are cut to it, with the ellipsis.
     #[test]
     fn a_long_day_stays_inside_its_box() {
         let renderer = Renderer::new().unwrap();
-        for dpi in [96, 144, 192] {
-            let rect = CalendarLayout::for_dpi(dpi).day_text;
-            let formats = CalendarFormats::create(&renderer, dpi).unwrap();
+        for ((dpi, spacing), hide_week_numbers) in
+            scales().flat_map(|scale| [false, true].map(|hide| (scale, hide)))
+        {
+            let options = CalendarOptions {
+                spacing,
+                hide_week_numbers,
+                ..Default::default()
+            };
+            let rect = CalendarLayout::new(dpi, options).day_text.unwrap();
+            let formats =
+                CalendarFormats::create(&renderer, dpi, spacing, None, CalendarView::Month)
+                    .unwrap();
             let long = "Wednesday ".repeat(40);
             for text in [long.clone(), format!("{long}\n{long} \u{2026}")] {
                 let layout = renderer
@@ -1534,7 +2259,7 @@ mod tests {
                 assert!(
                     metrics.widthIncludingTrailingWhitespace <= rect.width() as f32
                         && metrics.height <= rect.height() as f32,
-                    "dpi={dpi}: {}x{} in {}x{}",
+                    "dpi={dpi} {spacing:?}: {}x{} in {}x{}",
                     metrics.widthIncludingTrailingWhitespace,
                     metrics.height,
                     rect.width(),
@@ -1546,42 +2271,60 @@ mod tests {
 
     /// Real DirectWrite measurement of every kind of label against its box.
     #[test]
-    fn every_label_fits_its_box_at_100_150_and_200_percent() {
+    fn every_label_fits_its_box_at_every_scale_and_spacing() {
         let renderer = Renderer::new().unwrap();
-        for dpi in [96, 144, 192] {
-            let layout = CalendarLayout::for_dpi(dpi);
-            let formats = CalendarFormats::create(&renderer, dpi).unwrap();
+        for ((dpi, spacing), hide_week_numbers) in
+            scales().flat_map(|scale| [false, true].map(|hide| (scale, hide)))
+        {
+            let options = CalendarOptions {
+                spacing,
+                hide_week_numbers,
+                ..Default::default()
+            };
+            let layout = CalendarLayout::new(dpi, options);
+            let [today_button, copy_button, day_text] =
+                [layout.today_button, layout.copy_button, layout.day_text].map(Option::unwrap);
+            let formats =
+                CalendarFormats::create(&renderer, dpi, spacing, None, CalendarView::Month)
+                    .unwrap();
             let mut labels = vec![
                 (&formats.button, "\u{2039}", layout.prev_button),
                 (&formats.button, "\u{203A}", layout.next_button),
-                (&formats.button, "Today", layout.today_button),
-                (&formats.button, "Copy", layout.copy_button),
-                (&formats.button, "Copied", layout.copy_button),
+                (&formats.button, "Today", today_button),
+                (&formats.button, "Copy", copy_button),
+                (&formats.button, "Copied", copy_button),
                 (
                     &formats.value,
                     "The clipboard is in use.\nNothing was copied.",
-                    layout.day_text,
+                    day_text,
                 ),
                 (
                     &formats.value,
                     "Copying failed.\nThe clipboard is unchanged.",
-                    layout.day_text,
+                    day_text,
                 ),
                 (
                     &formats.value,
                     "Copying failed.\nThe clipboard was cleared.",
-                    layout.day_text,
+                    day_text,
                 ),
-                (
-                    &formats.value,
-                    "Wednesday 30 September\n2026",
-                    layout.day_text,
-                ),
-                (&formats.caption, "Wk", layout.week_header),
-                (&formats.caption, "53", layout.week_cells[0]),
+                (&formats.value, "Wednesday 30 September\n2026", day_text),
                 (&formats.day, "30", layout.day_cells[0][0]),
                 (&formats.day_bold, "30", layout.day_cells[0][0]),
             ];
+            assert_eq!(layout.week_header.is_none(), hide_week_numbers);
+            if let (Some(header), Some(cells)) = (layout.week_header, layout.week_cells) {
+                labels.push((&formats.caption, "Wk", header));
+                labels.push((&formats.caption, "53", cells[0]));
+            }
+            // Without the selected day, a failed copy is said in the title.
+            for message in [
+                "The clipboard is in use.\nNothing was copied.",
+                "Copying failed.\nThe clipboard is unchanged.",
+                "Copying failed.\nThe clipboard was cleared.",
+            ] {
+                labels.push((&formats.value, message, layout.header_title));
+            }
             for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
                 labels.push((&formats.caption, name, layout.weekday_headers[0]));
             }
@@ -1604,7 +2347,7 @@ mod tests {
                 assert!(
                     metrics.widthIncludingTrailingWhitespace <= rect.width() as f32
                         && metrics.height <= rect.height() as f32,
-                    "dpi={dpi} {text}: {}x{} in {}x{}",
+                    "dpi={dpi} {spacing:?} hidden weeks={hide_week_numbers} {text}: {}x{} in {}x{}",
                     metrics.widthIncludingTrailingWhitespace,
                     metrics.height,
                     rect.width(),

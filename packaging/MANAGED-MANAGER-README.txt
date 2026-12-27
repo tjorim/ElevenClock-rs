@@ -36,10 +36,13 @@ Do not mix with the installer
   while a managed copy is present, and the launcher refuses to run while the
   installer's copy is present. Remove one before using the other.
   Setup started with /REPLACEOTHER replaces a managed copy instead.
+  The launcher registers elevenclock:// template links for each user once. A user
+  can turn them off in Settings > Templates, and they stay off.
   To remove a managed copy, run elevenclock-rs-launcher.exe --uninstall from the
   central folder. It deletes only the managed files and the startup entry.
   It also removes a template URL handler if that registration still belongs to
-  the local app. Local named presets, preferences and inventory are retained.
+  the local app. Local named presets, calendar themes,
+  preferences and inventory are retained.
 
 Where data lives
   Preferences and logs are in %LOCALAPPDATA%\ElevenClock-rs. The launcher writes

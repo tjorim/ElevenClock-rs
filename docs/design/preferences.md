@@ -30,8 +30,8 @@ manual-edit interface.
 
 Maintained Serde + serde_json provide a compact internal UTF-8 encoding with a
 version envelope. Reads are capped at 64 KiB; typed payload validation rejects
-unknown fields, missing fields, invalid enums, bounds and formats. Version 13
-is the current writer; versions 1 through 12 remain readable. Version 3 added
+unknown fields, missing fields, invalid enums, bounds and formats. Version 14
+is the current writer; versions 1 through 13 remain readable. Version 3 added
 `bold`, `italic` and `font_color`, version 4 the optional `font_family` override,
 version 5 the optional left-click `click_action` launch path, version 6 the optional
 `cover_notifications` opt-in, version 7
@@ -45,12 +45,27 @@ absent means on the taskbar) and `y_offset_dip` (−200–200); absent means off
 Version 13 added the optional `app_calendar` flag: a left click opens the ElevenClock
 calendar. With neither it nor `click_action`, a click opens the Windows calendar, so
 upgrades keep that; a file with both is damaged.
+Version 14 added the optional `calendar_theme`: a built-in theme's identifier or
+`file:` and the file name of a [theme](../calendar-themes.md); absent means *Follow the
+clock*. A value that is unknown or not an allowed file name is read as *Follow the
+clock*, and the rest of the preferences is kept. Version 14 also added the optional
+`background_color`, the clock's custom background as red, green and blue (absent means
+off), and for the calendar's [layout](interaction.md#layout) `calendar_spacing` (`compact`
+or `large`; absent means comfortable), `calendar_view` (`continuous`, `stacked` or
+`side_by_side`; absent means one month) and the `calendar_hide_today`,
+`calendar_hide_selected_day` and `calendar_hide_week_numbers` flags; they are stored only
+when chosen. A spacing or view that is unknown is read as the default, and the rest of the
+preferences is kept.
+Version 14 also added `template_links_declined`, stored only after the user answers **No**
+to [turning template links on](templates.md#windows-link-registration). It is not part of
+the Settings draft: it is saved at once with the committed preferences, later saves keep
+it, and nothing is written while saving is blocked.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
 
 Opening an older file copies and flushes the original before atomically committing
-version 13. A version 1 file retains format, monitors, font, theme and onboarding;
+version 14. A version 1 file retains format, monitors, font, theme and onboarding;
 `update_check_enabled` is false and the update history starts empty. A version 2
 file also retains its update consent and history. A failed preservation or commit
 leaves the original intact, keeps its values in use and blocks background writes
@@ -105,9 +120,11 @@ relevant enum/optional-field cases; ordinary same-format UI changes need none.
 
 Version 2 adds the editable `update_check_enabled` flag and private update history:
 `last_update_check` (UTC epoch seconds or none), `last_notified_version` (or none),
-and `backoff_until` (UTC epoch seconds). The `v13-defaults.json` and `v13-custom.json`
-fixtures record the expected migrated values and `v13-app-calendar.json` the version 13
-choice. `v12-defaults.json`, `v12-custom.json`, `v12-left-covered.json` (a stored
+and `backoff_until` (UTC epoch seconds). The `v14-defaults.json` and `v14-custom.json`
+fixtures record the expected migrated values, and `v14-calendar-theme.json`,
+`v14-calendar-layout.json`, `v14-background.json` and `v14-template-links-declined.json`
+the version 14 choices. `v13-defaults.json`, `v13-custom.json` and `v13-app-calendar.json` remain as
+version 13 inputs. `v12-defaults.json`, `v12-custom.json`, `v12-left-covered.json` (a stored
 covering choice) and `v12-placement.json` (the placement fields) remain as version 12
 inputs;
 `v11-defaults.json`, `v11-custom.json` and `v11-left-covered.json` remain as version 11
@@ -123,8 +140,8 @@ actions. A future attempt time defers checks after clock rollback. Managed mode
 and the [machine policy](../adr/0003-update-checks.md#machine-policy) ignore the flag and
 keep it intact, including when other Settings are applied.
 
-An older executable treats version 13 as unsupported and cannot save it;
-returning to this executable retains the version 13 data. A migration must preserve
+An older executable treats version 14 as unsupported and cannot save it;
+returning to this executable retains the version 14 data. A migration must preserve
 its original input before committing and publish active values only after a successful save. Retain
 fixtures for every supported source version and expected target, with tests for
 upgrade, interrupted/failed commit, reopening and rollback expectations. If older

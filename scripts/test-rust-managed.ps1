@@ -21,11 +21,20 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'ElevenClock-rs
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $value = 'ElevenClockRust'
+$protocol = 'HKCU:\Software\Classes\elevenclock'
+$linkCommand = '"' + (Join-Path $env:LOCALAPPDATA 'Programs\ElevenClock-rs\elevenclock-rs.exe') + '" --template "%1"'
 function Assert($condition, [string]$message) { if (!$condition) { throw $message } }
 function Read-Run([string]$name) { (Get-ItemProperty -LiteralPath $run -Name $name -ErrorAction SilentlyContinue).$name }
+function Read-Handler { if (Test-Path -LiteralPath "$protocol\shell\open\command") { (Get-Item -LiteralPath "$protocol\shell\open\command").GetValue('') } }
+function Wait-Until([scriptblock]$condition, [string]$message) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (!(& $condition) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Assert (& $condition) $message
+}
 Assert (!(Test-Path $install) -and !(Test-Path $shortcut)) 'Account already has an installation'
 Assert (!(Get-Process -Name elevenclock-rs,ElevenClock -ErrorAction SilentlyContinue)) 'Exit all Rust and legacy overlay apps before testing'
 Assert ($null -eq (Read-Run $value)) 'Account already owns startup registration'
+Assert (!(Test-Path -LiteralPath $protocol)) 'Account already owns a template link handler'
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $evidence = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $results = [ordered]@{ artifact = (Split-Path $managedZip -Leaf); status = 'failed or interrupted' }
@@ -60,7 +69,7 @@ public static class ManagedWindow {
 }
 '@
 # Pages are children of the dialog and controls children of pages (settings.rc).
-$PAGE = @{ Startup = 113; Support = 114 }
+$PAGE = @{ Startup = 113; Support = 114; Templates = 115 }
 function Control([IntPtr]$window, [int]$page, [int]$id) {
     if ($page -eq 0) { return [ManagedWindow]::GetDlgItem($window, $id) }
     [ManagedWindow]::GetDlgItem([ManagedWindow]::GetDlgItem($window, $page), $id)
@@ -113,6 +122,11 @@ try {
     Assert (Test-Path $localLauncher) 'Launcher did not copy itself next to the app'
     $app = Wait-App
     $results.deploy = 'passed: local copy matches the source and the app started'
+    Wait-Until { (Read-Handler) -eq $linkCommand } "The first launch did not register template links: '$(Read-Handler)'"
+    Assert (Test-Path (Join-Path $install 'template-links.txt')) 'The launcher did not record the registration'
+    $window = [ManagedWindow]::Settings($app.Id)
+    [ManagedWindow]::SendMessage((Control $window $PAGE.Templates 1610), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null  # turn off
+    Wait-Until { !(Test-Path -LiteralPath $protocol) } 'Template links were not turned off'
 
     # 2. The app is in managed mode: the version carries the note and the report says so.
     $window = [ManagedWindow]::Settings($app.Id)
@@ -168,6 +182,8 @@ try {
     $app = Wait-App
     Exit-App $app
     $results.update = 'passed: the next launch replaced the local copy'
+    Assert (!(Test-Path -LiteralPath $protocol)) 'Template links that were turned off came back after a restart and an update'
+    $results.templateLinks = 'passed: registered at the first launch, off stays off'
 
     # Inventory must also run when refresh is skipped or the app payload fails,
     # provided the separately opted-in central configuration is still readable.
@@ -258,6 +274,9 @@ try {
     Assert ($setup.ExitCode -eq 1) "Installer with /CLOSEAPP must refuse a managed copy with code 1, not $($setup.ExitCode)"
     Assert (Select-String -LiteralPath "$evidence/refused-close.log" -SimpleMatch 'refused: managed copy present' -Quiet) 'The installer stopped, but not because of the managed copy'
     Assert (!$app.HasExited -and (Hash $localApp) -eq $before) 'Refused installer closed or changed the managed app'
+    # Turned on again, so that uninstall has a registration to remove.
+    [ManagedWindow]::SendMessage((Control ([ManagedWindow]::Settings($app.Id)) $PAGE.Templates 1610), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Wait-Until { (Read-Handler) -eq $linkCommand } 'Template links were not turned on'
     Exit-App $app
     $results.installerRefusal = 'passed, also with /CLOSEAPP and the managed app running'
 
@@ -265,10 +284,14 @@ try {
     Invoke-Launcher $sourceLauncher @('--uninstall')
     Assert ($null -eq (Read-Run $value)) 'Managed startup value survived uninstall'
     Assert (!(Test-Path $localApp)) 'Managed uninstall left the app'
+    Assert (!(Test-Path -LiteralPath $protocol)) 'Managed uninstall left the template link handler'
+    Assert (!(Test-Path (Join-Path $install 'template-links.txt'))) 'Managed uninstall left the link record'
     $results.uninstall = 'passed'
     $results.status = 'passed'
 } finally {
     Remove-ItemProperty -LiteralPath $run -Name $value -ErrorAction SilentlyContinue
     Remove-ItemProperty -LiteralPath $approved -Name $value -ErrorAction SilentlyContinue
+    # The account had none before; remove only the one this run could have written.
+    if ((Read-Handler) -eq $linkCommand) { Remove-Item -LiteralPath $protocol -Recurse }
     $results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$evidence/results.json" -Encoding UTF8
 }
