@@ -11,7 +11,7 @@
 //! the clock* nothing here reads anything.
 use super::CalendarColors;
 use crate::theme::{Rgb, SystemAppearance, contrast_ratio};
-use clock_core::{BuiltInTheme, CalendarTheme, Theme, ThemeFileName};
+use clock_core::{BuiltInTheme, CalendarTheme, ThemeFileName};
 use serde::{Deserialize, Deserializer};
 use std::{
     fmt,
@@ -487,27 +487,25 @@ pub struct OpeningTheme {
 }
 impl OpeningTheme {
     /// The style for `choice`. High contrast always wins, and then nothing is
-    /// read; so does *Follow the clock*. A theme that cannot be read is logged
-    /// without its name and the calendar follows the clock.
+    /// read; so does *Follow Windows*. A theme that cannot be read is logged
+    /// without its name and the calendar follows Windows.
     pub fn style(
         &mut self,
         choice: &CalendarTheme,
-        preference: Theme,
         system: SystemAppearance,
-        sample: Option<(Rgb, Rgb)>,
         load: impl FnOnce(&ThemeFileName) -> Result<ThemeDocument, ThemeError>,
         log: impl FnOnce(&str),
     ) -> CalendarStyle {
-        let clock = || CalendarColors::for_clock(preference, system, sample).into();
+        let windows = || CalendarColors::for_windows(system).into();
         if matches!(system, SystemAppearance::HighContrast { .. }) {
-            return clock();
+            return windows();
         }
-        if let CalendarTheme::FollowClock = choice {
-            return clock();
+        if let CalendarTheme::FollowWindows = choice {
+            return windows();
         }
         if self.loaded.as_ref().is_none_or(|(of, _)| of != choice) {
             let style = match choice {
-                CalendarTheme::FollowClock => None,
+                CalendarTheme::FollowWindows => None,
                 CalendarTheme::BuiltIn(theme) => Some(built_in(*theme).calendar_colors().into()),
                 CalendarTheme::File(name) => match load(name) {
                     Ok(theme) => Some(CalendarStyle {
@@ -526,16 +524,16 @@ impl OpeningTheme {
         self.loaded
             .as_ref()
             .and_then(|(_, style)| style.clone())
-            .unwrap_or_else(clock)
+            .unwrap_or_else(windows)
     }
 }
 
 /// The log line for a theme that could not be used: no file name, path or content.
 pub fn fallback_message(error: ThemeError) -> String {
-    format!("calendar theme not used, following the clock: {error}")
+    format!("calendar theme not used, following Windows: {error}")
 }
 
-pub const FOLLOW_LABEL: &str = "Follow the clock";
+pub const FOLLOW_LABEL: &str = "Follow Windows";
 
 /// The entries of Settings' theme list.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -547,7 +545,7 @@ pub struct Menu {
 /// The list for `chosen`. Without a `scan` the folder has not been read, so only
 /// the choices that need no file are listed, and the chosen file by its name.
 pub fn menu(scan: Option<&Scan>, chosen: &CalendarTheme) -> Menu {
-    let mut entries = vec![(FOLLOW_LABEL.to_owned(), CalendarTheme::FollowClock)];
+    let mut entries = vec![(FOLLOW_LABEL.to_owned(), CalendarTheme::FollowWindows)];
     entries.extend(
         BuiltInTheme::ALL.map(|theme| (theme.name().to_owned(), CalendarTheme::BuiltIn(theme))),
     );
@@ -622,7 +620,7 @@ pub fn notice(
                     .find(|(name, _)| name == file.as_str())
                     .map_or(ThemeError::Missing, |(_, error)| *error);
                 return (
-                    format!("This theme cannot be used: {why}. The calendar follows the clock."),
+                    format!("This theme cannot be used: {why}. The calendar follows Windows."),
                     true,
                 );
             }

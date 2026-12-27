@@ -1,9 +1,9 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use crate::whats_new;
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction, ClockLocation,
-    FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
-    ValidatedPreferences,
+    CLOCK_THEME, CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction,
+    ClockLocation, FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle,
+    ValidatedPreferences, is_clock_theme,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -481,12 +481,16 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         return Err(StoreError::DamagedData);
     }
     let preferences = (|| {
+        // Older versions offered a choice. Every name still loads, and the clock
+        // matches the taskbar.
+        if !is_clock_theme(&doc.theme) {
+            return Err(PreferencesError::InvalidTheme(doc.theme));
+        }
         Preferences {
             format: doc.format,
             monitors: doc.monitors.parse::<Monitors>()?,
             font_size_pt: u8::try_from(doc.font_size_pt)
                 .map_err(|_| PreferencesError::FontSizeOutOfRange(doc.font_size_pt))?,
-            theme: doc.theme.parse::<Theme>()?,
             update_check_enabled: doc.update_check_enabled.unwrap_or(false),
             cover_notifications: doc.cover_notifications.unwrap_or(false),
             font_color: doc.font_color.map(|[r, g, b]| FontColor::new(r, g, b)),
@@ -583,13 +587,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         }
         .into(),
         font_size_pt: i64::from(p.font_size_pt()),
-        theme: match p.theme() {
-            Theme::System => "system",
-            Theme::Light => "light",
-            Theme::Dark => "dark",
-            Theme::TaskbarMatch => "taskbar",
-        }
-        .into(),
+        theme: CLOCK_THEME.into(),
         first_run_completed: value.first_run_completed,
         update_check_enabled: Some(p.update_check_enabled()),
         cover_notifications: Some(p.cover_notifications()),
@@ -896,6 +894,12 @@ pub fn replace(source: &Path, target: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What a saved file becomes when written back: its old theme is `taskbar`.
+    fn as_written(bytes: &[u8]) -> serde_json::Value {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        value["theme"] = CLOCK_THEME.into();
+        value
+    }
     #[test]
     fn log_text_names_the_io_cause_without_a_path() {
         let denied = StoreError::Io(io::Error::from_raw_os_error(5));
@@ -956,7 +960,6 @@ mod tests {
     }
     fn changed() -> Preferences {
         Preferences {
-            theme: Theme::Dark,
             monitors: Monitors::All,
             font_size_pt: 24,
             cover_notifications: true,
@@ -988,6 +991,7 @@ mod tests {
             let encoded: serde_json::Value =
                 serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
             let mut expected = original;
+            expected["theme"] = CLOCK_THEME.into();
             expected["version"] = 14.into();
             expected["cover_notifications"] = false.into();
             expected["update_check_enabled"] = false.into();
@@ -1035,7 +1039,7 @@ mod tests {
             assert!(!session.active().update_check_enabled());
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap(),
-                serde_json::from_slice::<serde_json::Value>(target).unwrap()
+                as_written(target)
             );
             let backups: Vec<_> = fs::read_dir(path.parent().unwrap())
                 .unwrap()
@@ -1137,7 +1141,7 @@ mod tests {
             Some("1.2.3")
         );
         // Saving a v2 file upgrades it to the current version.
-        let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let mut expected = as_written(bytes);
         expected["version"] = 14.into();
         expected["cover_notifications"] = false.into();
         expected["bold"] = false.into();
@@ -1164,7 +1168,7 @@ mod tests {
         assert!(stored.template_links_declined && !stored.needs_migration);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
-            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+            as_written(bytes)
         );
 
         let (_dir, store) = temporary();
@@ -1667,7 +1671,7 @@ mod tests {
         assert_eq!(custom.preferences.location(), ClockLocation::ScreenTop);
         assert_eq!(custom.preferences.y_offset_dip(), -12);
         assert!(custom.preferences.pin_to_desktop());
-        let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let mut expected = as_written(bytes);
         expected["version"] = 14.into();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&custom).unwrap()).unwrap(),
@@ -1749,7 +1753,7 @@ mod tests {
         let stored = decode(bytes).unwrap();
         assert!(stored.needs_migration);
         assert_eq!(*stored.preferences.click_action(), ClickAction::AppCalendar);
-        let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let mut expected = as_written(bytes);
         expected["version"] = 14.into();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
@@ -1775,7 +1779,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
-            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+            as_written(bytes)
         );
 
         let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
@@ -1800,7 +1804,7 @@ mod tests {
             let stored = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
             assert_eq!(
                 *stored.preferences.calendar_theme(),
-                CalendarTheme::FollowClock,
+                CalendarTheme::FollowWindows,
                 "{bad}"
             );
             assert_eq!(stored.preferences.font_size_pt(), 24, "{bad}");
@@ -1825,7 +1829,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
-            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+            as_written(bytes)
         );
 
         let plain = include_bytes!("../tests/fixtures/preferences/v14-defaults.json");
@@ -1835,7 +1839,7 @@ mod tests {
         );
         // Each choice is its own, and only a chosen one is written.
         for spacing in CalendarSpacing::ALL {
-            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            let mut doc = as_written(plain);
             if let Some(name) = spacing.stored() {
                 doc["calendar_spacing"] = name.into();
             }
@@ -1848,7 +1852,7 @@ mod tests {
             );
         }
         for view in CalendarView::ALL {
-            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            let mut doc = as_written(plain);
             if let Some(name) = view.stored() {
                 doc["calendar_view"] = name.into();
             }
@@ -1908,7 +1912,7 @@ mod tests {
             "calendar_hide_selected_day",
             "calendar_hide_week_numbers",
         ] {
-            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            let mut doc = as_written(plain);
             doc[field] = true.into();
             let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
             assert_eq!(

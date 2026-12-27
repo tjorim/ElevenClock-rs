@@ -28,6 +28,7 @@ use crate::{
     events::{RECOVERY_POLL, ShellEvent, Signal, TransitionPoll},
     interaction::{ActivationGate, CalendarOutcome, MenuCommand, ScreenPoint},
     logging,
+    matching::{Matching, TaskbarSample},
     render::{Fit, Overflow, PixelSize, RenderError, WorstCase, scale_dip},
     settings_model::{FitProblem, FitQuery, LayoutCheck},
     support,
@@ -35,13 +36,12 @@ use crate::{
         health::{Health, Stop},
         protocol::Inspection,
     },
-    theme::{AppearanceTracker, SystemAppearance},
+    theme::{AppearanceTracker, SystemAppearance, TaskbarColors, needs_sample},
 };
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy,
-    Effect, Event, FontColor, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration,
-    State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, Theme, ValidatedPreferences,
-    reduce,
+    Effect, Event, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State,
+    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -337,16 +337,15 @@ pub struct PaintContext<'a> {
     pub preferences: &'a ValidatedPreferences,
     pub worst_case: &'a WorstCase,
     pub appearance: SystemAppearance,
+    /// The colors read from this taskbar, when they are known.
+    pub colors: Option<TaskbarColors>,
 }
 /// What the calendar pop-up shows. The runtime compares it to know when an open
 /// pop-up needs redrawing (midnight, clock change, theme).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PopupLook {
     pub today: Date,
-    pub theme: Theme,
     pub appearance: SystemAppearance,
-    /// The clock's custom background, which *Follow the clock* follows too.
-    pub background_color: Option<FontColor>,
     /// The clock's format, for the selected day.
     pub format: CompiledFormat,
     /// The chosen theme. A theme file is read by the platform, once per opening.
@@ -423,6 +422,12 @@ pub trait Platform {
     fn set_bounds(&mut self, key: TaskbarKey, placed: OverlayPlacement) -> Result<(), String>;
     fn destroy_overlay(&mut self, key: TaskbarKey);
     fn paint(&mut self, key: TaskbarKey, context: &PaintContext<'_>) -> PaintResult;
+    /// Read the color of this taskbar from a free piece of it beside our own
+    /// windows. With `may_hide`, and no usable piece, hide them for a moment and
+    /// read the Windows clock's place. `None` when there is nothing usable.
+    fn sample_taskbar(&mut self, _key: TaskbarKey, _may_hide: bool) -> Option<TaskbarSample> {
+        None
+    }
     fn hide(&mut self, key: TaskbarKey);
     /// Would `current` and every worst-case line fit a clock slot of `region` at
     /// `dpi`? Used by Settings before Apply. `None` when this platform cannot measure.
@@ -643,6 +648,8 @@ pub struct Runtime<P: Platform> {
     state: Option<State>,
     tracker: AppearanceTracker,
     theme_revision: u64,
+    /// Each taskbar's color.
+    matching: Matching,
     worst_case: WorstCase,
     fit_cache: Option<FitCache>,
     shell: Option<ShellIdentity>,
@@ -762,6 +769,7 @@ impl<P: Platform> Runtime<P> {
             state: Some(State::new(preferences)),
             tracker,
             theme_revision: 0,
+            matching: Matching::default(),
             shell: None,
             snapshots: BTreeMap::new(),
             inspections: BTreeMap::new(),
@@ -1166,13 +1174,19 @@ impl<P: Platform> Runtime<P> {
         }
         match signal {
             Signal::TopologyChanged => {
+                self.announce_backdrop();
                 // Its position and scale may no longer be right.
                 self.close_popup();
                 self.unverified_retry.reset();
                 self.topology_changed();
                 self.observe_all();
             }
-            Signal::AppearanceMaybeChanged => self.appearance_changed(),
+            Signal::AppearanceMaybeChanged => {
+                self.announce_backdrop();
+                self.appearance_changed();
+            }
+            Signal::WallpaperChanged => self.announce_backdrop(),
+            Signal::SettingsChanged => self.appearance_changed(),
             Signal::TimeChanged => {
                 let now = self.platform.local_now();
                 self.dispatch(Event::TimeChanged(now));
@@ -1185,11 +1199,13 @@ impl<P: Platform> Runtime<P> {
                 let now = self.platform.local_now();
                 self.dispatch(Event::TimeChanged(now));
                 self.check_shell(false);
+                self.announce_backdrop();
                 self.appearance_changed();
                 self.topology_changed();
             }
             Signal::SessionLocked => self.dispatch(Event::SessionLocked),
             Signal::SessionUnlocked => {
+                self.announce_backdrop();
                 self.dispatch(Event::SessionUnlocked);
                 // The reducer asks for discovery; the runtime owes a fresh time.
                 let now = self.platform.local_now();
@@ -1210,10 +1226,20 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
+    fn announce_backdrop(&mut self) {
+        let now = self.platform.monotonic();
+        self.matching.announce(now);
+    }
+
     fn appearance_changed(&mut self) {
         let fonts = self.platform.refresh_fonts();
         let appearance = self.platform.system_appearance();
-        if self.tracker.observe(appearance).is_some() || fonts {
+        let changed = self.tracker.observe(appearance).is_some();
+        if changed {
+            // Before the repaint: the old color is not used for the new mode.
+            self.announce_backdrop();
+        }
+        if changed || fonts {
             self.theme_revision = self.theme_revision.wrapping_add(1);
             self.dispatch(Event::ThemeChanged {
                 revision: self.theme_revision,
@@ -1296,6 +1322,52 @@ impl<P: Platform> Runtime<P> {
         if self.transition.active() {
             self.transition.observed(changed);
         }
+        self.check_taskbars(now);
+    }
+
+    // ---- taskbar color ----------------------------------------------------
+
+    /// Read this taskbar's color if that is due and something drawn uses it.
+    /// True when the clock would look different for it.
+    fn match_taskbar(&mut self, key: TaskbarKey) -> bool {
+        let appearance = self.tracker.current();
+        let background = self
+            .state()
+            .preferences()
+            .background_color()
+            .map(Into::into);
+        let has_cover = self
+            .placed
+            .get(&key.id.0)
+            .is_some_and(|(_, placed)| placed.native_cover.is_some());
+        if !needs_sample(appearance, background, has_cover) {
+            return false;
+        }
+        let now = self.platform.monotonic();
+        let Some(may_hide) = self.matching.due(key, now) else {
+            return false;
+        };
+        let sample = self.platform.sample_taskbar(key, may_hide);
+        self.matching.record(key, appearance, sample, now)
+    }
+
+    /// The regular and the announced check of every clock on screen. It rides on
+    /// the recovery poll, so it adds no timer.
+    fn check_taskbars(&mut self, now: Duration) {
+        let keys: Vec<_> = self.placed.values().map(|(key, _)| *key).collect();
+        for key in keys {
+            if self.faults.contains_key(&key)
+                || self.state().overlay_state(key) != OverlayState::Visible
+            {
+                continue;
+            }
+            if self.match_taskbar(key)
+                && let Some(text) = self.state().painted_text(key).cloned()
+            {
+                self.paint(key, &text);
+            }
+        }
+        self.matching.settled(now);
     }
 
     /// The reducer remembers the requested frame even when painting fails. A
@@ -1350,9 +1422,14 @@ impl<P: Platform> Runtime<P> {
     fn rearm_poll(&mut self) {
         let now = self.platform.monotonic();
         let mut delay = self.transition.interval();
-        for due in [self.settle_due, self.retry.due, self.unverified_retry.due]
-            .into_iter()
-            .flatten()
+        for due in [
+            self.settle_due,
+            self.retry.due,
+            self.unverified_retry.due,
+            self.matching.wake(),
+        ]
+        .into_iter()
+        .flatten()
         {
             delay = delay.min(due.saturating_sub(now).max(Duration::from_millis(10)));
         }
@@ -1635,6 +1712,7 @@ impl<P: Platform> Runtime<P> {
                 }
                 Effect::DestroyOverlay(key) => {
                     self.placed.remove(&key.id.0);
+                    self.matching.remove(key);
                     self.platform.destroy_overlay(key);
                     self.faults.remove(&key);
                 }
@@ -1654,7 +1732,10 @@ impl<P: Platform> Runtime<P> {
             // on purpose so the native clock stays reachable.
             return;
         }
+        // The clock's own minute tick is a chance for the regular check too.
+        self.match_taskbar(key);
         let appearance = self.tracker.current();
+        let colors = self.matching.colors(key, appearance);
         let state = self.state.as_ref().expect("state is restored after reduce");
         let result = self.platform.paint(
             key,
@@ -1663,6 +1744,7 @@ impl<P: Platform> Runtime<P> {
                 preferences: state.preferences(),
                 worst_case: &self.worst_case,
                 appearance,
+                colors,
             },
         );
         match result {
@@ -1768,9 +1850,7 @@ impl<P: Platform> Runtime<P> {
     fn popup_look(&mut self) -> PopupLook {
         PopupLook {
             today: self.platform.local_now().date(),
-            theme: self.state().preferences().theme(),
             appearance: self.tracker.current(),
-            background_color: self.state().preferences().background_color(),
             format: self.state().preferences().format().clone(),
             calendar_theme: self.state().preferences().calendar_theme().clone(),
             calendar_options: self.state().preferences().calendar_options(),

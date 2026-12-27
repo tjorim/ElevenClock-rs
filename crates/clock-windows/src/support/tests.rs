@@ -662,7 +662,7 @@ fn a_theme_that_cannot_be_read_leaves_no_file_name_or_path_in_the_report() {
         + &log_section(std::slice::from_ref(&line));
     assert_eq!(
         line,
-        "calendar theme not used, following the clock: a field is missing, unknown or \
+        "calendar theme not used, following Windows: a field is missing, unknown or \
          repeated, or has the wrong kind of value"
     );
     for hidden in ["Private", ".json", &directory.path().to_string_lossy()] {

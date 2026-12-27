@@ -696,7 +696,7 @@ try {
             # The new app rewrites the file in its own version once it has read it.
             Wait-Until { (Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json).version -gt $saved.version } 'The updated app did not migrate the preferences'
             $migrated = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
-            foreach ($name in 'format', 'monitors', 'font_size_pt', 'theme', 'first_run_completed', 'update_check_enabled') {
+            foreach ($name in 'format', 'monitors', 'font_size_pt', 'first_run_completed', 'update_check_enabled') {
                 Assert ($migrated.$name -eq $saved.$name) "Update while running lost the preference '$name'"
             }
             Uninstall $install 'uninstall-updated' '/CLOSEAPP'

@@ -193,7 +193,6 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clock_core::Theme;
     #[test]
     fn retained_v1_library_preserves_its_contract() {
         let dir = tempfile::tempdir().unwrap();
@@ -206,11 +205,14 @@ mod tests {
         let template = ClockTemplate::from_link(&library.entries()[1].link).unwrap();
         assert_eq!(template.format(), "%H:%M");
         assert_eq!(template.font_size_pt(), 12);
-        assert_eq!(template.theme(), Theme::Dark);
         library.save("Work", &template).unwrap();
+        // The saved preset is written with `taskbar`; the other one keeps its link.
+        let mut expected: serde_json::Value = serde_json::from_slice(fixture).unwrap();
+        expected["presets"][1]["link"] = template.share_link().into();
+        assert!(template.share_link().ends_with("&theme=taskbar"));
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap(),
-            serde_json::from_slice::<serde_json::Value>(fixture).unwrap()
+            expected
         );
     }
     #[test]
@@ -218,8 +220,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("templates.json");
         let mut library = Library::at(&path).unwrap();
-        let a = ClockTemplate::new("%H:%M", 9, Theme::Dark).unwrap();
-        let b = ClockTemplate::new("%g%V.%u", 10, Theme::System).unwrap();
+        let a = ClockTemplate::new("%H:%M", 9).unwrap();
+        let b = ClockTemplate::new("%g%V.%u", 10).unwrap();
         library.save("Work", &a).unwrap();
         library.save("work", &b).unwrap();
         assert_eq!(library.entries().len(), 1);
@@ -239,8 +241,8 @@ mod tests {
     }
     #[test]
     fn a_waiting_template_is_not_replaced_by_later_deliveries() {
-        let first = ClockTemplate::new("%H", 9, Theme::Dark).unwrap();
-        let second = ClockTemplate::new("%M", 10, Theme::Light).unwrap();
+        let first = ClockTemplate::new("%H", 9).unwrap();
+        let second = ClockTemplate::new("%M", 10).unwrap();
         assert!(try_receive(first.clone()));
         assert!(!try_receive(second.clone()));
         assert_eq!(take_incoming(), Some(first));
@@ -261,7 +263,7 @@ mod tests {
         fs::create_dir(&path).unwrap();
         assert!(
             library
-                .save("Work", &ClockTemplate::new("%H", 9, Theme::System).unwrap())
+                .save("Work", &ClockTemplate::new("%H", 9).unwrap())
                 .is_err()
         );
         assert!(library.entries().is_empty());

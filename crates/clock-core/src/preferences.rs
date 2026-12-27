@@ -7,13 +7,14 @@ pub enum Monitors {
     Primary,
     All,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Theme {
-    System,
-    Light,
-    Dark,
-    /// Sample the composited taskbar and paint its colour (phase 5a).
-    TaskbarMatch,
+/// The clock theme that saved settings and version 1 links are written with: the
+/// clock always matches the taskbar.
+pub const CLOCK_THEME: &str = "taskbar";
+
+/// Whether a saved or linked clock theme can be read. Older versions offered a
+/// choice; each of its names now means [`CLOCK_THEME`].
+pub fn is_clock_theme(name: &str) -> bool {
+    matches!(name, "system" | "light" | "dark" | CLOCK_THEME)
 }
 /// Where the clock sits vertically.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -148,9 +149,9 @@ fn is_device_name(name: &str) -> bool {
 /// What the ElevenClock calendar looks like.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub enum CalendarTheme {
-    /// Light or dark like the clock. No theme file or folder is read.
+    /// Light or dark with the Windows mode. No theme file or folder is read.
     #[default]
-    FollowClock,
+    FollowWindows,
     BuiltIn(BuiltInTheme),
     /// A file in the themes folder beside the preferences.
     File(ThemeFileName),
@@ -172,7 +173,7 @@ impl CalendarTheme {
     /// What to store; nothing for the default.
     pub fn stored(&self) -> Option<String> {
         match self {
-            Self::FollowClock => None,
+            Self::FollowWindows => None,
             Self::BuiltIn(theme) => Some(theme.id().to_owned()),
             Self::File(name) => Some(format!("{}{}", Self::FILE_PREFIX, name.as_str())),
         }
@@ -282,12 +283,11 @@ pub struct Preferences {
     pub format: String,
     pub monitors: Monitors,
     pub font_size_pt: u8,
-    pub theme: Theme,
     pub update_check_enabled: bool,
-    /// `None` follows the theme's text color.
+    /// `None` uses the text color that goes with the background.
     pub font_color: Option<FontColor>,
-    /// Fills the clock and its notification-area strip in place of the theme's
-    /// background. `None` follows the theme.
+    /// Fills the clock and its notification-area strip in place of the taskbar's
+    /// color. `None` matches the taskbar.
     pub background_color: Option<FontColor>,
     pub text_style: TextStyle,
     /// `None` uses the system message font. Whether the family exists on the
@@ -339,7 +339,6 @@ impl Default for Preferences {
             format: "%H:%M\n%g%V.%u".into(),
             monitors: Monitors::Primary,
             font_size_pt: 9,
-            theme: Theme::System,
             update_check_enabled: false,
             cover_notifications: false,
             font_color: None,
@@ -486,9 +485,6 @@ impl ValidatedPreferences {
     pub fn update_check_enabled(&self) -> bool {
         self.draft.update_check_enabled
     }
-    pub fn theme(&self) -> Theme {
-        self.draft.theme
-    }
     pub fn font_color(&self) -> Option<FontColor> {
         self.draft.font_color
     }
@@ -570,19 +566,6 @@ impl std::str::FromStr for ClockLocation {
         }
     }
 }
-impl std::str::FromStr for Theme {
-    type Err = PreferencesError;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "system" => Ok(Self::System),
-            "light" => Ok(Self::Light),
-            "dark" => Ok(Self::Dark),
-            "taskbar" => Ok(Self::TaskbarMatch),
-            _ => Err(PreferencesError::InvalidTheme(value.into())),
-        }
-    }
-}
-
 impl PartialEq for ValidatedPreferences {
     fn eq(&self, other: &Self) -> bool {
         self.draft == other.draft
@@ -693,7 +676,6 @@ mod tests {
         let p = Preferences::default().validate().unwrap();
         assert_eq!(p.font_size_pt(), 9);
         assert_eq!(p.monitors(), Monitors::Primary);
-        assert_eq!(p.theme(), Theme::System);
         for size in [0, 5, 25, 255] {
             assert_eq!(
                 Preferences {
@@ -764,11 +746,10 @@ mod tests {
         .validate()
         .unwrap();
         assert_eq!(p.format_source(), "%H\n%M");
-        assert_eq!(
-            Theme::from_str("unknown"),
-            Err(PreferencesError::InvalidTheme("unknown".into()))
-        );
-        assert_eq!(Theme::from_str("taskbar"), Ok(Theme::TaskbarMatch));
+        for name in ["system", "light", "dark", CLOCK_THEME] {
+            assert!(is_clock_theme(name), "{name}");
+        }
+        assert!(!is_clock_theme("unknown") && !is_clock_theme(""));
         assert_eq!(TextAlignment::from_str("right"), Ok(TextAlignment::Right));
         assert_eq!(
             TextAlignment::from_str("justify"),

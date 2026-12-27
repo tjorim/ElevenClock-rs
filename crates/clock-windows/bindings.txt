@@ -96,6 +96,8 @@ Windows.Win32.EM_LIMITTEXT
 // Windows.Win32.* path for the callback proc type either; EnumFontFamiliesExW
 // resolves by bare name.
 EnumFontFamiliesExW
+Windows.Win32.GA_ROOT
+Windows.Win32.GetAncestor
 Windows.Win32.IDWriteFactory::GetSystemFontCollection
 Windows.Win32.IDWriteFontCollection::{FindFamilyName, GetFontFamilyCount, GetFontFamily}
 Windows.Win32.IDWriteFontFamily::GetFamilyNames
@@ -462,6 +464,7 @@ Windows.Win32.VT_I4
 Windows.Win32.ValidateRect
 Windows.Win32.VerQueryValueW
 Windows.Win32.WA_INACTIVE
+Windows.Win32.WindowFromPoint
 Windows.Win32.WINDOWPLACEMENT
 Windows.Win32.WINEVENT_OUTOFCONTEXT
 Windows.Win32.WINEVENT_SKIPOWNPROCESS

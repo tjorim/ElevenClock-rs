@@ -1,5 +1,4 @@
 use super::*;
-use clock_core::Theme;
 
 const VALID: &str = r##"{
     "version": 1,
@@ -262,29 +261,24 @@ fn style_of(
 ) -> CalendarStyle {
     theme.style(
         choice,
-        Theme::System,
         system,
-        None,
         |_| result.expect("this opening must not read a file"),
         |line| log.push(line.to_owned()),
     )
 }
 
 #[test]
-fn following_the_clock_and_built_ins_read_nothing() {
+fn following_windows_and_built_ins_read_nothing() {
     let mut log = Vec::new();
     for system in [SystemAppearance::Light, SystemAppearance::Dark] {
         let style = style_of(
             &mut OpeningTheme::default(),
-            &CalendarTheme::FollowClock,
+            &CalendarTheme::FollowWindows,
             system,
             None,
             &mut log,
         );
-        assert_eq!(
-            style,
-            CalendarColors::for_clock(Theme::System, system, None).into()
-        );
+        assert_eq!(style, CalendarColors::for_windows(system).into());
         let plum = style_of(
             &mut OpeningTheme::default(),
             &CalendarTheme::BuiltIn(BuiltInTheme::Plum),
@@ -308,12 +302,9 @@ fn a_file_is_read_once_per_opening_and_high_contrast_wins() {
     };
     let mut log = Vec::new();
     let mut theme = OpeningTheme::default();
-    // High contrast from the start: the clock's two colors, and no file read.
+    // High contrast from the start: the system's two colors, and no file read.
     let style = style_of(&mut theme, &choice, high, None, &mut log);
-    assert_eq!(
-        style,
-        CalendarColors::for_clock(Theme::System, high, None).into()
-    );
+    assert_eq!(style, CalendarColors::for_windows(high).into());
     let first = style_of(
         &mut theme,
         &choice,
@@ -335,7 +326,7 @@ fn a_file_is_read_once_per_opening_and_high_contrast_wins() {
 }
 
 #[test]
-fn a_theme_that_cannot_be_read_follows_the_clock_and_is_logged_once_without_names() {
+fn a_theme_that_cannot_be_read_follows_windows_and_is_logged_once_without_names() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("secret-folder");
     fs::create_dir(&folder).unwrap();
@@ -346,21 +337,16 @@ fn a_theme_that_cannot_be_read_follows_the_clock_and_is_logged_once_without_name
     for system in [SystemAppearance::Dark, SystemAppearance::Light] {
         let style = theme.style(
             &choice,
-            Theme::System,
             system,
-            None,
             |name| load(&folder, name),
             |line| log.push(line.to_owned()),
         );
-        assert_eq!(
-            style,
-            CalendarColors::for_clock(Theme::System, system, None).into()
-        );
+        assert_eq!(style, CalendarColors::for_windows(system).into());
     }
     assert_eq!(
         log,
         [
-            "calendar theme not used, following the clock: a field is missing, unknown or \
+            "calendar theme not used, following Windows: a field is missing, unknown or \
           repeated, or has the wrong kind of value"
         ]
     );
@@ -395,7 +381,7 @@ fn the_settings_list_names_themes_and_keeps_a_broken_choice() {
     assert_eq!(
         labels,
         [
-            "Follow the clock",
+            "Follow Windows",
             "Harbor",
             "Paper",
             "Forest",
@@ -414,7 +400,7 @@ fn the_settings_list_names_themes_and_keeps_a_broken_choice() {
     let gone = CalendarTheme::File(file("gone.json"));
     let list = menu(Some(&found), &gone);
     assert_eq!(list.entries[list.selected].0, "gone.json (cannot be used)");
-    assert_eq!(menu(None, &CalendarTheme::FollowClock).selected, 0);
+    assert_eq!(menu(None, &CalendarTheme::FollowWindows).selected, 0);
 }
 
 #[test]
@@ -434,14 +420,14 @@ fn settings_says_what_is_wrong_and_warns_about_contrast() {
     );
     assert_eq!(
         notice(Some(&found), &chosen("gone.json"), installed).0,
-        "This theme cannot be used: the file is missing. The calendar follows the clock."
+        "This theme cannot be used: the file is missing. The calendar follows Windows."
     );
     let quiet = (
         "Windows high contrast always replaces the theme.".to_owned(),
         false,
     );
     assert_eq!(
-        notice(Some(&found), &CalendarTheme::FollowClock, installed),
+        notice(Some(&found), &CalendarTheme::FollowWindows, installed),
         quiet
     );
     assert_eq!(notice(None, &chosen("gone.json"), installed), quiet);
@@ -465,12 +451,12 @@ fn settings_says_what_is_wrong_and_warns_about_contrast() {
     fs::write(folder.join("worse.json"), "{").unwrap();
     let found = scan(folder);
     assert_eq!(
-        notice(Some(&found), &CalendarTheme::FollowClock, installed).0,
+        notice(Some(&found), &CalendarTheme::FollowWindows, installed).0,
         "bad.json cannot be used: it is not valid JSON. (1 more file cannot be used.)"
     );
     assert_eq!(
         notice(Some(&found), &chosen("worse.json"), installed).0,
-        "This theme cannot be used: it is not valid JSON. The calendar follows the clock."
+        "This theme cannot be used: it is not valid JSON. The calendar follows Windows."
     );
 }
 

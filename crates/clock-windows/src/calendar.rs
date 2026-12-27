@@ -12,10 +12,10 @@ pub mod tree;
 use crate::{
     render::{BASE_DPI, PixelSize, scale_dip},
     support::{Clipboard, ClipboardError, ClipboardFault},
-    theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
+    theme::{Rgb, SystemAppearance},
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect, Theme,
+    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect,
     calendar::{
         CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, MAX_MONTHS, TALL_WEEKS, YearMonth,
     },
@@ -194,28 +194,18 @@ impl CalendarColors {
         hover: Rgb::new(50, 50, 50),
     };
 
-    /// The colors that go with the clock's resolved appearance.
-    ///
-    /// High contrast uses only the two system colors. Every other appearance is
-    /// [`Self::LIGHT`] or [`Self::DARK`], whichever matches the clock's text:
-    /// dark text means a light clock. For *Match taskbar* that is the sampled
-    /// taskbar color when there is a sample, and the system's mode otherwise.
-    pub fn for_clock(
-        preference: Theme,
-        system: SystemAppearance,
-        sample: Option<(Rgb, Rgb)>,
-    ) -> Self {
-        let (palette, _) = overlay_palette(preference, system, sample);
-        if palette.kind == PaletteKind::HighContrast {
-            return Self::high_contrast(palette.background, palette.foreground);
-        }
-        let black = Rgb::new(0, 0, 0);
-        let white = Rgb::new(255, 255, 255);
-        if contrast_ratio(palette.foreground, white) > contrast_ratio(palette.foreground, black) {
-            // Text nearer to black than to white: a light clock.
-            Self::LIGHT
-        } else {
-            Self::DARK
+    /// The colors of *Follow Windows*: [`Self::LIGHT`] or [`Self::DARK`] with the
+    /// Windows mode of the taskbar and its flyouts, so that they stay the same
+    /// while wallpapers change. High contrast uses only the two system colors.
+    pub fn for_windows(system: SystemAppearance) -> Self {
+        match system {
+            SystemAppearance::HighContrast {
+                background,
+                foreground,
+            } => Self::high_contrast(background, foreground),
+            SystemAppearance::Light => Self::LIGHT,
+            // Windows shows an accent on the taskbar only in its dark mode.
+            SystemAppearance::Dark | SystemAppearance::Accent { .. } => Self::DARK,
         }
     }
 
@@ -1236,6 +1226,7 @@ pub use native::{CalendarPopup, default_anchor, monitor_work_area};
 mod tests {
     use super::*;
     use crate::render::font_size_px;
+    use crate::theme::contrast_ratio;
     use clock_core::calendar::max_date;
     use time::Month;
 
@@ -1281,95 +1272,32 @@ mod tests {
     }
 
     #[test]
-    fn colors_follow_the_clock_theme_high_contrast_and_match_taskbar() {
+    fn following_windows_takes_the_windows_mode_and_high_contrast_first() {
         use SystemAppearance::{Accent, Dark, HighContrast, Light};
-        let pick = CalendarColors::for_clock;
-        for system in [Light, Dark] {
-            assert_eq!(pick(Theme::Light, system, None), CalendarColors::LIGHT);
-            assert_eq!(pick(Theme::Dark, system, None), CalendarColors::DARK);
-        }
-        for preference in [Theme::System, Theme::TaskbarMatch] {
-            assert_eq!(pick(preference, Light, None), CalendarColors::LIGHT);
-            assert_eq!(pick(preference, Dark, None), CalendarColors::DARK);
-        }
-        let accent = |r, g, b| Accent {
-            background: Rgb::new(r, g, b),
-        };
+        let pick = CalendarColors::for_windows;
+        assert_eq!(pick(Light), CalendarColors::LIGHT);
+        assert_eq!(pick(Dark), CalendarColors::DARK);
+        // A light accent is still the dark mode of Windows.
         assert_eq!(
-            pick(Theme::System, accent(0, 40, 90), None),
+            pick(Accent {
+                background: Rgb::new(250, 220, 90)
+            }),
             CalendarColors::DARK
         );
-        assert_eq!(
-            pick(Theme::System, accent(250, 220, 90), None),
-            CalendarColors::LIGHT
-        );
-
-        // Match taskbar: the sampled color decides, whatever the system mode.
-        let sample = |v| Some((Rgb::new(v, v, v), Rgb::new(v, v, v)));
-        assert_eq!(
-            pick(Theme::TaskbarMatch, Dark, sample(230)),
-            CalendarColors::LIGHT
-        );
-        assert_eq!(
-            pick(Theme::TaskbarMatch, Light, sample(20)),
-            CalendarColors::DARK
-        );
-        // A leftover sample does not affect another theme.
-        assert_eq!(pick(Theme::Dark, Light, sample(230)), CalendarColors::DARK);
 
         let background = Rgb::new(0, 0, 0);
         let foreground = Rgb::new(255, 255, 0);
-        let system = HighContrast {
+        let c = pick(HighContrast {
             background,
             foreground,
-        };
-        for preference in [Theme::Light, Theme::Dark, Theme::TaskbarMatch] {
-            let c = pick(preference, system, sample(230));
-            assert_eq!(
-                (c.background, c.text, c.selected, c.selected_text),
-                (background, foreground, foreground, background)
-            );
-            for color in [c.muted_text, c.week_numbers, c.today, c.border] {
-                assert_eq!(color, foreground);
-            }
-        }
-    }
-
-    #[test]
-    fn following_the_clock_follows_a_custom_background() {
-        use crate::theme::clock_source;
-        use SystemAppearance::{Dark, HighContrast, Light};
-        let pick = |preference, system, sample, background| {
-            let (preference, sample) = clock_source(preference, sample, Some(background));
-            CalendarColors::for_clock(preference, system, sample)
-        };
-        let dark_sample = Some((Rgb::new(20, 20, 20), Rgb::new(20, 20, 20)));
-        for preference in [
-            Theme::System,
-            Theme::Light,
-            Theme::Dark,
-            Theme::TaskbarMatch,
-        ] {
-            for system in [Light, Dark] {
-                // Black text on yellow: a light clock. White on purple: a dark one.
-                assert_eq!(
-                    pick(preference, system, dark_sample, Rgb::new(250, 220, 60)),
-                    CalendarColors::LIGHT
-                );
-                assert_eq!(
-                    pick(preference, system, None, Rgb::new(90, 0, 120)),
-                    CalendarColors::DARK
-                );
-            }
-        }
-        let system = HighContrast {
-            background: Rgb::new(0, 0, 0),
-            foreground: Rgb::new(255, 255, 0),
-        };
+        });
         assert_eq!(
-            pick(Theme::Light, system, None, Rgb::new(250, 220, 60)),
-            CalendarColors::for_clock(Theme::Light, system, None)
+            (c.background, c.text, c.selected, c.selected_text),
+            (background, foreground, foreground, background)
         );
+        for color in [c.muted_text, c.week_numbers, c.today, c.border] {
+            assert_eq!(color, foreground);
+        }
     }
 
     /// An estimate that runs on any host; `native` measures the real text with
