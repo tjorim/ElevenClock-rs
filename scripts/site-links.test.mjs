@@ -84,7 +84,7 @@ test('forwarding addresses lead to a page or to the file on GitHub', () => {
 
 test('a forwarding page keeps an anchor, or follows where it moved', t => {
   const guide = forwards().find(forward => forward.route === 'docs/guide/');
-  const script = forwardPage(guide).match(/<script>([\s\S]*)<\/script>/)[1].replace('location.replace(to)', 'seen.push(to.hash)');
+  const script = forwardPage(guide).split('<script>')[1].split('</script>')[0].replace('location.replace(to)', 'seen.push(to.hash)');
   const links = [['data-to', guide.to], ...guide.anchors];
   const dom = runInBrowser(t, `${links.map(([from, href]) => from === 'data-to'
     ? `<a data-to href="https://example.test${href}"></a>` : `<a data-from="${from}" href="https://example.test${href}"></a>`).join('')}<script>
