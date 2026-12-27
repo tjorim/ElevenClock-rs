@@ -462,13 +462,14 @@ try {
     # The layout: one comfortable month with every part shown at first, saved when changed,
     # shown again after reopening, and left out of the file when changed back.
     function Chosen-Spacing { [SettingsNative]::Text((Control $window $PAGE.Interaction 1353)) }
+    function Chosen-View { [SettingsNative]::Text((Control $window $PAGE.Interaction 1355)) }
     function Layout-Checks {
-        $boxes = @(1355, 1354, 1351, 1352 | ForEach-Object {
+        $boxes = @(1354, 1351, 1352 | ForEach-Object {
             [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction $_), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # BM_GETCHECK
         }) -join ''
-        "$(Chosen-Spacing)/$boxes"
+        "$(Chosen-Spacing)/$(Chosen-View)/$boxes"
     }
-    function Toggle-Parts { foreach ($id in 1355, 1354, 1351, 1352) { Click (Control $window $PAGE.Interaction $id) } }
+    function Toggle-Parts { foreach ($id in 1354, 1351, 1352) { Click (Control $window $PAGE.Interaction $id) } }
     function Focus-Spacing {
         Foreground $window
         [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1353), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
@@ -479,18 +480,29 @@ try {
         Press $Key
         Wait-Until { (Chosen-Spacing) -eq $Expected } "The key chose '$(Chosen-Spacing)', not $Expected"
     }
-    foreach ($control in @(@(1353, 'Spacing*'), @(1355, 'Show three months*'), @(1354, 'Show week numbers*'), @(1351, 'Show Today button*'), @(1352, 'Show selected day and Copy*'))) {
+    function Choose-View([int]$Key, [string]$Expected) {
+        Foreground $window
+        [SettingsNative]::SendMessageW($window, 0x0028, (Control $window $PAGE.Interaction 1355), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+        Wait-Until { (Focused-Id $window) -eq 1355 } 'The view list did not take the keyboard'
+        Press $Key
+        Wait-Until { (Chosen-View) -eq $Expected } "The key chose '$(Chosen-View)', not $Expected"
+    }
+    foreach ($control in @(@(1353, 'Spacing*'), @(1355, 'View*'), @(1354, 'Show week numbers*'), @(1351, 'Show Today button*'), @(1352, 'Show selected day and Copy*'))) {
         $box = Control $window $PAGE.Interaction $control[0]
         Assert ([SettingsNative]::IsWindowEnabled($box)) "The ElevenClock calendar must enable control $($control[0])"
         Assert ([SettingsNative]::AccessibleName($box) -like $control[1]) "Control $($control[0]) is named '$([SettingsNative]::AccessibleName($box))'"
     }
-    Assert ((Layout-Checks) -eq 'Comfortable/0111') "The default layout shows as $(Layout-Checks)"
+    Assert ((Layout-Checks) -eq 'Comfortable/One month/111') "The default layout shows as $(Layout-Checks)"
     $spacings = [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1353), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # CB_GETCOUNT
     Assert ($spacings -eq 3) "The spacing list has $spacings entries"
+    $views = [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction 1355), 0x0146, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # CB_GETCOUNT
+    Assert ($views -eq 4) "The view list has $views entries"
     Foreground $window
     Press 80 18 # Alt+P
     Wait-Until { (Focused-Id $window) -eq 1353 } "Alt+P focused $(Focused-Id $window), not the spacing list"
-    # The list with the months box beside it, and below them the three boxes beside each other: inside the window,
+    Press 86 18 # Alt+V
+    Wait-Until { (Focused-Id $window) -eq 1355 } "Alt+V focused $(Focused-Id $window), not the view list"
+    # The two lists beside each other, and below them the three boxes beside each other: inside the window,
     # apart, and with room for the box or the arrow and the text in the dialog's font (9 pt).
     $scale = [SettingsNative]::GetDpiForWindow($window) / 96
     $font = New-Object Drawing.Font 'Segoe UI Variable Text', ([single](12 * $scale)), ([Drawing.GraphicsUnit]::Pixel)
@@ -498,7 +510,7 @@ try {
     Assert ([SettingsNative]::GetWindowRect($window, [ref]$frame)) 'Could not measure Settings window'
     $right = $frame.Left
     $row = 0
-    foreach ($item in @(@(1353, 'Comfortable', 24), @(1355, '', 18), @(1354, '', 18), @(1351, '', 18), @(1352, '', 18))) {
+    foreach ($item in @(@(1353, 'Comfortable', 24), @(1355, 'Months, side by side', 24), @(1354, '', 18), @(1351, '', 18), @(1352, '', 18))) {
         $id, $label, $extra = $item
         $box = Control $window $PAGE.Interaction $id
         $area = New-Object SettingsNative+Rect
@@ -513,24 +525,29 @@ try {
     }
     $font.Dispose()
     Choose-Spacing 0x23 'Large'    # End
+    Choose-View 0x23 'Months, side by side' # End
     Toggle-Parts
     Click (Control $window 0 1105)
     Assert-Saved '"calendar_spacing"\s*:\s*"large"' 'Large spacing was not persisted'
-    foreach ($field in 'calendar_three_months', 'calendar_hide_week_numbers', 'calendar_hide_today', 'calendar_hide_selected_day') {
+    Assert-Saved '"calendar_view"\s*:\s*"side_by_side"' 'The view was not persisted'
+    foreach ($field in 'calendar_hide_week_numbers', 'calendar_hide_today', 'calendar_hide_selected_day') {
         Assert-Saved "`"$field`"\s*:\s*true" "$field was not persisted"
     }
     Restart-Settings
-    Assert ((Layout-Checks) -eq 'Large/1000') "The saved layout shows as $(Layout-Checks)"
+    Assert ((Layout-Checks) -eq 'Large/Months, side by side/000') "The saved layout shows as $(Layout-Checks)"
     Capture-Window $window 'calendar-layout.png'
     Choose-Spacing 0x24 'Compact'  # Home
+    Choose-View 0x26 'Months, stacked' # Up
     Click (Control $window 0 1105)
     Assert-Saved '"calendar_spacing"\s*:\s*"compact"' 'Compact spacing was not persisted'
+    Assert-Saved '"calendar_view"\s*:\s*"stacked"' 'The stacked view was not persisted'
     Restart-Settings
-    Assert ((Layout-Checks) -eq 'Compact/1000') "The saved layout shows as $(Layout-Checks)"
+    Assert ((Layout-Checks) -eq 'Compact/Months, stacked/000') "The saved layout shows as $(Layout-Checks)"
     Choose-Spacing 0x28 'Comfortable' # Down
+    Choose-View 0x24 'One month'   # Home
     Toggle-Parts
     Click (Control $window 0 1105)
-    Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_spacing|calendar_three|calendar_hide' } 'The default layout was not saved'
+    Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_spacing|calendar_view|calendar_hide' } 'The default layout was not saved'
 
     # The button creates a missing folder and shows it.
     Remove-Item -LiteralPath $themes -Recurse -Force
