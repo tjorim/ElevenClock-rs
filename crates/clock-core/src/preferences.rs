@@ -179,16 +179,102 @@ impl CalendarTheme {
     }
 }
 
-/// How tightly the ElevenClock calendar is spaced and which of its parts it
-/// shows. The default is comfortable, with everything shown.
+/// The size of the ElevenClock calendar's cells, gaps and text.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarSpacing {
+    /// Smaller cells and gaps.
+    Compact,
+    #[default]
+    Comfortable,
+    /// Bigger cells, gaps and text.
+    Large,
+}
+
+impl CalendarSpacing {
+    /// From the smallest up.
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Large];
+
+    /// The spacing that `stored` names; the default is never stored.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored {
+            "compact" => Some(Self::Compact),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Compact => Some("compact"),
+            Self::Comfortable => None,
+            Self::Large => Some("large"),
+        }
+    }
+}
+
+/// Which days the ElevenClock calendar has on screen.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarView {
+    /// The six weeks of one month.
+    #[default]
+    Month,
+    /// Ten weeks in one grid, around the month of the selected day.
+    Continuous,
+    /// Ten rows under month headings: the selected day's month, the end of the
+    /// one before and the start of the one after.
+    Stacked,
+    /// The previous, the selected day's and the next month beside each other.
+    SideBySide,
+}
+
+impl CalendarView {
+    /// In the order Settings lists them.
+    pub const ALL: [Self; 4] = [
+        Self::Month,
+        Self::Continuous,
+        Self::Stacked,
+        Self::SideBySide,
+    ];
+
+    /// The view that `stored` names; the default is never stored.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored {
+            "continuous" => Some(Self::Continuous),
+            "stacked" => Some(Self::Stacked),
+            "side_by_side" => Some(Self::SideBySide),
+            _ => None,
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Month => None,
+            Self::Continuous => Some("continuous"),
+            Self::Stacked => Some("stacked"),
+            Self::SideBySide => Some("side_by_side"),
+        }
+    }
+
+    /// Whether it is one of the two that show ten rows of weeks.
+    pub const fn is_tall(self) -> bool {
+        matches!(self, Self::Continuous | Self::Stacked)
+    }
+}
+
+/// How the ElevenClock calendar is spaced, which of its parts it shows and which
+/// view. The default is comfortable, with everything shown, one month.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct CalendarOptions {
-    /// Smaller cells and gaps.
-    pub compact: bool,
+    pub spacing: CalendarSpacing,
     /// Leave out the Today button.
     pub hide_today: bool,
     /// Leave out the selected day in the clock format and its Copy button.
     pub hide_selected_day: bool,
+    /// Leave out the column of ISO week numbers and its dividing line.
+    pub hide_week_numbers: bool,
+    pub view: CalendarView,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

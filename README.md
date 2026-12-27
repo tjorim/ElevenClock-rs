@@ -54,7 +54,7 @@ The first launch opens **Settings**. Closing Settings keeps the clock running.
 | --- | --- |
 | Date and time | Pick a preset or write your own format, with a live preview and a list of every supported token. Presets: *ISO week date* (`2642.2`), *Calendar year + ISO week*, *Time + ISO week date* (two lines) |
 | Appearance | Primary display only or all displays; font family, size 6–24 pt, bold, italic and alignment; theme System, Light, Dark or Match taskbar; a custom text color and background color |
-| Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md), spacing and parts for the ElevenClock calendar |
+| Interaction | What a left click on the clock does: the Windows calendar (default), the ElevenClock calendar with ISO week numbers, or a program or document; a [theme](docs/calendar-themes.md), spacing, view and parts for the ElevenClock calendar |
 | Position | The clock on the left of the taskbar, a second clock at the other end, the top or bottom of the screen, pinned to the desktop, extra width and offsets, and covering the Windows clock or the notification area |
 | Startup | Start ElevenClock-rs when you sign in. Off until you turn it on |
 | Support | Status, **Copy diagnostics**, the app version and update checks |
@@ -67,8 +67,9 @@ or does not fit the taskbar is explained beside the field and is never applied.
 The [website editor](https://tjorim.github.io/ElevenClock-rs/#try) lets you build a
 format with draggable pieces or keyboard controls, preview its appearance and copy
 a share link. Open a compatible link in the app, select **Review template**, then
-**Apply** when it looks right. Templates include format text, font size and theme;
-startup and organization settings stay local. See [templates and sharing](docs/design/templates.md)
+**Apply** when it looks right. The installer and the managed version register these
+links; in the portable version, **Website editor** offers to turn them on. Templates
+include format text, font size and theme; startup and organization settings stay local. See [templates and sharing](docs/design/templates.md)
 for registration, privacy and local preset details.
 
 On the taskbar:
@@ -82,8 +83,12 @@ On the taskbar:
   clipboard; selecting a day copies nothing. Lines of your format that show a time are
   left out, and if no date is left, you get the ISO week date.
 - The ElevenClock calendar has built-in and [custom themes](docs/calendar-themes.md).
-  It can be made compact, and its **Today** button and the selected day with **Copy**
-  can be hidden; **T** and **Ctrl+C** keep working.
+  It shows one month, or where the display has room ten weeks in a tall window (as
+  continuous weeks or as months stacked) or the previous and next month beside it. The
+  mouse wheel changes the month. Its spacing can be compact, comfortable or large, with
+  larger text. The week numbers, the **Today** button and the selected day with **Copy**
+  can each be hidden; without week numbers the window is narrower, and **T** and
+  **Ctrl+C** keep working.
 - **Right-click** the clock or the tray icon for **Settings**, **Pause clock
   replacement** (shows the Windows clock until you resume) and **Exit**.
 - Starting ElevenClock-rs again from the Start menu opens Settings for the clock that

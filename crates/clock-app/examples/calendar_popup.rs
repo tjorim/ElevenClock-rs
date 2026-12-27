@@ -13,7 +13,13 @@
 //! --today YYYY-MM-DD               Date to treat as today (default: local date)
 //! --format FORMAT                  Clock format for the selected day; `\n` starts
 //!                                  a new line (default: the app's default)
-//! --compact                        Compact spacing
+//! --spacing compact|comfortable|large
+//!                                  Spacing (default: comfortable); a smaller one
+//!                                  is used where it does not fit beside the anchor
+//! --view month|continuous|stacked|side-by-side
+//!                                  Which days are shown (default: month); one month
+//!                                  where another view does not fit
+//! --hide-week-numbers              Leave out the week-number column
 //! --hide-today                     Leave out the Today button
 //! --hide-selected-day              Leave out the selected day and its Copy button
 //! --apply-after MS                 Start with the default layout and switch to the
@@ -31,8 +37,8 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use clock_core::{
-    BuiltInTheme, CalendarOptions, CompiledFormat, PhysicalRect, ThemeFileName,
-    calendar::is_in_range,
+    BuiltInTheme, CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect,
+    ThemeFileName, calendar::is_in_range,
 };
 use std::path::PathBuf;
 use time::{Date, Month};
@@ -134,7 +140,24 @@ where
                         .map_err(|error| format!("Invalid --format '{raw}': {error}"))?,
                 );
             }
-            "--compact" => options.layout.compact = true,
+            "--spacing" => {
+                options.layout.spacing = match value()?.as_str() {
+                    "compact" => CalendarSpacing::Compact,
+                    "comfortable" => CalendarSpacing::Comfortable,
+                    "large" => CalendarSpacing::Large,
+                    other => return Err(format!("Unknown --spacing '{other}'")),
+                };
+            }
+            "--view" => {
+                options.layout.view = match value()?.as_str() {
+                    "month" => CalendarView::Month,
+                    "continuous" => CalendarView::Continuous,
+                    "stacked" => CalendarView::Stacked,
+                    "side-by-side" => CalendarView::SideBySide,
+                    other => return Err(format!("Unknown --view '{other}'")),
+                };
+            }
+            "--hide-week-numbers" => options.layout.hide_week_numbers = true,
             "--hide-today" => options.layout.hide_today = true,
             "--hide-selected-day" => options.layout.hide_selected_day = true,
             "--apply-after" => {
@@ -300,7 +323,11 @@ mod tests {
                 "2026-12-27",
                 "--format",
                 "%A\\n%Y",
-                "--compact",
+                "--spacing",
+                "large",
+                "--view",
+                "stacked",
+                "--hide-week-numbers",
                 "--hide-today",
                 "--hide-selected-day",
                 "--apply-after",
@@ -321,9 +348,11 @@ mod tests {
                 today: Some(Date::from_calendar_date(2026, Month::December, 27).unwrap()),
                 format: Some(CompiledFormat::parse("%A\n%Y").unwrap()),
                 layout: CalendarOptions {
-                    compact: true,
+                    spacing: CalendarSpacing::Large,
                     hide_today: true,
                     hide_selected_day: true,
+                    hide_week_numbers: true,
+                    view: CalendarView::Stacked,
                 },
                 apply_after: Some(std::time::Duration::from_millis(1500)),
                 no_dismiss: true,
@@ -337,6 +366,10 @@ mod tests {
     fn rejects_bad_values_and_formats_the_result() {
         for args in [
             &["--theme", "auto"][..],
+            &["--spacing", "huge"],
+            &["--spacing"],
+            &["--view", "three"],
+            &["--compact"],
             &["--theme-file", "themes/a.txt"],
             &["--anchor", "0,0,0,48"],
             &["--anchor", "1,2,3"],

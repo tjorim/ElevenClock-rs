@@ -25,7 +25,7 @@ and Explorer-recovery checks on their own hardware.
 | Managed ZIP | On the hosted Windows runner (disposable account): the real launcher deploys from a temporary source folder; the app reports `Managed: yes`; Startup registers the local launcher; a changed source replaces the local copy on the next launch; setup refuses while the managed copy is present; `--uninstall` removes it |
 | Managed inventory | Local Windows x64 validation: supervised local launcher reporting with an already-running app and invalid/missing central app payload; stable installation ID; configuration revocation; configuration reads and report replacement over loopback SMB (`\\localhost\C$`); administrator summary command and failure-preserves-output behavior. Native launch-to-report validation used a process-local scratch HKCU view to isolate the existing installer registration. On Windows Server 2022 (workgroup, this check): `LookupAccountSid` for the local account, 20 samples, median 0.25 ms (one 22 ms sample); `--inventory-summary --skip-owner-check` of 300 reports in 1.5 s from a local folder and 4.0 s through `\\localhost\C$`; two throwaway local accounts over a loopback SMB drop box, each able to create and rewrite its own file and unable to list, read, overwrite, delete or rename the other's |
 | Support | Status, Refresh and Copy diagnostics; the report contains no user name or path |
-| Templates | Local Windows x64: first/second-instance imports, draft preservation, Apply/Cancel, local preset save/load/delete, clipboard sharing, native dialog tab order and accessible button names; per-user `elevenclock:` enable/disable and real Shell dispatch including Unicode, ampersands and percent literals. The foreground keyboard-injection harness could not activate the dialog on this local desktop; direct native control/dispatch checks ran separately |
+| Templates | Local Windows x64: first/second-instance imports, draft preservation, Apply/Cancel, local preset save/load/delete, clipboard sharing, native dialog tab order and accessible button names; per-user `elevenclock:` enable/disable and real Shell dispatch including Unicode, ampersands and percent literals. The foreground keyboard-injection harness could not activate the dialog on this local desktop; direct native control/dispatch checks ran separately. The hosted Windows scripts check taking over an entry whose program is gone, refusing one whose program exists, and the managed launcher's one-time registration |
 | Accessibility | UIA name, role and Invoke on the clock; keyboard access to Settings and the tray menu; Settings layout at 100/125/150/200% and in high contrast (CI) |
 
 ## Resource use
@@ -69,9 +69,18 @@ The script cannot see timer-wake or discovery rates.
   and UI Automation Invoke and reads the clipboard back, also while the script holds the
   clipboard. It also draws each built-in theme, a theme file and a broken one, and the
   Settings check chooses themes and opens the themes folder. The pop-up check also opens
-  each spacing and choice of hidden parts, uses T and Ctrl+C without their buttons, reads
-  the UI Automation children and applies another layout to an open pop-up; the Settings
-  check saves and reopens the layout choices. It does not check theme
+  each spacing with the Today button and selected day hidden or shown, and without week
+  numbers, clicks in compact and large spacing and without week numbers, uses keys
+  in large and T and Ctrl+C without their buttons, reads the UI Automation children,
+  applies another layout to an open pop-up (also hiding the week numbers) and checks that comfortable is used where
+  large does not fit beside an anchor; the Settings check saves and reopens the layout
+  choices. It opens months side by side and both tall views in each spacing and each once
+  with every part hidden, expecting one month where the runner's work area has no room,
+  and checks that one month is shown beside an anchor that leaves no room on any display.
+  Where a view fits, it reads its grids and uses clicks across months, keys side by side
+  and buttons and the wheel in the tall views. It turns the wheel over one month, in whole
+  and half notches. The time to open each view is recorded. It does not check a precision
+  touchpad, the tall views in high contrast or how the month names look, theme
   fonts wider than the usual one, or a changed file at a second opening. It does not check that the copy announcement reaches a client, how cut-off
   text looks, or pasting into other programs. Not tested: Narrator, high contrast on a
   real screen, 200% scaling, several displays and a real Windows 11 PC.

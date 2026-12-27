@@ -166,7 +166,7 @@ function Assert-Diagnostics([string]$startup) {
     Wait-Until { $script:report = [ReplaceWindow]::Report($clock.Id); $report.Contains('Managed: no') -and $report.Contains("Startup: $startup") } "Diagnostics lack 'Managed: no' or 'Startup: $startup'"
 }
 function Assert-NoLauncherFiles {
-    $left = @(Get-ChildItem -LiteralPath $install -Force | Where-Object { $_.Name -match 'launcher|staged-[0-9a-f]{64}|\.tmp-|^source\.txt$' })
+    $left = @(Get-ChildItem -LiteralPath $install -Force | Where-Object { $_.Name -match 'launcher|staged-[0-9a-f]{64}|\.tmp-|^(source|template-links)\.txt$' })
     Assert (!$left) "Launcher files left: $($left.Name -join ', ')"
 }
 function Assert-Installed {
@@ -314,7 +314,7 @@ try {
     Deploy-Managed
     $digest = 'a' * 64
     $owned = 'elevenclock-rs-launcher.exe.old', "elevenclock-rs.exe.staged-$digest", 'elevenclock-rs.exe.tmp-12-3fa-0',
-        'elevenclock-rs-launcher.exe.tmp-12-3fa-0', 'source.txt.tmp-12-3fa-0', "elevenclock-rs.exe.staged-$digest.tmp-12-3fa-1"
+        'elevenclock-rs-launcher.exe.tmp-12-3fa-0', 'source.txt.tmp-12-3fa-0', 'template-links.txt', "elevenclock-rs.exe.staged-$digest.tmp-12-3fa-1"
     $foreign = 'elevenclock-rs.exe.staged-notes', "elevenclock-rs.exe.staged-$($digest.ToUpperInvariant())1", 'elevenclock-rs.exe.tmp-12-3fa',
         'elevenclock-rs.exe.tmp-x-3fa-0', 'notes.txt.tmp-12-3fa-0', 'my launcher notes.txt'
     foreach ($name in $owned + $foreign) { Set-Content -LiteralPath "$install\$name" -Value 'x' }

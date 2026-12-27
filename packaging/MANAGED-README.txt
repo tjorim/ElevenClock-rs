@@ -30,7 +30,9 @@ Startup
 Templates and local presets
   Settings > Templates lets you share your clock format, font size and theme,
   review templates from the website or other people, and save named local presets.
-  Select Enable template links there to open elevenclock:// links for your account.
+  Links that start with elevenclock:// open in this copy by default, such as Open in
+  ElevenClock-rs on the website. Disable template links there to turn this off; it
+  stays off after updates. If they are off, Enable template links turns them on.
   Review stages a draft; Apply changes the clock. Startup and organization settings
   stay local. Shared links include any personal text you put in your clock format.
 

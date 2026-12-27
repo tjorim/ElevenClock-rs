@@ -34,7 +34,8 @@ invoke, only `Platform::open_calendar` changes.
 ## ElevenClock calendar
 
 *Open the ElevenClock calendar* (Settings → Interaction) opens the app's own month pop-up
-with ISO week numbers (`clock-windows::calendar`) instead of the Windows calendar. It is
+with ISO week numbers (`clock-windows::calendar`) instead of the Windows calendar, in one of
+four [views](#views). It is
 not the default. A left click then no longer opens Windows notifications: Win+N does, as
 does a click on the covered notification area. It has keyboard and screen-reader support
 (below), which nobody has listened to with Narrator yet. With this action:
@@ -51,25 +52,128 @@ does a click on the covered notification area. It has keyboard and screen-reader
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock, appearance or clock format change | Redrawn by the existing clock and signal wake-ups |
-| Another theme or [layout](#layout) is applied in Settings | Redrawn; if its size changed, placed beside the same clock again |
+| Another theme or [layout](#layout) is applied in Settings | Redrawn, with the text of its spacing; if its size changed, placed beside the same clock again |
 | Windows refuses it the focus | Logged, and it stays open without the keyboard. A click on it gives it the keyboard; until then only a second click on the clock closes it |
 | It cannot be created or drawn | Logged, and the Windows calendar opens instead. The overlays stay |
 
 ### Layout
 
-Settings → Interaction has three choices for the pop-up. The default is comfortable
-spacing with every part shown.
+Settings → Interaction has five choices for the pop-up: its spacing, its [view](#views),
+the week numbers, the Today button, and the selected day with Copy. The default is one
+month in comfortable spacing with every part shown.
+
+| Spacing | Window and days at 100% scaling | Text (title, buttons, days, week numbers) |
+| --- | --- | --- |
+| Compact | 280 by 298 pixels, days 32 by 26 | 11, 10, 9 and 8 pt |
+| Comfortable | 302 by 344 pixels, days 34 by 30 | 11, 10, 9 and 8 pt |
+| Large | 392 by 454 pixels, days 44 by 40, buttons 36 high | 14, 13, 12 and 11 pt |
+
+Where the chosen spacing does not fit, the pop-up uses the largest smaller one that does,
+and compact if none does. It fits when the whole window is inside the work area of the
+clock's display with the 8 pixel gap (at 100%) beside the clock, without covering it. This
+is decided at opening and when Settings are applied to an open pop-up; the saved choice
+does not change.
+
+Sizes are of one month with week numbers. Without them the window is 240, 262 and 340
+pixels wide, as high as before.
 
 | Choice | Effect |
 | --- | --- |
-| Compact spacing | Smaller cells and margins: the window is 280 by 298 pixels at 100% scaling instead of 302 by 344, and days are 32 by 26 |
+| Show week numbers off | The `Wk` header, the numbers and the line beside them are left out, and the window is narrower by that column. The week still starts on Monday |
 | Show Today button off | The button is left out. **T** still goes to today |
 | Show selected day and Copy off | Both are left out. **Ctrl+C** still copies the selected day |
 
-The window ends below the last part shown; without both there is no footer or divider.
+The window ends below the last part shown; without both the Today button and the selected
+day there is no footer or divider. Hiding week numbers changes only the pop-up: a selected
+day whose format has an ISO week still shows it.
 A hidden part is not drawn, cannot be clicked, is passed over by Tab and is not in the UI
 Automation tree. If it had the keyboard when the choice was applied, the keyboard moves to
 the selected day.
+
+### Views
+
+| View | Shows | Months are told apart by |
+| --- | --- | --- |
+| One month (default) | Six weeks of the selected day's month | Dimmed days of the neighbouring months |
+| [Continuous weeks](#tall-views) | Ten weeks in one grid | A strip of month names, a stepped line and dimming |
+| [Months, stacked](#tall-views) | Ten rows of the previous, current and next month below each other | A heading per month and dimming |
+| [Months, side by side](#months-side-by-side) | Three whole months beside each other | A title per month |
+
+**Where a view does not fit.** A view other than one month is shown only if the window
+fits beside the clock (as above) in the chosen spacing. Otherwise the pop-up shows one
+month, in the chosen spacing or the largest smaller one that fits, and compact if none
+does. So the view gives way before the spacing: large spacing on a display without room
+for a large tall view shows one large month, not a comfortable tall one. A narrow or short
+display, a side taskbar or a high scaling can all leave too little room. It is decided at
+opening and when Settings are applied to an open pop-up; the saved choice does not change.
+
+#### Tall views
+
+Both tall views always have ten rows of days, so the window keeps its height while the
+month changes. The current month is the selected day's; days of other months are dimmed
+(in high contrast, where dimmed text has the same color, they are smaller). Selecting a
+day of another month, by a click, a key, a button, the wheel or Today, makes that month
+current and rebuilds the rows around it, as in one month.
+
+| Spacing | Continuous weeks | Without week numbers | Months, stacked | Without week numbers |
+| --- | --- | --- | --- | --- |
+| Compact | 300 by 402 pixels | 260 by 402 | 280 by 468 | 240 by 468 |
+| Comfortable | 326 by 464 pixels | 286 by 464 | 302 by 542 | 262 by 542 |
+| Large | 422 by 614 pixels | 370 by 614 | 392 by 716 | 340 by 716 |
+
+Sizes are at 100% scaling with every other part shown.
+
+**Continuous weeks** are the six rows of one month with two more weeks before and after.
+A strip left of the week numbers has one segment per month with its name, reading from
+bottom to top, and the current month's segment is emphasized. A week belongs to the month
+of its Thursday, as ISO weeks belong to a year. The name has its year where that fits the
+segment, and always in January; otherwise it is the short name, and it is cut at the
+segment's edges with a font too wide even for that. A line along the cell edges steps
+between the days of two months at each 1st. The strip stays with week numbers hidden.
+
+**Months, stacked** have the weekday headers once, at the top, and a heading with month
+and year before the rows of each month. The current month has all its 4 to 6 rows. The
+rest of the ten are split between the previous month's last weeks and the next month's
+first ones, with the larger half before. A month shows only its own days; the other cells
+are blank, as [side by side](#months-side-by-side).
+
+At the ends of the supported range (January 1900 and December 9998) the rows before or
+after it are still shown, with their days disabled.
+
+#### Months, side by side
+
+The previous and next month are beside the selected day's, which is in the middle when the
+pop-up opens. Each month has its title, weekday headers and week numbers. There is one
+selected day, one pair of month buttons, at the right, and one footer. Spacing and hidden
+parts apply to all three.
+
+| Spacing | With week numbers | Without |
+| --- | --- | --- |
+| Compact | 840 by 298 pixels | 720 by 298 |
+| Comfortable | 906 by 344 pixels | 786 by 344 |
+| Large | 1176 by 454 pixels | 1020 by 454 |
+
+Sizes are at 100% scaling with every other part shown.
+
+**Blank days.** A month shows only its own days. The cells before its first and after its
+last day are empty: nothing is drawn, a click does nothing and no element is there. So each
+date is on screen once. A week that spans two months has its number beside both, and a row
+without a day of its month has none.
+
+**When the months move.** A new day that is on screen is selected where it is; the months
+move only to keep the selected day on screen.
+
+| Change | The months |
+| --- | --- |
+| A click, an arrow key, Home or End to a day on screen | Stay |
+| An arrow key, Home or End past the first or last month | Move by one, so that the new day's month is the first or last |
+| Previous or next month (button, wheel or Page Up / Page Down) | All move by one, and the selected day with them, in the same place among the three |
+| Previous or next year | The same, by twelve |
+| Today, **T**, or midnight following today | Stay if today's month is on screen. Otherwise it is put in the middle |
+| This view chosen, or given room, while open | The selected day's month is in the middle |
+
+At the ends of the supported range three real months are still shown, with the selected
+day's month at the side.
 
 ### The selected day
 
@@ -86,8 +190,8 @@ out lines with a time. Only **Copy** and Ctrl+C copy; selecting a day never does
 | It failed | The box says why, and whether the clipboard was cleared, instead of the day, until then |
 
 With the selected day hidden, a copy that worked shows nothing; the copy status still
-tells a screen reader. A failed copy is also written in place of the month title, until
-another day is selected.
+tells a screen reader. A failed copy is also written in place of the month title (side by side, that of the
+selected day's month), until another day is selected.
 
 There is no timer behind the confirmation. Copying uses the same clipboard code as
 **Copy diagnostics**: it waits at most about 40 ms for another program to let go.
@@ -103,7 +207,7 @@ day when the grid has the keyboard. A mouse press moves the keyboard to what was
 | --- | --- |
 | Arrow keys (grid) | Previous or next day; the same day in the previous or next week |
 | Home / End (grid) | First or last day of the week |
-| Page Up / Page Down (grid) | Previous or next month |
+| Page Up / Page Down (grid) | Previous or next month; side by side, [all move](#months-side-by-side) |
 | Shift or Ctrl with Page Up / Page Down (grid) | Previous or next year |
 | Enter or Space (button) | Presses it |
 | T | Today |
@@ -113,6 +217,17 @@ day when the grid has the keyboard. A mouse press moves the keyboard to what was
 The date keys act only while the grid has the keyboard, as in the
 [ARIA date-grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/);
 T, Ctrl+C and Escape belong to the window and act everywhere.
+
+The month buttons show left and right arrows, and up and down arrows in the tall views;
+their names, places and keys are the same in every view.
+
+### Mouse wheel
+
+In every view one notch of the wheel over the pop-up moves one month, as the month
+buttons do: away from the user to the previous month. Smaller turns, as a precision
+touchpad sends, add up to a notch; turning back drops what was left, and so does closing.
+Several notches in one message move several months and draw once. The keyboard stays
+where it is.
 
 ### Screen reader
 
@@ -128,15 +243,35 @@ The pop-up has its own UI Automation provider (`calendar/tree.rs` says what ther
 | ├─ Copy status (Text, polite live region) | `Copied to the clipboard.` or why not; empty and out of the control view before a copy | |
 | └─ Grid (Calendar), 6 rows by 7 columns | `December 2026` | Grid, Table, Selection (one day, required) |
 | &nbsp;&nbsp;&nbsp;├─ Column headers (HeaderItem) | `Monday` to `Sunday` | |
-| &nbsp;&nbsp;&nbsp;├─ Row headers (HeaderItem) | `Week 49` | |
-| &nbsp;&nbsp;&nbsp;└─ 42 days (DataItem) | `Tuesday 13 October 2026, week 42` (today adds `, today`) | GridItem, TableItem, SelectionItem |
+| &nbsp;&nbsp;&nbsp;├─ Row headers (HeaderItem), unless hidden | `Week 49` | |
+| &nbsp;&nbsp;&nbsp;└─ 42 days (DataItem) | `Tuesday 13 October 2026, week 42` (today adds `, today`; without week numbers, no `, week 42`) | GridItem, TableItem, SelectionItem |
+
+Continuous weeks have one grid too, with 10 rows and 70 days. Its strip is one Text element
+for each month, named like `November 2026`, before the first week of that month; the days'
+names are unchanged, so no date is read twice.
+
+Side by side there are three titles, then the two buttons, then three grids, one per month
+and named after it. Stacked months have the one month title and also three grids named
+after their months:
+
+| | One month | Stacked and side by side |
+| --- | --- | --- |
+| Days of a grid | 42, including the neighbouring months' | Its month's alone |
+| Row count | 6 | The rows on screen that hold a day of the month: stacked, those listed above; side by side, 4 to 6 |
+| Cells without a day | None | Before the first day and after the last; the grid returns no element for them, and a hit there is the grid |
+| Week header | Before each row, named by the row's week | The same, for rows that hold a day of the month; a week that spans two months has one in each grid |
+| Column headers | Above the grid | Stacked, every grid's are the one row at the top |
+| Selection | One day, required | Only the grid that holds the selected day has a selection, and requires one; that grid alone is keyboard focusable |
+| Title and grid identity | The same elements whatever month they show | Each grid, and side by side each title, is identified by its month; a held one for a month no longer on screen is not available |
 
 The window, the month title and both month buttons come before the grid. After it come
 **Today**, the selected day, **Copy** and the copy status, so the buttons are in the order
 of Tab. [Hidden parts](#layout) are not listed; the copy status stays, because it says how
 Ctrl+C went. Keyboard focus is reported on the focused button or, for the grid, on
 the selected day. A day or week header is identified by its date, so another month is made
-of other elements; days past the supported range are disabled.
+of other elements; days past the supported range are disabled. With week numbers hidden,
+the table has no row headers, and a week header that a client still holds is no longer
+available.
 
 One change raises one announcement:
 
@@ -144,12 +279,15 @@ One change raises one announcement:
 | --- | --- |
 | Tab, or a press on another control | Focus changed |
 | Another day on the grid, in this month or another | Focus changed and ElementSelected, both on the day |
-| Another month while a button has the keyboard | LiveRegionChanged on the month title |
+| Another month while a button has the keyboard | LiveRegionChanged on the month title, side by side that of the selected day's month |
 | Another day of the same month while a button has the keyboard | ElementSelected |
 | A copy, successful or not, each time | LiveRegionChanged on the copy status |
-| Parts hidden or shown while open | StructureChanged on the window, and focus changed if the focused part went |
+| Parts hidden or shown while open | StructureChanged on the window, also on the grid for week numbers, and focus changed if the focused part went |
 
-Another month also raises StructureChanged on the grid, and a client's Invoke raises
+The wheel raises the same events. Another month also raises StructureChanged on the grid.
+Where there are several grids, the months moving raises StructureChanged on the window, and
+also on a grid that stays with other rows; so does a change of view. Hiding week numbers
+also raises it on each grid. A client's Invoke raises
 Invoked. Events are raised only while `UiaClientsAreListening`, and the provider is
 created only when a client asks or listens, so without one there is no extra work. Calls
 arrive on other threads: they read a copy of the pop-up's state, and Invoke, Select and

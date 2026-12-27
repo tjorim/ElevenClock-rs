@@ -1,7 +1,8 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    CalendarOptions, CalendarTheme, ClickAction, ClockLocation, FontColor, Monitors, Preferences,
-    PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
+    CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction, ClockLocation,
+    FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
+    ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -74,6 +75,7 @@ pub struct StoredPreferences {
     preferences: ValidatedPreferences,
     first_run_completed: bool,
     updates: UpdateHistory,
+    template_links_declined: bool,
     needs_migration: bool,
 }
 impl Default for StoredPreferences {
@@ -84,6 +86,7 @@ impl Default for StoredPreferences {
                 .expect("built-in defaults are valid"),
             first_run_completed: false,
             updates: UpdateHistory::default(),
+            template_links_declined: false,
             needs_migration: false,
         }
     }
@@ -108,6 +111,8 @@ pub struct PreferenceSession<S> {
     store: S,
     active: StoredPreferences,
     load_error: Option<StoreError>,
+    /// Kept when it could not be saved, so the question is not repeated in this run.
+    declined_unsaved: bool,
 }
 impl<S: PreferencesStore> PreferenceSession<S> {
     pub fn open(mut store: S) -> Self {
@@ -129,6 +134,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             store,
             active,
             load_error,
+            declined_unsaved: false,
         }
     }
     pub fn update_history(&self) -> &UpdateHistory {
@@ -144,6 +150,23 @@ impl<S: PreferencesStore> PreferenceSession<S> {
         }
         let mut next = self.active.clone();
         next.updates = updates;
+        self.store.save(&next)?;
+        self.active = next;
+        Ok(())
+    }
+    /// The user answered No to turning template links on.
+    pub fn template_links_declined(&self) -> bool {
+        self.declined_unsaved || self.active.template_links_declined
+    }
+    /// Remember that answer. Saves the committed preferences with it, so an unsaved
+    /// draft is neither applied nor lost; nothing is written while saving is blocked.
+    pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
+        self.declined_unsaved = true;
+        if self.load_error.is_some() {
+            return Err(StoreError::RecoveryRequired);
+        }
+        let mut next = self.active.clone();
+        next.template_links_declined = true;
         self.store.save(&next)?;
         self.active = next;
         Ok(())
@@ -193,6 +216,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             preferences,
             first_run_completed,
             updates: self.active.updates.clone(),
+            template_links_declined: self.template_links_declined(),
             needs_migration: false,
         };
         self.store.save(&next)?;
@@ -308,12 +332,22 @@ struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background_color: Option<[u8; 3]>,
     // Also version 14: the calendar's layout. All absent in the default one.
+    // "compact" or "large"; read like the theme, so that anything else costs only
+    // the spacing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    calendar_compact: Option<bool>,
+    calendar_spacing: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_hide_today: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_hide_selected_day: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_hide_week_numbers: Option<bool>,
+    // "continuous", "stacked" or "side_by_side"; read like the spacing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_view: Option<serde_json::Value>,
+    // Also version 14: the user declined template links. Stored only when so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_links_declined: Option<bool>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -383,9 +417,21 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .and_then(CalendarTheme::from_stored)
                 .unwrap_or_default(),
             calendar_options: CalendarOptions {
-                compact: doc.calendar_compact.unwrap_or(false),
+                spacing: doc
+                    .calendar_spacing
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(CalendarSpacing::from_stored)
+                    .unwrap_or_default(),
                 hide_today: doc.calendar_hide_today.unwrap_or(false),
                 hide_selected_day: doc.calendar_hide_selected_day.unwrap_or(false),
+                hide_week_numbers: doc.calendar_hide_week_numbers.unwrap_or(false),
+                view: doc
+                    .calendar_view
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(CalendarView::from_stored)
+                    .unwrap_or_default(),
             },
             extra_width_dip: doc.extra_width_dip.unwrap_or(0),
             x_offset_dip: doc.x_offset_dip.unwrap_or(0),
@@ -413,6 +459,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         preferences,
         first_run_completed: doc.first_run_completed,
         updates: doc.updates.unwrap_or_default(),
+        template_links_declined: doc.template_links_declined.unwrap_or(false),
         needs_migration: version != VERSION,
     })
 }
@@ -468,9 +515,12 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         pin_to_desktop: p.pin_to_desktop().then_some(true),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
         calendar_theme: p.calendar_theme().stored().map(Into::into),
-        calendar_compact: p.calendar_options().compact.then_some(true),
+        calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),
         calendar_hide_today: p.calendar_options().hide_today.then_some(true),
         calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
+        calendar_hide_week_numbers: p.calendar_options().hide_week_numbers.then_some(true),
+        calendar_view: p.calendar_options().view.stored().map(Into::into),
+        template_links_declined: value.template_links_declined.then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -996,6 +1046,52 @@ mod tests {
     }
 
     #[test]
+    fn a_declined_link_offer_is_saved_alone_and_kept_by_later_saves() {
+        let bytes =
+            include_bytes!("../tests/fixtures/preferences/v14-template-links-declined.json");
+        let stored = decode(bytes).unwrap();
+        assert!(stored.template_links_declined && !stored.needs_migration);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let (_dir, store) = temporary();
+        let path = store.path.clone();
+        let mut session = PreferenceSession::open(store);
+        session.apply(changed()).unwrap();
+        let written = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        };
+        let before = written(&path);
+        assert_eq!(before.get("template_links_declined"), None);
+        session.decline_template_links().unwrap();
+        let mut expected = before;
+        expected["template_links_declined"] = true.into();
+        assert_eq!(written(&path), expected);
+        session.apply(Preferences::default()).unwrap();
+        let reopened = PreferenceSession::open(LocalPreferencesStore::temporary(path));
+        assert!(reopened.template_links_declined());
+    }
+
+    #[test]
+    fn a_declined_link_offer_is_not_written_while_saving_is_blocked() {
+        for source in [&br#"{"version":999}"#[..], b"damaged"] {
+            let (_dir, store) = temporary();
+            fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+            fs::write(&store.path, source).unwrap();
+            let path = store.path.clone();
+            let mut session = PreferenceSession::open(store);
+            assert!(session.decline_template_links().is_err());
+            assert!(session.template_links_declined());
+            assert_eq!(fs::read(&path).unwrap(), source);
+        }
+        let mut failed = PreferenceSession::open(FailingStore(MemoryPreferencesStore::default()));
+        assert!(failed.decline_template_links().is_err());
+        assert!(failed.template_links_declined());
+    }
+
+    #[test]
     fn style_fields_round_trip_and_old_versions_default_them() {
         // v1 files decode with the default style and no custom color.
         let stored = decode(include_bytes!(
@@ -1406,9 +1502,11 @@ mod tests {
         assert_eq!(
             stored.preferences.calendar_options(),
             CalendarOptions {
-                compact: true,
+                spacing: CalendarSpacing::Compact,
                 hide_today: true,
                 hide_selected_day: true,
+                hide_week_numbers: true,
+                view: CalendarView::SideBySide,
             }
         );
         assert_eq!(
@@ -1422,10 +1520,79 @@ mod tests {
             CalendarOptions::default()
         );
         // Each choice is its own, and only a chosen one is written.
+        for spacing in CalendarSpacing::ALL {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            if let Some(name) = spacing.stored() {
+                doc["calendar_spacing"] = name.into();
+            }
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(one.preferences.calendar_options().spacing, spacing);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{spacing:?}"
+            );
+        }
+        for view in CalendarView::ALL {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            if let Some(name) = view.stored() {
+                doc["calendar_view"] = name.into();
+            }
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(one.preferences.calendar_options().view, view);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{view:?}"
+            );
+        }
+        // An unknown view is one month, and everything else stays.
+        for bad in [
+            serde_json::json!("sideways"),
+            serde_json::json!("month "),
+            serde_json::json!(true),
+            serde_json::json!(["stacked"]),
+            serde_json::Value::Null,
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            doc["calendar_view"] = bad.clone();
+            let options = decode(&serde_json::to_vec(&doc).unwrap())
+                .unwrap()
+                .preferences
+                .calendar_options();
+            assert_eq!(options.view, CalendarView::Month, "{bad}");
+            assert_eq!(options.spacing, CalendarSpacing::Compact, "{bad}");
+            assert!(options.hide_today && options.hide_week_numbers, "{bad}");
+        }
+        // Unknown names and other kinds of value: the spacing is dropped and
+        // everything else stays.
+        for bad in [
+            serde_json::json!("huge"),
+            serde_json::json!("comfortable "),
+            serde_json::json!(true),
+            serde_json::json!({"name": "large"}),
+            serde_json::Value::Null,
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            doc["calendar_spacing"] = bad.clone();
+            let stored = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(
+                stored.preferences.calendar_options(),
+                CalendarOptions {
+                    spacing: CalendarSpacing::Comfortable,
+                    hide_today: true,
+                    hide_selected_day: true,
+                    hide_week_numbers: true,
+                    view: CalendarView::SideBySide,
+                },
+                "{bad}"
+            );
+            assert_eq!(stored.preferences.font_size_pt(), 24, "{bad}");
+        }
         for field in [
-            "calendar_compact",
             "calendar_hide_today",
             "calendar_hide_selected_day",
+            "calendar_hide_week_numbers",
         ] {
             let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
             doc[field] = true.into();
@@ -1601,6 +1768,7 @@ mod tests {
             preferences: changed().validate().unwrap(),
             first_run_completed: true,
             updates: UpdateHistory::default(),
+            template_links_declined: false,
             needs_migration: false,
         };
         assert!(
