@@ -432,8 +432,8 @@ try {
     Click 'Repair'
     Assert-Soon { (Get-Registered) -eq $expectedCommand } 'Repair must point the entry at this executable'
     Assert-Soon { (Says-Text 'ElevenClock-rs starts when you sign in*') -and -not (Find-Element $window 'Repair') } 'Repair must go away once it worked'
-    # The button is gone: the keyboard goes back to the page's entry in the list.
-    Assert-Soon { (Get-Focused) -eq 'General' } "Keyboard focus after Repair was on $(Get-Focused)"
+    # The button is gone: the keyboard moves to the switch it belonged to.
+    Assert-Soon { (Get-Focused) -eq 'Start with Windows' } "Keyboard focus after Repair was on $(Get-Focused)"
     # Windows' own startup list can switch the entry off; the page says so and can undo it.
     if (-not (Test-Path $approvedKey)) { New-Item -Path $approvedKey -Force | Out-Null }  # absent on a clean account
     Set-ItemProperty -Path $approvedKey -Name $startupName -Type Binary -Value ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
