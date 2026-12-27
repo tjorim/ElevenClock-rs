@@ -42,7 +42,7 @@ Updates and removal
   Do not install the normal installer alongside this managed copy.
 
 Your data and optional organization reporting
-  Preferences and logs are stored in %LOCALAPPDATA%\ElevenClock-rs.
+  Preferences, calendar themes and logs are stored in %LOCALAPPDATA%\ElevenClock-rs.
   Organization reporting is off unless your deployment manager enables it.
   When enabled, launcher observations can include your Windows account name/SID,
   a generated installation ID, observation time, app/launcher versions and fixed

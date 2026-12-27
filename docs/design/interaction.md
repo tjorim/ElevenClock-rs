@@ -138,11 +138,29 @@ window is destroyed the provider is disconnected; later calls return
 
 The window, its class and its Direct2D surface exist only while it is open, and it
 has no timer. Its colors are one set (`CalendarColors`): the two system colors under
-high contrast, otherwise the light or dark set that matches the clock's text,
-including *Match taskbar*.
+high contrast, otherwise those of the chosen theme, or with *Follow the clock* (the
+default) the light or dark set that matches the clock's text, including *Match taskbar*.
+
+### Themes
+
+The [theme format](../calendar-themes.md) is described for users. In the code
+(`clock-windows::calendar::themes`):
+
+| Case | What happens |
+| --- | --- |
+| *Follow the clock*, or high contrast | No theme file or folder is read |
+| A theme file is chosen | It is read once when the calendar opens; a change shows at the next opening |
+| Another theme is applied while the calendar is open | The open calendar is redrawn with it |
+| The file is missing or invalid | The calendar follows the clock; the log says why, without a name or path |
+
+Theme files are untrusted: size, number of files and name lengths are capped, only
+regular files directly in the folder are opened, never through a link, and the saved
+choice is one checked file name, so it cannot point anywhere else. There is no folder
+watcher, polling or timer.
 
 The development example `calendar_popup` in `clock-app` opens the window without the
-clock, for desktop tests; its flags are listed at the top of the source.
+clock, for desktop tests; its flags, including `--theme` and `--theme-file`, are listed
+at the top of the source.
 `scripts/test-rust-calendar.ps1` drives it in CI with keys, clicks and a UI Automation
 client.
 

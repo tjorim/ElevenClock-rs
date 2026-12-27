@@ -67,7 +67,9 @@ The script cannot see timer-wake or discovery rates.
   also chooses it in Settings, then opens it from the real clock with a mouse click and
   with UI Automation Invoke. The pop-up check copies the selected day with clicks, keys
   and UI Automation Invoke and reads the clipboard back, also while the script holds the
-  clipboard. It does not check that the copy announcement reaches a client, how cut-off
+  clipboard. It also draws each built-in theme, a theme file and a broken one, and the
+  Settings check chooses themes and opens the themes folder. It does not check theme
+  fonts wider than the usual one, or a changed file at a second opening. It does not check that the copy announcement reaches a client, how cut-off
   text looks, or pasting into other programs. Not tested: Narrator, high contrast on a
   real screen, 200% scaling, several displays and a real Windows 11 PC.
 - **Managed ZIP.** The launcher flow (deploy, managed mode, launcher startup entry,

@@ -4084,6 +4084,24 @@ fn an_open_popup_follows_a_changed_clock_format() {
 }
 
 #[test]
+fn an_open_popup_follows_a_newly_applied_theme() {
+    let mut runtime = popup_open();
+    let theme = clock_core::CalendarTheme::BuiltIn(clock_core::BuiltInTheme::Plum);
+    apply(
+        &mut runtime,
+        Preferences {
+            calendar_theme: theme.clone(),
+            ..app_calendar()
+        },
+    );
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(look.calendar_theme, theme);
+}
+
+#[test]
 fn a_popup_that_cannot_open_falls_back_to_the_windows_calendar_and_keeps_the_clock() {
     let mut runtime = with_popup();
     runtime.platform.popup_fails = true;

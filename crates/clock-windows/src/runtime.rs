@@ -38,9 +38,9 @@ use crate::{
     theme::{AppearanceTracker, SystemAppearance},
 };
 use clock_core::{
-    ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event, HiddenReason,
-    Monitors, OverlayState, PhysicalRect, ShellGeneration, State, TaskbarKey, TaskbarSnapshot,
-    TaskbarVisibility, TextStyle, Theme, ValidatedPreferences, reduce,
+    CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event,
+    HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State, TaskbarKey,
+    TaskbarSnapshot, TaskbarVisibility, TextStyle, Theme, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -346,6 +346,8 @@ pub struct PopupLook {
     pub appearance: SystemAppearance,
     /// The clock's format, for the selected day.
     pub format: CompiledFormat,
+    /// The chosen theme. A theme file is read by the platform, once per opening.
+    pub calendar_theme: CalendarTheme,
 }
 
 /// Which of a taskbar's overlay windows was clicked.
@@ -1738,6 +1740,7 @@ impl<P: Platform> Runtime<P> {
             theme: self.state().preferences().theme(),
             appearance: self.tracker.current(),
             format: self.state().preferences().format().clone(),
+            calendar_theme: self.state().preferences().calendar_theme().clone(),
         }
     }
 

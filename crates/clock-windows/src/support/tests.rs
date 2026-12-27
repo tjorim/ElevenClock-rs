@@ -643,3 +643,29 @@ fn the_update_policy_is_one_fixed_phrase_and_changes_nothing_else() {
         }
     }
 }
+
+#[test]
+fn a_theme_that_cannot_be_read_leaves_no_file_name_or_path_in_the_report() {
+    use crate::calendar::themes;
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("PrivateFolder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("PrivateTheme.json"),
+        r#"{"version":1,"PrivateField":1}"#,
+    )
+    .unwrap();
+    let name = clock_core::ThemeFileName::new("PrivateTheme.json").unwrap();
+    let error = themes::load(&folder, &name).unwrap_err();
+    let line = themes::fallback_message(error);
+    let text = report(&environment(), &diagnostics(Vec::new()), generated())
+        + &log_section(std::slice::from_ref(&line));
+    assert_eq!(
+        line,
+        "calendar theme not used, following the clock: a field is missing, unknown or \
+         repeated, or has the wrong kind of value"
+    );
+    for hidden in ["Private", ".json", &directory.path().to_string_lossy()] {
+        assert!(!text.contains(hidden), "{hidden} is in the report:\n{text}");
+    }
+}

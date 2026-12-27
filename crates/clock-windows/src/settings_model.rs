@@ -19,9 +19,9 @@ use crate::{
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor, FormatError,
-    FormatErrorKind, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme,
-    ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
+    CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor,
+    FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError, TextAlignment,
+    TextStyle, Theme, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -87,6 +87,8 @@ pub struct Draft {
     pub click: ClickChoice,
     /// The launch path text; only meaningful with [`ClickChoice::Launch`].
     pub click_path: String,
+    /// The ElevenClock calendar's colors.
+    pub calendar_theme: CalendarTheme,
     /// Extra clock width in 96-DPI pixels, as typed.
     pub extra_width: String,
     /// Horizontal clock offset in 96-DPI pixels, as typed.
@@ -125,6 +127,7 @@ impl Draft {
                 ClickAction::Launch(path) => path.clone(),
                 ClickAction::Calendar | ClickAction::AppCalendar => String::new(),
             },
+            calendar_theme: preferences.calendar_theme.clone(),
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
             clock_on_left: preferences.clock_on_left,
@@ -183,6 +186,7 @@ impl Draft {
                 ClickChoice::AppCalendar => ClickAction::AppCalendar,
                 ClickChoice::Launch => ClickAction::Launch(self.click_path.clone()),
             },
+            calendar_theme: self.calendar_theme.clone(),
             extra_width_dip: self.extra_width().ok()?,
             x_offset_dip: self.x_offset().ok()?,
             clock_on_left: self.clock_on_left,
@@ -205,6 +209,7 @@ impl Draft {
             && self.cover_notifications == other.cover_notifications
             && self.click == other.click
             && self.click_path.trim() == other.click_path.trim()
+            && self.calendar_theme == other.calendar_theme
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
@@ -390,6 +395,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_click(&mut self, click: ClickChoice) {
         self.draft.click = click;
+    }
+    pub fn set_calendar_theme(&mut self, theme: CalendarTheme) {
+        self.draft.calendar_theme = theme;
     }
     pub fn set_click_path(&mut self, text: &str) {
         self.draft.click_path = text.to_owned();
@@ -1265,6 +1273,30 @@ mod tests {
         // Reset stages the Windows calendar, the default.
         c.reset_to_defaults();
         assert_eq!(c.draft().click, ClickChoice::Calendar);
+    }
+
+    #[test]
+    fn the_calendar_theme_is_applied_with_the_other_settings() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        let theme = CalendarTheme::BuiltIn(clock_core::BuiltInTheme::Forest);
+        c.set_calendar_theme(theme.clone());
+        assert!(c.is_dirty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert_eq!(*applied.calendar_theme(), theme);
+        assert!(!c.is_dirty());
+        // A file that does not exist does not block Apply: the calendar falls back.
+        let missing = CalendarTheme::File(clock_core::ThemeFileName::new("gone.json").unwrap());
+        c.set_calendar_theme(missing.clone());
+        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(ref applied) if *applied.calendar_theme() == missing
+        ));
+        c.reset_to_defaults();
+        assert_eq!(c.draft().calendar_theme, CalendarTheme::FollowClock);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use super::{
     DAY_FONT_PT, DayLine, Focus, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome,
     handle_click, handle_key, header_title, place_popup,
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
+    themes::CalendarStyle,
     tree::{Action, Snapshot, notices},
     weekday_header_label,
 };
@@ -33,6 +34,7 @@ use std::{
     collections::VecDeque,
     marker::PhantomData,
     rc::Rc,
+    sync::Arc,
 };
 use time::Date;
 use windows_core::{PCWSTR, w};
@@ -157,6 +159,8 @@ fn to_d2d_stroke_rect(r: ClientRect, stroke_px: f32) -> D2D_RECT_F {
 struct CalendarFormats {
     dpi: u32,
     font_generation: u64,
+    /// The theme's font, if it names one.
+    family: Option<Arc<str>>,
     header: IDWriteTextFormat,
     button: IDWriteTextFormat,
     caption: IDWriteTextFormat,
@@ -166,29 +170,40 @@ struct CalendarFormats {
     value: IDWriteTextFormat,
 }
 impl CalendarFormats {
-    fn create(renderer: &Renderer, dpi: u32) -> Result<Self, RenderError> {
+    fn create(
+        renderer: &Renderer,
+        dpi: u32,
+        family: Option<Arc<str>>,
+    ) -> Result<Self, RenderError> {
         let make = |pt: u8, bold: bool, alignment: TextAlignment| {
             let px = font_size_px(pt, dpi).ok_or(RenderError::InvalidScale)?;
-            renderer.text_format(
-                px,
-                TextStyle {
-                    bold,
-                    italic: false,
-                    alignment,
-                },
-            )
+            let style = TextStyle {
+                bold,
+                italic: false,
+                alignment,
+            };
+            match &family {
+                Some(family) => renderer.text_format_family(family, px, style),
+                None => renderer.text_format(px, style),
+            }
         };
         let value = make(DAY_FONT_PT, false, TextAlignment::Left)?;
         renderer.trim_with_ellipsis(&value)?;
+        let header = make(HEADER_FONT_PT, true, TextAlignment::Left)?;
+        // A theme's font may be wider than the fonts the layout was made for.
+        if family.is_some() {
+            renderer.trim_with_ellipsis(&header)?;
+        }
         Ok(Self {
             value,
             dpi,
             font_generation: renderer.font_generation(),
-            header: make(HEADER_FONT_PT, true, TextAlignment::Left)?,
+            header,
             button: make(BUTTON_FONT_PT, false, TextAlignment::Center)?,
             caption: make(CAPTION_FONT_PT, false, TextAlignment::Center)?,
             day: make(DAY_FONT_PT, false, TextAlignment::Center)?,
             day_bold: make(DAY_FONT_PT, true, TextAlignment::Center)?,
+            family,
         })
     }
 }
@@ -198,6 +213,8 @@ struct PaintKey {
     state: CalendarState,
     day: DayLine,
     colors: CalendarColors,
+    family: Option<Arc<str>>,
+    corner_radius_px: i32,
     dpi: u32,
     size: PixelSize,
     hover: Option<HitTarget>,
@@ -287,13 +304,17 @@ impl CalendarSurface {
         ))
     }
 
-    fn ensure_formats(&mut self, renderer: &Renderer, dpi: u32) -> Result<(), RenderError> {
-        let matching = self
-            .formats
-            .as_ref()
-            .is_some_and(|f| f.dpi == dpi && f.font_generation == renderer.font_generation());
+    fn ensure_formats(
+        &mut self,
+        renderer: &Renderer,
+        dpi: u32,
+        family: Option<Arc<str>>,
+    ) -> Result<(), RenderError> {
+        let matching = self.formats.as_ref().is_some_and(|f| {
+            f.dpi == dpi && f.font_generation == renderer.font_generation() && f.family == family
+        });
         if !matching {
-            self.formats = Some(CalendarFormats::create(renderer, dpi)?);
+            self.formats = Some(CalendarFormats::create(renderer, dpi, family)?);
         }
         Ok(())
     }
@@ -305,14 +326,16 @@ impl CalendarSurface {
         renderer: &Renderer,
         state: &CalendarState,
         day: &DayLine,
-        colors: CalendarColors,
+        style: &CalendarStyle,
         layout: &CalendarLayout,
         input: InputState,
     ) -> Result<bool, RenderError> {
         let key = PaintKey {
             state: *state,
             day: day.clone(),
-            colors,
+            colors: style.colors,
+            family: style.font.clone(),
+            corner_radius_px: layout.corner_radius_px,
             dpi: layout.dpi,
             size: layout.size,
             hover: input.hover,
@@ -324,10 +347,10 @@ impl CalendarSurface {
         if self.painted.as_ref() == Some(&key) && self.target.is_some() {
             return Ok(false);
         }
-        self.ensure_formats(renderer, layout.dpi)?;
+        self.ensure_formats(renderer, layout.dpi, style.font.clone())?;
 
         for attempt in 0..2 {
-            match self.draw(renderer, state, day, colors, layout, input) {
+            match self.draw(renderer, state, day, style.colors, layout, input) {
                 Ok(()) => {
                     self.painted = Some(PaintKey {
                         device_generation: self.device_generation,
@@ -613,7 +636,7 @@ impl CalendarSurface {
                         } else {
                             rect.inset(layout.border_px + layout.focus_px)
                         };
-                        let inner_rr = to_rounded_rect(inner_rect, (radius - 1.0).max(1.0));
+                        let inner_rr = to_rounded_rect(inner_rect, (radius - 1.0).max(0.0));
                         // The focus frame takes the place of today's ring; bold
                         // text and the bar still mark today.
                         if !has_focus {
@@ -847,7 +870,7 @@ pub struct CalendarPopup {
     state: CalendarState,
     format: CompiledFormat,
     day: DayLine,
-    colors: CalendarColors,
+    style: CalendarStyle,
     layout: CalendarLayout,
     bounds: PhysicalRect,
     hover: Option<HitTarget>,
@@ -865,10 +888,10 @@ impl CalendarPopup {
         renderer: &Renderer,
         anchor: PhysicalRect,
         today: Date,
-        colors: CalendarColors,
+        style: CalendarStyle,
         format: &CompiledFormat,
     ) -> Result<Self, RenderError> {
-        Self::open_with_dismiss(renderer, anchor, today, colors, format, true)
+        Self::open_with_dismiss(renderer, anchor, today, style, format, true)
     }
 
     /// Create, place, paint and show the pop-up beside `anchor`, optionally
@@ -877,7 +900,7 @@ impl CalendarPopup {
         renderer: &Renderer,
         anchor: PhysicalRect,
         today: Date,
-        colors: CalendarColors,
+        style: CalendarStyle,
         format: &CompiledFormat,
         dismiss_on_focus_loss: bool,
     ) -> Result<Self, RenderError> {
@@ -918,7 +941,8 @@ impl CalendarPopup {
             if d == 0 { BASE_DPI } else { d }
         };
         let mut dpi = query_dpi(window.hwnd);
-        let mut layout = CalendarLayout::for_dpi(dpi);
+        let layout_for = |dpi| CalendarLayout::for_dpi(dpi).with_corners(style.corner_radius);
+        let mut layout = layout_for(dpi);
         let mut bounds = place_popup(
             anchor,
             work_area,
@@ -943,7 +967,7 @@ impl CalendarPopup {
         let final_dpi = query_dpi(window.hwnd);
         if final_dpi != dpi {
             dpi = final_dpi;
-            layout = CalendarLayout::for_dpi(dpi);
+            layout = layout_for(dpi);
             bounds = place_popup(
                 anchor,
                 work_area,
@@ -983,7 +1007,7 @@ impl CalendarPopup {
         let mut surface = CalendarSurface::new(window.hwnd);
         // Paint the first frame before exposing the window to avoid a blank flash.
         let input = InputState::default();
-        surface.paint(renderer, &state, &day, colors, &layout, input)?;
+        surface.paint(renderer, &state, &day, &style, &layout, input)?;
 
         // Placing the hidden window may itself report a DPI change.
         let _ = drain_events();
@@ -1021,7 +1045,7 @@ impl CalendarPopup {
             // SAFETY: takes no arguments. On failure there is nothing to wait for.
             let _ = unsafe { DwmFlush() };
             surface.mark_dirty();
-            surface.paint(renderer, &state, &day, colors, &layout, input)?;
+            surface.paint(renderer, &state, &day, &style, &layout, input)?;
         }
 
         snapshot.active = focused && open;
@@ -1035,7 +1059,7 @@ impl CalendarPopup {
             state,
             format: format.clone(),
             day,
-            colors,
+            style,
             layout,
             bounds,
             hover: None,
@@ -1054,7 +1078,7 @@ impl CalendarPopup {
         &mut self,
         renderer: &Renderer,
         today: Date,
-        colors: CalendarColors,
+        style: CalendarStyle,
         format: &CompiledFormat,
     ) -> Result<(), RenderError> {
         let follow = self.state.selected() == self.state.today();
@@ -1062,7 +1086,8 @@ impl CalendarPopup {
         if follow {
             self.state.select(today);
         }
-        self.colors = colors;
+        self.layout = CalendarLayout::for_dpi(self.layout.dpi).with_corners(style.corner_radius);
+        self.style = style;
         self.format = format.clone();
         self.day.reformat(&self.format);
         self.day.follow(&self.format, self.state.selected());
@@ -1090,7 +1115,7 @@ impl CalendarPopup {
             renderer,
             &self.state,
             &self.day,
-            self.colors,
+            &self.style,
             &self.layout,
             InputState {
                 hover: self.hover,
@@ -1466,7 +1491,7 @@ mod tests {
             &renderer,
             default_anchor().unwrap(),
             today,
-            CalendarColors::DARK,
+            CalendarColors::DARK.into(),
             &CompiledFormat::parse("%g%V.%u").unwrap(),
             false,
         )
@@ -1517,7 +1542,7 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         for dpi in [96, 144, 192] {
             let rect = CalendarLayout::for_dpi(dpi).day_text;
-            let formats = CalendarFormats::create(&renderer, dpi).unwrap();
+            let formats = CalendarFormats::create(&renderer, dpi, None).unwrap();
             let long = "Wednesday ".repeat(40);
             for text in [long.clone(), format!("{long}\n{long} \u{2026}")] {
                 let layout = renderer
@@ -1550,7 +1575,7 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         for dpi in [96, 144, 192] {
             let layout = CalendarLayout::for_dpi(dpi);
-            let formats = CalendarFormats::create(&renderer, dpi).unwrap();
+            let formats = CalendarFormats::create(&renderer, dpi, None).unwrap();
             let mut labels = vec![
                 (&formats.button, "\u{2039}", layout.prev_button),
                 (&formats.button, "\u{203A}", layout.next_button),
