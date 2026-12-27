@@ -856,8 +856,15 @@ impl Platform for NativePlatform {
         self.popup = None;
         self.popup_theme = OpeningTheme::default();
         let style = self.popup_style(look);
-        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, style, &look.format)
-            .map_err(|error| error.to_string())?;
+        let popup = CalendarPopup::open(
+            &self.renderer,
+            anchor,
+            look.today,
+            style,
+            look.calendar_options,
+            &look.format,
+        )
+        .map_err(|error| error.to_string())?;
         if !popup.is_open() {
             return Err("it was closed while opening".into());
         }
@@ -874,7 +881,13 @@ impl Platform for NativePlatform {
         let style = self.popup_style(look);
         match &mut self.popup {
             Some(popup) => popup
-                .update(&self.renderer, look.today, style, &look.format)
+                .update(
+                    &self.renderer,
+                    look.today,
+                    style,
+                    look.calendar_options,
+                    &look.format,
+                )
                 .map_err(|error| error.to_string()),
             None => Ok(()),
         }

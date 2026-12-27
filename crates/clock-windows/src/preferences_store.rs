@@ -1,7 +1,7 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    CalendarTheme, ClickAction, ClockLocation, FontColor, Monitors, Preferences, PreferencesError,
-    TextAlignment, TextStyle, Theme, ValidatedPreferences,
+    CalendarOptions, CalendarTheme, ClickAction, ClockLocation, FontColor, Monitors, Preferences,
+    PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -307,6 +307,13 @@ struct Document {
     // Version 14: the clock's background; absent means it follows the theme.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background_color: Option<[u8; 3]>,
+    // Also version 14: the calendar's layout. All absent in the default one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_compact: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_hide_today: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calendar_hide_selected_day: Option<bool>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -375,6 +382,11 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .and_then(serde_json::Value::as_str)
                 .and_then(CalendarTheme::from_stored)
                 .unwrap_or_default(),
+            calendar_options: CalendarOptions {
+                compact: doc.calendar_compact.unwrap_or(false),
+                hide_today: doc.calendar_hide_today.unwrap_or(false),
+                hide_selected_day: doc.calendar_hide_selected_day.unwrap_or(false),
+            },
             extra_width_dip: doc.extra_width_dip.unwrap_or(0),
             x_offset_dip: doc.x_offset_dip.unwrap_or(0),
             clock_on_left: doc.clock_on_left.unwrap_or(false),
@@ -456,6 +468,9 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         pin_to_desktop: p.pin_to_desktop().then_some(true),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
         calendar_theme: p.calendar_theme().stored().map(Into::into),
+        calendar_compact: p.calendar_options().compact.then_some(true),
+        calendar_hide_today: p.calendar_options().hide_today.then_some(true),
+        calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -1380,6 +1395,54 @@ mod tests {
             );
             assert_eq!(stored.preferences.font_size_pt(), 24, "{bad}");
             assert_eq!(*stored.preferences.click_action(), ClickAction::AppCalendar);
+        }
+    }
+
+    #[test]
+    fn the_calendar_layout_is_stored_and_absent_means_the_default() {
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-calendar-layout.json");
+        let stored = decode(bytes).unwrap();
+        assert!(!stored.needs_migration);
+        assert_eq!(
+            stored.preferences.calendar_options(),
+            CalendarOptions {
+                compact: true,
+                hide_today: true,
+                hide_selected_day: true,
+            }
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let plain = include_bytes!("../tests/fixtures/preferences/v14-defaults.json");
+        assert_eq!(
+            decode(plain).unwrap().preferences.calendar_options(),
+            CalendarOptions::default()
+        );
+        // Each choice is its own, and only a chosen one is written.
+        for field in [
+            "calendar_compact",
+            "calendar_hide_today",
+            "calendar_hide_selected_day",
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            doc[field] = true.into();
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{field}"
+            );
+            doc[field] = "yes".into();
+            assert!(
+                matches!(
+                    decode(&serde_json::to_vec(&doc).unwrap()),
+                    Err(StoreError::DamagedData)
+                ),
+                "{field}"
+            );
         }
     }
 

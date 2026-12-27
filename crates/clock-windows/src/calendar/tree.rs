@@ -9,10 +9,10 @@
 //! ├─ "December 2026"          the grid: 6 rows, 7 columns
 //! │  ├─ Monday .. Sunday      column headers
 //! │  └─ per row: "Week 49", then 7 days
-//! ├─ Today
-//! ├─ "2652.7"                 the selected day in the clock format
-//! ├─ Copy
-//! └─ ""                       how the last copy went; a live region
+//! ├─ Today                    unless hidden
+//! ├─ "2652.7"                 the selected day in the clock format, unless hidden
+//! ├─ Copy                     hidden with it
+//! └─ ""                       how the last copy went; a live region, always there
 //! ```
 //!
 //! Days and week headers are identified by their date, not their place, so
@@ -21,6 +21,7 @@ use super::{
     CalendarLayout, ClientRect, DayLine, Focus, HitTarget, PopupOutcome, handle_click, header_title,
 };
 use clock_core::{
+    CalendarOptions,
     calendar::{CalendarDay, CalendarState, DAYS_PER_WEEK, GRID_WEEKS},
     format::{month_name, weekday_name},
 };
@@ -126,6 +127,8 @@ impl Element {
             Self::ColumnHeader(col) => usize::from(col) < DAYS_PER_WEEK,
             Self::WeekHeader(first) => row_of_week(&snapshot.state, first).is_some(),
             Self::Day(date) => cell(&snapshot.state, date).is_some(),
+            Self::Today => !snapshot.layout.options.hide_today,
+            Self::SelectedDay | Self::Copy => !snapshot.layout.options.hide_selected_day,
             _ => true,
         }
     }
@@ -149,7 +152,10 @@ impl Element {
                 Self::SelectedDay,
                 Self::Copy,
                 Self::CopyStatus,
-            ],
+            ]
+            .into_iter()
+            .filter(|element| element.exists(snapshot))
+            .collect(),
             Self::Grid => {
                 let mut children: Vec<_> =
                     (0..DAYS_PER_WEEK as u8).map(Self::ColumnHeader).collect();
@@ -270,14 +276,22 @@ impl Element {
             Self::Day(date) => {
                 cell(&snapshot.state, date).map(|(row, col, _)| layout.day_cells[row][col])
             }
-            Self::Today => Some(layout.today_button),
-            Self::SelectedDay | Self::CopyStatus => Some(layout.day_text),
-            Self::Copy => Some(layout.copy_button),
+            Self::Today => layout.today_button,
+            Self::SelectedDay => layout.day_text,
+            Self::CopyStatus => Some(layout.status_rect()),
+            Self::Copy => layout.copy_button,
         }
     }
 
     /// The deepest element at a client point.
     pub fn at(snapshot: &Snapshot, x: i32, y: i32) -> Self {
+        // Without the selected day, a failed copy is shown over the title.
+        if snapshot.layout.options.hide_selected_day
+            && snapshot.day.failed()
+            && snapshot.layout.status_rect().contains(x, y)
+        {
+            return Self::CopyStatus;
+        }
         [
             Self::Title,
             Self::PreviousMonth,
@@ -395,7 +409,13 @@ impl Action {
     }
 
     /// Apply the request. One that no longer fits the grid does nothing.
-    pub fn apply(self, state: &mut CalendarState, focus: &mut Focus) -> PopupOutcome {
+    /// So does one for a part `options` has hidden since it was posted.
+    pub fn apply(
+        self,
+        state: &mut CalendarState,
+        focus: &mut Focus,
+        options: CalendarOptions,
+    ) -> PopupOutcome {
         let select = |state: &mut CalendarState, date| {
             let shown = cell(state, date).is_some_and(|(.., day)| day.in_range);
             shown && state.select(date)
@@ -404,6 +424,7 @@ impl Action {
             Self::Invoke(element) => {
                 return element
                     .button()
+                    .filter(|target| target.is_shown(options))
                     .map_or(PopupOutcome::Ignored, |target| handle_click(state, target));
             }
             Self::Select(date) => select(state, date),
@@ -417,7 +438,7 @@ impl Action {
                         moved = select(state, date);
                     }
                     _ => {
-                        if let Some(target) = element.button() {
+                        if let Some(target) = element.button().filter(|t| t.is_shown(options)) {
                             *focus = Focus::of(target);
                         }
                     }
@@ -438,6 +459,8 @@ impl Action {
 pub enum Notice {
     /// The grid shows another month: clients must read its children again.
     GridRebuilt,
+    /// Parts were hidden or shown: clients must read the pop-up's children again.
+    PartsChanged,
     Focused(Element),
     Selected(Element),
     /// The month changed while the keyboard was not on the grid, so no day is
@@ -452,6 +475,11 @@ pub enum Notice {
 /// month changed from a button is the month title alone.
 pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
     let mut notices = Vec::new();
+    let (before, after) = (old.layout.options, new.layout.options);
+    if (before.hide_today, before.hide_selected_day) != (after.hide_today, after.hide_selected_day)
+    {
+        notices.push(Notice::PartsChanged);
+    }
     let month = old.state.shown() != new.state.shown();
     if month {
         notices.push(Notice::GridRebuilt);
@@ -592,6 +620,150 @@ mod tests {
         assert!(!Element::Day(d(2027, 3, 1)).exists(&snapshot));
     }
 
+    struct Refuses;
+    impl Clipboard for Refuses {
+        fn set_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Err(ClipboardError {
+                fault: crate::support::ClipboardFault::Busy,
+                replaced: false,
+            })
+        }
+    }
+
+    #[test]
+    fn the_tree_holds_only_what_is_shown() {
+        for bits in 0..8u8 {
+            let options = CalendarOptions {
+                compact: bits & 1 != 0,
+                hide_today: bits & 2 != 0,
+                hide_selected_day: bits & 4 != 0,
+            };
+            let mut snapshot = snapshot(d(2026, 12, 27));
+            snapshot.layout = CalendarLayout::new(144, options);
+            let mut expected = vec![
+                "Month",
+                "PreviousMonth",
+                "NextMonth",
+                "Grid",
+                "Today",
+                "SelectedDay",
+                "Copy",
+                "CopyStatus",
+            ];
+            expected.retain(|id| match *id {
+                "Today" => !options.hide_today,
+                "SelectedDay" | "Copy" => !options.hide_selected_day,
+                _ => true,
+            });
+            let children = Element::Root.children(&snapshot);
+            let ids: Vec<_> = children.iter().map(|c| c.automation_id()).collect();
+            assert_eq!(ids, expected, "{options:?}");
+            for element in [Element::Today, Element::SelectedDay, Element::Copy] {
+                let shown = children.contains(&element);
+                assert_eq!(element.exists(&snapshot), shown, "{options:?}");
+                assert_eq!(element.rect(&snapshot).is_some(), shown, "{options:?}");
+            }
+            for (at, child) in children.iter().enumerate() {
+                assert_eq!(
+                    child.sibling(&snapshot, true),
+                    children.get(at + 1).copied()
+                );
+                if !matches!(child, Element::Grid | Element::CopyStatus) {
+                    let rect = child.rect(&snapshot).unwrap();
+                    assert_eq!(Element::at(&snapshot, rect.left + 1, rect.top + 1), *child);
+                }
+            }
+
+            // A request posted before its part was hidden does nothing.
+            let mut state = snapshot.state;
+            let mut focus = Focus::Grid;
+            state.select(d(2026, 12, 9));
+            for element in [Element::Today, Element::Copy] {
+                if children.contains(&element) {
+                    continue;
+                }
+                for action in [Action::Invoke(element), Action::Focus(element)] {
+                    assert_eq!(
+                        action.apply(&mut state, &mut focus, options),
+                        PopupOutcome::Ignored,
+                        "{options:?} {action:?}"
+                    );
+                }
+            }
+            assert_eq!(focus, Focus::Grid);
+
+            // A copy is still confirmed, or its failure told and, without the
+            // selected day, found where it is shown.
+            let title = snapshot.layout.header_title;
+            let at_title = |snapshot: &Snapshot| Element::at(snapshot, title.left, title.top);
+            let before = snapshot.clone();
+            snapshot.day.copy(&mut Works);
+            assert_eq!(notices(&before, &snapshot), [Notice::CopyAnnounced]);
+            assert!(Element::CopyStatus.is_listed(&snapshot));
+            assert_eq!(at_title(&snapshot), Element::Title);
+            snapshot.day.copy(&mut Refuses);
+            assert_eq!(
+                Element::CopyStatus.name(&snapshot),
+                "The clipboard is in use. Nothing was copied."
+            );
+            assert_eq!(
+                Element::CopyStatus.rect(&snapshot),
+                Some(snapshot.layout.status_rect())
+            );
+            assert_eq!(
+                at_title(&snapshot),
+                if options.hide_selected_day {
+                    Element::CopyStatus
+                } else {
+                    Element::Title
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn hiding_the_focused_part_moves_the_keyboard_to_the_day_and_says_so() {
+        let day = Element::Day(d(2026, 12, 27));
+        for (focus, hidden) in [
+            (
+                Focus::Today,
+                CalendarOptions {
+                    hide_today: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                Focus::Copy,
+                CalendarOptions {
+                    hide_selected_day: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let mut old = snapshot(d(2026, 12, 27));
+            old.focus = focus;
+            let mut new = old.clone();
+            new.layout = CalendarLayout::new(144, hidden);
+            new.focus = old.focus.within(hidden);
+            assert_eq!(
+                notices(&old, &new),
+                [Notice::PartsChanged, Notice::Focused(day)]
+            );
+            assert_eq!(notices(&new, &new), []);
+        }
+        // Spacing alone leaves the same elements.
+        let old = snapshot(d(2026, 12, 27));
+        let mut new = old.clone();
+        new.layout = CalendarLayout::new(
+            144,
+            CalendarOptions {
+                compact: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(notices(&old, &new), []);
+    }
+
     #[test]
     fn days_past_the_supported_range_cannot_be_chosen() {
         let mut snapshot = snapshot(clock_core::calendar::max_date());
@@ -602,7 +774,11 @@ mod tests {
         let before = snapshot.state;
         for action in [Action::Select(beyond), Action::Focus(day)] {
             assert_eq!(
-                action.apply(&mut snapshot.state, &mut snapshot.focus),
+                action.apply(
+                    &mut snapshot.state,
+                    &mut snapshot.focus,
+                    CalendarOptions::default()
+                ),
                 PopupOutcome::Ignored
             );
         }
@@ -617,13 +793,21 @@ mod tests {
         }
         // Only the window can copy, and Invoke says so.
         assert_eq!(
-            Action::Invoke(Element::Copy).apply(&mut snapshot.state, &mut snapshot.focus),
+            Action::Invoke(Element::Copy).apply(
+                &mut snapshot.state,
+                &mut snapshot.focus,
+                CalendarOptions::default()
+            ),
             PopupOutcome::Copy
         );
         let mut apply = |action: Action| {
             let (first, second) = action.encode();
             assert_eq!(Action::decode(first, second), Some(action));
-            action.apply(&mut snapshot.state, &mut snapshot.focus);
+            action.apply(
+                &mut snapshot.state,
+                &mut snapshot.focus,
+                CalendarOptions::default(),
+            );
             (snapshot.state.selected(), snapshot.focus)
         };
         assert_eq!(

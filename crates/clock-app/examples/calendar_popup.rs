@@ -13,6 +13,12 @@
 //! --today YYYY-MM-DD               Date to treat as today (default: local date)
 //! --format FORMAT                  Clock format for the selected day; `\n` starts
 //!                                  a new line (default: the app's default)
+//! --compact                        Compact spacing
+//! --hide-today                     Leave out the Today button
+//! --hide-selected-day              Leave out the selected day and its Copy button
+//! --apply-after MS                 Start with the default layout and switch to the
+//!                                  one above after this long, as applying Settings
+//!                                  does while the calendar is open
 //! --no-dismiss                     Stay open when focus is lost
 //! --cycles N                       Open and close N+1 times, then idle until killed
 //! --result-file PATH               Write the selected day here instead of stdout
@@ -25,7 +31,8 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use clock_core::{
-    BuiltInTheme, CompiledFormat, PhysicalRect, ThemeFileName, calendar::is_in_range,
+    BuiltInTheme, CalendarOptions, CompiledFormat, PhysicalRect, ThemeFileName,
+    calendar::is_in_range,
 };
 use std::path::PathBuf;
 use time::{Date, Month};
@@ -45,6 +52,8 @@ struct Options {
     anchor: Option<PhysicalRect>,
     today: Option<Date>,
     format: Option<CompiledFormat>,
+    layout: CalendarOptions,
+    apply_after: Option<std::time::Duration>,
     no_dismiss: bool,
     cycles: u32,
     result_file: Option<PathBuf>,
@@ -124,6 +133,16 @@ where
                     CompiledFormat::parse(&raw)
                         .map_err(|error| format!("Invalid --format '{raw}': {error}"))?,
                 );
+            }
+            "--compact" => options.layout.compact = true,
+            "--hide-today" => options.layout.hide_today = true,
+            "--hide-selected-day" => options.layout.hide_selected_day = true,
+            "--apply-after" => {
+                let raw = value()?;
+                let milliseconds = raw
+                    .parse()
+                    .map_err(|_| format!("Invalid --apply-after '{raw}': expected milliseconds"))?;
+                options.apply_after = Some(std::time::Duration::from_millis(milliseconds));
             }
             "--no-dismiss" => options.no_dismiss = true,
             "--cycles" => {
@@ -216,6 +235,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 anchor,
                 today,
                 style.clone(),
+                options.layout,
                 &format,
                 false,
             )?
@@ -229,8 +249,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let dismiss = !options.no_dismiss;
-    let mut popup =
-        CalendarPopup::open_with_dismiss(&renderer, anchor, today, style, &format, dismiss)?;
+    let layout = if options.apply_after.is_some() {
+        CalendarOptions::default()
+    } else {
+        options.layout
+    };
+    let mut popup = CalendarPopup::open_with_dismiss(
+        &renderer,
+        anchor,
+        today,
+        style.clone(),
+        layout,
+        &format,
+        dismiss,
+    )?;
+    if let Some(after) = options.apply_after {
+        // `run_for` marks the pop-up closed when its time is up, so serve the
+        // window here until then.
+        popup.serve_for(&renderer, after)?;
+        if popup.is_open() {
+            popup.update(&renderer, today, style, options.layout, &format)?;
+        }
+    }
     popup.run_until_closed(&renderer)?;
     let selected = popup.state().selected();
     drop(popup);
@@ -260,6 +300,11 @@ mod tests {
                 "2026-12-27",
                 "--format",
                 "%A\\n%Y",
+                "--compact",
+                "--hide-today",
+                "--hide-selected-day",
+                "--apply-after",
+                "1500",
                 "--no-dismiss",
                 "--cycles",
                 "5",
@@ -275,6 +320,12 @@ mod tests {
                 anchor: Some(PhysicalRect::new(-200, 1032, 76, 48).unwrap()),
                 today: Some(Date::from_calendar_date(2026, Month::December, 27).unwrap()),
                 format: Some(CompiledFormat::parse("%A\n%Y").unwrap()),
+                layout: CalendarOptions {
+                    compact: true,
+                    hide_today: true,
+                    hide_selected_day: true,
+                },
+                apply_after: Some(std::time::Duration::from_millis(1500)),
                 no_dismiss: true,
                 cycles: 5,
                 result_file: Some("out.txt".into()),
@@ -293,6 +344,7 @@ mod tests {
             &["--today", "1800-01-01"],
             &["--format", "%Q"],
             &["--cycles", "-1"],
+            &["--apply-after", "soon"],
             &["--result-file"],
             &["--unknown"],
         ] {
