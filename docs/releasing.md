@@ -9,7 +9,9 @@ are in [product name](product-name.md).
 
 ## Publishing a release
 
-1. Set `version` in the root `Cargo.toml` and merge that change to `main`.
+1. Add a `## Version <version>` section to [What's new](whats-new.md), written for the
+   people who use the app. Set `version` in the root `Cargo.toml` and merge both to `main`.
+   The website shows the page as soon as it is merged, so do this right before the tag.
 2. Tag the merge commit `v<version>` and push the tag:
 
    ```sh
@@ -18,12 +20,14 @@ are in [product name](product-name.md).
 
 3. `rust-release.yml` checks that the tag matches the workspace version, builds in
    `-Mode Distribution`, runs the installer lifecycle, managed ZIP and replacement tests, then
-   creates the GitHub release with the artifacts. A failed build publishes nothing; fix it, delete the
+   creates the GitHub release with the artifacts. Its notes are the section of
+   [What's new](whats-new.md), made by `scripts/release-notes.py`, and the download text of
+   the workflow; a version without a section stops before the build. A failed build publishes nothing; fix it, delete the
    tag and push it again.
 
 Before tagging, install and use the exact build on a clean Windows 11 x64 account.
 
-Call out in the release notes any release that raises the preferences file version.
+Call out under *For administrators* in [What's new](whats-new.md) any release that raises the preferences file version.
 An older app cannot read the newer file, so rolling back (including a managed
 deployment that puts an older build on the share) leaves users on defaults, unable to
 save, until they return to the newer build.

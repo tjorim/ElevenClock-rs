@@ -56,7 +56,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test -p clock-core --locked
       - name: Packaging script regression checks
-        run: python3 scripts/test-rust-release.py
+        run: |
+          python3 scripts/test-rust-release.py
+          python3 scripts/test-release-notes.py
       - name: Overlay harness wait regression checks
         shell: pwsh
         run: ./scripts/test-rust-overlay-harness.ps1

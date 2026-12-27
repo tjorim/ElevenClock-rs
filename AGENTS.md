@@ -110,6 +110,7 @@ The website is an Astro build (`site/`, Node 24.14.0, pnpm 12.16.1) that renders
 website changes with `pnpm install --frozen-lockfile && pnpm test && pnpm run build && pnpm run check:site`; new
 pages go into `site/lib/nav.mjs` (details in `site/README.md`).
 
-Docs describe the app as it is now; development history lives in Git. New or updated
+Docs describe the app as it is now, except `docs/whats-new.md` (user-visible changes per
+version, the source of the release notes); development history lives in Git. New or updated
 dependencies follow `docs/dependencies.md` (license inventory via
 `scripts/rust-license-check.py`; release DLL allowlist in `scripts/rust-release.py`).
