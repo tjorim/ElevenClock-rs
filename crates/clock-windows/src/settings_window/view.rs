@@ -1,0 +1,645 @@
+//! What the keyboard and the pointer do: focus, hover, scrolling and the open
+//! drop-down list. It changes no setting; it answers with [`Act`]s.
+use super::{
+    Id, Page,
+    scene::{Kind, Scene},
+};
+use crate::{render::scale_dip, ui::ClientRect};
+use clock_core::TextAlignment;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Key {
+    Tab,
+    Enter,
+    Space,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    F4,
+    /// A letter or digit, upper case; only with Alt or in an open list.
+    Char(char),
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+/// Something the user asked for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Act {
+    ShowPage(Page),
+    Exit,
+    /// Insert one of `FORMAT_PARTS` or, from the list, `FORMAT_TOKENS`.
+    InsertPart(usize),
+    InsertToken(usize),
+    /// A drop-down list is to open; the session supplies its entries.
+    Open(Id),
+    /// An arrow, Home or End on a closed list, which changes the choice.
+    Arrow(Id, Key),
+    /// Entry `index` of the list of `owner` was chosen.
+    Choose(Id, usize),
+    StepSize(bool),
+    Toggle(Id),
+    Align(TextAlignment),
+    PickColor(Id),
+    Reset,
+    Ok,
+    Cancel,
+    Apply,
+}
+
+/// The open drop-down list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Popup {
+    pub owner: Id,
+    pub items: Vec<String>,
+    pub selected: Option<usize>,
+    /// The entry the keyboard or the pointer is on.
+    pub active: usize,
+    /// The first entry shown.
+    pub first: usize,
+    /// How many entries fit.
+    pub rows: usize,
+}
+impl Popup {
+    fn show_active(&mut self) {
+        let rows = self.rows.max(1);
+        if self.active < self.first {
+            self.first = self.active;
+        } else if self.active >= self.first + rows {
+            self.first = self.active + 1 - rows;
+        }
+        self.first = self.first.min(self.items.len().saturating_sub(rows));
+    }
+    fn go(&mut self, to: usize) {
+        self.active = to.min(self.items.len().saturating_sub(1));
+        self.show_active();
+    }
+    pub fn scroll(&mut self, rows: i32) {
+        let last = self.items.len().saturating_sub(self.rows.max(1));
+        self.first = self.first.saturating_add_signed(rows as isize).min(last);
+    }
+}
+
+/// How long letters typed into a list count as one word.
+const TYPE_AHEAD_MS: u64 = 1000;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct View {
+    pub page: Page,
+    pub focus: Id,
+    /// Show the focus frame and the access keys: the keyboard is in use.
+    pub keyboard: bool,
+    pub hover: Option<Id>,
+    pub pressed: Option<Id>,
+    pub scroll: i32,
+    pub popup: Option<Popup>,
+    /// The part button that Tab comes back to.
+    part: u8,
+    typed: (String, u64),
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            page: Page::Clock,
+            focus: Id::Nav(Page::Clock),
+            keyboard: false,
+            hover: None,
+            pressed: None,
+            scroll: 0,
+            popup: None,
+            part: 0,
+            typed: (String::new(), 0),
+        }
+    }
+}
+
+/// Widgets that are one tab stop together and are walked with the arrow keys.
+fn group(id: Id) -> Option<u8> {
+    match id {
+        Id::Nav(_) => Some(0),
+        Id::Insert(_) | Id::More => Some(1),
+        Id::Align(_) => Some(2),
+        _ => None,
+    }
+}
+
+impl View {
+    /// The tab order: the focusable widgets, one for each group.
+    pub fn tab_stops(&self, scene: &Scene) -> Vec<Id> {
+        let mut stops = Vec::new();
+        for widget in scene.widgets.iter().filter(|w| w.focusable()) {
+            let chosen = match group(widget.id) {
+                Some(0) => widget.id == Id::Nav(self.page),
+                Some(1) => {
+                    widget.id == self.focus
+                        || group(self.focus) != Some(1)
+                            && (widget.id == Id::Insert(self.part)
+                                || widget.id == Id::More && usize::from(self.part) >= 7)
+                }
+                Some(_) => widget.on,
+                None => true,
+            };
+            if chosen {
+                stops.push(widget.id);
+            }
+        }
+        stops
+    }
+
+    fn members(scene: &Scene, of: u8) -> Vec<Id> {
+        scene
+            .widgets
+            .iter()
+            .filter(|w| w.focusable() && group(w.id) == Some(of))
+            .map(|w| w.id)
+            .collect()
+    }
+
+    /// Give `id` the keyboard and bring it into view.
+    pub fn set_focus(&mut self, scene: &Scene, id: Id) {
+        self.focus = id;
+        match id {
+            Id::Insert(part) => self.part = part,
+            Id::More => self.part = 7,
+            _ => {}
+        }
+        self.reveal(scene, id);
+    }
+
+    /// Scroll so that `id`, with a little room, is inside the viewport.
+    pub fn reveal(&mut self, scene: &Scene, id: Id) {
+        let Some(widget) = scene.widget(id).filter(|w| w.scrolls) else {
+            return;
+        };
+        let (rect, view) = (widget.rect, scene.viewport);
+        let room = scale_dip(12, scene.dpi);
+        let by = if rect.top - room < view.top {
+            rect.top - room - view.top
+        } else if rect.bottom + room > view.bottom {
+            (rect.bottom + room - view.bottom).min(rect.top - room - view.top)
+        } else {
+            0
+        };
+        self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+    }
+
+    /// Keep the focus on something that exists and can have it.
+    pub fn settle(&mut self, scene: &Scene) {
+        if !scene.widget(self.focus).is_some_and(|w| w.focusable()) {
+            // Next to what went: the step before it, else the page list.
+            self.focus = match self.focus {
+                Id::Apply => Id::Ok,
+                _ => Id::Nav(self.page),
+            };
+        }
+        self.scroll = self.scroll.clamp(0, scene.max_scroll);
+    }
+
+    fn step_focus(&mut self, scene: &Scene, forward: bool) {
+        let stops = self.tab_stops(scene);
+        let all: Vec<Id> = scene
+            .widgets
+            .iter()
+            .filter(|w| w.focusable())
+            .map(|w| w.id)
+            .collect();
+        let Some(from) = all.iter().position(|id| *id == self.focus) else {
+            if let Some(first) = stops.first() {
+                self.set_focus(scene, *first);
+            }
+            return;
+        };
+        let here = group(self.focus);
+        let next = (1..all.len())
+            .map(|step| {
+                let at = if forward {
+                    (from + step) % all.len()
+                } else {
+                    (from + all.len() - step) % all.len()
+                };
+                all[at]
+            })
+            .find(|id| stops.contains(id) && (here.is_none() || group(*id) != here));
+        if let Some(next) = next {
+            self.set_focus(scene, next);
+        }
+    }
+
+    /// What pressing `id` asks for.
+    pub fn activate(&mut self, scene: &Scene, id: Id) -> Vec<Act> {
+        let Some(widget) = scene.widget(id).filter(|w| w.enabled) else {
+            return Vec::new();
+        };
+        let act = match (id, &widget.kind) {
+            (Id::Nav(page), _) => {
+                self.page = page;
+                self.scroll = 0;
+                Act::ShowPage(page)
+            }
+            (Id::Exit, _) => Act::Exit,
+            (Id::Insert(part), _) => Act::InsertPart(usize::from(part)),
+            (_, Kind::DropDown) => Act::Open(id),
+            (Id::SizeUp, _) => Act::StepSize(true),
+            (Id::SizeDown, _) => Act::StepSize(false),
+            (Id::Bold | Id::Italic | Id::TextColorSwitch | Id::BackgroundSwitch, _) => {
+                Act::Toggle(id)
+            }
+            (Id::Align(alignment), _) => Act::Align(alignment),
+            (Id::TextColor | Id::Background, _) => Act::PickColor(id),
+            (Id::Reset, _) => Act::Reset,
+            (Id::Ok, _) => Act::Ok,
+            (Id::Cancel, _) => Act::Cancel,
+            (Id::Apply, _) => Act::Apply,
+            _ => return Vec::new(),
+        };
+        vec![act]
+    }
+
+    /// Open the list of `owner`; `rows` is how many entries fit on screen.
+    pub fn open(&mut self, owner: Id, items: Vec<String>, selected: Option<usize>, rows: usize) {
+        if items.is_empty() {
+            return;
+        }
+        let mut popup = Popup {
+            owner,
+            active: selected.unwrap_or(0),
+            selected,
+            items,
+            first: 0,
+            rows: rows.max(1),
+        };
+        // The chosen entry in the middle, as far as the ends allow.
+        popup.first = popup.active.saturating_sub(popup.rows / 2);
+        popup.show_active();
+        self.popup = Some(popup);
+        self.typed.0.clear();
+    }
+
+    pub fn close_popup(&mut self) -> bool {
+        self.popup.take().is_some()
+    }
+
+    fn choose(&mut self, index: usize) -> Vec<Act> {
+        let Some(popup) = self.popup.take() else {
+            return Vec::new();
+        };
+        if index >= popup.items.len() {
+            return Vec::new();
+        }
+        match popup.owner {
+            Id::More => vec![Act::InsertToken(index)],
+            owner => vec![Act::Choose(owner, index)],
+        }
+    }
+
+    /// The entry that the letters typed so far lead to, searching from `from`.
+    fn typed_entry(
+        &mut self,
+        items: &[String],
+        from: usize,
+        letter: char,
+        now_ms: u64,
+    ) -> Option<usize> {
+        if now_ms.saturating_sub(self.typed.1) > TYPE_AHEAD_MS {
+            self.typed.0.clear();
+        }
+        self.typed.1 = now_ms;
+        self.typed.0.extend(letter.to_lowercase());
+        // The same letter again walks the entries that start with it.
+        let first = self.typed.0.chars().next()?;
+        let repeated = self.typed.0.chars().all(|c| c == first);
+        let (wanted, start) = if repeated {
+            (first.to_string(), from + 1)
+        } else {
+            (self.typed.0.clone(), from)
+        };
+        (0..items.len())
+            .map(|step| (start + step) % items.len())
+            .find(|&at| items[at].to_lowercase().starts_with(&wanted))
+    }
+
+    fn popup_key(&mut self, key: Key, modifiers: Modifiers, now_ms: u64) -> Vec<Act> {
+        let Some(mut popup) = self.popup.take() else {
+            return Vec::new();
+        };
+        let page = popup.rows.saturating_sub(1).max(1);
+        match key {
+            Key::Escape | Key::F4 => return Vec::new(),
+            Key::Up if modifiers.alt => {
+                self.popup = Some(popup);
+                let active = self.popup.as_ref().map_or(0, |p| p.active);
+                return self.choose(active);
+            }
+            Key::Enter | Key::Space | Key::Tab => {
+                let active = popup.active;
+                self.popup = Some(popup);
+                return self.choose(active);
+            }
+            Key::Up => popup.go(popup.active.saturating_sub(1)),
+            Key::Down => popup.go(popup.active + 1),
+            Key::PageUp => popup.go(popup.active.saturating_sub(page)),
+            Key::PageDown => popup.go(popup.active + page),
+            Key::Home => popup.go(0),
+            Key::End => popup.go(usize::MAX),
+            Key::Char(letter) => {
+                if let Some(at) = self.typed_entry(&popup.items, popup.active, letter, now_ms) {
+                    popup.go(at);
+                }
+            }
+            Key::Left | Key::Right => {}
+        }
+        self.popup = Some(popup);
+        Vec::new()
+    }
+
+    /// Alt with a letter.
+    fn access_key(&mut self, scene: &Scene, letter: char) -> Vec<Act> {
+        let target = scene.widgets.iter().find_map(|w| {
+            w.access
+                .filter(|(key, _)| key.to_ascii_uppercase() == letter)
+                .map(|(_, target)| target)
+        });
+        let Some(target) = target else {
+            return Vec::new();
+        };
+        // A segmented choice is entered at what is chosen.
+        let target = match target {
+            Id::Align(_) => scene
+                .widgets
+                .iter()
+                .find(|w| matches!(w.id, Id::Align(_)) && w.on)
+                .map_or(target, |w| w.id),
+            other => other,
+        };
+        let Some(widget) = scene.widget(target).filter(|w| w.focusable()) else {
+            return Vec::new();
+        };
+        let presses = matches!(
+            widget.kind,
+            Kind::Button | Kind::Primary | Kind::Check | Kind::Switch | Kind::Link
+        );
+        self.set_focus(scene, target);
+        if presses {
+            self.activate(scene, target)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A key while the window has it. `editing` is the edit control with the
+    /// keyboard, which keeps every key not handled here.
+    ///
+    /// Returns the acts and whether the key was used.
+    pub fn key(
+        &mut self,
+        scene: &Scene,
+        key: Key,
+        modifiers: Modifiers,
+        now_ms: u64,
+    ) -> (Vec<Act>, bool) {
+        let editing = matches!(
+            scene.widget(self.focus).map(|w| &w.kind),
+            Some(Kind::Edit { .. })
+        );
+        if self.popup.is_some() {
+            self.keyboard = true;
+            return (self.popup_key(key, modifiers, now_ms), true);
+        }
+        if modifiers.ctrl && !modifiers.alt {
+            let step = match key {
+                Key::Tab if modifiers.shift => Page::ALL.len() - 1,
+                Key::Tab | Key::PageDown => 1,
+                Key::PageUp => Page::ALL.len() - 1,
+                _ => return (Vec::new(), false),
+            };
+            self.keyboard = true;
+            let here = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0);
+            let page = Page::ALL[(here + step) % Page::ALL.len()];
+            self.page = page;
+            self.scroll = 0;
+            self.focus = Id::Nav(page);
+            return (vec![Act::ShowPage(page)], true);
+        }
+        if modifiers.alt {
+            return match key {
+                Key::Down | Key::Up
+                    if scene
+                        .widget(self.focus)
+                        .is_some_and(|w| w.kind == Kind::DropDown) =>
+                {
+                    self.keyboard = true;
+                    (vec![Act::Open(self.focus)], true)
+                }
+                Key::Char(letter) => {
+                    self.keyboard = true;
+                    let used = scene.widgets.iter().any(|w| {
+                        w.access
+                            .is_some_and(|(key, _)| key.to_ascii_uppercase() == letter)
+                    });
+                    (self.access_key(scene, letter), used)
+                }
+                _ => (Vec::new(), false),
+            };
+        }
+        let kind = scene.widget(self.focus).map(|w| w.kind.clone());
+        let used = |acts| (acts, true);
+        match key {
+            Key::Tab => {
+                self.keyboard = true;
+                self.step_focus(scene, !modifiers.shift);
+                used(Vec::new())
+            }
+            Key::Escape => used(vec![Act::Cancel]),
+            // Enter is a new line in the multi-line editor.
+            Key::Enter if kind == Some(Kind::Edit { multiline: true }) => (Vec::new(), false),
+            Key::Enter => match kind {
+                // Enter on a button presses it; elsewhere it is OK.
+                Some(
+                    Kind::Button
+                    | Kind::Primary
+                    | Kind::Chip
+                    | Kind::Link
+                    | Kind::Swatch(_)
+                    | Kind::DropDown,
+                ) => used(self.activate(scene, self.focus)),
+                _ => used(vec![Act::Ok]),
+            },
+            // A number field steps with the arrows.
+            Key::Up | Key::Down if self.focus == Id::Size => {
+                used(vec![Act::StepSize(key == Key::Up)])
+            }
+            _ if editing => (Vec::new(), false),
+            Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End
+                if kind == Some(Kind::DropDown) && group(self.focus).is_none() =>
+            {
+                self.keyboard = true;
+                used(vec![Act::Arrow(self.focus, key)])
+            }
+            Key::Space => used(self.activate(scene, self.focus)),
+            Key::F4 if kind == Some(Kind::DropDown) => used(vec![Act::Open(self.focus)]),
+            Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End => {
+                self.keyboard = true;
+                match group(self.focus) {
+                    Some(of) => {
+                        let members = Self::members(scene, of);
+                        let at = members.iter().position(|id| *id == self.focus).unwrap_or(0);
+                        let to = match key {
+                            Key::Up | Key::Left => at.saturating_sub(1),
+                            Key::Down | Key::Right => (at + 1).min(members.len().saturating_sub(1)),
+                            Key::Home => 0,
+                            _ => members.len().saturating_sub(1),
+                        };
+                        let Some(&to) = members.get(to) else {
+                            return used(Vec::new());
+                        };
+                        self.set_focus(scene, to);
+                        // Pages and choices are selected as they are walked.
+                        used(if of == 1 {
+                            Vec::new()
+                        } else {
+                            self.activate(scene, to)
+                        })
+                    }
+                    // Elsewhere they scroll the page.
+                    None => {
+                        let line = scale_dip(40, scene.dpi);
+                        let by = match key {
+                            Key::Up => -line,
+                            Key::Down => line,
+                            Key::Home => -scene.max_scroll,
+                            Key::End => scene.max_scroll,
+                            _ => 0,
+                        };
+                        self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+                        used(Vec::new())
+                    }
+                }
+            }
+            Key::PageUp | Key::PageDown => {
+                let by = scene.viewport.height() * 4 / 5;
+                let by = if key == Key::PageUp { -by } else { by };
+                self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+                used(Vec::new())
+            }
+            Key::F4 => (Vec::new(), false),
+            Key::Char(_) => (Vec::new(), false),
+        }
+    }
+
+    pub fn pointer_move(&mut self, scene: &Scene, x: i32, y: i32) {
+        self.hover = scene.hit(x, y).map(|w| w.id);
+    }
+    pub fn pointer_leave(&mut self) {
+        self.hover = None;
+    }
+    /// A press moves the keyboard to what was pressed.
+    pub fn pointer_down(&mut self, scene: &Scene, x: i32, y: i32) {
+        self.keyboard = false;
+        self.pressed = None;
+        if self.close_popup() {
+            return;
+        }
+        if let Some(widget) = scene.hit(x, y) {
+            self.pressed = Some(widget.id);
+            self.focus = match widget.id {
+                Id::SizeUp | Id::SizeDown => Id::Size,
+                id => id,
+            };
+            match widget.id {
+                Id::Insert(part) => self.part = part,
+                Id::More => self.part = 7,
+                _ => {}
+            }
+        }
+    }
+    /// A click is a press and a release on the same widget.
+    pub fn pointer_up(&mut self, scene: &Scene, x: i32, y: i32) -> Vec<Act> {
+        let pressed = self.pressed.take();
+        match (pressed, scene.hit(x, y).map(|w| w.id)) {
+            (Some(down), Some(up)) if down == up => self.activate(scene, up),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Wheel notches, positive away from the user.
+    pub fn wheel(&mut self, scene: &Scene, notches: i32) {
+        match &mut self.popup {
+            Some(popup) => popup.scroll(-notches * 3),
+            None => {
+                let by = -notches * scale_dip(60, scene.dpi);
+                self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+            }
+        }
+    }
+
+    pub fn popup_hover(&mut self, row: usize) {
+        if let Some(popup) = &mut self.popup {
+            let at = popup.first + row;
+            if at < popup.items.len() {
+                popup.active = at;
+            }
+        }
+    }
+    pub fn popup_click(&mut self, row: usize) -> Vec<Act> {
+        match &self.popup {
+            Some(popup) => self.choose(popup.first + row),
+            None => Vec::new(),
+        }
+    }
+    /// A screen reader selected an entry.
+    pub fn popup_select(&mut self, index: usize) -> Vec<Act> {
+        self.choose(index)
+    }
+
+    /// Up and Down on a closed drop-down change the choice, as in a Windows
+    /// combo box; `count` entries, `selected` of them now.
+    pub fn closed_choice(key: Key, selected: Option<usize>, count: usize) -> Option<usize> {
+        let last = count.checked_sub(1)?;
+        let to = match (key, selected) {
+            (Key::Down | Key::Right, Some(at)) => (at + 1).min(last),
+            (Key::Up | Key::Left, Some(at)) => at.saturating_sub(1),
+            (Key::Down | Key::Right | Key::Up | Key::Left, None) => 0,
+            (Key::Home, _) => 0,
+            (Key::End, _) => last,
+            _ => return None,
+        };
+        (Some(to) != selected).then_some(to)
+    }
+}
+
+/// Where the list goes: below its owner, or above where there is more room, inside
+/// `area` (the monitor's work area), all in screen pixels. Returns the rectangle
+/// and how many entries it shows.
+pub fn place_list(
+    owner: ClientRect,
+    area: ClientRect,
+    (width, row, border): (i32, i32, i32),
+    entries: usize,
+) -> (ClientRect, usize) {
+    let wanted = entries.min(12) as i32;
+    let fits = |space: i32| ((space - border * 2) / row.max(1)).max(0);
+    let below = fits(area.bottom - owner.bottom);
+    let above = fits(owner.top - area.top);
+    let down = below >= wanted || below >= above;
+    let rows = wanted.min(if down { below } else { above }).max(1);
+    let height = rows * row + border * 2;
+    let width = width.max(owner.width()).min(area.width());
+    let left = owner
+        .left
+        .clamp(area.left, (area.right - width).max(area.left));
+    let top = if down {
+        owner.bottom
+    } else {
+        owner.top - height
+    };
+    (ClientRect::new(left, top, width, height), rows as usize)
+}

@@ -28,6 +28,7 @@ pub mod matching;
 pub mod preferences_store;
 pub mod report_files;
 pub mod settings_model;
+pub mod settings_window;
 pub mod startup;
 pub mod summary_output;
 pub mod support;
