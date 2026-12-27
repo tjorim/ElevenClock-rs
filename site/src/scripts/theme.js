@@ -27,7 +27,7 @@ export class ThemeError extends Error {
   }
 }
 const tooLarge = () => new ThemeError('too-large', 'The file is larger than 8 KB.');
-const notJson = () => new ThemeError('not-json', 'It is not valid JSON, saved as UTF-8.');
+const notJson = () => new ThemeError('not-json', 'It is not valid JSON in UTF-8.');
 const fields = detail => new ThemeError('fields', detail);
 
 // JSON.parse keeps the last of two repeated keys and forgets how a number was

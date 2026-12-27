@@ -31,9 +31,10 @@ pnpm run preview
 ```
 
 Preview serves the same URL and repository prefix. `pnpm test` runs the routing,
-link-rewriting and template tests, including a headless browser check of initial
-template hashes, hash navigation and draft confirmation. Install Chromium, Chrome
-or Edge first. The test detects Edge/Chrome on Windows or a browser on `PATH` on
+link-rewriting, template and theme tests, including headless browser checks of initial
+template hashes, hash navigation and draft confirmation, and of the theme editor's
+files and download. Install Chromium, Chrome
+or Edge first. The tests detect Edge/Chrome on Windows or a browser on `PATH` on
 Linux; `CLOCK_TEST_BROWSER` can specify its executable. It uses a disposable browser
 profile and local fixture without adding a JavaScript DOM dependency.
 After `pnpm run build`,
@@ -43,6 +44,14 @@ assets and redirect targets must resolve under `/ElevenClock-rs/`.
 ## Project structure
 
 - `site/src/pages/index.astro`: the landing page.
+- `site/src/pages/theme-editor.astro`: the calendar theme editor, with its preview of
+  the calendar at the app's 100% sizes.
+- `site/src/scripts/theme.js`: the theme file rules, derived colors and contrast
+  warnings, a JavaScript copy of the app's
+  [`themes.rs`](../crates/clock-windows/src/calendar/themes.rs). `theme-editor.js` is
+  the page's controls. The app and the website are tested against the same
+  [examples](../crates/clock-windows/tests/fixtures/theme-vectors.json); keep them in
+  step when a rule or a built-in theme changes.
 - `site/src/pages/404.astro`: the not-found page GitHub Pages serves for unknown URLs.
 - `site/lib/describe.mjs`: derives each documentation page's meta description from its
   first paragraph.
@@ -110,7 +119,8 @@ workflow (`.github/workflows/pages.yml`) installs the pinned toolchain, runs `pn
 builds the site and checks the output for pull requests and for pushes to `main`. Only
 pushes to `main` (and manual runs on `main`) upload the result with
 `upload-pages-artifact` and deploy it. Its path filters include the site sources,
-Markdown, assets, build scripts, dependency manifests and the Node pin.
+Markdown, assets, build scripts, dependency manifests, the Node pin and the shared theme
+examples.
 
 Search is deferred: about two dozen pages are reachable through the sidebar and the
 per-page contents list.

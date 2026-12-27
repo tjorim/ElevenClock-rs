@@ -43,7 +43,8 @@ class Page(HTMLParser):
 
 pages = {file: Page(file.read_text()) for file in ROOT.rglob("*.html")}
 assert len(pages) >= MIN_PAGES, "Build the landing page and all documentation pages first"
-errors = []
+errors = [f"{name}: missing page" for name in ("index.html", "theme-editor/index.html")
+          if ROOT / name not in pages]
 for file, page in pages.items():
     relative = file.relative_to(ROOT).as_posix()
     route = relative.removesuffix("index.html")

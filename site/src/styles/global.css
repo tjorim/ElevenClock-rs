@@ -349,6 +349,93 @@ footer a { color: var(--mint); }
 .prose blockquote { margin-left: 0; padding-left: 1.2rem; border-left: 4px solid var(--mint); color: var(--muted); }
 .source-links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem; font-size: 0.85rem; color: var(--muted); }
 
+/* Calendar theme editor, on the same navy as the format editor. */
+.theme-editor h1 { font-size: clamp(2rem, 5vw, 3rem); margin-top: 0; margin-bottom: 0.4em; }
+.theme-editor h2 { font-size: 1.3rem; margin: 0 0 0.8rem; }
+.theme-editor a { color: var(--mint); }
+.theme-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 302px;
+  grid-template-areas: "start result" "fields result" "save result";
+  grid-template-rows: auto auto 1fr;
+  gap: 2rem 3rem;
+  align-items: start;
+  margin-top: 2rem;
+}
+.theme-start { grid-area: start; }
+.theme-result { grid-area: result; position: sticky; top: 1rem; }
+.theme-fields { grid-area: fields; }
+.theme-save { grid-area: save; min-width: 0; }
+/* File and theme names can be long words. */
+.theme-editor :is(#theme-message, .editor-actions button) { max-width: 100%; overflow-wrap: anywhere; }
+.theme-start .presets { margin: 0 0 1rem; }
+.theme-start label { display: block; margin-bottom: 0.4rem; }
+.theme-start input { max-width: 100%; }
+.theme-field { margin-bottom: 1.1rem; }
+.theme-field > label { display: block; font-weight: 600; margin-bottom: 0.3rem; }
+.theme-field > input[type="text"] { width: min(100%, 22rem); }
+.theme-color { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.6rem; align-items: center; }
+.theme-color > * { grid-column: 1 / -1; }
+.theme-color > input[type="color"] { grid-column: 1; width: 3.2rem; height: 2.6rem; padding: 0.2rem; cursor: pointer; }
+.theme-color > input[type="text"] { grid-column: 2; width: min(100%, 9rem); font-family: "Cascadia Code", Consolas, ui-monospace, monospace; }
+.theme-editor input[aria-invalid="true"] { border: 2px solid var(--orange-bright); }
+.try.theme-editor :is(.theme-help, .theme-note) { font-size: 0.85rem; margin: 0.3rem 0 0; }
+.try.theme-editor :is(.theme-field-error, #theme-error, .theme-warning) { color: #ffd3c7; }
+.theme-field-error { margin: 0.3rem 0 0; }
+.theme-field-error:empty, #theme-error:empty { display: none; }
+.theme-warning { font-weight: 600; }
+.theme-save textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.8rem;
+  font-family: "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-size: 0.85rem;
+  border: 1.5px solid rgba(245, 243, 233, 0.3);
+  border-radius: 10px;
+  background: var(--navy-deep);
+  color: var(--ivory);
+  resize: vertical;
+}
+.theme-save ol { padding-left: 1.3rem; color: rgba(245, 243, 233, 0.8); }
+.theme-save li { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The calendar preview: positions and sizes are those of the app at 100% scaling. */
+.cal {
+  position: relative;
+  width: 302px;
+  height: 344px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--cal-background);
+  color: var(--cal-text);
+  box-shadow: inset 0 0 0 1px var(--cal-border), 0 20px 50px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  line-height: 1.33;
+  user-select: none;
+}
+.cal > span { position: absolute; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; }
+.cal > .cal-title { display: block; justify-content: start; line-height: 32px; text-overflow: ellipsis; font-size: 14.67px; font-weight: 700; }
+.cal > .cal-value { display: block; line-height: 32px; text-overflow: ellipsis; }
+.cal-caption { font-size: 10.67px; }
+.cal-week { color: var(--cal-week-numbers); }
+.cal-weekday, .cal-muted { color: var(--cal-muted-text); }
+.cal-line { background: var(--cal-border); }
+.cal-button { font-size: 13.33px; border: 1px solid var(--cal-border); border-radius: var(--cal-radius); }
+.cal-button:hover { background: var(--cal-hover); }
+.cal > .cal-day { isolation: isolate; }
+.cal-day::before, .cal-day::after { position: absolute; z-index: -1; }
+.cal-day:not(.cal-selected):hover::before { content: ""; inset: 1px; border-radius: var(--cal-radius); background: var(--cal-hover); }
+.cal-outline-hover .cal-day:not(.cal-selected, .cal-today):hover::before { border: 1px solid var(--cal-border); }
+.cal-outline-hover .cal-button:hover { border-width: 2px; }
+.cal > .cal-today { color: var(--cal-today); font-weight: 700; }
+.cal-day.cal-today::before { content: ""; inset: 0; border: 2px solid var(--cal-today); border-radius: var(--cal-ring-radius); }
+.cal-today::after { content: ""; left: 11px; bottom: 3px; width: 11px; height: 2px; background: currentColor; }
+/* The selected day has the keyboard focus when the calendar opens. */
+.cal > .cal-selected { color: var(--cal-selected-text); box-shadow: inset 0 0 0 2px var(--cal-text); }
+.cal-selected::before { content: ""; inset: 4px; border-radius: var(--cal-radius); background: var(--cal-selected); }
+
 @media (max-width: 850px) {
   .docs-layout { grid-template-columns: 1fr; gap: 1.5rem; padding-top: 1.5rem; }
   .docs-sidebar nav { flex-direction: row; flex-wrap: wrap; gap: 0.3rem; }
@@ -366,6 +453,8 @@ footer a { color: var(--mint); }
   .desktop { padding-top: 4rem; }
   .apps { display: none; }
   .playground, .shot { grid-template-columns: 1fr; }
+  .theme-workbench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "start" "result" "fields" "save"; grid-template-rows: auto; }
+  .theme-result { position: static; }
 }
 
 @media (prefers-reduced-motion: reduce) {
