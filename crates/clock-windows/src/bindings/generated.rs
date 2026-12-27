@@ -930,6 +930,11 @@ where
     }
 }
 #[inline]
+pub unsafe fn MonitorFromRect(lprc: LPCRECT, dwflags: DWORD) -> HMONITOR {
+    windows_core::link!("user32.dll" "system" fn MonitorFromRect(lprc : LPCRECT, dwflags : DWORD) -> HMONITOR);
+    unsafe { MonitorFromRect(lprc, dwflags) }
+}
+#[inline]
 pub unsafe fn MonitorFromWindow(hwnd: HWND, dwflags: DWORD) -> HMONITOR {
     windows_core::link!("user32.dll" "system" fn MonitorFromWindow(hwnd : HWND, dwflags : DWORD) -> HMONITOR);
     unsafe { MonitorFromWindow(hwnd, dwflags) }
@@ -1535,6 +1540,11 @@ pub unsafe fn Thread32Next(hsnapshot: HANDLE, lpte: LPTHREADENTRY32) -> windows_
     unsafe { Thread32Next(hsnapshot as _, lpte as _) }
 }
 #[inline]
+pub unsafe fn TrackMouseEvent(lpeventtrack: LPTRACKMOUSEEVENT) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn TrackMouseEvent(lpeventtrack : LPTRACKMOUSEEVENT) -> windows_core::BOOL);
+    unsafe { TrackMouseEvent(lpeventtrack as _) }
+}
+#[inline]
 pub unsafe fn TrackPopupMenuEx(
     hmenu: HMENU,
     uflags: UINT,
@@ -2024,6 +2034,13 @@ pub type D2D1_RENDER_TARGET_TYPE = i32;
 pub const D2D1_RENDER_TARGET_TYPE_DEFAULT: D2D1_RENDER_TARGET_TYPE = 0;
 pub type D2D1_RENDER_TARGET_USAGE = i32;
 pub const D2D1_RENDER_TARGET_USAGE_NONE: D2D1_RENDER_TARGET_USAGE = 0;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct D2D1_ROUNDED_RECT {
+    pub rect: D2D1_RECT_F,
+    pub radiusX: FLOAT,
+    pub radiusY: FLOAT,
+}
 pub type D2D1_SIZE_U = D2D_SIZE_U;
 pub type D2D1_TAG = u64;
 pub type D2D1_TEXT_ANTIALIAS_MODE = i32;
@@ -2120,8 +2137,11 @@ pub struct DPI_AWARENESS_CONTEXT__ {
 }
 pub const DWMSBT_MAINWINDOW: DWM_SYSTEMBACKDROP_TYPE = 2;
 pub const DWMWA_SYSTEMBACKDROP_TYPE: DWMWINDOWATTRIBUTE = 38;
+pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = 33;
+pub const DWMWCP_ROUND: DWM_WINDOW_CORNER_PREFERENCE = 2;
 pub type DWMWINDOWATTRIBUTE = i32;
 pub type DWM_SYSTEMBACKDROP_TYPE = i32;
+pub type DWM_WINDOW_CORNER_PREFERENCE = i32;
 pub type DWORD = u32;
 pub type DWORD_PTR = usize;
 pub type DWRITE_FACTORY_TYPE = i32;
@@ -2472,6 +2492,26 @@ impl ID2D1RenderTarget {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
+    pub unsafe fn DrawRectangle<P1, P3>(
+        &self,
+        rect: *const D2D1_RECT_F,
+        brush: P1,
+        strokewidth: FLOAT,
+        strokestyle: P3,
+    ) where
+        P1: windows_core::Param<ID2D1Brush>,
+        P3: windows_core::Param<ID2D1StrokeStyle>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).DrawRectangle)(
+                windows_core::Interface::as_raw(self),
+                rect,
+                brush.param().abi(),
+                strokewidth,
+                strokestyle.param().abi(),
+            );
+        }
+    }
     pub unsafe fn FillRectangle<P1>(&self, rect: *const D2D1_RECT_F, brush: P1)
     where
         P1: windows_core::Param<ID2D1Brush>,
@@ -2480,6 +2520,38 @@ impl ID2D1RenderTarget {
             (windows_core::Interface::vtable(self).FillRectangle)(
                 windows_core::Interface::as_raw(self),
                 rect,
+                brush.param().abi(),
+            );
+        }
+    }
+    pub unsafe fn DrawRoundedRectangle<P1, P3>(
+        &self,
+        roundedrect: *const D2D1_ROUNDED_RECT,
+        brush: P1,
+        strokewidth: FLOAT,
+        strokestyle: P3,
+    ) where
+        P1: windows_core::Param<ID2D1Brush>,
+        P3: windows_core::Param<ID2D1StrokeStyle>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).DrawRoundedRectangle)(
+                windows_core::Interface::as_raw(self),
+                roundedrect,
+                brush.param().abi(),
+                strokewidth,
+                strokestyle.param().abi(),
+            );
+        }
+    }
+    pub unsafe fn FillRoundedRectangle<P1>(&self, roundedrect: *const D2D1_ROUNDED_RECT, brush: P1)
+    where
+        P1: windows_core::Param<ID2D1Brush>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).FillRoundedRectangle)(
+                windows_core::Interface::as_raw(self),
+                roundedrect,
                 brush.param().abi(),
             );
         }
@@ -2571,14 +2643,30 @@ pub struct ID2D1RenderTarget_Vtbl {
     CreateLayer: usize,
     CreateMesh: usize,
     DrawLine: usize,
-    DrawRectangle: usize,
+    pub DrawRectangle: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const D2D1_RECT_F,
+        *mut core::ffi::c_void,
+        FLOAT,
+        *mut core::ffi::c_void,
+    ),
     pub FillRectangle: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         *const D2D1_RECT_F,
         *mut core::ffi::c_void,
     ),
-    DrawRoundedRectangle: usize,
-    FillRoundedRectangle: usize,
+    pub DrawRoundedRectangle: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const D2D1_ROUNDED_RECT,
+        *mut core::ffi::c_void,
+        FLOAT,
+        *mut core::ffi::c_void,
+    ),
+    pub FillRoundedRectangle: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const D2D1_ROUNDED_RECT,
+        *mut core::ffi::c_void,
+    ),
     DrawEllipse: usize,
     FillEllipse: usize,
     DrawGeometry: usize,
@@ -2701,24 +2789,40 @@ impl ID2D1SolidColorBrush {
             );
         }
     }
-    pub unsafe fn GetColor(&self) -> D2D1_COLOR_F {
-        unsafe {
-            let mut result__ = core::mem::zeroed();
-            (windows_core::Interface::vtable(self).GetColor)(
-                windows_core::Interface::as_raw(self),
-                &mut result__,
-            );
-            result__
-        }
-    }
 }
 #[repr(C)]
 pub struct ID2D1SolidColorBrush_Vtbl {
     pub base__: ID2D1Brush_Vtbl,
     pub SetColor: unsafe extern "system" fn(*mut core::ffi::c_void, *const D2D1_COLOR_F),
-    pub GetColor: unsafe extern "system" fn(*mut core::ffi::c_void, *mut D2D1_COLOR_F),
+    GetColor: usize,
 }
 impl windows_core::RuntimeName for ID2D1SolidColorBrush {}
+windows_core::imp::define_interface!(
+    ID2D1StrokeStyle,
+    ID2D1StrokeStyle_Vtbl,
+    0x2cd9069d_12e2_11dc_9fed_001143a055f9
+);
+impl core::ops::Deref for ID2D1StrokeStyle {
+    type Target = ID2D1Resource;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(ID2D1StrokeStyle, windows_core::IUnknown, ID2D1Resource);
+#[repr(C)]
+pub struct ID2D1StrokeStyle_Vtbl {
+    pub base__: ID2D1Resource_Vtbl,
+    GetStartCap: usize,
+    GetEndCap: usize,
+    GetDashCap: usize,
+    GetMiterLimit: usize,
+    GetLineJoin: usize,
+    GetDashOffset: usize,
+    GetDashStyle: usize,
+    GetDashesCount: usize,
+    GetDashes: usize,
+}
+impl windows_core::RuntimeName for ID2D1StrokeStyle {}
 pub const IDCANCEL: i32 = 2;
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const IDI_APPLICATION: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
@@ -4451,6 +4555,7 @@ pub type LPCCHOOKPROC = Option<
     ) -> UINT_PTR,
 >;
 pub type LPCHOOSECOLORW = *mut CHOOSECOLORW;
+pub type LPCRECT = *const RECT;
 pub type LPCVOID = *const core::ffi::c_void;
 pub type LPDWORD = *mut u32;
 pub type LPFILETIME = *mut FILETIME;
@@ -4475,6 +4580,7 @@ pub type LPSYSTEMTIME = *mut SYSTEMTIME;
 pub type LPSYSTEM_INFO = *mut SYSTEM_INFO;
 pub type LPTHREADENTRY32 = *mut THREADENTRY32;
 pub type LPTPMPARAMS = *mut TPMPARAMS;
+pub type LPTRACKMOUSEEVENT = *mut TRACKMOUSEEVENT;
 pub type LPUNKNOWN = windows_core::IUnknown;
 pub type LPVOID = *mut core::ffi::c_void;
 pub type LRESULT = isize;
@@ -4494,6 +4600,7 @@ pub struct MONITORINFO {
     pub rcWork: RECT,
     pub dwFlags: DWORD,
 }
+pub const MONITOR_DEFAULTTONEAREST: i32 = 2;
 pub const MONITOR_DEFAULTTONULL: i32 = 0;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -5061,6 +5168,7 @@ impl Default for TIME_ZONE_INFORMATION {
         unsafe { core::mem::zeroed() }
     }
 }
+pub const TME_LEAVE: i32 = 2;
 pub type TOKEN_INFORMATION_CLASS = i32;
 pub const TOKEN_QUERY: i32 = 8;
 #[repr(C)]
@@ -5077,6 +5185,19 @@ pub struct TPMPARAMS {
 pub const TPM_BOTTOMALIGN: i32 = 32;
 pub const TPM_RETURNCMD: i32 = 256;
 pub const TPM_RIGHTBUTTON: i32 = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TRACKMOUSEEVENT {
+    pub cbSize: DWORD,
+    pub dwFlags: DWORD,
+    pub hwndTrack: HWND,
+    pub dwHoverTime: DWORD,
+}
+impl Default for TRACKMOUSEEVENT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 pub const TokenUser: TOKEN_INFORMATION_CLASS = 1;
 pub type TreeScope = i32;
 pub const TreeScope_Children: TreeScope = 2;
@@ -5104,13 +5225,20 @@ pub const VARIANT_FALSE: VARIANT_BOOL = 0;
 pub const VARIANT_TRUE: VARIANT_BOOL = -1;
 pub type VARTYPE = u16;
 pub const VK_CONTROL: i32 = 17;
+pub const VK_DOWN: i32 = 40;
+pub const VK_END: i32 = 35;
+pub const VK_ESCAPE: i32 = 27;
+pub const VK_HOME: i32 = 36;
+pub const VK_LEFT: i32 = 37;
 pub const VK_LWIN: i32 = 91;
 pub const VK_MENU: i32 = 18;
 pub const VK_NEXT: i32 = 34;
 pub const VK_PRIOR: i32 = 33;
+pub const VK_RIGHT: i32 = 39;
 pub const VK_RWIN: i32 = 92;
 pub const VK_SHIFT: i32 = 16;
 pub const VK_TAB: i32 = 9;
+pub const VK_UP: i32 = 38;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VS_FIXEDFILEINFO {
@@ -5132,6 +5260,7 @@ pub const VT_BOOL: VARENUM = 11;
 pub const VT_BSTR: VARENUM = 8;
 pub const VT_EMPTY: VARENUM = 0;
 pub const VT_I4: VARENUM = 3;
+pub const WA_INACTIVE: i32 = 0;
 pub type WCHAR = u16;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -5183,6 +5312,7 @@ pub type WINHTTP_STATUS_CALLBACK = Option<
         dwstatusinformationlength: DWORD,
     ),
 >;
+pub const WM_ACTIVATE: i32 = 6;
 pub const WM_APP: i32 = 32768;
 pub const WM_CANCELMODE: i32 = 31;
 pub const WM_CAPTURECHANGED: i32 = 533;
@@ -5198,9 +5328,11 @@ pub const WM_ERASEBKGND: i32 = 20;
 pub const WM_GETOBJECT: i32 = 61;
 pub const WM_INITDIALOG: i32 = 272;
 pub const WM_KEYDOWN: i32 = 256;
+pub const WM_KILLFOCUS: i32 = 8;
 pub const WM_LBUTTONDOWN: i32 = 513;
 pub const WM_LBUTTONUP: i32 = 514;
 pub const WM_MOUSEACTIVATE: i32 = 33;
+pub const WM_MOUSELEAVE: i32 = 675;
 pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_NCDESTROY: i32 = 130;
 pub const WM_NEXTDLGCTL: i32 = 40;
