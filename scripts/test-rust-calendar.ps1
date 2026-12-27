@@ -73,11 +73,12 @@ $layout = @{
     todayEdges = @{ left = 214; top = 268; right = 290; bottom = 296 }
     copyEdges = @{ left = 226; top = 302; right = 290; bottom = 330 }
 }
-# The same for compact spacing and hidden parts. Keys are compact, hidden Today and
-# hidden selected day; a part that is not shown has no point.
-function New-Layout([bool]$Compact, [bool]$NoToday, [bool]$NoDay) {
+# The same for each spacing and hidden parts. Keys of the height are hidden Today and
+# hidden selected day; a part that is not shown has no point. On the 1024 by 768 test
+# display at 100% every spacing fits above the clock: Large needs 454 and a gap of 8.
+function New-Layout([string]$Spacing, [bool]$NoToday, [bool]$NoDay) {
     $shown = "$([int]!$NoToday)$([int]!$NoDay)"
-    if ($Compact) {
+    if ($Spacing -eq 'compact') {
         $new = @{
             width = 280; height = @{ '11' = 298; '01' = 270; '10' = 262; '00' = 230 }[$shown]
             day9December = @(128, 105); previousMonth = @(232, 24); nextMonth = @(260, 24)
@@ -85,6 +86,14 @@ function New-Layout([bool]$Compact, [bool]$NoToday, [bool]$NoDay) {
         }
         $todayTop = 230; $copyTop = 262; $copyUp = 28
         $todayLeft = 200; $copyLeft = 216; $right = 272; $button = 24
+    } elseif ($Spacing -eq 'large') {
+        $new = @{
+            width = 392; height = @{ '11' = 454; '01' = 412; '10' = 404; '00' = 358 }[$shown]
+            day9December = @(178, 162); previousMonth = @(316, 38); nextMonth = @(358, 38)
+            title = @{ left = 16; top = 16; right = 292; bottom = 60 }
+        }
+        $todayTop = 352; $copyTop = 398; $copyUp = 42
+        $todayLeft = 280; $copyLeft = 296; $right = 376; $button = 36
     } else {
         $new = @{
             width = 302; height = @{ '11' = 344; '01' = 312; '10' = 308; '00' = 272 }[$shown]
@@ -362,7 +371,7 @@ function Assert-Window($Run) {
 
 # Waits for the window to have the layout's size, then checks that it stands above
 # the clock it opened beside, whose top is the bottom of the work area.
-function Assert-Placed($Run, $Parts, [string]$Name) {
+function Assert-Placed($Run, $Parts, [string]$Name, $AnchorTop = $null) {
     $scale = [CalendarEvidence]::GetDpiForWindow($Run.Window) / 96
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -374,7 +383,8 @@ function Assert-Placed($Run, $Parts, [string]$Name) {
     } while ([DateTime]::UtcNow -lt $deadline)
     Assert-Check "$Name has its size" $sized "${width}x$height at scale $scale"
     $work = [Windows.Forms.Screen]::FromHandle($Run.Window).WorkingArea
-    $beside = [math]::Abs($work.Bottom - 8 * $scale - $rect.Bottom) -le 2 -and
+    $clockTop = if ($null -ne $AnchorTop) { $AnchorTop } else { $work.Bottom }
+    $beside = [math]::Abs($clockTop - 8 * $scale - $rect.Bottom) -le 2 -and
         $rect.Left -ge $work.Left -and $rect.Top -ge $work.Top -and $rect.Right -le $work.Right
     Assert-Check "$Name stays beside the clock, inside the work area" $beside "window $($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom); work area $work"
 }
@@ -512,31 +522,67 @@ try {
         } while ([DateTime]::UtcNow -lt $deadline)
         Assert-Check 'a broken theme file is reported' ($said -like '*theme not used*') $said
     }
-    # Every spacing and choice of parts, as screenshots and sizes.
-    foreach ($bits in 1..7) {
-        $compact = [bool]($bits -band 1); $noToday = [bool]($bits -band 2); $noDay = [bool]($bits -band 4)
-        $flags = @(if ($compact) { '--compact' }; if ($noToday) { '--hide-today' }; if ($noDay) { '--hide-selected-day' })
-        $name = "layout$($flags -join '')" -replace '--', '-'
-        Invoke-Scenario $name {
-            $parts = New-Layout $compact $noToday $noDay
-            $run = Open-Calendar $name (@('--no-dismiss') + $flags)
-            Assert-Placed $run $parts $name
-            Assert-Painted $run 'dark' '' $parts $name
+    # Every spacing and choice of parts, as screenshots and sizes; the default is above.
+    foreach ($spacing in 'compact', 'comfortable', 'large') {
+        foreach ($bits in 0..3) {
+            if ($spacing -eq 'comfortable' -and $bits -eq 0) { continue }
+            $noToday = [bool]($bits -band 1); $noDay = [bool]($bits -band 2)
+            $flags = @(if ($noToday) { '--hide-today' }; if ($noDay) { '--hide-selected-day' })
+            $name = "layout-$spacing$(($flags -join '') -replace '--', '-')"
+            Invoke-Scenario $name {
+                $parts = New-Layout $spacing $noToday $noDay
+                $run = Open-Calendar $name (@('--no-dismiss', '--spacing', $spacing) + $flags)
+                Assert-Placed $run $parts $name
+                Assert-Painted $run 'dark' '' $parts $name
+            }
         }
     }
-    Invoke-Scenario 'compact clicks' {
-        $parts = New-Layout $true $false $false
-        $run = Open-Calendar 'compact-clicks' @('--no-dismiss', '--compact')
+    foreach ($spacing in 'compact', 'large') {
+        Invoke-Scenario "$spacing clicks" {
+            $parts = New-Layout $spacing $false $false
+            $run = Open-Calendar "$spacing-clicks" @('--no-dismiss', '--spacing', $spacing)
+            Start-Sleep -Milliseconds 500
+            Set-Clipboard -Value $untouched
+            Send-Click $run $parts.day9December '9 December'
+            Send-Click $run $parts.copyButton 'Copy'
+            Assert-Clipboard "${spacing}: Copy copies the clicked day" '2650.3'
+            Send-Click $run $parts.nextMonth 'Next month'
+            Send-Click $run $parts.todayButton 'Today'
+            Send-Click $run $parts.previousMonth 'Previous month'
+            Send-Key $run '{ESC}'
+            Assert-Closed $run "$spacing calendar closes with exit code 0" "$spacing clicks select the expected date" '2026-11-27'
+        }
+    }
+    Invoke-Scenario 'large keys' {
+        $run = Open-Calendar 'large-keys' @('--no-dismiss', '--spacing', 'large')
         Start-Sleep -Milliseconds 500
         Set-Clipboard -Value $untouched
-        Send-Click $run $parts.day9December '9 December'
-        Send-Click $run $parts.copyButton 'Copy'
-        Assert-Clipboard 'compact: Copy copies the clicked day' '2650.3'
-        Send-Click $run $parts.nextMonth 'Next month'
-        Send-Click $run $parts.todayButton 'Today'
-        Send-Click $run $parts.previousMonth 'Previous month'
+        foreach ($key in '{RIGHT}', '{DOWN}', '{PGUP}', '{HOME}', '^c') { Send-Key $run $key }
+        Assert-Clipboard 'large: Ctrl+C copies the day reached by keys' '2649.1'
         Send-Key $run '{ESC}'
-        Assert-Closed $run 'compact calendar closes with exit code 0' 'compact clicks select the expected date' '2026-11-27'
+        Assert-Closed $run 'large calendar closes by Escape with exit code 0' 'large keyboard navigation selects the expected date' '2026-11-30'
+    }
+    # A clock as wide as the screen that reaches up to 400 pixels below its top: Large,
+    # which needs 462 there, would cover it, and comfortable (352) is used instead.
+    $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $fit = [CalendarEvidence]::GetDpiForWindow($fixture.Handle) / 96
+    $anchorTop = $work.Top + [int](400 * $fit)
+    $tall = "$($work.Left),$anchorTop,$($work.Width),$($work.Bottom - $anchorTop)"
+    Invoke-Scenario 'large does not fit' {
+        $run = Open-Calendar 'large-fallback' @('--no-dismiss', '--spacing', 'large', '--anchor', $tall)
+        Assert-Placed $run $layout 'large without room' $anchorTop
+        Start-Sleep -Milliseconds 500
+        Send-Click $run $layout.day9December '9 December'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar without room for Large closes with exit code 0' 'it is clicked as comfortable' '2026-12-09'
+    }
+    Invoke-Scenario 'large applied without room' {
+        $run = Open-Calendar 'applied-fallback' @('--no-dismiss', '--spacing', 'large', '--hide-today', '--anchor', $tall, '--apply-after', '8000')
+        Assert-Placed $run $layout 'before applying without room' $anchorTop
+        # The window losing the button shows that the choice was applied.
+        Assert-Placed $run (New-Layout 'comfortable' $true $false) 'Large applied without room' $anchorTop
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after applying without room with exit code 0' 'applying without room keeps the date' $today
     }
     Invoke-Scenario 'T and Ctrl+C with hidden parts' {
         $run = Open-Calendar 'hidden-keys' @('--no-dismiss', '--hide-today', '--hide-selected-day')
@@ -754,7 +800,7 @@ try {
         }
         # Without the selected day a copy is still confirmed, and a failure is also
         # written where the month was.
-        $parts = New-Layout $false $false $true
+        $parts = New-Layout 'comfortable' $false $true
         $run = Open-Calendar 'automation-copy' @('--no-dismiss', '--hide-selected-day')
         [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
         Start-Sleep -Milliseconds 800
@@ -782,11 +828,11 @@ try {
     # The example starts with the default layout and then applies the flags, as the
     # app does when Settings are applied while the calendar is open.
     Invoke-Scenario 'applied while open' {
-        $run = Open-Calendar 'applied' @('--no-dismiss', '--compact', '--hide-today', '--hide-selected-day', '--apply-after', '8000')
-        Assert-Placed $run (New-Layout $false $false $false) 'before applying'
+        $run = Open-Calendar 'applied' @('--no-dismiss', '--spacing', 'compact', '--hide-today', '--hide-selected-day', '--apply-after', '8000')
+        Assert-Placed $run (New-Layout 'comfortable' $false $false) 'before applying'
         Send-Key $run '{TAB}'
         Assert-Check 'Today has the focus before applying' ((Get-FocusedName) -eq 'Today') (Get-FocusedName)
-        Assert-Placed $run (New-Layout $true $true $true) 'after applying'
+        Assert-Placed $run (New-Layout 'compact' $true $true) 'after applying'
         $selected = 'Sunday 27 December 2026, week 52, today'
         $name = Get-FocusedName
         Assert-Check 'the focus moves from the hidden part to the day' ($name -eq $selected) $name
@@ -795,6 +841,20 @@ try {
         Send-Key $run '{RIGHT}'
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after applying with exit code 0' 'the keys still work after applying' '2026-12-28'
+    }
+    # The open window grows, its text with it, and is clicked where Large has things.
+    Invoke-Scenario 'large applied while open' {
+        $parts = New-Layout 'large' $false $false
+        $run = Open-Calendar 'applied-large' @('--no-dismiss', '--spacing', 'large', '--apply-after', '8000')
+        Assert-Placed $run (New-Layout 'comfortable' $false $false) 'before applying Large'
+        Assert-Placed $run $parts 'after applying Large'
+        Assert-Painted $run 'dark' '' $parts 'applied-large'
+        Set-Clipboard -Value $untouched
+        Send-Click $run $parts.day9December '9 December'
+        Send-Click $run $parts.copyButton 'Copy'
+        Assert-Clipboard 'applied Large: Copy copies the clicked day' '2650.3'
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after applying Large with exit code 0' 'clicks reach the Large parts' '2026-12-09'
     }
     # A frame drawn right after the window is shown can be lost while other windows appear,
     # which leaves the calendar open, focused and invisible. The terminal of wsl.exe and a
@@ -871,12 +931,15 @@ try {
     }
     # Recorded only: hosted runners are shared virtual machines and timings vary.
     Invoke-Scenario 'opening time' {
-        $times = @(foreach ($i in 1..5) {
-            $run = Open-Calendar 'timing' @('--no-dismiss')
-            $run.Watch.Elapsed.TotalMilliseconds
-            Stop-Calendar $run.Process
-        }) | Sort-Object
-        $context.results.openMilliseconds = [ordered]@{ median = [int]$times[2]; min = [int]$times[0]; max = [int]$times[-1] }
+        # Comfortable, then Large, which draws more pixels.
+        foreach ($case in @(@('openMilliseconds', 'comfortable'), @('openMillisecondsLarge', 'large'))) {
+            $times = @(foreach ($i in 1..5) {
+                $run = Open-Calendar 'timing' @('--no-dismiss', '--spacing', $case[1])
+                $run.Watch.Elapsed.TotalMilliseconds
+                Stop-Calendar $run.Process
+            }) | Sort-Object
+            $context.results[$case[0]] = [ordered]@{ median = [int]$times[2]; min = [int]$times[0]; max = [int]$times[-1] }
+        }
     }
 } finally {
     foreach ($process in $started) { Stop-Calendar $process }
