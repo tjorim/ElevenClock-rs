@@ -8,13 +8,13 @@ framework on the client. Each release has its own [version of the site](#version
 
 ## Local development
 
-From the repository root, use Node **24.14.0** (`nvm use`) and pnpm **12.16.1**. Astro and
+From the repository root, use Node **26.15.1** (`nvm use`) and pnpm **12.30.1**. Astro and
 the Markdown processor are pinned in `package.json`; commit changes to
 `pnpm-lock.yaml` together with dependency changes. CI installs the pinned pnpm
 version before running `pnpm install --frozen-lockfile`.
 
 ```sh
-npm install --global pnpm@12.16.1
+npm install --global pnpm@12.30.1
 pnpm install --frozen-lockfile
 pnpm run dev
 ```

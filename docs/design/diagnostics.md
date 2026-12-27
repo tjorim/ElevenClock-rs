@@ -1,242 +1,75 @@
 # Support status, Copy diagnostics and local logs
 
-## What the user gets
+The status wording, report, redaction and Refresh wait are in `clock-windows/src/support.rs`
+(golden text and redaction cases in `support/tests.rs`), the log in `logging.rs`. They are
+in `clock-windows` because Settings shows the report and the runtime writes the log.
 
-Settings → **Support** (reachable by `Ctrl+PageDown` or the tab strip) looks like this:
+## The Support page
 
 ![Support page](images/diagnostics/support-page.png)
 
-| Control | Behaviour |
-| --- | --- |
-| **Status** (read-only text) | App version, Windows build, a one-word state and a plain explanation. When the native clock is showing, the text says why and what to do (see the table below) |
-| **Refresh status** (`Alt+F`) | Asks for a fresh, bounded discovery. The window stays responsive; the line below the page says "Checking the taskbars...", then "Status refreshed." |
-| **Restart ElevenClock-rs** (`Alt+E`) | Shown next to Refresh status only while taskbar discovery is on hold because a helper program has not stopped. Exits cleanly, releases the single-instance lock and starts a fresh quiet copy |
-| **Open log folder** (`Alt+L`) | Opens the local log folder in File Explorer. Nothing is copied or sent |
-| **Report text that Copy diagnostics will copy** (read-only, selectable) | Exactly the text that will be copied |
-| **Copy diagnostics** (`Alt+D`) | Writes that text to the clipboard **only on this click**. The line below the page says "Diagnostics copied to the clipboard." or what went wrong |
-| **Report a problem** (`Alt+P`) | Opens the public GitHub taskbar clock issue form in the default browser. Use Copy diagnostics and paste the report into the form yourself. Managed installs show a reminder to share diagnostics with the IT administrator in this space |
+Choosing a display is never counted as a problem, and every other status that leaves the
+Windows clock showing says why, with one actionable sentence. The result line raises a
+screen-reader alert (`EVENT_SYSTEM_ALERT`) when it changes. **Refresh status** is never
+disabled, so the keyboard cannot be stranded on a disabled control.
 
-Below these are the app version and the [update controls](settings.md#version-and-update-checks).
-
-Tab order on the page is status, Refresh status, Open log folder, report, Copy diagnostics, Report a
-problem when available, then the update controls. The result line
-raises a screen-reader alert (`EVENT_SYSTEM_ALERT`) whenever it changes, the same way
-Settings' main status line does.
-
-### Status states
-
-| State | When | What it says to do |
-| --- | --- | --- |
-| Active | The clock is on every selected taskbar | Nothing. Displays the user left out in Settings are mentioned, never counted as a problem |
-| Active on some taskbars | At least one but not all selected taskbars | Names each remaining taskbar and why |
-| Active, clock hidden for now | Hidden by design (full screen, locked, taskbar auto-hidden) | It returns by itself |
-| Paused | The user paused from the clock/tray menu | Choose Resume |
-| Windows clock in use | Position unverified, unusable geometry, text does not fit, draw/placement failure, calendar action failed, discovery failed, Explorer not running, discovery on hold | One actionable sentence per cause: shorter format or smaller font, Pause then Resume, restart Explorer, Restart ElevenClock-rs (or exit and start again), Check taskbars again from the clock or tray menu, then open Settings → Support → Copy diagnostics if it persists |
-| Looking for the taskbar | Discovery has not answered yet | Wait |
+Refresh asks for the ordinary discovery in the helper process, with its deadline: no UI
+Automation runs on the UI thread. The wait for the answer is bounded as well.
 
 ## The report
 
-[A real sample](images/diagnostics/sample-report.txt), produced by the harness on a two-display Windows 11 25H2 machine:
+[A real sample](images/diagnostics/sample-report.txt) from a two-display Windows 11 25H2
+machine; newer versions add lines. It is plain text for a person, with no schema: the
+layout may change and nothing parses it.
 
-```text
-ElevenClock-rs diagnostics
-Generated (UTC): 2026-10-16 07:16:25
-Contains no user name, file paths or window titles. Nothing is sent anywhere; this text is only copied if you choose Copy diagnostics.
-
-App version: 0.1.0
-App commit: 482dd5f36842+modified
-Windows: 10.0.26200.9711 (25H2)
-Architecture: Windows x64, app x64
-
-Clock replacement: Active
-Summary: The ElevenClock-rs clock is showing on your taskbar. Other displays keep the Windows clock because Settings shows the clock on the primary display only.
-Paused by user: no
-Windows Explorer running: yes
-Taskbar discovery: last attempt succeeded
-
-Taskbars: 2
-1. Primary taskbar: clock replaced
-   Monitor: 1280x720 px at (0, 0), DPI 96 (100%)
-   Discovery strategy: UI Automation; clock located: yes
-2. Secondary taskbar: not used: this display is not selected in Settings (Appearance)
-   Monitor: 1280x720 px at (1280, 0), DPI 96 (100%)
-   Discovery strategy: UI Automation; clock located: yes
-```
-
-A managed copy ([ADR 0004](../adr/0004-managed-launcher.md)) adds lines after
-`Architecture:` and the Status text shows "(managed by your organization)" after the
-version. The sample above predates them; a current report has `Managed: no`,
-`Update checks: manual only`, `Last update check: not checked` and `Startup: off` there:
-
-| Line | Values |
-| --- | --- |
-| `Managed:` | `yes` when `elevenclock-rs-launcher.exe` sits in the app's own folder, otherwise `no`. Checked again each time Settings opens |
-| `Update checks:` | `manual only`, `automatic`, `disabled (managed)` or `disabled (policy)`, the last when the [machine policy](../adr/0003-update-checks.md#machine-policy) turns them off. A managed copy always says `disabled (managed)`. No registry data |
-| `Last update check:` | The last result kind of this run, or `not checked` |
-| `Startup:` | Which program the sign-in entry starts: `app`, `launcher` (the sibling launcher), `off` (no entry, or Windows has it turned off) or `stale` (registered for something else). Never a path |
-
-It is plain text for a person, with no schema: the layout may change between versions
-and nothing parses it. The commit is recorded by `clock-windows/build.rs` (`+modified`
-marks a build from uncommitted changes; `unknown` means no git checkout).
-
-`Discovery helpers:` counts the helper processes of this run, with the last and
-slowest successful time. Below it are the last four helpers the app had to terminate,
-which stay listed after discovery recovers:
-
-```text
-Taskbar discovery: last attempt succeeded
-Discovery helpers: 2 started, 1 finished (last 0.81 s, slowest 0.81 s)
-   2026-12-24 07:21:40 UTC: helper timed out after 5.00 s while starting; termination accepted; exited 3.40 s later
-```
-
-| Part | Meaning |
-| --- | --- |
-| Reason | Timed out, replaced by a newer request or shutdown (listed only if it was slow to exit), could not be isolated in its job, or could not be watched |
-| Stage | `while starting`: no work begun, so process start itself was slow (a busy sign-in or security software). `while reading taskbar windows`, `during UI Automation`: Explorer did not answer. `while writing its result or exiting`: the work was done |
-| Termination | Accepted by Windows, or the OS error number |
-| Exit | How long the process took to disappear, or `has not exited` while discovery is on hold |
-
-The same lines go to the local log. The stage comes from newlines the helper writes
-ahead of its JSON result (`taskbar::health`).
-
-Every taskbar lists what discovery saw, whether or not its clock was accepted, so an
-unknown layout or a wrong match can be recognized from the report:
-
-- its bounds and, when located, the clock's bounds;
-- the refusal reason from clock selection or geometry validation, if refused;
-- `Tray inventory:` how many UI Automation elements were read, listed, not listed and
-  owned by other processes, and why the inventory was incomplete (the failed call with
-  its HRESULT, or a limit);
-- the tray layout: class, automation ID, control type, parent row (from zero), physical
-  rectangle and offscreen flag. A dash means there is no value; `(unlisted)` means there
-  is one that is not shared. At most 64 rows; the clock's own rows always come first in
-  line for that room, ahead of tray icons.
-
-The report ends with `Recent log:` the newest 30 lines (at most 16 KiB) of the local log,
-read when the page is written. Helper history and last seen taskbars live in memory, so
-after a restart these lines are what still shows an earlier problem.
-
-While no taskbar is known, for example after a failed discovery, the last batch that
-had taskbars follows under `Last seen before this`. A helper that times out returns
-nothing, so what it had read is not in the report. The local log records the refusal
-reason, with the failed call, when it changes.
+- **Discovery helpers** lists the helpers the app had to terminate, with the stage they had
+  reached, and stays after discovery recovers. *While starting* means that process start
+  itself was slow (a busy sign-in or security software); *while reading taskbar windows* or
+  *during UI Automation*, that Explorer did not answer. A helper that times out returns
+  nothing, so what it had read is not in the report.
+- Every taskbar lists what discovery saw, accepted or not, so an unknown layout or a wrong
+  match can be recognized from a report.
+- Helper history and last seen taskbars are in memory only; after a restart the recent log
+  lines are what still shows an earlier problem.
 
 ### Privacy
 
-- **By construction** the report has no field for a user name, a path or a window title:
-  it is built only from the runtime's `Diagnostics` value plus version/OS facts.
-- **Tray layout** shares only known Windows shell classes and automation IDs, plus
-  classes in the shell's own `SystemTray.` namespace made of letters and digits (code
-  identifiers, so a new Windows control can be recognized). An element that holds the
-  time or date, or sits inside the clock button, is listed with `(unlisted)` in place of
-  any other text. Other elements are only counted. The app checks this again on what the
-  helper returns. UI Automation Name is never read.
-- **Recent log** lines were redacted when written and are redacted again when quoted.
-- **Free text** (failure reasons from the platform) goes through `support::redact`
-  before it is written: the signed-in user's profile folder and everything after it, any
-  other `C:\...`, `C:/...`, `\\server\...` or `\\?\...` path becomes `<path>`, and the
-  user name becomes `<user>` (case-insensitive, whole words only). Reasons are also
-  flattened to one line and cut at 200 characters.
-- **Copy diagnostics stays local**: it only copies this text to the clipboard.
-  There is no telemetry, upload or crash reporter. The app's only network request is
-  **Check now** in Settings or automatic checks after explicit opt-in (off by default)
-  ([ADR 0003](../adr/0003-update-checks.md));
-  managed copies never check GitHub, and neither does a PC with the machine policy that
-  turns update checks off. The Report a problem button opens a fixed browser URL.
-  The report is shared only if the user submits it. Diagnostics record manual only, automatic,
-  disabled (managed) or disabled (policy), and the last
-  result kind only, without
-  URLs, response bodies, headers, IPs or raw network errors.
-
-## Bounded refresh, with no blocking
-
-`Runtime::refresh_status()` requests the ordinary discovery as if the display layout had
-changed (a 250 ms settle, then the existing helper process with its five second
-deadline, never UI Automation on the UI thread). The answer arrives as a normal
-`Input::Discovery`, which bumps `Diagnostics::discovery_completed`. `RefreshWatch` (pure,
-in `support`) turns that into Waiting / Done / TimedOut:
-
-| Situation | Result |
-| --- | --- |
-| Answer arrives | "Status refreshed." and the page shows the new state |
-| Helper fails or hits its deadline | Still an answer: a failure report, shown with its reason ("Taskbar discovery did not finish in time.") |
-| Nothing arrives within 10 s (`REFRESH_LIMIT`) | "Checking the taskbars took too long. Showing the last known status. Choose Refresh status to try again." |
-| Discovery is on hold until a helper stops | Done at once; the status explains it |
-| Refresh clicked again while one is running | "Still checking the taskbars."; no second request |
-
-The Refresh button is never disabled, so the keyboard cannot be stranded on a disabled
-control. The page rewrites its text only when the diagnostics changed.
+- The report is built only from the runtime's `Diagnostics` value and version and OS facts:
+  it has no field for a user name, path or window title.
+- The tray layout shares only known Windows shell classes and automation IDs, and classes
+  in the shell's own `SystemTray.` namespace made of letters and digits. An element that
+  holds the time or date, or sits inside the clock button, shows `(unlisted)` in place of
+  any other text. UI Automation **Name is never read**, and the app checks what the helper
+  returns again.
+- Every free text, such as a platform's failure reason, goes through `support::redact`
+  before it is written. Log lines are redacted when written and again when quoted.
+- There is no telemetry, upload or crash reporter. Copy diagnostics only writes the
+  clipboard, on that click; **Report a problem** opens a fixed URL, and the user decides
+  what to submit. The only network requests are the update checks of
+  [ADR 0003](../adr/0003-update-checks.md), and their diagnostics hold the mode and the
+  last result kind, never URLs, responses, addresses or raw network errors.
 
 ## Copy diagnostics and the clipboard
 
-`support::WindowsClipboard` writes `CF_UNICODETEXT` in this order, so every failure that
-can happen before the old contents are replaced leaves them alone:
-
-1. Allocate and fill the global memory. Failure → "Windows is low on memory." Clipboard
-   untouched.
-2. `OpenClipboard` with the dialog as owner, up to 5 attempts 10 ms apart (about 40 ms
-   on the UI thread, in total). Failure → "Another program is using the clipboard. Wait a
-   moment and choose Copy diagnostics again. Your clipboard was not changed."
-3. `EmptyClipboard`, then `SetClipboardData`. If the second call fails the message says
-   "The clipboard was cleared." instead (the only window in which contents are lost;
-   Windows offers no atomic replace).
+The order keeps the old clipboard contents for every failure that can come first: fill the
+global memory, then `OpenClipboard` (a few short retries on the UI thread), then
+`EmptyClipboard` and `SetClipboardData`. Only when the last call fails are the old
+contents lost, because Windows offers no atomic replace; the message then says so.
 
 ## Bounded local log
 
-`logging::RotatingLog` keeps `elevenclock-rs.log`, `.1.log` and `.2.log` in
-`%LOCALAPPDATA%\ElevenClock-rs\logs`: at most three files of 1 MiB (`MAX_FILE_BYTES`,
-`MAX_FILES`), a line is cut at 1 KiB, and rotation happens before a write could exceed
-the limit. It logs **transitions**, not repaints: a taskbar's outcome changing, a
-discovery failure or recovery, a helper that had to be terminated and its late exit,
-pause/resume, discovery put on hold or available again, a refresh request, a copy, a
-failed save, start and stop, and a panic message with its repository-relative `file:line` (the build machine's directories are removed). `Runtime::transition_lines`
-compares against what it last logged, so a minute of ticks writes nothing.
+The log is `elevenclock-rs.log` with two rotated files in
+`%LOCALAPPDATA%\ElevenClock-rs\logs`, size-bounded. Log what a **state transition** means,
+never per tick or repaint. Write errors are swallowed, and only the primary instance logs:
+a launch that only signals the running copy, and a failure before there is a primary
+instance, leave nothing.
 
-The managed launcher ([ADR 0004](../adr/0004-managed-launcher.md)) writes the same
-bounded log under its own name, `launcher.log`, `launcher.1.log` and `launcher.2.log`
-beside the app's files (`RotatingLog::named`), through the same redaction. It records
-one line per decision (`updated`, `unchanged`, `skipped: running`, `source unreachable`,
-`source invalid: ...`, `refused: installed copy`, `started`) and never a path or user
-name. The Copy diagnostics report does not read these files.
-
-Every write error (no folder, disk full, locked file) is swallowed and the next write
-starts from a fresh look at the disk. Only the primary instance logs. Lines pass through
-`support::redact`. Sample from the harness run:
-
-```text
-2026-10-16T07:12:32Z ElevenClock-rs 0.1.0 started
-2026-10-16T07:12:33Z primary taskbar 1: clock replaced
-2026-10-16T07:12:33Z secondary taskbar 2: clock hidden for now: this display is not selected in Settings (Appearance)
-2026-10-16T07:12:42Z status refresh requested
-2026-10-16T07:12:44Z diagnostics copied to the clipboard
-2026-10-16T07:12:48Z ElevenClock-rs stopped
-```
-
-## Where the code is
-
-The dependency direction is app → windows, but Settings (in `clock-windows`) must show the report and the runtime
-(in `clock-windows`) produces the transition lines, so the report and the writer live
-in `clock-windows`:
-
-| File | Owns |
-| --- | --- |
-| `clock-windows/src/support.rs` (+ `support/native.rs`) | Status wording, report, redaction, `RefreshWatch`, clipboard wording and trait; Windows build/architecture; the clipboard |
-| `clock-windows/src/logging.rs` | `RotatingLog`, global best-effort `log`, `init` |
-| `clock-windows/build.rs` | Records the commit |
-| `clock-windows/src/runtime.rs` | `Diagnostics` gains monitor bounds, DPI, strategy, `clock_located`, `shell_running`, `discovery_pending`, `discovery_completed`; `refresh_status`; `transition_lines` |
-| `clock-windows/src/settings.rs`, `clock-app/resources/settings.rc` | The Support page |
-| `clock-app/src/logging.rs` | Starts logging, panic hook, start/stop lines |
-
-No dependency was added (`tracing` and `clap` are not used); the clipboard APIs are
-listed in `clock-windows/bindings.txt`. `preferences_store::app_data_dir` is the one
-Known Folder lookup, now shared by preferences and logs.
+The managed launcher ([ADR 0004](../adr/0004-managed-launcher.md)) writes `launcher.log`
+beside the app's files, with the same rotation and redaction, one line per decision and
+never a path or user name. Copy diagnostics does not read it.
 
 ## Known limits
 
-- Clipboard access waits up to about 40 ms on the UI thread; that is the price of an
-  immediate, predictable result instead of an asynchronous retry.
-- If `SetClipboardData` itself fails after the clipboard was emptied, the old contents
-  are gone (the message says so).
-- Logging starts after the single-instance check, so a launch that only signals the
-  running copy does not log, and failures before the primary instance exists are not logged.
-- Per-taskbar ids in the log are process-local and restart at each Explorer generation.
+- Clipboard access can hold the UI thread for about 40 ms, in exchange for an immediate,
+  predictable result.
+- Taskbar ids in the log are process-local and restart at each Explorer generation.

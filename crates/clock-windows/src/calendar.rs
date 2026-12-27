@@ -1572,7 +1572,7 @@ mod tests {
                 .left;
             assert!(grid_right < next_left);
         }
-        // The sizes at 100%, as the documentation and the desktop checks have them.
+        // The sizes at 100%, as the website and the desktop checks have them.
         use CalendarSpacing::{Comfortable, Compact, Large};
         for (spacing, hide_week_numbers, width, height) in [
             (Compact, false, 840, 298),
@@ -2504,7 +2504,7 @@ mod tests {
     fn the_tall_views_have_their_size_whatever_month_they_show() {
         use CalendarSpacing::{Comfortable, Compact, Large};
         use CalendarView::{Continuous, Stacked};
-        // The sizes at 100%, as the documentation and the desktop checks have them.
+        // The sizes at 100%, as the website and the desktop checks have them.
         for (view, spacing, hide_week_numbers, width, height) in [
             (Continuous, Compact, false, 300, 402),
             (Continuous, Comfortable, false, 326, 464),
