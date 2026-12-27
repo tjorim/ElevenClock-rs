@@ -503,9 +503,25 @@ pub unsafe fn GetDpiForWindow(hwnd: HWND) -> UINT {
     unsafe { GetDpiForWindow(hwnd) }
 }
 #[inline]
+pub unsafe fn GetDriveTypeW<P0>(lprootpathname: P0) -> UINT
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetDriveTypeW(lprootpathname : windows_core::PCWSTR) -> UINT);
+    unsafe { GetDriveTypeW(lprootpathname.param().abi()) }
+}
+#[inline]
 pub unsafe fn GetExitCodeProcess(hprocess: HANDLE, lpexitcode: LPDWORD) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn GetExitCodeProcess(hprocess : HANDLE, lpexitcode : LPDWORD) -> windows_core::BOOL);
     unsafe { GetExitCodeProcess(hprocess, lpexitcode as _) }
+}
+#[inline]
+pub unsafe fn GetFileAttributesW<P0>(lpfilename: P0) -> DWORD
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetFileAttributesW(lpfilename : windows_core::PCWSTR) -> DWORD);
+    unsafe { GetFileAttributesW(lpfilename.param().abi()) }
 }
 #[inline]
 pub unsafe fn GetFileVersionInfoSizeW<P0>(lptstrfilename: P0, lpdwhandle: Option<LPDWORD>) -> DWORD
@@ -2184,6 +2200,7 @@ pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT = -4
 pub struct DPI_AWARENESS_CONTEXT__ {
     pub unused: i32,
 }
+pub const DRIVE_FIXED: i32 = 3;
 pub const DWMSBT_MAINWINDOW: DWM_SYSTEMBACKDROP_TYPE = 2;
 pub const DWMWA_SYSTEMBACKDROP_TYPE: DWMWINDOWATTRIBUTE = 38;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = 33;
@@ -2901,6 +2918,7 @@ impl windows_core::RuntimeName for ID2D1StrokeStyle {}
 pub const IDCANCEL: i32 = 2;
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const IDI_APPLICATION: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
+pub const IDNO: i32 = 7;
 pub const IDOK: i32 = 1;
 windows_core::imp::define_interface!(
     IDWriteFactory,
@@ -6191,6 +6209,7 @@ pub type LRESULT = isize;
 pub const LR_SHARED: i32 = 32768;
 pub type LSTATUS = i32;
 pub const MA_NOACTIVATE: i32 = 3;
+pub const MB_DEFBUTTON2: i32 = 256;
 pub const MB_ICONERROR: i32 = 16;
 pub const MB_ICONQUESTION: i32 = 32;
 pub const MB_OK: i32 = 0;

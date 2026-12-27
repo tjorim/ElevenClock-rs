@@ -28,6 +28,9 @@ pub const LAUNCHER_OLD: &str = "elevenclock-rs-launcher.exe.old";
 pub const SUMS: &str = "SHA256SUMS.txt";
 /// The local launcher's record of where the central copy is.
 pub const STATE_FILE: &str = "source.txt";
+/// Present once template links have been registered by default, or found to belong
+/// to someone else. Its content is never read.
+pub const LINKS_FILE: &str = "template-links.txt";
 
 /// Windows compares paths without regard to case, and a trailing separator is noise.
 pub fn same_folder(a: &Path, b: &Path) -> bool {

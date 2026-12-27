@@ -74,6 +74,7 @@ pub struct StoredPreferences {
     preferences: ValidatedPreferences,
     first_run_completed: bool,
     updates: UpdateHistory,
+    template_links_declined: bool,
     needs_migration: bool,
 }
 impl Default for StoredPreferences {
@@ -84,6 +85,7 @@ impl Default for StoredPreferences {
                 .expect("built-in defaults are valid"),
             first_run_completed: false,
             updates: UpdateHistory::default(),
+            template_links_declined: false,
             needs_migration: false,
         }
     }
@@ -108,6 +110,8 @@ pub struct PreferenceSession<S> {
     store: S,
     active: StoredPreferences,
     load_error: Option<StoreError>,
+    /// Kept when it could not be saved, so the question is not repeated in this run.
+    declined_unsaved: bool,
 }
 impl<S: PreferencesStore> PreferenceSession<S> {
     pub fn open(mut store: S) -> Self {
@@ -129,6 +133,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             store,
             active,
             load_error,
+            declined_unsaved: false,
         }
     }
     pub fn update_history(&self) -> &UpdateHistory {
@@ -144,6 +149,23 @@ impl<S: PreferencesStore> PreferenceSession<S> {
         }
         let mut next = self.active.clone();
         next.updates = updates;
+        self.store.save(&next)?;
+        self.active = next;
+        Ok(())
+    }
+    /// The user answered No to turning template links on.
+    pub fn template_links_declined(&self) -> bool {
+        self.declined_unsaved || self.active.template_links_declined
+    }
+    /// Remember that answer. Saves the committed preferences with it, so an unsaved
+    /// draft is neither applied nor lost; nothing is written while saving is blocked.
+    pub fn decline_template_links(&mut self) -> Result<(), StoreError> {
+        self.declined_unsaved = true;
+        if self.load_error.is_some() {
+            return Err(StoreError::RecoveryRequired);
+        }
+        let mut next = self.active.clone();
+        next.template_links_declined = true;
         self.store.save(&next)?;
         self.active = next;
         Ok(())
@@ -193,6 +215,7 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             preferences,
             first_run_completed,
             updates: self.active.updates.clone(),
+            template_links_declined: self.template_links_declined(),
             needs_migration: false,
         };
         self.store.save(&next)?;
@@ -316,6 +339,9 @@ struct Document {
     calendar_hide_today: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_hide_selected_day: Option<bool>,
+    // Also version 14: the user declined template links. Stored only when so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_links_declined: Option<bool>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -420,6 +446,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
         preferences,
         first_run_completed: doc.first_run_completed,
         updates: doc.updates.unwrap_or_default(),
+        template_links_declined: doc.template_links_declined.unwrap_or(false),
         needs_migration: version != VERSION,
     })
 }
@@ -478,6 +505,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),
         calendar_hide_today: p.calendar_options().hide_today.then_some(true),
         calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
+        template_links_declined: value.template_links_declined.then_some(true),
     })
     .map_err(|_| StoreError::DamagedData)
 }
@@ -1000,6 +1028,52 @@ mod tests {
         session.apply(changed()).unwrap();
         let reopened = PreferenceSession::open(session.store);
         assert_eq!(reopened.update_history(), &expected);
+    }
+
+    #[test]
+    fn a_declined_link_offer_is_saved_alone_and_kept_by_later_saves() {
+        let bytes =
+            include_bytes!("../tests/fixtures/preferences/v14-template-links-declined.json");
+        let stored = decode(bytes).unwrap();
+        assert!(stored.template_links_declined && !stored.needs_migration);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        let (_dir, store) = temporary();
+        let path = store.path.clone();
+        let mut session = PreferenceSession::open(store);
+        session.apply(changed()).unwrap();
+        let written = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        };
+        let before = written(&path);
+        assert_eq!(before.get("template_links_declined"), None);
+        session.decline_template_links().unwrap();
+        let mut expected = before;
+        expected["template_links_declined"] = true.into();
+        assert_eq!(written(&path), expected);
+        session.apply(Preferences::default()).unwrap();
+        let reopened = PreferenceSession::open(LocalPreferencesStore::temporary(path));
+        assert!(reopened.template_links_declined());
+    }
+
+    #[test]
+    fn a_declined_link_offer_is_not_written_while_saving_is_blocked() {
+        for source in [&br#"{"version":999}"#[..], b"damaged"] {
+            let (_dir, store) = temporary();
+            fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+            fs::write(&store.path, source).unwrap();
+            let path = store.path.clone();
+            let mut session = PreferenceSession::open(store);
+            assert!(session.decline_template_links().is_err());
+            assert!(session.template_links_declined());
+            assert_eq!(fs::read(&path).unwrap(), source);
+        }
+        let mut failed = PreferenceSession::open(FailingStore(MemoryPreferencesStore::default()));
+        assert!(failed.decline_template_links().is_err());
+        assert!(failed.template_links_declined());
     }
 
     #[test]
@@ -1640,6 +1714,7 @@ mod tests {
             preferences: changed().validate().unwrap(),
             first_run_completed: true,
             updates: UpdateHistory::default(),
+            template_links_declined: false,
             needs_migration: false,
         };
         assert!(

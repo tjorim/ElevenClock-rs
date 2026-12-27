@@ -206,8 +206,8 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
 
 - The flag does not close a running clock by itself: a silent setup also needs `/CLOSEAPP`.
 - A managed copy is converted only in its own folder, not together with another `/DIR`.
-- From the managed copy it removes only the launcher, its `.old` copy, `source.txt` and
-  staged or temporary copies with the launcher's exact naming. A portable folder is never
+- From the managed copy it removes only the launcher, its `.old` copy, `source.txt`,
+  `template-links.txt` and staged or temporary copies with the launcher's exact naming. A portable folder is never
   changed or deleted.
 - Startup is moved only if the `ElevenClockRust` value is exactly the quoted path of the
   local launcher or of an `elevenclock-rs.exe`, plus `--startup`. Other values stay, no entry

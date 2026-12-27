@@ -77,14 +77,51 @@ No HKLM key, elevation, browser setting, or Windows default-app choice is change
 Registration changes notify the shell through
 [`SHChangeNotify`](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotify).
 
-Portable and managed users can select **Enable template links** on the Templates
-page. The same button disables this copy's registration. It acts immediately,
-independently of Apply/Cancel and login startup, and refuses to replace another
-copy/program's registration. Moving a portable executable requires disabling its
-old registration before moving it, then enabling the new copy. The association
-points to the local app, including in managed mode; opening a template does not
-refresh the organization deployment. Managed uninstall removes a template handler
-only when its command still belongs to that local app.
+The managed copy also has links on by default. The launcher registers them for the
+local copy at the first start that finds no record of having done so, after the app has
+started. That covers a first deployment and a copy that was deployed earlier. It records
+the decision in `template-links.txt` beside the app. It does this once:
+
+- Links that the user turns off later stay off, also after updates.
+- Links that are already on, or that belong to another copy or program, are left as they
+  are and recorded too, so the launcher never changes them later. This includes an entry
+  left by a copy that is gone: the user takes it over in Settings.
+- A failed registry write is logged, does not affect the start, and is tried again at the
+  next one.
+
+The portable copy asks first. When the user selects **Website editor** and links are off
+and can be turned on, Settings asks once whether to turn them on. The website opens
+either way. **No** is remembered in the [preferences](preferences.md) and not asked
+again. Settings does not ask in a managed copy, when another copy or program owns the
+links, or when the registration cannot be read. This also applies to an installed copy
+whose links the user has turned off.
+
+On the **Templates** page, **Enable template links** turns links on and the same button
+turns them off. It acts immediately, independently of Apply/Cancel and login startup.
+The status line says which is the case when the page is opened: on, off, owned by
+another copy or program, or left by a copy that is gone. The association points to the
+local app, including in managed mode; opening a template does not refresh the
+organization deployment.
+
+### Another copy's registration
+
+Turning links on or off never replaces another copy's or program's registration, with one
+exception that repairs a moved folder. **Enable template links** takes an entry over when
+all of this is true:
+
+- It has exactly this app's form: the command `"<path>.exe" --template "%1"`, this app's
+  description and an empty `URL Protocol` value.
+- The path is on a local fixed drive that is present.
+- Windows reports the file, or one of its folders, as not found.
+
+Everything else counts as still there: network, removable and missing drives, access
+denied or any other error, and a path that passes through a junction, symbolic link,
+mounted volume or other reparse point (some cloud-synced folders are reparse points).
+The check reads only the drive type and file attributes. It does not use the network and
+never opens or runs the registered program.
+
+Managed uninstall removes a template handler only when its command still belongs to the
+local app, and forgets the launcher's record, so that a later deployment starts afresh.
 
 ## Named local presets
 
@@ -114,5 +151,7 @@ and field boundaries. Website tests use the same canonical link example. Portabl
 Settings tests verify that template staging preserves local-only settings and
 changes neither active values nor storage before Apply. Library tests cover
 replacement, reopening, deletion, unknown-version preservation and failed commits.
-Native registry tests use throwaway HKCU keys to check exact ownership and cleanup.
+Portable tests cover the registration states, the takeover rule and when Settings asks.
+Launcher tests cover the one-time registration. Native registry tests use throwaway HKCU
+keys to check exact ownership, takeover and cleanup.
 The Settings harness checks controls, keyboard access and the native template flow.
