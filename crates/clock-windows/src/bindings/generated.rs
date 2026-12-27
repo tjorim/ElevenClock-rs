@@ -689,6 +689,11 @@ pub unsafe fn GetSysColor(nindex: i32) -> DWORD {
     unsafe { GetSysColor(nindex) }
 }
 #[inline]
+pub unsafe fn GetSysColorBrush(nindex: i32) -> HBRUSH {
+    windows_core::link!("user32.dll" "system" fn GetSysColorBrush(nindex : i32) -> HBRUSH);
+    unsafe { GetSysColorBrush(nindex) }
+}
+#[inline]
 pub unsafe fn GetSystemMetrics(nindex: i32) -> i32 {
     windows_core::link!("user32.dll" "system" fn GetSystemMetrics(nindex : i32) -> i32);
     unsafe { GetSystemMetrics(nindex) }
@@ -1304,6 +1309,13 @@ pub unsafe fn SHGetKnownFolderPath(
     }
 }
 #[inline]
+pub unsafe fn SHQueryUserNotificationState(
+    pquns: *mut QUERY_USER_NOTIFICATION_STATE,
+) -> windows_core::HRESULT {
+    windows_core::link!("shell32.dll" "system" fn SHQueryUserNotificationState(pquns : *mut QUERY_USER_NOTIFICATION_STATE) -> windows_core::HRESULT);
+    unsafe { SHQueryUserNotificationState(pquns as _) }
+}
+#[inline]
 pub unsafe fn SafeArrayCreateVector(
     vt: VARTYPE,
     llbound: LONG,
@@ -1388,6 +1400,11 @@ pub unsafe fn SendMessageW(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM
     unsafe { SendMessageW(hwnd, msg, wparam, lparam) }
 }
 #[inline]
+pub unsafe fn SetBkColor(hdc: HDC, color: COLORREF) -> COLORREF {
+    windows_core::link!("gdi32.dll" "system" fn SetBkColor(hdc : HDC, color : COLORREF) -> COLORREF);
+    unsafe { SetBkColor(hdc, color) }
+}
+#[inline]
 pub unsafe fn SetCapture(hwnd: HWND) -> HWND {
     windows_core::link!("user32.dll" "system" fn SetCapture(hwnd : HWND) -> HWND);
     unsafe { SetCapture(hwnd) }
@@ -1433,6 +1450,11 @@ pub unsafe fn SetMenuDefaultItem(hmenu: HMENU, uitem: UINT, fbypos: UINT) -> win
 pub unsafe fn SetProcessDpiAwarenessContext(value: DPI_AWARENESS_CONTEXT) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn SetProcessDpiAwarenessContext(value : DPI_AWARENESS_CONTEXT) -> windows_core::BOOL);
     unsafe { SetProcessDpiAwarenessContext(value) }
+}
+#[inline]
+pub unsafe fn SetTextColor(hdc: HDC, color: COLORREF) -> COLORREF {
+    windows_core::link!("gdi32.dll" "system" fn SetTextColor(hdc : HDC, color : COLORREF) -> COLORREF);
+    unsafe { SetTextColor(hdc, color) }
 }
 #[inline]
 pub unsafe fn SetTimer(
@@ -2008,6 +2030,8 @@ pub const COINIT_APARTMENTTHREADED: COINIT = 2;
 pub const COINIT_DISABLE_OLE1DDE: COINIT = 4;
 pub const COINIT_MULTITHREADED: COINIT = 0;
 pub type COLORREF = u32;
+pub const COLOR_INFOBK: i32 = 24;
+pub const COLOR_INFOTEXT: i32 = 23;
 pub const COLOR_WINDOW: i32 = 5;
 pub const COLOR_WINDOWTEXT: i32 = 8;
 pub type CONTROLTYPEID = i32;
@@ -6283,6 +6307,7 @@ pub const NIF_SHOWTIP: i32 = 128;
 pub const NIF_TIP: i32 = 4;
 pub const NIIF_ERROR: i32 = 3;
 pub const NIIF_INFO: i32 = 1;
+pub const NIIF_RESPECT_QUIET_TIME: i32 = 128;
 pub const NIM_ADD: i32 = 0;
 pub const NIM_DELETE: i32 = 2;
 pub const NIM_MODIFY: i32 = 1;
@@ -6605,6 +6630,8 @@ pub type PUNICODE_STRING = *mut UNICODE_STRING;
 pub type PVOID = *mut core::ffi::c_void;
 pub type ProviderOptions = i32;
 pub const ProviderOptions_ServerSideProvider: ProviderOptions = 2;
+pub type QUERY_USER_NOTIFICATION_STATE = i32;
+pub const QUNS_NOT_PRESENT: QUERY_USER_NOTIFICATION_STATE = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RECT {
@@ -6988,6 +7015,9 @@ pub const WM_CLOSE: i32 = 16;
 pub const WM_COMMAND: i32 = 273;
 pub const WM_CONTEXTMENU: i32 = 123;
 pub const WM_COPYDATA: i32 = 74;
+pub const WM_CTLCOLORBTN: i32 = 309;
+pub const WM_CTLCOLORDLG: i32 = 310;
+pub const WM_CTLCOLORSTATIC: i32 = 312;
 pub const WM_DISPLAYCHANGE: i32 = 126;
 pub const WM_DPICHANGED: i32 = 736;
 pub const WM_DWMCOLORIZATIONCOLORCHANGED: i32 = 800;

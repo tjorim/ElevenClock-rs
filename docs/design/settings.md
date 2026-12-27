@@ -11,7 +11,7 @@ One window, seven pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 | Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour and custom [background colour](#custom-background-colour), each a checkbox and a button for the standard Windows colour dialog (both ignored under a high-contrast theme) |
 | Interaction | The left-click action: open the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) (the page notes that a left click then no longer opens Windows notifications, and Win+N does) or a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). With the ElevenClock calendar, a [theme](../calendar-themes.md) list, **Open themes folder**, a line naming a problem or contrast warning, which does not block Apply, and the [layout](interaction.md#layout): a spacing list (Compact, Comfortable, Large), a [view](interaction.md#views) list (One month, Continuous weeks, Months stacked, Months side by side) and checkboxes to show the week numbers, the Today button and the selected day and Copy |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
-| Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version and the [update controls](#version-and-update-checks) |
+| Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version, [What's new](#whats-new-after-an-update) and the [update controls](#version-and-update-checks) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
 
@@ -112,6 +112,43 @@ hides the same three controls, takes them out of the tab order and shows “Upda
 are turned off by your organization.” in their place. Nothing else in Settings changes.
 An open window follows a policy change. The saved automatic choice stays as it was on
 Apply, OK and Reset to defaults, and returns with the checkbox when the policy is removed.
+
+## What's new after an update
+
+The app says what an update brought, however it was installed. It compares versions
+stored in the [preferences](preferences.md) with two set in `clock-windows/src/whats_new.rs`
+[at release time](../releasing.md#publishing-a-release):
+
+| Version | A PC hears of it | What the user gets |
+| --- | --- | --- |
+| `NOTES_VERSION`, the latest with changes worth listing | while it is newer than the last version seen and not newer than the running one | The banner in Settings and the clock menu item |
+| `HIGHLIGHT_VERSION`, the latest worth a notification (never newer than the above) | on the same terms, if it was not notified before | Also one [Windows notification](interaction.md#notification-after-an-update) |
+
+A user who skips versions still hears of them. A completed first run without a stored
+version counts as older than everything; a new installation stores its version with the
+first run, or with a first start at sign-in, and hears nothing. A user who never opens
+Settings therefore hears of later updates too. A downgrade, or an update that raises neither version, shows
+and writes nothing. Damaged, unsupported or unreadable preferences announce nothing. No
+network request is made, and the update check, its consent, history and policy play no
+part.
+
+**Banner.** While a version is announced, a filled and outlined strip takes the place of
+the introduction line above the tabs, so it is beside every page and nothing else moves:
+“ElevenClock-rs was updated to X.Y.Z.”, **What's new** and **Dismiss**. It uses the
+system's info colours, so high contrast themes apply. The window still starts at the page
+tabs; the two buttons come before them in the tab order. They have no access keys, because
+no letter of their names is free on every page. The text is announced when Settings opens.
+The welcome text of a first run comes first; the banner is there the next time.
+
+**Support page.** A **What's new** button beside the version is there in every mode,
+also where the update controls are hidden.
+
+The banner's **What's new**, the Support button, the menu item and a click on the
+notification open `https://tjorim.github.io/ElevenClock-rs/docs/whats-new/` in the default
+browser, at the entry of `NOTES_VERSION` (`#version-060` for `## Version 0.6.0`; without an
+anchor in a build older than it). Opening counts as seen, as does **Dismiss**: the banner
+and the menu item go, also from an open window. If the page cannot be opened, they stay
+and Settings says so.
 
 ## Preview and year-boundary semantics
 

@@ -38,7 +38,7 @@ use crate::{
     },
     theme::{self, SystemAppearance},
     tray::{Tray, WM_TRAYICON, interaction_for_message},
-    ui_guard,
+    ui_guard, whats_new,
 };
 use clock_core::{
     ClickAction, ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
@@ -59,12 +59,13 @@ const TIMER_POLL: usize = 2;
 const TIMER_UPDATE: usize = 3;
 
 thread_local! {
-    static UPDATE_CLICK: Cell<bool> = const { Cell::new(false) };
+    static BALLOON_CLICK: Cell<bool> = const { Cell::new(false) };
     static UPDATE_TIMER: Cell<bool> = const { Cell::new(false) };
     static CLOCK_TIMER: Cell<bool> = const { Cell::new(false) };
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    static SHOW_RELEASE_NOTES: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static RESTART: Cell<bool> = const { Cell::new(false) };
     /// Timers `SetTimer` refused, with the delay they were meant to have. They are
@@ -189,6 +190,8 @@ pub struct NativePlatform {
     placements: HashMap<TaskbarKey, OverlayPlacement>,
     /// The calendar pop-up, only while it is open.
     popup: Option<CalendarPopup>,
+    /// The menu offers the changes of an update.
+    update_announced: bool,
     /// The open pop-up's theme, so that its file is read once.
     popup_theme: OpeningTheme,
 }
@@ -917,11 +920,28 @@ impl Platform for NativePlatform {
         ok
     }
     fn show_menu(&mut self, anchor: Option<ScreenPoint>, paused: bool) -> Option<MenuCommand> {
-        interaction::show_menu(self.host, anchor, paused)
+        let news = self
+            .update_announced
+            .then(|| format!("What's new in {}", whats_new::NOTES_VERSION));
+        interaction::show_menu(self.host, anchor, paused, news.as_deref())
     }
     fn open_settings(&mut self) {
         // Handled by the loop after the current input, which owns the window.
         SHOW_SETTINGS.set(true);
+    }
+    fn set_update_announced(&mut self, announced: bool) {
+        self.update_announced = announced;
+    }
+    fn open_release_notes(&mut self) {
+        SHOW_RELEASE_NOTES.set(true);
+    }
+    fn can_notify(&mut self) -> bool {
+        self.tray.as_ref().is_some_and(Tray::is_registered) && user_present()
+    }
+    fn show_update_notification(&mut self) -> bool {
+        self.tray
+            .as_mut()
+            .is_some_and(|tray| tray.notify_whats_new(whats_new::RELEASE.running))
     }
     fn restore_tray(&mut self) {
         if let Some(tray) = &mut self.tray {
@@ -1107,7 +1127,7 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         // selection and the context-menu key all queue the same fixed menu.
         WM_TRAYICON => {
             if crate::tray::notification_clicked(lparam) {
-                UPDATE_CLICK.set(true);
+                BALLOON_CLICK.set(true);
             }
             if let Some(menu) = interaction_for_message(wparam, lparam) {
                 interaction::post_interaction(menu);
@@ -1224,6 +1244,16 @@ fn start_error(error: windows_core::Error) -> PlatformError {
     PlatformError::new("ElevenClock-rs could not start its clock", error)
 }
 
+/// False while the screen is locked, a screen saver runs or another user is active.
+/// The session may have been locked before this process started, which no message
+/// tells.
+fn user_present() -> bool {
+    let mut state = 0;
+    // SAFETY: fills one live integer.
+    let known = unsafe { SHQueryUserNotificationState(&mut state) }.is_ok();
+    !known || state != QUNS_NOT_PRESENT
+}
+
 /// Run the application until Exit. Returns after every overlay, hook, timer,
 /// helper and window has been released; the native clock is untouched throughout.
 pub fn run<S: PreferencesStore>(
@@ -1236,6 +1266,9 @@ pub fn run<S: PreferencesStore>(
     // Apply persists through it.
     let initial = session.active().clone();
     let mut settings = SettingsWindow::new(session)?;
+    if launch == LaunchMode::Startup {
+        settings.quiet_start();
+    }
     let host = HostWindow::create(&instance.names().window_title).map_err(start_error)?;
     let renderer = Renderer::new().map_err(|e| start_error(render_error(e)))?;
     let class = OverlayClass::register().map_err(start_error)?;
@@ -1274,10 +1307,14 @@ pub fn run<S: PreferencesStore>(
         sampled_appearance: None,
         placements: HashMap::new(),
         popup: None,
+        update_announced: false,
         popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };
     let mut runtime = Runtime::new(platform, initial);
+    runtime
+        .platform_mut()
+        .set_update_announced(settings.announces_update());
     runtime.start();
     settings.service_updates(&mut runtime);
     if launch == LaunchMode::Interactive {
@@ -1401,10 +1438,14 @@ fn pump<S: PreferencesStore>(
         settings.update_timer_fired();
     }
     settings.service_updates(runtime);
-    if UPDATE_CLICK.take()
-        && let Some(tray) = &runtime.platform().tray
+    if BALLOON_CLICK.take()
+        && runtime
+            .platform()
+            .tray
+            .as_ref()
+            .is_some_and(Tray::notification_clicked)
     {
-        tray.open_update();
+        SHOW_RELEASE_NOTES.set(true);
     }
     runtime.platform_mut().repaint_invalidated();
     runtime.sync_overlay_failures();
@@ -1415,6 +1456,11 @@ fn pump<S: PreferencesStore>(
             settings.show_or_focus(runtime)?;
         }
     }
+    if SHOW_RELEASE_NOTES.take() {
+        settings.open_release_notes(runtime)?;
+    }
+    // Once a clock is up after an update worth it.
+    settings.service_update_notification(runtime);
     // Last, so the Support page shows what the work above just changed.
     settings.refresh_support(runtime);
     Ok(())

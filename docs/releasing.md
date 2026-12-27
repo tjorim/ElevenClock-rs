@@ -10,8 +10,12 @@ are in [product name](product-name.md).
 ## Publishing a release
 
 1. Add a `## Version <version>` section to [What's new](whats-new.md), written for the
-   people who use the app. Set `version` in the root `Cargo.toml` and merge both to `main`.
-   The website shows the page as soon as it is merged, so do this right before the tag.
+   people who use the app. Set `version` in the root `Cargo.toml`, and decide what
+   [users hear of it](design/settings.md#whats-new-after-an-update) in
+   `crates/clock-windows/src/whats_new.rs`: set `NOTES_VERSION` to this version if it has
+   changes worth listing, and `HIGHLIGHT_VERSION` too if they are worth a Windows
+   notification; otherwise leave them. Merge all of it to `main`. The website shows the
+   page as soon as it is merged, so do this right before the tag.
 2. Tag the merge commit `v<version>` and push the tag:
 
    ```sh
