@@ -98,13 +98,24 @@ or uses a private DPI setter. It does not cover Explorer or the taskbar overlay.
 
 ## Website and documentation
 
-The Markdown under `docs/`, the root `README.md`, `CODE_OF_CONDUCT.md` and
-[`FORMAT.md`](../crates/clock-core/FORMAT.md) are the single source of the documentation
-site; there are no HTML copies. An Astro build renders them next to the landing page and
-rewrites their relative links to the published pages, so write links the way GitHub
-resolves them. When you add a page, list it in `site/lib/nav.mjs` (`pnpm test` fails
-otherwise). Preview and check the site with `pnpm install --frozen-lockfile`, `pnpm run dev` and
-`pnpm run build && pnpm run check:site`; the Node and pnpm versions, routes and
+Every page is for one reader: someone who uses the app, an administrator or a developer.
+
+- **Say which reader a page is for**, in its first lines, and write for that reader. Users are
+  not technical: task by task, short sentences, the names as they are on screen.
+- **Write why, not what.** Record the reasons, the limits and what is surprising.
+- **Don't describe what the code or a test already says.** A list of names or values that a
+  test pins down only goes out of date.
+
+Pages for users and administrators are on the website. Developer pages are read on GitHub
+only; [developers.md](developers.md) lists them, and `pnpm test` fails on a Markdown file
+under `docs/` that is in neither place. The Markdown is the single source; there are no
+HTML copies. Write links the way GitHub resolves them: the build turns links between pages
+into website links, and links to anything else into GitHub links. To add a page to the
+website, list it in `site/lib/paths.mjs` and `site/lib/nav.mjs`. When a published page
+moves, its old address keeps forwarding (`site/lib/moved.mjs`).
+
+Preview and check the site with `pnpm install --frozen-lockfile`, `pnpm run dev` and
+`pnpm test && pnpm run build && pnpm run check:site`; the Node and pnpm versions, routes and
 deployment are in [`site/README.md`](../site/README.md). The `pages.yml` workflow builds
 and checks the site for pull requests that touch it, and publishes a version for each release
 from `main`.

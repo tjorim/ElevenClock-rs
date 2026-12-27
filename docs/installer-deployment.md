@@ -26,11 +26,8 @@ Older versions ignore them.
 
 ## Choose a package
 
-| Package | Choose it when |
-| --- | --- |
-| Installer (this guide) | Your deployment tool delivers and upgrades software for each user |
-| Managed ZIP | You want to replace one file on a central share and let a launcher update each user's copy. See the [managed deployment guide](managed-deployment.md) |
-| Portable ZIP | A single user wants to run the app without installing it. It has no uninstaller and no uninstall entry to detect |
+This guide is for the installer. [Choosing a package](choosing-a-package.md) compares it
+with the managed and portable ZIPs.
 
 Use one kind per Windows account. The installer and the managed launcher both use
 `%LOCALAPPDATA%\Programs\ElevenClock-rs`, so each refuses to work while the other's copy is

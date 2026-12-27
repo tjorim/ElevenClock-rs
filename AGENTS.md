@@ -4,7 +4,7 @@ This file provides guidance to coding agents (including Claude Code) when workin
 
 ElevenClock-rs is a Rust rewrite of ElevenClock: a Windows 11 app that draws a custom
 date/time overlay on top of the taskbar clock (never modifying or hiding the native
-clock). `docs/contributing.md` is the authoritative contributor guide; `docs/README.md`
+clock). `docs/contributing.md` is the authoritative contributor guide; `docs/developers.md`
 maps the design records and ADRs.
 
 ## Commands
@@ -105,10 +105,16 @@ Cross-cutting rules (details in `docs/contributing.md` and the ADRs):
 
 ## Docs and dependencies
 
-The website is an Astro build (`site/`, Node 24.14.0, pnpm 12.16.1) that renders the Markdown in
-`docs/`, `README.md`, `CODE_OF_CONDUCT.md` and `FORMAT.md` as the single source. Check
-website changes with `pnpm install --frozen-lockfile && pnpm test && pnpm run build && pnpm run check:site`; new
-pages go into `site/lib/nav.mjs` (details in `site/README.md`).
+Documentation is organised by reader (`docs/README.md`): `docs/user-guide.md` and the other
+pages for users, then those for administrators, then developer pages (`docs/developers.md`),
+which are read on GitHub only. Each page says which reader it is for; write why and not what,
+and don't describe what the code or a test already says.
+
+The website is an Astro build (`site/`, Node 26.15.1, pnpm 12.30.1) that renders the user and
+administrator pages, `FORMAT.md` and `README.md` as the single source. Check website or
+documentation changes with `pnpm install --frozen-lockfile && pnpm test && pnpm run build && pnpm run check:site`.
+A new website page goes into `site/lib/paths.mjs` and `site/lib/nav.mjs`; a new developer page
+goes into `docs/developers.md` (details in `site/README.md`).
 
 Docs describe the app as it is now, except `docs/whats-new.md` (user-visible changes per
 version, the source of the release notes); development history lives in Git. New or updated

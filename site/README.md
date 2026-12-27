@@ -1,9 +1,9 @@
 # Website development and publishing
 
-The website at <https://tjorim.github.io/ElevenClock-rs/> is an Astro static build: the
-custom landing page, with its interactive format preview, and the project's Markdown
-documentation rendered in the same shell (header, footer and documentation
-navigation). It needs no server runtime and loads no remote fonts, analytics or
+For developers. The website at <https://tjorim.github.io/ElevenClock-rs/> is an Astro static build: the
+custom landing page, with its interactive format preview, and the Markdown documentation
+for users and administrators rendered in the same shell (header, footer and documentation
+navigation). Developer documentation is read on GitHub. It needs no server runtime and loads no remote fonts, analytics or
 framework on the client. Each release has its own [version of the site](#versions).
 
 ## Local development
@@ -40,7 +40,9 @@ Linux; `CLOCK_TEST_BROWSER` can specify its executable. It uses a disposable bro
 profile and local fixture without adding a JavaScript DOM dependency.
 After `pnpm run build`,
 `pnpm run check:site` validates every output page: internal links, fragments, local
-assets and redirect targets must resolve under `/ElevenClock-rs/`.
+assets and redirect targets must resolve under `/ElevenClock-rs/`. It also checks that
+every address in `scripts/site-addresses.txt` is still made, that the documentation menu
+lists only pages of the website, and that links to files on `main` name files that exist.
 
 ## Versions
 
@@ -86,6 +88,9 @@ left out. The highest version number is the latest release.
   `selector.js` in `site/versions/`). Which pages each version has is known at build
   time, so the menu links to the same page where there is one, else to the home page.
   The selector goes after the header's `brand` link; the build fails on a page without it.
+- Links to developer documentation and other repository files lead to the files of the
+  release's tag, and from Next to `main` (the build sets `SITE_REF`). A `=<commit>` trial
+  of an untagged release therefore has links that GitHub does not know yet.
 - A full `https://tjorim.github.io/ElevenClock-rs/…` link in an older version or Next
   goes to that version's page. Template links, and links whose text is the address
   itself, keep the main address.
@@ -127,38 +132,37 @@ have the notice and `noindex`.
 - `site/src/layouts/SiteLayout.astro`: shared metadata, skip link, header and footer.
 - `site/src/pages/docs/[...slug].astro`: the documentation shell, sidebar, table of
   contents and the source and edit links on GitHub.
-- `site/lib/nav.mjs`: the documentation navigation. `pnpm test` fails when a published
-  page is missing from it.
-- `site/lib/paths.mjs` and `remark-links.mjs`: routing and Markdown URL rewriting
-  shared by the build and the tests.
+- `site/lib/nav.mjs`: the documentation menu, users first, then administrators, then one
+  link to the developer documentation. `pnpm test` fails when a published page is missing
+  from it or a developer page is in it.
+- `site/lib/paths.mjs` and `remark-links.mjs`: which files are pages, their routes and
+  Markdown URL rewriting, shared by the build and the tests.
+- `site/lib/moved.mjs`: the addresses that forward elsewhere.
 - `site/src/styles/global.css`: the design (the app icon's navy, ivory, orange and mint)
   for the landing page and the documentation.
 - `scripts/prepare-site.mjs`: copies `assets/` and `docs/design/images/` into the
-  generated `site/public/` and keeps the pre-Astro `icon.svg`, `icon.png` and
-  `settings.png` URLs working.
+  generated `site/public/`, keeps the pre-Astro `icon.svg`, `icon.png` and
+  `settings.png` URLs working and writes the forwarding pages.
 - `_site/`: the generated output, ignored by Git together with `site/public/`,
   `site/.astro/` and `node_modules/`. There are no hand-maintained HTML copies of the
   Markdown.
 
 ## Markdown routes and links
 
-The Markdown files stay where they are, so GitHub links keep working. Routes follow
-their location:
+The Markdown files stay where they are, so GitHub links keep working. The pages of the
+website are listed in `site/lib/paths.mjs`:
 
 | Source | Published at |
 | --- | --- |
 | `docs/README.md` | `docs/` |
-| `docs/<path>.md` | `docs/<path>/` (for example `docs/design/settings/`) |
-| `README.md` | `docs/guide/` (the user guide, including the code signing and AI assistance policies) |
+| `docs/<name>.md`, for users and administrators | `docs/<name>/` |
+| `README.md` | `docs/about/` (name, contributors, code signing and AI assistance policies) |
 | `crates/clock-core/FORMAT.md` | `docs/format/` |
-| `CODE_OF_CONDUCT.md` | `docs/code-of-conduct/` |
-| `site/README.md` | `docs/website/` (this page) |
 
-The third-party notices under `docs/dependency-notices/` are bundled license texts,
-so only their index is published. `CONTRIBUTING.md` is a short GitHub entry point and
-is not published. To publish another file, extend `special` (or the folder rules) in
-`site/lib/paths.mjs`, add it to the glob in `[...slug].astro` and to
-`site/lib/nav.mjs`.
+Every other Markdown file is developer documentation and is not published. To publish a
+file, add it to `paths.mjs` and `nav.mjs`; `[...slug].astro` finds files directly in
+`docs/`. A new developer page only needs a line in
+[`docs/developers.md`](../docs/developers.md).
 
 Astro's Markdown processor supplies GitHub-flavored tables, highlighted code blocks and
 heading IDs. A Remark transform resolves relative links from the **source file's
@@ -168,8 +172,16 @@ paths within the prefix. Links to any other repository file or folder open it on
 GitHub. External URLs, mail links and same-page anchors are left alone. Raw HTML in
 Markdown does not pass through the transform, so keep its URLs absolute.
 
-GitHub Pages cannot send HTTP redirects. Astro emits a static refresh page at each
-Markdown path (for example `docs/migration.md`) that leads to the published page.
+GitHub Pages cannot send HTTP redirects, so `scripts/prepare-site.mjs` writes a static
+refresh page at every address that is not a page, listed by `site/lib/moved.mjs`. It keeps
+an anchor, or follows it to the heading's new place:
+
+- each Markdown path, for example `docs/migration.md`, leads to the published page;
+- the address a developer page has or had, for example `docs/design/settings/`, leads to
+  the file on GitHub;
+- `docs/guide/`, which showed the README, leads to the user guide.
+
+Older releases keep the pages of their tag.
 
 ## Repository prefix
 
@@ -195,5 +207,5 @@ Only runs on `main`, other than pull requests, upload the result with
 `upload-pages-artifact` and deploy it. A release published or changed by hand shows up
 with the next run; start the workflow to publish it at once.
 
-Search is deferred: about two dozen pages are reachable through the sidebar and the
+Search is deferred: about a dozen pages are reachable through the sidebar and the
 per-page contents list.

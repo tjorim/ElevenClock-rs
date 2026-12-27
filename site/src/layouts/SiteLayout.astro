@@ -1,6 +1,6 @@
 ---
 import '../styles/global.css';
-import { origin, repository, siteUrl } from '../../lib/paths.mjs';
+import { origin, repository, siteUrl, sourceUrl } from '../../lib/paths.mjs';
 
 const {
   title,
@@ -63,7 +63,8 @@ const icon = (name) => siteUrl(`assets/${name}`);
     </div>}
     <div class="footer-notes">
       <p><a href={siteUrl()}>Home</a> · <a href={siteUrl('docs/')}>Documentation</a> ·
-        <a href={siteUrl('docs/guide/')}>User guide</a> ·
+        <a href={siteUrl('docs/user-guide/')}>User guide</a> ·
+        <a href={siteUrl('docs/about/')}>About</a> ·
         <a href={`${repository}/releases/latest`}>Releases</a> ·
         <a href={repository}>Source</a></p>
       <p>Free and open source under the
@@ -71,13 +72,13 @@ const icon = (name) => siteUrl(`assets/${name}`);
         Thanks to Martí Climent and the ElevenClock contributors for the original app,
         which inspired this one.</p>
       <p>Developed with help from AI coding agents, directed and reviewed by the
-        maintainer. <a href={siteUrl('docs/guide/#ai-assistance')}>More</a></p>
-      <p><a href={siteUrl('docs/guide/#code-signing-policy')}>Code signing policy</a> ·
-        <a href={siteUrl('docs/code-of-conduct/')}>Code of conduct</a> ·
+        maintainer. <a href={siteUrl('docs/about/#ai-assistance')}>More</a></p>
+      <p><a href={siteUrl('docs/about/#code-signing-policy')}>Code signing policy</a> ·
+        <a href={sourceUrl('CODE_OF_CONDUCT.md')}>Code of conduct</a> ·
         Privacy: Check now or optional automatic checks (off by default) contact GitHub Releases, sending your IP
         address and app version. Managed copies never check GitHub; a machine policy can turn checks off. No telemetry,
         upload or crash reporter. Copy diagnostics stays local.
-        <a href={siteUrl('docs/adr/0003-update-checks/')}>Update-check privacy details</a>.</p>
+        <a href={sourceUrl('docs/adr/0003-update-checks.md')}>Update-check privacy details</a>.</p>
     </div>
   </footer>
 </body>

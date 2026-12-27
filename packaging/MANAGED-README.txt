@@ -28,7 +28,7 @@ Startup
   Turn it on to start the clock when you sign in; turn it off to stop that behavior.
 
 Templates and local presets
-  Settings > Templates lets you share your clock format, font size and theme,
+  Settings > Templates lets you share your clock format and font size,
   review templates from the website or other people, and save named local presets.
   Links that start with elevenclock:// open in this copy by default, such as Open in
   ElevenClock-rs on the website. Disable template links there to turn this off; it

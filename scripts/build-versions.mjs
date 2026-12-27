@@ -46,9 +46,11 @@ function run(command, args, cwd, env = {}) {
   });
 }
 
-async function installAndBuild(directory, base) {
+// `ref` is where the build's links to repository files lead.
+async function installAndBuild(directory, base, ref) {
   await run('pnpm', ['install', '--frozen-lockfile'], directory);
-  await run('pnpm', ['run', 'build'], directory, { SITE_BASE: base, ASTRO_TELEMETRY_DISABLED: '1' });
+  await run('pnpm', ['run', 'build'], directory,
+    { SITE_BASE: base, SITE_REF: ref, ASTRO_TELEMETRY_DISABLED: '1' });
 }
 
 async function buildRelease(release, version, work) {
@@ -61,12 +63,12 @@ async function buildRelease(release, version, work) {
   await run('tar', ['-xf', archive, '-C', directory], root);
   const paths = path.join(directory, 'site/lib/paths.mjs');
   await writeFile(paths, patchBase(await readFile(paths, 'utf8')));
-  await installAndBuild(directory, mainBase + version.path);
+  await installAndBuild(directory, mainBase + version.path, release.tag);
   return path.join(directory, '_site');
 }
 
 async function buildNext(version, work) {
-  await installAndBuild(root, mainBase + version.path);
+  await installAndBuild(root, mainBase + version.path, 'main');
   const built = path.join(work, 'next');
   await cp(output, built, { recursive: true });
   await rm(output, { recursive: true });

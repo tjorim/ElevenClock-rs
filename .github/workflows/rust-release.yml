@@ -222,7 +222,7 @@ jobs:
           warn about the download. Verify downloads against \`SHA256SUMS.txt\`.
           The source is the tagged commit; GitHub attaches it below.
 
-          See the [README](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/README.md)
+          See the [user guide](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.md)
           for usage, and the [migration guide](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/migration.md)
           if you used the original ElevenClock.
 

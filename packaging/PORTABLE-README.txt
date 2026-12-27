@@ -32,7 +32,7 @@ Templates
   this copy, without administrator rights; Website editor also offers this once.
   After moving or renaming the folder, select Enable template links again. Disable
   them before deleting the executable. Review an imported template, then Apply to change the clock.
-  Sharing includes format literals, font size and theme; startup stays local.
+  Sharing includes format literals and font size; startup stays local.
 
 Where your data lives
   Preferences, calendar themes and logs are in
