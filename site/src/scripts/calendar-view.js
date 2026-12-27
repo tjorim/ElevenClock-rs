@@ -254,7 +254,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     value.replaceChildren(...shown.map(line => create('div', '', line)));
     value.classList.toggle('cal-value-failed', copied === false);
     copy.textContent = copied ? 'Copied' : 'Copy';
-    status.textContent = copied ? 'Copied to the clipboard.' : failed.replace('\n', ' ');
+    status.textContent = copied ? 'Copied to the clipboard.' : failed.replaceAll('\n', ' ');
   }
 
   function drawTitles() {
