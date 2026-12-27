@@ -205,6 +205,14 @@ In a managed copy the app registers the **local launcher** (`elevenclock-rs-laun
 The `--startup` start is quiet: no Settings window and no message boxes, only the log.
 The details are in [Startup](design/startup.md#managed-mode-the-launcher-is-the-registered-program).
 
+## Template links
+
+The website's **Open in ElevenClock-rs** button does nothing until a user chooses
+**Enable template links** in **Settings > Templates**. The launcher does not turn this on;
+only the normal installer does. Without it, a user can still paste a shared link on that
+page. The details are in
+[Templates](design/templates.md#windows-link-registration).
+
 ## Offline behavior
 
 The launcher probes the central folder for about 3 seconds. The checksum list and, when
