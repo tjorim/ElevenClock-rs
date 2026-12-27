@@ -31,7 +31,6 @@ enum Message {
     Format(String),
     Preset(Option<usize>),
     Font(String),
-    FontPicked(Option<usize>),
     ToggleCalendar,
     PrevMonth,
     NextMonth,
@@ -75,12 +74,6 @@ impl Component for SettingsPage {
             }
             Message::Preset(None) => {}
             Message::Font(text) => self.font_family = text,
-            Message::FontPicked(Some(index)) => {
-                if let Some(family) = sample_font_families().get(index) {
-                    self.font_family = family.clone();
-                }
-            }
-            Message::FontPicked(None) => {}
             Message::ToggleCalendar => self.calendar_open = !self.calendar_open,
             Message::CloseCalendar => self.calendar_open = false,
             Message::OpenDialog => self.dialog_open = true,
@@ -101,7 +94,6 @@ impl Component for SettingsPage {
         let presets = preset_labels();
         let preset_index = exp_model::preset_index(&self.format);
         let fonts = sample_font_families();
-        let font_index = fonts.iter().position(|family| family == &self.font_family);
 
         let mut children: Vec<View> = vec![
             "Preset".into(),
@@ -146,16 +138,10 @@ impl Component for SettingsPage {
             AutoSuggestBox::new()
                 .text(self.font_family.clone())
                 .automation_name("Font family")
-                .items_source(fonts.clone())
-                .on_text_changed(context.callback(|text: Rc<str>| Message::Font(text.to_string())))
-                .into(),
-            ComboBox::new()
-                .header("Font family list")
-                .automation_name("Font family list")
+                // An editable ComboBox cannot bind its text (windows-rs#5617), and with one
+                // on this page Tab cleared the font, so this box stands alone.
                 .items_source(fonts)
-                .is_editable(true)
-                .selected_index(font_index)
-                .on_selection_changed(context.callback(Message::FontPicked))
+                .on_text_changed(context.callback(|text: Rc<str>| Message::Font(text.to_string())))
                 .into(),
             Button::new()
                 .content(if self.calendar_open {
