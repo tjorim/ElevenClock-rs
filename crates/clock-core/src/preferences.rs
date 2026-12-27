@@ -213,8 +213,8 @@ impl CalendarSpacing {
     }
 }
 
-/// How the ElevenClock calendar is spaced and which of its parts it shows. The
-/// default is comfortable, with everything shown.
+/// How the ElevenClock calendar is spaced, which of its parts it shows and how
+/// many months. The default is comfortable, with everything shown, one month.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct CalendarOptions {
     pub spacing: CalendarSpacing,
@@ -224,6 +224,8 @@ pub struct CalendarOptions {
     pub hide_selected_day: bool,
     /// Leave out the column of ISO week numbers and its dividing line.
     pub hide_week_numbers: bool,
+    /// Show the previous and next month beside the selected day's.
+    pub three_months: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
