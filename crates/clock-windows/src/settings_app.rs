@@ -1,0 +1,651 @@
+//! The app's side of Settings (UI thread only): what lives while the window is
+//! closed (the preferences session, update checks and the notification about an
+//! update) and the [`Host`] that is lent to the open window.
+//!
+//! The window is `settings_window`'s. Everything it keeps, down to its window
+//! classes and the saved clocks it listed, exists only while it is open. What it
+//! asks of the running clock or the update checks is noted and done after its
+//! call has returned, so that the runtime is changed outside the boundary that
+//! catches the window's failures: a Settings window that fails or panics is
+//! logged and closed, and the clock keeps running.
+use crate::{
+    bindings::*,
+    calendar::themes,
+    logging, managed,
+    preferences_store::{PreferenceSession, PreferencesStore},
+    render::{font_families, font_family_exists},
+    runtime::{Diagnostics, Input, Platform, Runtime, TaskbarReading},
+    settings_model::{
+        self, CHECK_FAILED_STATUS, FitProblem, FitQuery, LayoutCheck, SettingsController,
+        StartupAction,
+    },
+    settings_window::{
+        SettingsWindow, copy_to_clipboard, open_in_windows, preview_taskbar,
+        session::{Host, Open, PreviewTaskbar},
+        window_monitor,
+    },
+    startup::{
+        RegistryRunKey, StartupController, StartupError, StartupKind, StartupState,
+        current_executable,
+    },
+    support::{self, ClipboardError, Environment},
+    template_protocol::{self, Links},
+    templates::{Library, SavedTemplate},
+    update_check::{
+        self, CheckResult, Failure, ResultKind, UpdateAccess, UpdateRuntime, native::Worker,
+    },
+    update_policy,
+};
+use clock_core::{CompiledFormat, TextStyle, ValidatedPreferences, template::ClockTemplate};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    time::Duration,
+};
+use time::OffsetDateTime;
+
+/// Posted to this thread when an update check ends, so that the loop wakes.
+const WM_UPDATE_CHECKED: u32 = WM_APP as u32 + 10;
+
+/// Who holds the preferences session.
+enum Place<S: PreferencesStore> {
+    Closed(Box<SettingsController<S>>),
+    Open(Box<SettingsWindow<S>>),
+}
+
+/// What the open window was last told about, to tell it only of changes.
+#[derive(PartialEq)]
+struct Shown {
+    diagnostics: Diagnostics,
+    taskbar: TaskbarReading,
+    environment: Environment,
+    checking: bool,
+}
+
+/// What the app holds for Settings beside the preferences session.
+#[derive(Default)]
+struct Side {
+    /// Gathered when first asked for; the fields below are kept in step here.
+    facts: Option<Environment>,
+    managed: bool,
+    update_policy: bool,
+    update_automatic: bool,
+    update_result: Option<ResultKind>,
+    startup: Option<StartupKind>,
+    updates: UpdateRuntime,
+    update_due: Option<Duration>,
+    update_worker: Option<Worker>,
+    /// The page of the release that a check found.
+    release_url: Option<String>,
+    /// The saved clocks, while the window is open and once they could be read.
+    library: Option<Library>,
+    // What the window asked for, done once its call has returned.
+    applied: Option<ValidatedPreferences>,
+    check_requested: bool,
+}
+
+impl Side {
+    /// Read managed mode and the update policy now.
+    fn read_access(&mut self) -> UpdateAccess {
+        self.managed = managed::detect();
+        self.update_policy = update_policy::disables_update_checks();
+        UpdateAccess::new(self.managed, self.update_policy)
+    }
+    /// The facts of the report, with the access as last read.
+    fn environment(&mut self) -> Environment {
+        let facts = self.facts.get_or_insert_with(support::detect_environment);
+        Environment {
+            managed: self.managed,
+            update_policy: self.update_policy,
+            update_automatic: self.update_automatic,
+            update_result: self.update_result.unwrap_or(facts.update_result),
+            startup: self.startup.unwrap_or(facts.startup),
+            ..facts.clone()
+        }
+    }
+    fn cancel_update(&mut self) {
+        self.updates.cancel();
+        if let Some(worker) = &self.update_worker {
+            worker.cancel();
+        }
+    }
+}
+
+/// The [`Host`] of one call into the window.
+struct AppHost<'a, P: Platform> {
+    runtime: &'a mut Runtime<P>,
+    side: &'a mut Side,
+}
+
+impl<P: Platform> LayoutCheck for AppHost<'_, P> {
+    fn check(
+        &mut self,
+        format: &CompiledFormat,
+        font_pt: u8,
+        style: TextStyle,
+        family: Option<&str>,
+        query: FitQuery,
+        now: OffsetDateTime,
+    ) -> Vec<FitProblem> {
+        self.runtime
+            .check(format, font_pt, style, family, query, now)
+    }
+    fn has_font(&mut self, family: &str) -> bool {
+        font_family_exists(family)
+    }
+}
+
+fn startup_controller() -> Option<StartupController<RegistryRunKey>> {
+    current_executable().map(|path| StartupController::new(RegistryRunKey::new(), path))
+}
+
+impl<P: Platform> Host for AppHost<'_, P> {
+    fn now(&mut self) -> OffsetDateTime {
+        self.runtime.platform_mut().local_now()
+    }
+    fn font_families(&mut self) -> Vec<String> {
+        font_families()
+    }
+    /// What the clock on the window's monitor has measured; the screen is read
+    /// only for what it has not.
+    fn preview_taskbar(&mut self) -> PreviewTaskbar {
+        let system = self.runtime.platform_mut().system_appearance();
+        let known = window_monitor().map_or_else(TaskbarReading::default, |monitor| {
+            self.runtime.taskbar_reading(monitor, system)
+        });
+        let mut taskbar = match known.colors {
+            Some(colors) => PreviewTaskbar {
+                system,
+                colors: Some(colors),
+                slot: (80, 48),
+            },
+            None => preview_taskbar(),
+        };
+        if let Some(clock) = known.clock {
+            taskbar.slot = clock;
+        }
+        taskbar
+    }
+    fn saved_clocks(&mut self) -> Option<Vec<SavedTemplate>> {
+        if self.side.library.is_none() {
+            self.side.library = Library::open().ok();
+        }
+        self.side
+            .library
+            .as_ref()
+            .map(|library| library.entries().to_vec())
+    }
+    fn save_clock(&mut self, name: &str, clock: &ClockTemplate) -> Result<(), String> {
+        match &mut self.side.library {
+            Some(library) => library.save(name, clock).map_err(|error| error.to_string()),
+            None => Err(settings_model::SAVE_NEEDS_VALID.into()),
+        }
+    }
+    fn delete_clock(&mut self, name: &str) -> Result<(), String> {
+        match &mut self.side.library {
+            Some(library) => library.remove(name).map_err(|error| error.to_string()),
+            None => Err(settings_model::CHOOSE_SAVED.into()),
+        }
+    }
+    fn themes(&mut self) -> themes::Scan {
+        themes::folder().map_or_else(|_| Default::default(), |folder| themes::scan(&folder))
+    }
+    fn startup_state(&mut self) -> Option<Result<StartupState, StartupError>> {
+        let mut controller = startup_controller()?;
+        Some(controller.status().map(|(state, program)| {
+            // The diagnostics report names the program that starts at sign-in.
+            self.side.startup = Some(program);
+            state
+        }))
+    }
+    fn change_startup(&mut self, action: StartupAction) -> Result<(), StartupError> {
+        // Without the program's path the window offers no change.
+        let Some(mut controller) = startup_controller() else {
+            return Ok(());
+        };
+        let result = match action {
+            StartupAction::Enable => controller.enable(),
+            StartupAction::Disable => controller.disable(),
+            StartupAction::Repair => controller.repair(),
+        };
+        match &result {
+            Ok(()) => logging::log("login startup registration changed"),
+            Err(error) => logging::log(&format!(
+                "login startup was not changed: {}",
+                error.message()
+            )),
+        }
+        result
+    }
+    fn template_links(&mut self) -> Option<Links> {
+        current_executable().and_then(|exe| template_protocol::state(&exe).ok())
+    }
+    fn set_template_links(&mut self, enabled: bool) -> Option<bool> {
+        current_executable().map(|exe| template_protocol::set_enabled(&exe, enabled).is_ok())
+    }
+    fn environment(&mut self) -> Environment {
+        self.side.read_access();
+        self.side.environment()
+    }
+    fn diagnostics(&mut self) -> Diagnostics {
+        self.runtime.diagnostics()
+    }
+    fn recent_log(&mut self) -> Vec<String> {
+        logging::recent()
+    }
+    fn refresh_status(&mut self) {
+        self.runtime.refresh_status();
+    }
+    fn restart(&mut self) {
+        crate::runtime::native::request_restart();
+    }
+    fn copy(&mut self, text: &str) -> Result<(), ClipboardError> {
+        copy_to_clipboard(text)
+    }
+    fn open(&mut self, what: Open) -> bool {
+        let what = match (what, &self.side.release_url) {
+            (Open::Releases, Some(url)) => Open::Website(url.clone()),
+            (what, _) => what,
+        };
+        let opened = open_in_windows(&what);
+        if !opened && what == Open::ReleaseNotes {
+            logging::log("the What's new page could not be opened");
+        }
+        opened
+    }
+    fn check_for_updates(&mut self) -> bool {
+        self.side.check_requested = true;
+        true
+    }
+    fn checking_for_updates(&mut self) -> bool {
+        self.side.check_requested || self.side.update_worker.is_some()
+    }
+    fn applied(&mut self, preferences: ValidatedPreferences) {
+        self.side.applied = Some(preferences);
+    }
+    fn announcement_ended(&mut self) {
+        self.runtime.platform_mut().set_update_announced(false);
+    }
+    fn exit(&mut self) {
+        crate::runtime::native::request_exit();
+    }
+}
+
+/// The preferences session, wherever it is; the other fields stay free.
+fn holder<S: PreferencesStore>(place: &mut Option<Place<S>>) -> &mut SettingsController<S> {
+    match place.as_mut().expect("the preferences have a holder") {
+        Place::Closed(controller) => controller,
+        Place::Open(window) => window.controller(),
+    }
+}
+
+pub(crate) struct Settings<S: PreferencesStore> {
+    /// Always `Some` between calls.
+    place: Option<Place<S>>,
+    side: Side,
+    shown: Option<Shown>,
+    /// An update's notification has not been shown yet.
+    notification_waiting: bool,
+    /// Its attempts that Windows refused.
+    notification_refused: u8,
+}
+
+impl<S: PreferencesStore> Settings<S> {
+    pub(crate) fn new(session: PreferenceSession<S>) -> Self {
+        let controller = Box::new(SettingsController::new(session));
+        Self {
+            notification_waiting: controller.notifies_update(),
+            notification_refused: 0,
+            place: Some(Place::Closed(controller)),
+            side: Side::default(),
+            shown: None,
+        }
+    }
+
+    fn controller(&mut self) -> &mut SettingsController<S> {
+        holder(&mut self.place)
+    }
+
+    fn is_open(&self) -> bool {
+        matches!(self.place, Some(Place::Open(_)))
+    }
+
+    /// Call the open window, if there is one, lending it what it needs.
+    fn with_window<P: Platform, R>(
+        &mut self,
+        runtime: &mut Runtime<P>,
+        call: impl FnOnce(&mut SettingsWindow<S>, &mut AppHost<'_, P>) -> R,
+    ) -> Option<R> {
+        let Some(Place::Open(window)) = &mut self.place else {
+            return None;
+        };
+        let mut host = AppHost {
+            runtime,
+            side: &mut self.side,
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| call(window, &mut host))).ok();
+        if result.is_none() {
+            logging::log("Settings was closed after an internal error");
+            self.close_window();
+        }
+        result
+    }
+
+    /// Open the window, or bring the open one forward with its unsaved edits.
+    pub(crate) fn show_or_focus<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        match self.place.take().expect("the preferences have a holder") {
+            Place::Open(window) => {
+                window.focus();
+                self.place = Some(Place::Open(window));
+            }
+            Place::Closed(controller) => {
+                let mut host = AppHost {
+                    runtime,
+                    side: &mut self.side,
+                };
+                self.place = Some(match SettingsWindow::open(*controller, &mut host) {
+                    Ok(window) => Place::Open(Box::new(window)),
+                    Err((error, controller)) => {
+                        logging::log(&format!("Settings could not be opened: {error}"));
+                        Place::Closed(controller)
+                    }
+                });
+                self.finish_call(runtime);
+            }
+        }
+    }
+
+    pub(crate) fn receive_template<P: Platform>(
+        &mut self,
+        runtime: &mut Runtime<P>,
+        template: &ClockTemplate,
+    ) {
+        self.show_or_focus(runtime);
+        self.with_window(runtime, |window, host| {
+            window.receive_template(host, template);
+        });
+        self.finish_call(runtime);
+    }
+
+    /// Keys and the wheel of the open window: true if the message was used.
+    pub(crate) fn handle_message<P: Platform>(
+        &mut self,
+        runtime: &mut Runtime<P>,
+        message: &MSG,
+    ) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        // What the window asked for is done by `service`, which follows.
+        self.with_window(runtime, |window, host| window.handle_message(host, message))
+            .unwrap_or(true)
+    }
+
+    /// Call after every message: acts on what the window's procedures queued.
+    pub(crate) fn service<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        if let Some(Err(error)) = self.with_window(runtime, |window, host| window.service(host)) {
+            logging::log(&format!("Settings was closed: {error}"));
+            self.close_window();
+        }
+        self.finish_call(runtime);
+    }
+
+    /// Do what the window asked for, and let go of it once it has closed.
+    fn finish_call<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        if let Some(applied) = self.side.applied.take() {
+            if !applied.update_check_enabled() && self.side.updates.is_automatic() {
+                self.side.cancel_update();
+            }
+            // Already on disk: only now does the running clock change.
+            runtime.handle(Input::Preferences(applied));
+        }
+        if std::mem::take(&mut self.side.check_requested) {
+            self.start_update(runtime);
+        }
+        if let Some(Place::Open(window)) = &self.place
+            && !window.is_open()
+        {
+            self.close_window();
+        }
+    }
+
+    /// Destroy the window. Whatever was not applied is dropped.
+    fn close_window(&mut self) {
+        match self.place.take() {
+            Some(Place::Open(window)) => {
+                let mut controller = window.into_controller();
+                controller.discard();
+                self.place = Some(Place::Closed(Box::new(controller)));
+            }
+            closed => {
+                self.place = closed;
+                return;
+            }
+        }
+        // A check the user asked for has nobody to tell any more.
+        if !self.side.updates.is_automatic() {
+            self.side.cancel_update();
+        }
+        self.side.library = None;
+        self.shown = None;
+    }
+
+    /// Call after the runtime has handled the pending work: the open window
+    /// follows what has changed.
+    pub(crate) fn refresh<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        let Some(Place::Open(window)) = &self.place else {
+            return;
+        };
+        let waiting = window.waiting();
+        let system = runtime.platform_mut().system_appearance();
+        let now = Shown {
+            diagnostics: runtime.diagnostics(),
+            taskbar: window_monitor().map_or_else(TaskbarReading::default, |monitor| {
+                runtime.taskbar_reading(monitor, system)
+            }),
+            environment: self.side.environment(),
+            checking: self.side.update_worker.is_some(),
+        };
+        if waiting || self.shown.as_ref() != Some(&now) {
+            self.shown = Some(now);
+            self.with_window(runtime, |window, host| window.runtime_changed(host));
+            self.finish_call(runtime);
+        }
+    }
+
+    /// The app is ending. Nothing is saved.
+    pub(crate) fn shutdown(&mut self) {
+        self.close_window();
+        self.side.cancel_update();
+    }
+
+    // ---- update checks ------------------------------------------------------
+
+    /// The check the user asked for.
+    fn start_update<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        let context = runtime.update_context(self.side.read_access());
+        let controller = holder(&mut self.place);
+        if !self
+            .side
+            .updates
+            .begin(&mut controller.session, context, false)
+        {
+            self.check_ended(runtime, Some(CHECK_FAILED_STATUS.into()));
+            return;
+        }
+        if !self.start_worker() {
+            self.finish_update(CheckResult::Failed(Failure::Network), runtime);
+        }
+    }
+
+    fn start_worker(&mut self) -> bool {
+        // SAFETY: numeric id of this UI thread; the worker posts only a wakeup.
+        self.side.update_worker = Worker::start(unsafe { GetCurrentThreadId() }, WM_UPDATE_CHECKED);
+        self.side.update_worker.is_some()
+    }
+
+    fn check_ended<P: Platform>(&mut self, runtime: &mut Runtime<P>, message: Option<String>) {
+        self.with_window(runtime, |window, host| {
+            window.update_check_ended(host, message);
+        });
+    }
+
+    /// The one-shot fired; allow rearming if a distant deadline was clamped by USER.
+    pub(crate) fn update_timer_fired(&mut self) {
+        self.side.update_due = None;
+    }
+
+    /// Background update service, called by the host after lifecycle inputs. The
+    /// preferences session owns background commits, also without a window.
+    pub(crate) fn service_updates<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        let context = runtime.update_context(self.side.read_access());
+        let automatic = self.controller().active().update_check_enabled();
+        self.side.update_automatic = automatic;
+        let controller = holder(&mut self.place);
+        self.side.updates.schedule(&controller.session, context);
+        if self.side.updates.needs_cancel()
+            && let Some(worker) = &self.side.update_worker
+        {
+            worker.cancel();
+        }
+        self.poll_update(runtime);
+        let controller = holder(&mut self.place);
+        if self.side.updates.is_due(context.monotonic) {
+            if self
+                .side
+                .updates
+                .begin(&mut controller.session, context, true)
+            {
+                if !self.start_worker() {
+                    self.finish_update(CheckResult::Failed(Failure::Network), runtime);
+                }
+            } else {
+                self.side.updates.defer();
+            }
+        }
+        let controller = holder(&mut self.place);
+        let due = self.side.updates.schedule(&controller.session, context);
+        if self.side.update_due != due {
+            runtime
+                .platform_mut()
+                .arm_update_timer(due.map(|d| d.saturating_sub(context.monotonic)));
+            self.side.update_due = due;
+        }
+    }
+
+    fn poll_update<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        let result =
+            self.side
+                .update_worker
+                .as_ref()
+                .and_then(|worker| match worker.results.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Some(CheckResult::Failed(Failure::Network))
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                });
+        if let Some(result) = result {
+            self.side.update_worker = None;
+            self.finish_update(result, runtime);
+        }
+    }
+
+    fn finish_update<P: Platform>(&mut self, result: CheckResult, runtime: &mut Runtime<P>) {
+        let context = runtime.update_context(self.side.read_access());
+        let controller = holder(&mut self.place);
+        let eligible = self
+            .side
+            .updates
+            .accepts_result(&controller.session, context);
+        let (show, notify) = self
+            .side
+            .updates
+            .complete(&mut controller.session, &result, context);
+        if notify && let CheckResult::Available { version, url } = &result {
+            runtime.platform_mut().notify_update(version, url);
+        }
+        if show || notify {
+            // Only a fixed result/failure vocabulary reaches the bounded log.
+            match &result {
+                CheckResult::Failed(failure) => {
+                    let kind = match failure {
+                        Failure::Network => "network",
+                        Failure::Timeout => "timeout",
+                        Failure::BadResponse => "bad response",
+                        Failure::Oversized => "oversized response",
+                        Failure::RateLimited { .. } => "rate limited",
+                        Failure::Cancelled => "cancelled",
+                    };
+                    logging::log(&format!("update check failed ({kind})"));
+                }
+                _ => logging::log(&format!("update check: {}", result.kind().label())),
+            }
+            self.side.release_url = Some(match &result {
+                CheckResult::Available { url, .. } => url.clone(),
+                _ => update_check::RELEASES_URL.into(),
+            });
+        }
+        // Quiet automatic failures still contribute their bounded result kind.
+        if show || notify || eligible {
+            self.side.update_result = Some(result.kind());
+        }
+        // Without a message this only ends the progress text of a check that
+        // became ineligible (cancelled, managed, policy).
+        self.check_ended(runtime, show.then(|| result.message()));
+    }
+
+    // ---- an update of the app itself ----------------------------------------
+
+    /// This start shows no window.
+    pub(crate) fn quiet_start(&mut self) {
+        self.controller().quiet_start();
+    }
+
+    /// Whether an update is announced.
+    pub(crate) fn announces_update(&mut self) -> bool {
+        self.controller().announces_update()
+    }
+
+    /// Show the update's notification when the moment has come. Cheap once it has
+    /// been shown, and for every start without one.
+    pub(crate) fn service_update_notification<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        if !self.notification_waiting {
+            return;
+        }
+        // Seen meanwhile, from the menu or Settings.
+        if !self.controller().notifies_update() {
+            self.notification_waiting = false;
+        } else if runtime.update_notification_due() {
+            if update_policy::disables_whats_new_notification() {
+                self.notification_waiting = false;
+            } else if runtime.platform_mut().show_update_notification() {
+                self.notification_waiting = false;
+                self.controller().update_notified();
+            } else {
+                self.notification_refused = self.notification_refused.saturating_add(1);
+                self.notification_waiting = self.notification_refused < 20;
+            }
+        }
+    }
+
+    /// Open the page of changes in the default browser, from the menu or the
+    /// notification. No request is made by this app. Opened counts as seen; a
+    /// failure keeps the announcement and is told in Settings.
+    pub(crate) fn open_release_notes<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        // A fixed HTTPS address; the shell call runs outside window callbacks.
+        let opened = open_in_windows(&Open::ReleaseNotes);
+        if opened {
+            self.controller().release_notes_seen();
+            let announced = self.controller().announces_update();
+            runtime.platform_mut().set_update_announced(announced);
+        } else {
+            logging::log("the What's new page could not be opened");
+            // From the menu there may be no window to say so in.
+            self.show_or_focus(runtime);
+        }
+        self.with_window(runtime, |window, host| {
+            window.release_notes_opened(host, opened);
+        });
+        self.finish_call(runtime);
+    }
+}

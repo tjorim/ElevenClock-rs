@@ -1,4 +1,4 @@
-//! What both Settings windows say and allow beyond the draft's fields: the choice
+//! What Settings says and allows beyond the draft's fields: the choice
 //! lists, which settings apply, the startup registration, template links, saved
 //! clocks and the fixed messages of the actions.
 use super::{ClickChoice, Draft, Problems};

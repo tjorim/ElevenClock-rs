@@ -7,7 +7,7 @@ fn main() {
     {
         panic!("Windows release builds require a Windows MSVC/SDK host for resources");
     }
-    println!("cargo:rerun-if-changed=resources/settings.rc");
+    println!("cargo:rerun-if-changed=resources/app.rc");
     println!("cargo:rerun-if-changed=resources/app.manifest");
     println!("cargo:rerun-if-changed=../../assets/icon.ico");
     println!("cargo:rerun-if-changed=../../Cargo.toml");
@@ -31,11 +31,11 @@ fn main() {
     // Development examples need the same DPI/security manifest; these resources
     // are linked into examples separately and never add examples to app payloads.
     #[cfg(windows)]
-    embed_resource::compile_for_examples("resources/settings.rc", embed_resource::NONE)
+    embed_resource::compile_for_examples("resources/app.rc", embed_resource::NONE)
         .manifest_required()
         .expect("Development example DPI manifest must be linked");
     #[cfg(windows)]
-    embed_resource::compile("resources/settings.rc", embed_resource::NONE)
+    embed_resource::compile("resources/app.rc", embed_resource::NONE)
         .manifest_required()
-        .expect("Settings resources and DPI manifest must be linked");
+        .expect("Icon, version and DPI manifest must be linked");
 }

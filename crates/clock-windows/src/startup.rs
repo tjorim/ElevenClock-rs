@@ -331,22 +331,22 @@ pub fn describe(state: &StartupState) -> String {
         StartupState::Off => "ElevenClock-rs does not start when you sign in.".to_owned(),
         StartupState::On => "ElevenClock-rs starts when you sign in to Windows.".to_owned(),
         StartupState::DisabledInWindows => "ElevenClock-rs is registered to start when you \
-            sign in, but Windows has it turned off. Select the checkbox to turn it back on, \
+            sign in, but Windows has it turned off. Turn the switch on to turn it back on, \
             or use Windows Settings, Apps, Startup."
             .to_owned(),
         StartupState::Stale(Stale::Missing { registered }) => format!(
             "The startup entry points to a program that no longer exists:\n{registered}\n\
-             Nothing starts at sign-in. Choose Repair startup entry to use this copy of \
-             ElevenClock-rs, or clear the checkbox to remove the entry."
+             Nothing starts at sign-in. Choose Repair to use this copy of ElevenClock-rs, \
+             or turn the switch off to remove the entry."
         ),
         StartupState::Stale(Stale::OtherCopy { registered }) => format!(
             "The startup entry starts a different copy of ElevenClock-rs:\n{registered}\n\
-             Choose Repair startup entry to use this copy instead, or clear the checkbox to \
-             remove the entry."
+             Choose Repair to use this copy instead, or turn the switch off to remove the \
+             entry."
         ),
         StartupState::Stale(Stale::Unrecognised) => "The startup entry is not one \
-            ElevenClock-rs recognises. Choose Repair startup entry to replace it, or clear \
-            the checkbox to remove it."
+            ElevenClock-rs recognises. Choose Repair to replace it, or turn the switch off \
+            to remove it."
             .to_owned(),
     }
 }

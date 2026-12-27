@@ -624,6 +624,15 @@ impl Retry {
     }
 }
 
+/// What a monitor's clock has already measured, for a preview in Settings.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TaskbarReading {
+    /// The taskbar's colors, if they were read for this appearance.
+    pub colors: Option<TaskbarColors>,
+    /// The Windows clock's size there, in 96-DPI units, once it was found.
+    pub clock: Option<(i32, i32)>,
+}
+
 struct FitCache {
     format: CompiledFormat,
     worst_case: WorstCase,
@@ -1136,6 +1145,29 @@ impl<P: Platform> Runtime<P> {
             shell_running: self.shell.is_some(),
             discovery_pending: self.in_flight.is_some() || self.settle_due.is_some(),
             discovery_completed: self.discovery_completed,
+        }
+    }
+
+    /// What is known of the taskbar on the monitor at `monitor`. Nothing is read
+    /// for it.
+    pub fn taskbar_reading(
+        &self,
+        monitor: PhysicalRect,
+        appearance: SystemAppearance,
+    ) -> TaskbarReading {
+        let Some(snapshot) = self
+            .snapshots
+            .values()
+            .find(|snapshot| snapshot.monitor_rect == monitor)
+        else {
+            return TaskbarReading::default();
+        };
+        let dips = |px: i32| (i64::from(px) * 96 / i64::from(snapshot.dpi.max(1))) as i32;
+        TaskbarReading {
+            colors: self.matching.colors(snapshot.key, appearance),
+            clock: snapshot
+                .clock_rect
+                .map(|clock| (dips(clock.width()), dips(clock.height()))),
         }
     }
 

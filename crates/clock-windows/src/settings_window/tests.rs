@@ -892,13 +892,19 @@ fn the_report_is_written_for_the_support_page_and_copied_as_shown() {
     assert!(report.contains("ElevenClock-rs"));
     w.click(Id::Copy);
     assert_eq!(w.host.asked.last(), Some(&format!("copy {report}")));
+    assert!(!w.session.waiting());
     w.click(Id::Refresh);
+    assert!(
+        w.session.waiting(),
+        "the app passes on every change until the refresh is read"
+    );
     w.host.diagnostics.discovery_completed += 1;
     w.session.runtime_changed(&mut w.host);
     let Content::Support(support) = w.data().content else {
         panic!("not Support")
     };
     assert_eq!(support.feedback, "Status refreshed.");
+    assert!(!w.session.waiting());
     assert!(w.scene().widget(Id::Restart).is_none());
 
     w.click(Id::CheckNow);

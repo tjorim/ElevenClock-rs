@@ -2,7 +2,7 @@
 //!
 //! Everything native lives on one thread: the hidden host window, the overlay
 //! windows, Direct2D, timers, WinEvent hooks, session notifications and the
-//! Settings dialog. The only other thread is the bounded discovery worker, which
+//! Settings window. The only other thread is the bounded discovery worker, which
 //! owns helper *processes* and communicates by value.
 //!
 //! Window procedures and hook callbacks only record a flag or queue a `Signal`
@@ -17,6 +17,7 @@ use super::{
 };
 use crate::bindings::*;
 use crate::{
+    PlatformError,
     calendar::{
         CalendarPopup, CloseCause,
         themes::{self, CalendarStyle, OpeningTheme},
@@ -32,7 +33,7 @@ use crate::{
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{Fit, PaintOutcome, PaintRequest, PixelSize, RenderError, Renderer, WorstCase},
     sampler,
-    settings::{PlatformError, SettingsWindow},
+    settings_app::Settings,
     taskbar::{
         probe::{current_shell, physical_rect, taskbar_handles},
         worker::{DEADLINE, DiscoveryWorker, TEARDOWN_LIMIT, same_executable},
@@ -1291,7 +1292,7 @@ pub fn run<S: PreferencesStore>(
     // The runtime starts from the saved value; Settings keeps the session so that
     // Apply persists through it.
     let initial = session.active().clone();
-    let mut settings = SettingsWindow::new(session)?;
+    let mut settings = Settings::new(session);
     if launch == LaunchMode::Startup {
         settings.quiet_start();
     }
@@ -1342,10 +1343,10 @@ pub fn run<S: PreferencesStore>(
     runtime.start();
     settings.service_updates(&mut runtime);
     if launch == LaunchMode::Interactive {
-        settings.show_or_focus(&mut runtime)?;
+        settings.show_or_focus(&mut runtime);
     }
     if let Some(template) = crate::templates::take_incoming() {
-        settings.receive_template(&mut runtime, &template)?;
+        settings.receive_template(&mut runtime, &template);
     }
 
     let mut message = MSG::default();
@@ -1364,7 +1365,7 @@ pub fn run<S: PreferencesStore>(
         if status.0 == 0 {
             break Ok(());
         }
-        if !settings.handle_message(&mut message) {
+        if !settings.handle_message(&mut runtime, &message) {
             // SAFETY: dispatches to our window procedures on this thread.
             unsafe {
                 let _ = TranslateMessage(&message);
@@ -1383,7 +1384,7 @@ pub fn run<S: PreferencesStore>(
     // Teardown order matters: overlays and hooks go before their window/class,
     // and the helper is reaped. This runs on every exit path.
     runtime.handle(Input::Quit);
-    settings.close();
+    settings.shutdown();
     drop(runtime);
     interaction::clear_host();
     drop(host);
@@ -1401,7 +1402,7 @@ pub fn run<S: PreferencesStore>(
 /// callback. Returns an error only for an internal fault (a panic in a callback).
 fn pump<S: PreferencesStore>(
     runtime: &mut Runtime<NativePlatform>,
-    settings: &mut SettingsWindow<S>,
+    settings: &mut Settings<S>,
 ) -> Result<(), PlatformError> {
     if ui_guard::take_panic() {
         // Fail closed: the clock overlay is removed, the native clock remains.
@@ -1412,7 +1413,7 @@ fn pump<S: PreferencesStore>(
         )));
     }
     // Settings first: its Exit button sets the flag handled just below.
-    settings.service(runtime)?;
+    settings.service(runtime);
     if EXIT.take() {
         runtime.handle(Input::Quit);
         return Ok(());
@@ -1475,18 +1476,18 @@ fn pump<S: PreferencesStore>(
     runtime.sync_overlay_failures();
     if SHOW_SETTINGS.take() {
         if let Some(template) = crate::templates::take_incoming() {
-            settings.receive_template(runtime, &template)?;
+            settings.receive_template(runtime, &template);
         } else {
-            settings.show_or_focus(runtime)?;
+            settings.show_or_focus(runtime);
         }
     }
     if SHOW_RELEASE_NOTES.take() {
-        settings.open_release_notes(runtime)?;
+        settings.open_release_notes(runtime);
     }
     // Once a clock is up after an update worth it.
     settings.service_update_notification(runtime);
-    // Last, so the Support page shows what the work above just changed.
-    settings.refresh_support(runtime);
+    // Last, so the open window shows what the work above just changed.
+    settings.refresh(runtime);
     Ok(())
 }
 

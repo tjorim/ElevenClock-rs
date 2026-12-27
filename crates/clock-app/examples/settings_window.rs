@@ -447,7 +447,7 @@ mod app {
             None
         };
         let mut window =
-            SettingsWindow::open(controller, &mut host).map_err(|error| error.to_string())?;
+            SettingsWindow::open(controller, &mut host).map_err(|(error, _)| error.to_string())?;
         if let Some(wanted) = &options.page
             && let Some(page) = Page::ALL
                 .into_iter()

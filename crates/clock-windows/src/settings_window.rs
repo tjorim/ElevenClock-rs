@@ -1,5 +1,5 @@
-//! The self-drawn Settings window (ADR 0007). Not yet opened by the app; the
-//! `settings_window` example in `clock-app` shows it.
+//! The self-drawn Settings window (ADR 0007). The app opens it from
+//! `settings_app`; the `settings_window` example in `clock-app` shows it alone.
 //!
 //! Portable: [`scene`] (where everything is), [`view`] (focus, pointer, keys and
 //! the open list), [`paint`] (a list of drawing commands), [`theme`] and
@@ -16,6 +16,8 @@ pub mod session;
 pub mod theme;
 pub mod view;
 
+#[cfg(windows)]
+pub(crate) use native::window_monitor;
 #[cfg(windows)]
 pub use native::{
     Idle, SettingsWindow, copy_to_clipboard, idle_like_the_app, open_in_windows, preview_taskbar,
