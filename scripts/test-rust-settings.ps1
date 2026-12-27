@@ -246,6 +246,14 @@ try {
         } while (!$saved -and [DateTime]::UtcNow -lt $deadline)
         Assert $saved "$Message; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
     }
+    # The same wait for any other result of a click.
+    function Assert-Soon([scriptblock]$Condition, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (!($met = & $Condition) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        Assert $met "$Message; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
+    }
+    # The saved presets, or nothing while the file is being replaced.
+    function Read-Library { try { [IO.File]::ReadAllText($templatesFile) | ConvertFrom-Json } catch { } }
     function Foreground([IntPtr]$Window) {
         [SettingsNative]::SetForegroundWindow($Window) | Out-Null
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -737,21 +745,21 @@ try {
     $presetName = 'HarnessTemplate' + [guid]::NewGuid().ToString('N').Substring(0,16)
     [SettingsNative]::SetText((Control $window $PAGE.Templates 1601), $presetName)
     Click (Control $window $PAGE.Templates 1603)
-    $library = Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json
-    Assert ($library.presets.Count -eq 1 -and $library.presets[0].name -eq $presetName) 'Named preset was not saved'
+    Assert-Soon { $saved = Read-Library; $saved -and @($saved.presets).Count -eq 1 -and $saved.presets[0].name -eq $presetName } 'Named preset was not saved'
+    $library = Read-Library
     $templateClipboard = Get-Clipboard -Raw
     try {
         Click (Control $window $PAGE.Templates 1606)
-        Assert ((Get-Clipboard -Raw).Trim() -eq $library.presets[0].link) 'Shared template must match the saved presentation'
+        Assert-Soon { "$(Get-Clipboard -Raw)".Trim() -eq $library.presets[0].link } 'Shared template must match the saved presentation'
     } finally { if ([string]::IsNullOrEmpty($templateClipboard)) { [SettingsNative]::ClearClipboard() } else { Set-Clipboard -Value $templateClipboard } }
     Click (Control $window 0 1104)
     Click (Control $window $PAGE.Templates 1604)
-    Assert ([SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%H:%M') 'Saved preset did not load into the draft'
+    Assert-Soon { [SettingsNative]::Text((Control $window $PAGE.Date 1202)) -eq '%H:%M' } 'Saved preset did not load into the draft'
     1..3 | ForEach-Object { Press 0x21 0x11 }   # Load left us on Date and time: back to Templates
     Click-Confirm (Control $window $PAGE.Templates 1605) $window $false
     Assert (@((Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json).presets).Count -eq 1) 'Declining the delete confirmation must keep the preset'
     Click-Confirm (Control $window $PAGE.Templates 1605) $window $true
-    Assert (@((Get-Content -LiteralPath $templatesFile -Raw | ConvertFrom-Json).presets).Count -eq 0) 'Delete did not remove the named preset'
+    Assert-Soon { $saved = Read-Library; $saved -and @($saved.presets).Count -eq 0 } 'Delete did not remove the named preset'
     Assert ([IO.File]::ReadAllText($preferences) -eq $preferencesBefore) 'Template library actions wrote active preferences'
     $steps.templates = 'Second-instance link delivery, draft preservation, review, font/theme, keyboard order, save/load/delete and share clipboard passed'
 
