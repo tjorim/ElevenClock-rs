@@ -30,8 +30,8 @@ manual-edit interface.
 
 Maintained Serde + serde_json provide a compact internal UTF-8 encoding with a
 version envelope. Reads are capped at 64 KiB; typed payload validation rejects
-unknown fields, missing fields, invalid enums, bounds and formats. Version 12
-is the current writer; versions 1 through 11 remain readable. Version 3 added
+unknown fields, missing fields, invalid enums, bounds and formats. Version 13
+is the current writer; versions 1 through 12 remain readable. Version 3 added
 `bold`, `italic` and `font_color`, version 4 the optional `font_family` override,
 version 5 the optional left-click `click_action` launch path, version 6 the optional
 `cover_notifications` opt-in, version 7
@@ -42,12 +42,15 @@ the Windows clock, and version 10 the `cover_windows_clock` flag, stored only wh
 off. Version 11 always stores it and defaults it to off. Version 12 added the
 optional `second_clock` and `pin_to_desktop` flags, `location` (`top` or `bottom`;
 absent means on the taskbar) and `y_offset_dip` (−200–200); absent means off or 0.
+Version 13 added the optional `app_calendar` flag: a left click opens the ElevenClock
+calendar. With neither it nor `click_action`, a click opens the Windows calendar, so
+upgrades keep that; a file with both is damaged.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.
 
 Opening an older file copies and flushes the original before atomically committing
-version 12. A version 1 file retains format, monitors, font, theme and onboarding;
+version 13. A version 1 file retains format, monitors, font, theme and onboarding;
 `update_check_enabled` is false and the update history starts empty. A version 2
 file also retains its update consent and history. A failed preservation or commit
 leaves the original intact, keeps its values in use and blocks background writes
@@ -102,9 +105,11 @@ relevant enum/optional-field cases; ordinary same-format UI changes need none.
 
 Version 2 adds the editable `update_check_enabled` flag and private update history:
 `last_update_check` (UTC epoch seconds or none), `last_notified_version` (or none),
-and `backoff_until` (UTC epoch seconds). The `v12-defaults.json` and `v12-custom.json`
-fixtures record the expected migrated values, `v12-left-covered.json` a stored
-covering choice and `v12-placement.json` the version 12 placement fields;
+and `backoff_until` (UTC epoch seconds). The `v13-defaults.json` and `v13-custom.json`
+fixtures record the expected migrated values and `v13-app-calendar.json` the version 13
+choice. `v12-defaults.json`, `v12-custom.json`, `v12-left-covered.json` (a stored
+covering choice) and `v12-placement.json` (the placement fields) remain as version 12
+inputs;
 `v11-defaults.json`, `v11-custom.json` and `v11-left-covered.json` remain as version 11
 inputs, `v8-defaults.json`, `v8-custom.json` and `v8-layout.json` remain as
 version 8 inputs, `v9-defaults.json`, `v9-custom.json` and `v9-left.json` as version 9
@@ -118,8 +123,8 @@ actions. A future attempt time defers checks after clock rollback. Managed mode
 and the [machine policy](../adr/0003-update-checks.md#machine-policy) ignore the flag and
 keep it intact, including when other Settings are applied.
 
-An older executable treats version 12 as unsupported and cannot save it;
-returning to this executable retains the version 12 data. A migration must preserve
+An older executable treats version 13 as unsupported and cannot save it;
+returning to this executable retains the version 13 data. A migration must preserve
 its original input before committing and publish active values only after a successful save. Retain
 fixtures for every supported source version and expected target, with tests for
 upgrade, interrupted/failed commit, reopening and rollback expectations. If older

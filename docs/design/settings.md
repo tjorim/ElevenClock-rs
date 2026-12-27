@@ -9,7 +9,7 @@ One window, seven pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
 | --- | --- |
 | Date and time | Preset list (from `clock_core::format::PRESETS`, plus *Custom format*), multi-line format editor, live preview, token help |
 | Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), clock theme System / Light / Dark / Match taskbar (samples the composited taskbar colour), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour via the standard Windows colour dialog (ignored under a high-contrast theme) |
-| Interaction | The left-click action: open the Windows calendar (default) or open a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply) |
+| Interaction | The left-click action: open the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) (the page notes that a left click then no longer opens Windows notifications, and Win+N does) or a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply) |
 | Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
 | Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version and the [update controls](#version-and-update-checks) |
 | Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
@@ -176,7 +176,7 @@ needed for current behavior.
 | Entry points | Policy and dispatch owner | Existing evidence |
 | --- | --- | --- |
 | Clock right click; tray mouse, keyboard and context-key activation | Queue `Interaction::Menu`; native pump routes to `UserAction::ShowMenu`; `interaction::menu_items` and `Runtime::command` share Settings, Pause/Resume and Exit | `tray` decoder tests; `runtime/tests.rs` menu dispatch and tray coalescing tests |
-| Clock click; screen-reader Invoke | Queue activation; runtime checks the current overlay and activation gate before the native calendar action | `interaction` press/gate/queue tests and runtime activation tests; hosted overlay harness for native input/UIA |
+| Clock click; screen-reader Invoke | Queue activation; runtime checks the current overlay and activation gate before the chosen click action | `interaction` press/gate/queue tests and runtime activation tests; hosted overlay harness for native input/UIA |
 | Menu Settings; second-instance launch | Native show request converges on `SettingsWindow::show_or_focus`; an existing draft is retained | Settings desktop harness for window/focus behavior |
 | Menu Exit; Settings Exit; host close/session end | Menu calls runtime quit; Settings/host queue Exit, pumped as `Input::Quit`; runtime owns teardown | Runtime menu-exit, quit and end-session tests; lifecycle harness for native teardown |
 | Apply/OK; Reset; Cancel/close | Settings controller owns validation/save/recovery; OK closes only after success, Reset stages a draft, Cancel discards it | `settings_model` and `preferences_store` portable tests; Settings desktop harness |

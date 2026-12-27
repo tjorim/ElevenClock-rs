@@ -21,7 +21,9 @@ use crate::{
     clock_time,
     events::{self, Notifications, WM_WAKE},
     instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
-    interaction::{self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION},
+    interaction::{
+        self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION, click_help,
+    },
     logging,
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{Fit, PaintOutcome, PaintRequest, PixelSize, RenderError, Renderer, WorstCase},
@@ -36,7 +38,7 @@ use crate::{
     ui_guard,
 };
 use clock_core::{
-    ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
+    ClickAction, ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
     ValidatedPreferences,
 };
 use std::{
@@ -536,6 +538,9 @@ impl Platform for NativePlatform {
     }
     fn set_font_family(&mut self, family: Option<&str>) -> bool {
         self.renderer.set_font_family(family)
+    }
+    fn set_click_action(&mut self, action: &ClickAction) {
+        crate::accessibility::set_help_text(click_help(action));
     }
     fn font_family_exists(&mut self, family: &str) -> bool {
         crate::render::font_family_exists(family)

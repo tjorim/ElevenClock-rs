@@ -17,7 +17,9 @@ use crate::{
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     runtime::{Diagnostics, Input, Platform, Reason, Runtime},
-    settings_model::{ApplyOutcome, FONT_MAX, FONT_MIN, Field, SettingsController, TOKEN_HELP},
+    settings_model::{
+        ApplyOutcome, ClickChoice, FONT_MAX, FONT_MIN, Field, SettingsController, TOKEN_HELP,
+    },
     startup::{self, RegistryRunKey, StartupController, StartupState, current_executable},
     support::{
         self, Clipboard, Environment, Progress, RefreshWatch, WindowsClipboard, copy_message,
@@ -103,6 +105,7 @@ const ID_CLICK_LAUNCH: i32 = 1313;
 const ID_CLICK_PATH: i32 = 1314;
 const ID_CLICK_BROWSE: i32 = 1315;
 const ID_CLICK_ERROR: i32 = 1316;
+const ID_CLICK_APP_CALENDAR: i32 = 1318;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -352,6 +355,25 @@ fn select_page(dialog: HWND, id: i32) {
     if let Some(index) = PAGES.iter().position(|page| *page == id) {
         send(item(dialog, ID_TAB), TCM_SETCURSEL as u32, index, 0);
         show_selected_page(dialog);
+    }
+}
+
+/// The checked click-action radio button.
+fn click_choice(dialog: HWND) -> ClickChoice {
+    let checked = |id| {
+        send(
+            control(dialog, PAGE_INTERACTION, id),
+            BM_GETCHECK as u32,
+            0,
+            0,
+        ) == 1
+    };
+    if checked(ID_CLICK_LAUNCH) {
+        ClickChoice::Launch
+    } else if checked(ID_CLICK_APP_CALENDAR) {
+        ClickChoice::AppCalendar
+    } else {
+        ClickChoice::Calendar
     }
 }
 
@@ -1043,7 +1065,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             );
             checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_CALENDAR),
-                !draft.click_launch,
+                draft.click == ClickChoice::Calendar,
+            );
+            checked(
+                control(dialog, PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
+                draft.click == ClickChoice::AppCalendar,
             );
             checked(
                 control(dialog, PAGE_POSITION, ID_COVER),
@@ -1059,7 +1085,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             );
             checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
-                draft.click_launch,
+                draft.click == ClickChoice::Launch,
             );
             set_text(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
@@ -1112,6 +1138,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_CUSTOM_COLOR),
             (PAGE_APPEARANCE, ID_COLOR_PICK),
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
+            (PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_POSITION, ID_COVER),
             (PAGE_POSITION, ID_SECOND_CLOCK),
@@ -1124,7 +1151,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             enable(dialog, control(dialog, page_id, id), editable);
         }
         // The path field follows its radio button.
-        let launch_on = self.controller.draft().click_launch && editable;
+        let launch_on = self.controller.draft().click == ClickChoice::Launch && editable;
         enable(
             dialog,
             control(dialog, PAGE_INTERACTION, ID_CLICK_PATH),
@@ -1760,13 +1787,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.controller.set_font_size(&font);
         let family = get_text(control(dialog, PAGE_APPEARANCE, ID_FONT_FAMILY));
         self.controller.set_font_family(&family);
-        let launch = send(
-            control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
-            BM_GETCHECK as u32,
-            0,
-            0,
-        ) == 1;
-        self.controller.set_click_launch(launch);
+        self.controller.set_click(click_choice(dialog));
         let path = get_text(control(dialog, PAGE_INTERACTION, ID_CLICK_PATH));
         self.controller.set_click_path(&path);
         let extra = get_text(control(dialog, PAGE_POSITION, ID_EXTRA_WIDTH));
@@ -2045,14 +2066,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.controller.set_y_offset(&text);
                     edited(self, runtime);
                 }
-                (ID_CLICK_CALENDAR, 0) | (ID_CLICK_LAUNCH, 0) => {
-                    let launch = send(
-                        control(dialog, PAGE_INTERACTION, ID_CLICK_LAUNCH),
-                        BM_GETCHECK as u32,
-                        0,
-                        0,
-                    ) == 1;
-                    self.controller.set_click_launch(launch);
+                (ID_CLICK_CALENDAR, 0) | (ID_CLICK_APP_CALENDAR, 0) | (ID_CLICK_LAUNCH, 0) => {
+                    let click = click_choice(dialog);
+                    self.controller.set_click(click);
+                    let launch = click == ClickChoice::Launch;
                     // The path field only matters while its radio is chosen.
                     let editable = !self.controller.saving_blocked();
                     enable(

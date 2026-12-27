@@ -53,9 +53,10 @@ invalid geometry/unknown visibility, shell loss or quit.
   bounds before painting. Native repaint/upkeep failures enter the same diagnostics
   and recovery path. Hidden, unavailable and stale-generation clocks are never
   retried. Calendar-action faults still require Pause/Resume or Explorer recovery.
-- The [calendar pop-up](interaction.md#built-in-calendar-pop-up-not-offered-yet) is
-  runtime state, not reducer state: after each input the runtime closes it unless its
-  clock is still where it was, and redraws it if the date or appearance changed.
+- The [calendar pop-up](interaction.md#elevenclock-calendar) is
+  runtime state, not reducer state: after each input the runtime closes it unless it is
+  still the chosen action and its clock is where it was, and redraws it if the date or
+  appearance changed.
 - ArmTimer: replace the outstanding one-shot monotonic wait. The timer callback
   reads a fresh OS-local snapshot once and dispatches Tick. Time-change/resume
   notifications read a fresh snapshot and dispatch TimeChanged; unlock also needs

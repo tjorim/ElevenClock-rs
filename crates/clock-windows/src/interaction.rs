@@ -10,7 +10,7 @@
 //!
 //! | Source | Result |
 //! | --- | --- |
-//! | Left press **and** release inside the overlay | One native calendar action (Win+N, see below) |
+//! | Left press **and** release inside the overlay | The chosen click action; by default one native calendar action (Win+N, see below) |
 //! | Press released outside / capture lost | Nothing |
 //! | Right click on the overlay | Fixed menu at the pointer |
 //! | Tray icon: context menu, select or keyboard activation | The same fixed menu |
@@ -29,6 +29,7 @@
 //! retries, refuses to start while the user physically holds a modifier or `N`
 //! (the combination would not mean Win+N), and releases any key whose injected
 //! key-down was accepted when the batch is only partly inserted.
+use clock_core::ClickAction;
 use std::{collections::VecDeque, time::Duration};
 
 /// A second activation inside this window is a double click or a stuck-key
@@ -283,6 +284,16 @@ pub enum CalendarOutcome {
     Failed(String),
 }
 
+/// What a screen reader says the clock does. The path of a configured program is
+/// never part of it.
+pub fn click_help(action: &ClickAction) -> &'static str {
+    match action {
+        ClickAction::Calendar => "Opens the Windows calendar and notifications",
+        ClickAction::AppCalendar => "Opens the ElevenClock calendar",
+        ClickAction::Launch(_) => "Opens the program or document chosen in Settings",
+    }
+}
+
 /// The accessible name of the displayed clock: its lines in reading order. UIA
 /// carries no line breaks well, and a very long format must not become an
 /// unbounded property.
@@ -493,6 +504,23 @@ mod tests {
             },
         ] {
             assert!(held.blocks_calendar(), "{held:?}");
+        }
+    }
+
+    #[test]
+    fn click_help_describes_each_action_without_the_path() {
+        for (action, help) in [
+            (
+                ClickAction::Calendar,
+                "Opens the Windows calendar and notifications",
+            ),
+            (ClickAction::AppCalendar, "Opens the ElevenClock calendar"),
+            (
+                ClickAction::Launch("C:\\Users\\me\\clock.bat".into()),
+                "Opens the program or document chosen in Settings",
+            ),
+        ] {
+            assert_eq!(click_help(&action), help);
         }
     }
 
