@@ -505,7 +505,7 @@ pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
 mod tests {
     use super::*;
     use crate::support::{Clipboard, ClipboardError};
-    use clock_core::CompiledFormat;
+    use clock_core::{CalendarSpacing, CompiledFormat};
     use time::Month;
 
     struct Works;
@@ -632,11 +632,11 @@ mod tests {
 
     #[test]
     fn the_tree_holds_only_what_is_shown() {
-        for bits in 0..8u8 {
+        for bits in 0..12u8 {
             let options = CalendarOptions {
-                compact: bits & 1 != 0,
-                hide_today: bits & 2 != 0,
-                hide_selected_day: bits & 4 != 0,
+                spacing: CalendarSpacing::ALL[usize::from(bits / 4)],
+                hide_today: bits & 1 != 0,
+                hide_selected_day: bits & 2 != 0,
             };
             let mut snapshot = snapshot(d(2026, 12, 27));
             snapshot.layout = CalendarLayout::new(144, options);
@@ -753,15 +753,17 @@ mod tests {
         }
         // Spacing alone leaves the same elements.
         let old = snapshot(d(2026, 12, 27));
-        let mut new = old.clone();
-        new.layout = CalendarLayout::new(
-            144,
-            CalendarOptions {
-                compact: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(notices(&old, &new), []);
+        for spacing in CalendarSpacing::ALL {
+            let mut new = old.clone();
+            new.layout = CalendarLayout::new(
+                144,
+                CalendarOptions {
+                    spacing,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(notices(&old, &new), [], "{spacing:?}");
+        }
     }
 
     #[test]

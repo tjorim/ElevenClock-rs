@@ -50,8 +50,10 @@ Version 14 added the optional `calendar_theme`: a built-in theme's identifier or
 clock*. A value that is unknown or not an allowed file name is read as *Follow the
 clock*, and the rest of the preferences is kept. Version 14 also added the optional
 `background_color`, the clock's custom background as red, green and blue (absent means
-off), and the `calendar_compact`, `calendar_hide_today` and `calendar_hide_selected_day`
-flags for the calendar's [layout](interaction.md#layout); they are stored only when chosen.
+off), and for the calendar's [layout](interaction.md#layout) `calendar_spacing` (`compact`
+or `large`; absent means comfortable) and the `calendar_hide_today` and
+`calendar_hide_selected_day` flags; they are stored only when chosen. A spacing that is
+unknown is read as comfortable, and the rest of the preferences is kept.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.
 The theme value `taskbar` means *Match taskbar*. No legacy import is supported.

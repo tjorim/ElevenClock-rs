@@ -51,18 +51,29 @@ does a click on the covered notification area. It has keyboard and screen-reader
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
 | Midnight, clock, appearance or clock format change | Redrawn by the existing clock and signal wake-ups |
-| Another theme or [layout](#layout) is applied in Settings | Redrawn; if its size changed, placed beside the same clock again |
+| Another theme or [layout](#layout) is applied in Settings | Redrawn, with the text of its spacing; if its size changed, placed beside the same clock again |
 | Windows refuses it the focus | Logged, and it stays open without the keyboard. A click on it gives it the keyboard; until then only a second click on the clock closes it |
 | It cannot be created or drawn | Logged, and the Windows calendar opens instead. The overlays stay |
 
 ### Layout
 
-Settings → Interaction has three choices for the pop-up. The default is comfortable
-spacing with every part shown.
+Settings → Interaction has three choices for the pop-up: its spacing, the Today button,
+and the selected day with Copy. The default is comfortable spacing with every part shown.
+
+| Spacing | Window and days at 100% scaling | Text (title, buttons, days, week numbers) |
+| --- | --- | --- |
+| Compact | 280 by 298 pixels, days 32 by 26 | 11, 10, 9 and 8 pt |
+| Comfortable | 302 by 344 pixels, days 34 by 30 | 11, 10, 9 and 8 pt |
+| Large | 392 by 454 pixels, days 44 by 40, buttons 36 high | 14, 13, 12 and 11 pt |
+
+Where the chosen spacing does not fit, the pop-up uses the largest smaller one that does,
+and compact if none does. It fits when the whole window is inside the work area of the
+clock's display with the 8 pixel gap (at 100%) beside the clock, without covering it. This
+is decided at opening and when Settings are applied to an open pop-up; the saved choice
+does not change.
 
 | Choice | Effect |
 | --- | --- |
-| Compact spacing | Smaller cells and margins: the window is 280 by 298 pixels at 100% scaling instead of 302 by 344, and days are 32 by 26 |
 | Show Today button off | The button is left out. **T** still goes to today |
 | Show selected day and Copy off | Both are left out. **Ctrl+C** still copies the selected day |
 

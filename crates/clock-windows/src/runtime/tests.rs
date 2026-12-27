@@ -4122,23 +4122,27 @@ fn an_open_popup_follows_a_newly_applied_clock_background() {
 #[test]
 fn an_open_popup_follows_newly_applied_layout_options() {
     let mut runtime = popup_open();
-    let options = clock_core::CalendarOptions {
-        compact: true,
-        hide_today: true,
-        hide_selected_day: false,
-    };
-    apply(
-        &mut runtime,
-        Preferences {
-            calendar_options: options,
-            ..app_calendar()
-        },
-    );
-    let calls = popup_calls(&take(&mut runtime));
-    let [Call::UpdatePopup(look)] = &calls[..] else {
-        panic!("{calls:?}");
-    };
-    assert_eq!(look.calendar_options, options);
+    use clock_core::CalendarSpacing::{Comfortable, Compact, Large};
+    // Through every spacing and back to the default.
+    for (spacing, hide_today) in [(Compact, true), (Large, true), (Comfortable, false)] {
+        let options = clock_core::CalendarOptions {
+            spacing,
+            hide_today,
+            hide_selected_day: false,
+        };
+        apply(
+            &mut runtime,
+            Preferences {
+                calendar_options: options,
+                ..app_calendar()
+            },
+        );
+        let calls = popup_calls(&take(&mut runtime));
+        let [Call::UpdatePopup(look)] = &calls[..] else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(look.calendar_options, options);
+    }
 }
 
 #[test]

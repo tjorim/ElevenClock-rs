@@ -799,6 +799,7 @@ mod tests {
         preferences_store::{MemoryPreferencesStore, StoredPreferences},
         render::PixelSize,
     };
+    use clock_core::CalendarSpacing;
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -1374,19 +1375,25 @@ mod tests {
     fn the_calendar_layout_is_applied_with_the_other_settings() {
         let (mut c, _) = fresh();
         let mut layout = FakeLayout::default();
-        let options = CalendarOptions {
-            compact: true,
-            hide_today: true,
-            hide_selected_day: true,
-        };
-        c.set_calendar_options(options);
-        assert!(c.is_dirty());
-        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
-            panic!("not applied");
-        };
-        assert_eq!(applied.calendar_options(), options);
-        assert_eq!(c.draft().calendar_options, options);
-        assert!(!c.is_dirty());
+        for spacing in [
+            CalendarSpacing::Large,
+            CalendarSpacing::Compact,
+            CalendarSpacing::Comfortable,
+        ] {
+            let options = CalendarOptions {
+                spacing,
+                hide_today: true,
+                hide_selected_day: true,
+            };
+            c.set_calendar_options(options);
+            assert!(c.is_dirty(), "{spacing:?}");
+            let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+                panic!("not applied");
+            };
+            assert_eq!(applied.calendar_options(), options);
+            assert_eq!(c.draft().calendar_options, options);
+            assert!(!c.is_dirty());
+        }
         c.reset_to_defaults();
         assert_eq!(c.draft().calendar_options, CalendarOptions::default());
         assert!(c.is_dirty());
