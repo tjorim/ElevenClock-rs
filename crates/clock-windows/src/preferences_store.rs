@@ -304,6 +304,9 @@ struct Document {
     // no name at all, costs only the theme and not the other preferences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_theme: Option<serde_json::Value>,
+    // Version 14: the clock's background; absent means it follows the theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background_color: Option<[u8; 3]>,
 }
 /// What `decode` accepts; saving anything else would be rejected on the next load.
 fn valid_update_history(updates: &UpdateHistory) -> bool {
@@ -347,6 +350,9 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             update_check_enabled: doc.update_check_enabled.unwrap_or(false),
             cover_notifications: doc.cover_notifications.unwrap_or(false),
             font_color: doc.font_color.map(|[r, g, b]| FontColor::new(r, g, b)),
+            background_color: doc
+                .background_color
+                .map(|[r, g, b]| FontColor::new(r, g, b)),
             text_style: TextStyle {
                 bold: doc.bold,
                 italic: doc.italic,
@@ -428,6 +434,9 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
             TextAlignment::Right => Some("right".into()),
         },
         font_color: p.font_color().map(|color| [color.r, color.g, color.b]),
+        background_color: p
+            .background_color()
+            .map(|color| [color.r, color.g, color.b]),
         font_family: p.font_family().map(str::to_owned),
         click_action: match p.click_action() {
             ClickAction::Calendar | ClickAction::AppCalendar => None,
@@ -1018,6 +1027,45 @@ mod tests {
             decode(serde_json::to_vec(&missing).unwrap().as_slice()),
             Err(StoreError::DamagedData)
         ));
+    }
+
+    #[test]
+    fn a_custom_background_is_stored_and_absent_means_off() {
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-background.json");
+        let stored = decode(bytes).unwrap();
+        assert!(!stored.needs_migration);
+        assert_eq!(
+            stored.preferences.background_color(),
+            Some(FontColor::new(90, 0, 120))
+        );
+        let again: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        let expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(again, expected);
+
+        for older in [
+            include_bytes!("../tests/fixtures/preferences/v1-custom.json").as_slice(),
+            include_bytes!("../tests/fixtures/preferences/v13-custom.json"),
+            include_bytes!("../tests/fixtures/preferences/v14-custom.json"),
+        ] {
+            let stored = decode(older).unwrap();
+            assert_eq!(stored.preferences.background_color(), None);
+            let written: serde_json::Value =
+                serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+            assert!(written.get("background_color").is_none());
+        }
+
+        for bad in [
+            serde_json::json!([1, 2]),
+            serde_json::json!([1, 2, 256]),
+            serde_json::json!("#010203"),
+        ] {
+            let mut doc = expected.clone();
+            doc["background_color"] = bad;
+            assert!(matches!(
+                decode(&serde_json::to_vec(&doc).unwrap()),
+                Err(StoreError::DamagedData)
+            ));
+        }
     }
 
     #[test]

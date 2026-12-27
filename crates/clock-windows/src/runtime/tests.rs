@@ -4102,6 +4102,24 @@ fn an_open_popup_follows_a_newly_applied_theme() {
 }
 
 #[test]
+fn an_open_popup_follows_a_newly_applied_clock_background() {
+    let mut runtime = popup_open();
+    let color = Some(clock_core::FontColor::new(90, 0, 120));
+    apply(
+        &mut runtime,
+        Preferences {
+            background_color: color,
+            ..app_calendar()
+        },
+    );
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(look.background_color, color);
+}
+
+#[test]
 fn a_popup_that_cannot_open_falls_back_to_the_windows_calendar_and_keeps_the_clock() {
     let mut runtime = with_popup();
     runtime.platform.popup_fails = true;

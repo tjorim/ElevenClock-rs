@@ -287,11 +287,16 @@ impl NativePlatform {
     }
 
     fn popup_style(&mut self, look: &PopupLook) -> CalendarStyle {
+        let (theme, sample) = theme::clock_source(
+            look.theme,
+            self.sampled,
+            look.background_color.map(Into::into),
+        );
         self.popup_theme.style(
             &look.calendar_theme,
-            look.theme,
+            theme,
             look.appearance,
-            self.sampled,
+            sample,
             |name| {
                 let folder = themes::folder()
                     .map_err(|error| themes::ThemeError::Unreadable(error.kind()))?;
@@ -475,7 +480,12 @@ fn paint_request<'a>(
     layout: OverlayLayout,
     sample: Option<(theme::Rgb, theme::Rgb)>,
 ) -> PaintRequest<'a> {
-    let (palette, edge) = theme::overlay_palette(preferences.theme(), appearance, sample);
+    let (palette, edge) = theme::clock_palette(
+        preferences.theme(),
+        appearance,
+        sample,
+        preferences.background_color().map(Into::into),
+    );
     // The sampled line is the top of a horizontal taskbar.
     let edge = edge.filter(|_| !layout.off_taskbar && !layout.vertical);
     PaintRequest {
@@ -735,6 +745,7 @@ impl Platform for NativePlatform {
         let Some(group) = self.overlays.get_mut(&key) else {
             return PaintResult::Failed("no overlay window".into());
         };
+        let has_cover = group.cover.is_some();
         let restored = group
             .windows_mut()
             .try_for_each(|overlay| overlay.restore_if_minimized().map(drop));
@@ -746,7 +757,11 @@ impl Platform for NativePlatform {
         if context.preferences.theme() != clock_core::Theme::TaskbarMatch {
             // Choosing it again takes a fresh sample.
             self.sampled_appearance = None;
-        } else if !matches!(context.appearance, SystemAppearance::HighContrast { .. }) {
+        } else if theme::needs_sample(
+            context.appearance,
+            context.preferences.background_color().map(Into::into),
+            has_cover,
+        ) {
             self.sample_taskbar(key, context.appearance);
         }
         let (palette, edge) = theme::overlay_palette(

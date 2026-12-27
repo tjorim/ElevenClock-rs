@@ -101,6 +101,9 @@ const ID_ALIGNMENT: i32 = 1319;
 const ID_CUSTOM_COLOR: i32 = 1309;
 const ID_COLOR_PICK: i32 = 1310;
 const ID_FONT_FAMILY: i32 = 1311;
+const ID_CUSTOM_BACKGROUND: i32 = 1340;
+const ID_BACKGROUND_PICK: i32 = 1341;
+const ID_COLOR_WARNING: i32 = 1342;
 const ID_CLICK_CALENDAR: i32 = 1312;
 const ID_CLICK_LAUNCH: i32 = 1313;
 const ID_CLICK_PATH: i32 = 1314;
@@ -1075,6 +1078,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 draft.font_color.is_some(),
             );
             checked(
+                control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND),
+                draft.background_color.is_some(),
+            );
+            checked(
                 control(dialog, PAGE_INTERACTION, ID_CLICK_CALENDAR),
                 draft.click == ClickChoice::Calendar,
             );
@@ -1148,6 +1155,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_APPEARANCE, ID_ALIGNMENT),
             (PAGE_APPEARANCE, ID_CUSTOM_COLOR),
             (PAGE_APPEARANCE, ID_COLOR_PICK),
+            (PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND),
+            (PAGE_APPEARANCE, ID_BACKGROUND_PICK),
             (PAGE_INTERACTION, ID_CLICK_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
@@ -1199,6 +1208,14 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// Messages, preview and button states from the draft. Never rewrites an edit
     /// control the user is typing in.
+    fn show_color_warning(&self, dialog: HWND) {
+        let warning = control(dialog, PAGE_APPEARANCE, ID_COLOR_WARNING);
+        let text = self.controller.color_warning().unwrap_or("");
+        if set_text(warning, text) && !text.is_empty() {
+            announce(warning);
+        }
+    }
+
     fn refresh<P: Platform>(&mut self, dialog: HWND, runtime: &mut Runtime<P>) {
         let now = runtime.platform_mut().local_now();
         let evaluation = self.controller.evaluate(runtime, now);
@@ -1248,6 +1265,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         enable(dialog, item(dialog, ID_APPLY), evaluation.dirty && !blocked);
         enable(dialog, item(dialog, ID_RESET), !blocked);
         self.enable_placement_options(dialog);
+        self.show_color_warning(dialog);
         self.show_status(dialog, runtime);
     }
 
@@ -1816,9 +1834,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// The built-in Windows colour dialog (comdlg32). Returns the chosen colour
     /// on OK, `None` on cancel or error.
-    fn pick_color(&self, dialog: HWND) -> Option<FontColor> {
+    fn pick_color(&self, dialog: HWND, start: Option<FontColor>) -> Option<FontColor> {
         // Start from the draft's colour, not from black.
-        let current = self.controller.draft().font_color.map_or(0, |c| {
+        let current = start.map_or(0, |c| {
             COLORREF::from(c.r) | COLORREF::from(c.g) << 8 | COLORREF::from(c.b) << 16
         });
         // ChooseColorW requires lpCustColors to point at 16 valid values; a
@@ -2031,7 +2049,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         0,
                     ) == 1;
                     if on {
-                        match self.pick_color(dialog) {
+                        match self.pick_color(dialog, self.controller.draft().font_color) {
                             Some(color) => self.controller.set_font_color(Some(color)),
                             // Closing the dialog without choosing leaves nothing
                             // checked and no colour set.
@@ -2045,9 +2063,32 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     edited(self, runtime);
                 }
                 (ID_COLOR_PICK, 0) => {
-                    if let Some(color) = self.pick_color(dialog) {
+                    let start = self.controller.draft().font_color;
+                    if let Some(color) = self.pick_color(dialog, start) {
                         checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_COLOR), true);
                         self.controller.set_font_color(Some(color));
+                        edited(self, runtime);
+                    }
+                }
+                (ID_CUSTOM_BACKGROUND, 0) => {
+                    let checkbox = control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND);
+                    let color = if send(checkbox, BM_GETCHECK as u32, 0, 0) == 1 {
+                        let color =
+                            self.pick_color(dialog, self.controller.draft().background_color);
+                        // As for the text: cancelling the dialog leaves it off.
+                        checked(checkbox, color.is_some());
+                        color
+                    } else {
+                        None
+                    };
+                    self.controller.set_background_color(color);
+                    edited(self, runtime);
+                }
+                (ID_BACKGROUND_PICK, 0) => {
+                    let start = self.controller.draft().background_color;
+                    if let Some(color) = self.pick_color(dialog, start) {
+                        checked(control(dialog, PAGE_APPEARANCE, ID_CUSTOM_BACKGROUND), true);
+                        self.controller.set_background_color(Some(color));
                         edited(self, runtime);
                     }
                 }

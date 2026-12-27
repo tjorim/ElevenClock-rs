@@ -236,6 +236,10 @@ fn each_font_preference_repaints_on_its_own() {
             font_family: Some("Courier New".into()),
             ..base()
         },
+        Preferences {
+            background_color: Some(FontColor::new(1, 2, 3)),
+            ..base()
+        },
     ];
     for changed in changes {
         let plain = base().validate().unwrap();

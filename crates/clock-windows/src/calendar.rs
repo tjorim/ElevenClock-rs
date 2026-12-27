@@ -885,6 +885,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn following_the_clock_follows_a_custom_background() {
+        use crate::theme::clock_source;
+        use SystemAppearance::{Dark, HighContrast, Light};
+        let pick = |preference, system, sample, background| {
+            let (preference, sample) = clock_source(preference, sample, Some(background));
+            CalendarColors::for_clock(preference, system, sample)
+        };
+        let dark_sample = Some((Rgb::new(20, 20, 20), Rgb::new(20, 20, 20)));
+        for preference in [
+            Theme::System,
+            Theme::Light,
+            Theme::Dark,
+            Theme::TaskbarMatch,
+        ] {
+            for system in [Light, Dark] {
+                // Black text on yellow: a light clock. White on purple: a dark one.
+                assert_eq!(
+                    pick(preference, system, dark_sample, Rgb::new(250, 220, 60)),
+                    CalendarColors::LIGHT
+                );
+                assert_eq!(
+                    pick(preference, system, None, Rgb::new(90, 0, 120)),
+                    CalendarColors::DARK
+                );
+            }
+        }
+        let system = HighContrast {
+            background: Rgb::new(0, 0, 0),
+            foreground: Rgb::new(255, 255, 0),
+        };
+        assert_eq!(
+            pick(Theme::Light, system, None, Rgb::new(250, 220, 60)),
+            CalendarColors::for_clock(Theme::Light, system, None)
+        );
+    }
+
     /// An estimate that runs on any host; `native` measures the real text with
     /// DirectWrite on Windows.
     #[test]

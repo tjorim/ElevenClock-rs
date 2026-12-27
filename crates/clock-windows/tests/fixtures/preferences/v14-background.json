@@ -1,0 +1,20 @@
+{
+  "version": 14,
+  "format": "%Y-%m-%d %H:%M:%S",
+  "monitors": "all",
+  "font_size_pt": 24,
+  "theme": "taskbar",
+  "first_run_completed": true,
+  "update_check_enabled": false,
+  "updates": {
+    "last_update_check": null,
+    "last_notified_version": null,
+    "backoff_until": 0
+  },
+  "bold": false,
+  "italic": false,
+  "font_color": [255, 255, 255],
+  "cover_notifications": true,
+  "cover_windows_clock": false,
+  "background_color": [90, 0, 120]
+}
