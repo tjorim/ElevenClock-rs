@@ -7,7 +7,9 @@ use time::{Date, OffsetDateTime};
 pub const MAX_INPUT_SCALARS: usize = 256;
 pub const MAX_RENDERED_SCALARS: usize = 512;
 /// The complete directive allowlist, including the literal-percent escape.
-pub const DIRECTIVES: &str = "YyGgmdHIMSpVuaAbB%";
+pub const DIRECTIVES: &str = "YyGgmdjHIMSpVuaAbB%";
+/// The directives that also accept `-`, which drops the leading zeros (`%-d`).
+pub const UNPADDED_DIRECTIVES: &str = "mdjHIMSV";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FormatErrorKind {
@@ -47,6 +49,7 @@ enum Directive {
     IsoYearMod100,
     Month,
     Day,
+    DayOfYear,
     Hour,
     Hour12,
     Minute,
@@ -68,6 +71,7 @@ impl Directive {
             'g' => Self::IsoYearMod100,
             'm' => Self::Month,
             'd' => Self::Day,
+            'j' => Self::DayOfYear,
             'H' => Self::Hour,
             'I' => Self::Hour12,
             'M' => Self::Minute,
@@ -83,6 +87,21 @@ impl Directive {
         })
     }
 
+    /// Whether `-` can change what it renders; see [`UNPADDED_DIRECTIVES`].
+    const fn can_be_unpadded(self) -> bool {
+        matches!(
+            self,
+            Self::Month
+                | Self::Day
+                | Self::DayOfYear
+                | Self::Hour
+                | Self::Hour12
+                | Self::Minute
+                | Self::Second
+                | Self::IsoWeek
+        )
+    }
+
     /// Whether it says something about the time of day.
     const fn is_time(self) -> bool {
         matches!(
@@ -91,8 +110,13 @@ impl Directive {
         )
     }
 
-    fn write(self, out: &mut dyn fmt::Write, at: &OffsetDateTime) -> fmt::Result {
-        let two = |out: &mut dyn fmt::Write, value: u8| write!(out, "{value:02}");
+    /// `unpadded` is only set where [`Self::can_be_unpadded`] allows it.
+    fn write(self, out: &mut dyn fmt::Write, at: &OffsetDateTime, unpadded: bool) -> fmt::Result {
+        let padded = |out: &mut dyn fmt::Write, value: u16, digits: usize| {
+            let width = if unpadded { 0 } else { digits };
+            write!(out, "{value:0width$}")
+        };
+        let two = |out: &mut dyn fmt::Write, value: u8| padded(out, value.into(), 2);
         match self {
             Self::Year => write_year(out, at.year()),
             Self::YearMod100 => two(out, at.year().rem_euclid(100) as u8),
@@ -100,6 +124,7 @@ impl Directive {
             Self::IsoYearMod100 => two(out, at.to_iso_week_date().0.rem_euclid(100) as u8),
             Self::Month => two(out, at.month() as u8),
             Self::Day => two(out, at.day()),
+            Self::DayOfYear => padded(out, at.ordinal(), 3),
             Self::Hour => two(out, at.hour()),
             Self::Hour12 => two(out, (at.hour() + 11) % 12 + 1),
             Self::Minute => two(out, at.minute()),
@@ -171,7 +196,17 @@ pub fn month_abbreviation(month: time::Month) -> &'static str {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Piece {
     Literal(String),
-    Directive(Directive),
+    Directive {
+        directive: Directive,
+        unpadded: bool,
+    },
+}
+
+/// Characters that strftime dialects put between `%` and the directive. Only a
+/// single `-` is supported; the others are read so that the whole token is
+/// reported.
+const fn is_modifier(c: char) -> bool {
+    matches!(c, '-' | '_' | '^' | '#' | ':' | '0'..='9')
 }
 
 /// Append a literal scalar, extending the previous literal run.
@@ -219,22 +254,38 @@ impl CompiledFormat {
                 return Err(fail(FormatErrorKind::ControlCharacter, i..i + 1));
             }
             if c == '%' {
-                let Some(&directive) = chars.get(i + 1) else {
-                    return Err(fail(FormatErrorKind::IncompleteDirective, i..i + 1));
+                let mut end = i + 1;
+                while chars.get(end).copied().is_some_and(is_modifier) {
+                    end += 1;
+                }
+                let modifiers = &chars[i + 1..end];
+                // Modifiers with nothing, or only a line break, after them are
+                // an unfinished token; the break is not part of it.
+                let Some(&directive) = chars
+                    .get(end)
+                    .filter(|c| modifiers.is_empty() || !c.is_control())
+                else {
+                    return Err(fail(FormatErrorKind::IncompleteDirective, i..end));
                 };
+                let unpadded = modifiers == ['-'];
                 match Directive::from_char(directive) {
-                    Some(directive) => {
+                    Some(directive)
+                        if modifiers.is_empty() || (unpadded && directive.can_be_unpadded()) =>
+                    {
                         if directive == Directive::Second {
                             cadence = Cadence::Second;
                         }
-                        pieces.push(Piece::Directive(directive));
+                        pieces.push(Piece::Directive {
+                            directive,
+                            unpadded,
+                        });
                     }
-                    None if directive == '%' => literal(&mut pieces, '%'),
-                    None => {
-                        return Err(fail(FormatErrorKind::UnsupportedDirective, i..i + 2));
+                    None if directive == '%' && modifiers.is_empty() => literal(&mut pieces, '%'),
+                    _ => {
+                        return Err(fail(FormatErrorKind::UnsupportedDirective, i..end + 1));
                     }
                 }
-                i += 2;
+                i = end + 1;
             } else {
                 // Always literals, even if they resemble HTML or expressions.
                 literal(&mut pieces, c);
@@ -265,7 +316,10 @@ impl CompiledFormat {
         for piece in &self.pieces {
             match piece {
                 Piece::Literal(text) => output.write_str(text),
-                Piece::Directive(directive) => directive.write(&mut output, &snapshot),
+                Piece::Directive {
+                    directive,
+                    unpadded,
+                } => directive.write(&mut output, &snapshot, *unpadded),
             }
             .map_err(|_| FormatError {
                 kind: FormatErrorKind::OutputTooLong,
@@ -304,12 +358,15 @@ impl CompiledFormat {
                         }
                     }
                 }
-                Piece::Directive(directive) => {
+                Piece::Directive {
+                    directive,
+                    unpadded,
+                } => {
                     if let Some(line) = lines.last_mut() {
                         line.timed |= directive.is_time();
                         line.dated |= !directive.is_time();
                         // Writing to a String cannot fail.
-                        let _ = directive.write(&mut line.text, &at);
+                        let _ = directive.write(&mut line.text, &at, *unpadded);
                     }
                 }
             }
