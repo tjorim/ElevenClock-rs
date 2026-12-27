@@ -13,7 +13,7 @@ Use Exit ElevenClock-rs in Settings or the tray menu to quit and reveal the
 Windows clock. Startup is off by default; enable it in Settings > Startup.
 Use Settings > Support > Copy diagnostics when reporting a problem.
 
-Settings > Templates lets you share format, font size and theme, review links,
+Settings > Templates lets you share your format and font size, review links,
 and save named local presets. The installer registers elevenclock:// template
 links for your account unless another copy/program already owns them. Imported
 templates are drafts until you select Apply; startup and organization settings

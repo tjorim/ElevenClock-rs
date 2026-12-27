@@ -395,7 +395,7 @@ a hash match does not establish acceptance. See the upstream
 Do not bypass SmartScreen or promise acceptance of unsigned installers.
 
 After acceptance, add `winget install --id tjorim.ElevenClock-rs --exact --scope user`
-to the README install options, with `winget upgrade --id tjorim.ElevenClock-rs --exact`
+to the install steps in the README and the [user guide](user-guide.md#install), with `winget upgrade --id tjorim.ElevenClock-rs --exact`
 and, if the manifest lacks `/CLOSEAPP`, the instruction to exit the app first. Until then the downloaded setup is the
 supported install route. Manifest updates are manual; no repository token or release
 workflow permissions are added for this channel.

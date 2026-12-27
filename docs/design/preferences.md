@@ -176,4 +176,4 @@ A missing file means the built-in default; read/validation/version failures rema
 unavailable instead of being reported as a user-selected default. Unsaved drafts,
 rendered date/time text and other preference fields are not exported. Collection
 runs only in the opted-in managed helper, not in the app or Settings callbacks; see
-[managed inventory](../managed-deployment.md#optional-clock-format-popularity-reporting).
+[managed inventory](../inventory.md#optional-clock-format-popularity-reporting).

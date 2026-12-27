@@ -1,5 +1,5 @@
 // Kept independent of Astro so config, Markdown transforms and tests share routing.
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,28 +11,33 @@ export const origin = 'https://tjorim.github.io';
 export const repository = 'https://github.com/tjorim/ElevenClock-rs';
 export const siteUrl = (route = '') => base + route.replace(/^\/+/, '');
 
+// The Git ref that links to repository files lead to: the tag of a release, or main.
+// scripts/build-versions.mjs sets it in SITE_REF.
+export const ref = process.env.SITE_REF || 'main';
+export const sourceUrl = (file, kind = 'blob') => `${repository}/${kind}/${ref}/${file}`;
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-// Markdown outside docs/ that is published too. Their routes sit under docs/ so the
-// documentation navigation covers them; the files themselves never move.
-const special = {
-  'README.md': 'docs/guide/',
-  'CODE_OF_CONDUCT.md': 'docs/code-of-conduct/',
+// The pages of the website, for people who use the app and for administrators, and the
+// README as the page about the project. All other Markdown is for developers and is read
+// on GitHub, so a new file is not published until it is added here.
+const published = {
+  'README.md': 'docs/about/',
   'crates/clock-core/FORMAT.md': 'docs/format/',
-  'site/README.md': 'docs/website/',
+  'docs/README.md': 'docs/',
+  'docs/user-guide.md': 'docs/user-guide/',
+  'docs/calendar-themes.md': 'docs/calendar-themes/',
+  'docs/migration.md': 'docs/migration/',
+  'docs/whats-new.md': 'docs/whats-new/',
+  'docs/choosing-a-package.md': 'docs/choosing-a-package/',
+  'docs/installer-deployment.md': 'docs/installer-deployment/',
+  'docs/managed-deployment.md': 'docs/managed-deployment/',
+  'docs/inventory.md': 'docs/inventory/',
+  'docs/tested-configurations.md': 'docs/tested-configurations/',
 };
 
 // The route a repository Markdown file is published at, or undefined if it is not published.
-export function documentRoute(source) {
-  if (source in special) return special[source];
-  if (!source.startsWith('docs/') || !source.endsWith('.md')) return undefined;
-  // Bundled third-party notices are only linked from the index, not published.
-  if (source.startsWith('docs/dependency-notices/') && source !== 'docs/dependency-notices/README.md') {
-    return undefined;
-  }
-  const slug = source.slice(5, -3).replace(/(^|\/)README$/, '$1');
-  return `docs/${slug}${slug && !slug.endsWith('/') ? '/' : ''}`;
-}
+export const documentRoute = source => Object.hasOwn(published, source) ? published[source] : undefined;
 
 export const publishedSources = (sources) => sources.filter(source => documentRoute(source) !== undefined);
 
@@ -49,24 +54,12 @@ export function rewriteUrl(url, source) {
   const file = path.join(root, target);
   const kind = existsSync(file) && statSync(file).isDirectory() ? 'tree' : 'blob';
   // A folder links to its README page when it has one.
-  const index = kind === 'tree' && existsSync(path.join(file, 'README.md')) ? documentRoute(`${target}/README.md`) : undefined;
-  const route = documentRoute(target) ?? index;
+  const route = documentRoute(target) ?? (kind === 'tree' ? documentRoute(`${target}/README.md`) : undefined);
   if (route !== undefined) return siteUrl(route) + suffix;
   if (kind === 'blob' && isStatic(target)) return siteUrl(target) + suffix;
   // Other repository files and folders remain available from their source.
-  return `${repository}/${kind}/main/${target}${suffix}`;
+  return sourceUrl(target, kind) + suffix;
 }
 
 // Every published Markdown source in the working tree, as repository-relative paths.
-export function listSources() {
-  const found = Object.keys(special).filter(file => existsSync(path.join(root, file)));
-  const walk = (dir) => {
-    for (const entry of readdirSync(path.join(root, dir), { withFileTypes: true })) {
-      const relative = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) walk(relative);
-      else if (entry.name.endsWith('.md')) found.push(relative);
-    }
-  };
-  walk('docs');
-  return publishedSources(found).sort();
-}
+export const listSources = () => Object.keys(published).filter(file => existsSync(path.join(root, file))).sort();

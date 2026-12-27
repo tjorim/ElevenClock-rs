@@ -114,8 +114,9 @@ export function decorate(html, { file, current, versions, pages }) {
       html = insert(html, /<meta charset="utf-8">/i, '$&<meta name="robots" content="noindex">', 'charset', file);
     }
   }
-  if (redirect) html = html.replace(refresh, meta => meta + KEEP_ADDRESS);
-  // Astro's own redirect pages have no layout to add to.
+  // Releases before 0.6.0 have Astro's redirect pages; later ones keep the address themselves.
+  if (redirect && !html.includes('data-forward')) html = html.replace(refresh, meta => meta + KEEP_ADDRESS);
+  // Redirect pages have no layout to add to.
   if (redirect && !html.includes('</head>')) return html;
   const assets = `<link rel="stylesheet" href="${mainBase}versions/selector.css">`
     + `<script src="${mainBase}versions/selector.js" defer></script>`;

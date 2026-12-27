@@ -93,8 +93,8 @@ The script cannot see timer-wake or discovery rates.
   with no domain controller reachable), the Local intranet zone setup, a VPN or
   offline start, AppLocker or Software Restriction Policies, or Group Policy or Intune
   deployment. Non-persistent and roaming profiles are also untried (the startup entry
-  roams, the files do not). The [managed deployment guide](managed-deployment.md) says
-  where it relies on this.
+  roams, the files do not). The [managed deployment guide](managed-deployment.md) and
+  [inventory and reports](inventory.md) say where they rely on this.
 - **Actual sign-out/sign-in startup** and a clean first-run machine without developer
   runtimes.
 - **Secondary taskbars** have no `TrayNotifyWnd`, so a tray re-layout there waits for the
