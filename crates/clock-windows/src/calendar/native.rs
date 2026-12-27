@@ -1373,6 +1373,71 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
 mod tests {
     use super::*;
 
+    /// Dispatch what is queued for this thread.
+    fn pump() {
+        let mut message = MSG::default();
+        // SAFETY: standard message pump on this thread.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE as u32).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+    }
+
+    /// The real window: nothing made before it is asked for, a posted Invoke
+    /// carried out by `service`, and every element gone once the pop-up closed.
+    #[test]
+    fn a_client_invoke_reaches_the_open_window_and_nothing_outlives_it() {
+        use windows_core::Interface;
+        let renderer = Renderer::new().unwrap();
+        let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
+        let mut popup = CalendarPopup::open_with_dismiss(
+            &renderer,
+            default_anchor().unwrap(),
+            today,
+            CalendarColors::DARK,
+            false,
+        )
+        .unwrap();
+        assert!(
+            ACCESSIBLE.with(|slot| slot.borrow().is_none()),
+            "nothing is made before a client asks"
+        );
+        let provider = accessible(popup.window.hwnd).unwrap();
+        let root: IRawElementProviderFragment = provider.root().cast().unwrap();
+        // SAFETY: in-process providers on the window's thread.
+        let next = unsafe {
+            let title = root.Navigate(NavigateDirection_FirstChild).unwrap();
+            let previous = title.Navigate(NavigateDirection_NextSibling).unwrap();
+            previous.Navigate(NavigateDirection_NextSibling).unwrap()
+        };
+        let next: IRawElementProviderSimple = next.cast().unwrap();
+        // SAFETY: as above.
+        unsafe {
+            let invoke: IInvokeProvider = next
+                .GetPatternProvider(UIA_InvokePatternId)
+                .unwrap()
+                .cast()
+                .unwrap();
+            invoke.Invoke().ok().unwrap();
+        }
+        assert_eq!(popup.state().selected(), today, "posted, not yet done");
+        pump();
+        assert_eq!(popup.service(&renderer).unwrap(), None);
+        assert_eq!(
+            popup.state().selected(),
+            Date::from_calendar_date(2027, time::Month::January, 27).unwrap()
+        );
+        drop(popup);
+        // SAFETY: as above.
+        let after = unsafe { next.GetPropertyValue(UIA_NamePropertyId) };
+        assert_eq!(
+            after.err().map(|error| error.code().0),
+            Some(UIA_E_ELEMENTNOTAVAILABLE as i32)
+        );
+        assert!(SNAPSHOT.get().is_none());
+    }
+
     /// Real DirectWrite measurement of every kind of label against its box.
     #[test]
     fn every_label_fits_its_box_at_100_150_and_200_percent() {

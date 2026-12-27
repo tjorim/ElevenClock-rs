@@ -117,6 +117,8 @@ including *Match taskbar*.
 
 The development example `calendar_popup` in `clock-app` opens the window without the
 clock, for desktop tests; its flags are listed at the top of the source.
+`scripts/test-rust-calendar.ps1` drives it in CI with keys, clicks and a UI Automation
+client.
 
 ## The clock's UI Automation provider
 

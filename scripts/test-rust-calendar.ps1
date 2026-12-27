@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This sends real keys and clicks; it only runs on ephemeral GitHub runners' }
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -165,6 +165,33 @@ function Open-Calendar([string]$Name, [string[]]$Extra = @()) {
 }
 function Stop-Calendar([Diagnostics.Process]$Process) {
     if (!$Process.HasExited) { $Process.Kill(); if (!$Process.WaitForExit(3000)) { throw 'The calendar example did not terminate' } }
+}
+
+# The pop-up gives the focus back to the window that had it: here the fixture.
+function Test-FixtureInFront {
+    $deadline = [DateTime]::UtcNow.AddSeconds(2)
+    do {
+        [Windows.Forms.Application]::DoEvents()
+        if ([CalendarEvidence]::GetForegroundWindow() -eq $fixture.Handle) { return $true }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    $false
+}
+
+function Find-Elements($From, [Windows.Automation.ControlType]$Type) {
+    $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $Type)
+    @($From.FindAll([Windows.Automation.TreeScope]::Descendants, $condition))
+}
+function Get-Pattern($Element, $Pattern) { $Element.GetCurrentPattern($Pattern::Pattern) }
+function Get-SelectedNames($Grid) {
+    @((Get-Pattern $Grid ([Windows.Automation.SelectionPattern])).Current.GetSelection() | ForEach-Object { $_.Current.Name })
+}
+function Get-FocusedName { [Windows.Automation.AutomationElement]::FocusedElement.Current.Name }
+# Actions are posted to the window, so their effect arrives shortly after.
+function Wait-Name($Element, [string]$Expected) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(3)
+    while ($Element.Current.Name -ne $Expected -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+    $Element.Current.Name
 }
 
 # Keys and clicks say nothing about the calendar unless it is the window receiving them.
@@ -334,6 +361,7 @@ try {
         # 28 December, 4 January, 4 December, then Monday 30 November.
         foreach ($key in '{RIGHT}', '{DOWN}', '{PGUP}', '{HOME}', '{ESC}') { Send-Key $run $key }
         Assert-Closed $run 'Escape closes with exit code 0' 'keyboard navigation selects the expected date' '2026-11-30'
+        Assert-Check 'Escape returns the focus' (Test-FixtureInFront) "foreground process: '$(Get-ForegroundName)'"
     }
     Invoke-Scenario 'mouse: day and next month' {
         $run = Open-Calendar 'mouse-next' @('--no-dismiss')
@@ -363,6 +391,7 @@ try {
         if ([CalendarEvidence]::Hits($x, $y, $run.Window)) { throw 'the point meant to be outside is on the calendar' }
         [CalendarEvidence]::Press()
         Assert-Closed $run 'a click elsewhere closes with exit code 0' 'closing by a click elsewhere keeps the date' $today
+        Assert-Check 'a click elsewhere keeps the focus there' ([CalendarEvidence]::GetForegroundWindow() -ne $fixture.Handle) 'the focus went back'
     }
     Invoke-Scenario 'idle CPU' {
         $run = Open-Calendar 'idle' @('--no-dismiss')
@@ -386,6 +415,57 @@ try {
             $growth = [int]$many[$kind] - [int]$few[$kind]
             Assert-Check "$kind stay flat between 2 and 22 opens" ($growth -le $tolerance[$kind]) "$($few[$kind]) then $($many[$kind]), tolerance $($tolerance[$kind])"
         }
+    }
+    # After the resource checks: this process stays a UI Automation client.
+    Invoke-Scenario 'UI Automation' {
+        $run = Open-Calendar 'automation' @('--no-dismiss')
+        Start-Sleep -Milliseconds 500
+        $selected = 'Sunday 27 December 2026, week 52, today'
+        $root = [Windows.Automation.AutomationElement]::FromHandle($run.Window)
+        $grids = @(Find-Elements $root ([Windows.Automation.ControlType]::Calendar))
+        if ($grids.Count -ne 1) { throw "expected one grid, found $($grids.Count)" }
+        $grid = $grids[0]
+        Assert-Check 'the grid is named by its month' ($grid.Current.Name -eq 'December 2026') $grid.Current.Name
+        $size = (Get-Pattern $grid ([Windows.Automation.GridPattern])).Current
+        Assert-Check 'the grid has 6 rows and 7 columns' ($size.RowCount -eq 6 -and $size.ColumnCount -eq 7) "$($size.RowCount) by $($size.ColumnCount)"
+        $table = (Get-Pattern $grid ([Windows.Automation.TablePattern])).Current
+        $columns = @($table.GetColumnHeaders() | ForEach-Object { $_.Current.Name }) -join ' '
+        Assert-Check 'weekday column headers' ($columns -eq 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday') $columns
+        $rows = @($table.GetRowHeaders() | ForEach-Object { $_.Current.Name }) -join ', '
+        Assert-Check 'week row headers' ($rows -eq 'Week 49, Week 50, Week 51, Week 52, Week 53, Week 1') $rows
+        $days = @(Find-Elements $grid ([Windows.Automation.ControlType]::DataItem))
+        Assert-Check '42 days' ($days.Count -eq 42) "$($days.Count)"
+        $marked = @($days | Where-Object { (Get-Pattern $_ ([Windows.Automation.SelectionItemPattern])).Current.IsSelected })
+        $chosen = @(Get-SelectedNames $grid)
+        Assert-Check 'exactly one day is selected' ($marked.Count -eq 1 -and $chosen.Count -eq 1 -and $chosen[0] -eq $selected) "$($marked.Count) marked; selection: $($chosen -join ', ')"
+        $ends = "$($days[0].Current.Name); $($days[-1].Current.Name)"
+        Assert-Check 'days are named by date and week' ($ends -eq 'Monday 30 November 2026, week 49; Sunday 10 January 2027, week 1') $ends
+        Assert-Check 'the selected day has the focus' ((Get-FocusedName) -eq $selected) (Get-FocusedName)
+        foreach ($step in @(
+                @('{TAB}', 'Today'), @('{TAB}', 'Previous month'), @('{TAB}', 'Next month'),
+                @('{TAB}', $selected), @('+{TAB}', 'Next month'))) {
+            Send-Key $run $step[0]
+            Assert-Check "$($step[0]) reaches '$($step[1])'" ((Get-FocusedName) -eq $step[1]) (Get-FocusedName)
+        }
+        $chosen = @(Get-SelectedNames $grid) -join ', '
+        Assert-Check 'Tab keeps the date' ($chosen -eq $selected) $chosen
+        Send-Key $run ' '
+        $name = Wait-Name $grid 'January 2027'
+        Assert-Check 'Space presses Next month' ($name -eq 'January 2027') $name
+        Send-Key $run '+{TAB}'
+        Send-Key $run '{ENTER}'
+        $name = Wait-Name $grid 'December 2026'
+        Assert-Check 'Enter presses Previous month' ($name -eq 'December 2026') $name
+        $next = @(Find-Elements $root ([Windows.Automation.ControlType]::Button) | Where-Object { $_.Current.Name -eq 'Next month' })
+        if ($next.Count -ne 1) { throw "expected one Next month button, found $($next.Count)" }
+        (Get-Pattern $next[0] ([Windows.Automation.InvokePattern])).Invoke()
+        $name = Wait-Name $grid 'January 2027'
+        Assert-Check 'Invoke on Next month shows January' ($name -eq 'January 2027') $name
+        $chosen = @(Get-SelectedNames $grid) -join ', '
+        Assert-Check 'the selection moved with the month' ($chosen -eq 'Wednesday 27 January 2027, week 4') $chosen
+        Assert-Check 'Invoke leaves the focus where it was' ((Get-FocusedName) -eq 'Previous month') (Get-FocusedName)
+        Send-Key $run '{ESC}'
+        Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
     }
     # Recorded only: hosted runners are shared virtual machines and timings vary.
     Invoke-Scenario 'opening time' {

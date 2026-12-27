@@ -595,12 +595,13 @@ impl CalendarAccessible {
         };
     }
 
-    /// Make every element unavailable and let UI Automation drop its
-    /// references. Idempotent; called before the window is destroyed.
+    /// Let UI Automation drop its references and make every element
+    /// unavailable. Idempotent; UI thread, before the window is destroyed.
     pub(super) fn disconnect(&self) {
-        if self.shared.alive.swap(false, Ordering::AcqRel) {
+        if self.shared.alive.load(Ordering::Acquire) {
             // SAFETY: the documented release for a window's providers, followed
-            // by disconnecting the root that was handed out.
+            // by disconnecting the root that was handed out. UI Automation may
+            // still ask the provider who it is while doing so.
             unsafe {
                 let _ = UiaReturnRawElementProvider(
                     self.shared.window(),
@@ -610,11 +611,319 @@ impl CalendarAccessible {
                 );
                 let _ = UiaDisconnectProvider(&self.root);
             }
+            self.shared.alive.store(false, Ordering::Release);
         }
     }
 }
 impl Drop for CalendarAccessible {
     fn drop(&mut self) {
         self.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::{CalendarLayout, Focus};
+    use clock_core::calendar::CalendarState;
+    use time::{Date, Month};
+
+    fn d(year: i32, month: u8, day: u8) -> Date {
+        Date::from_calendar_date(year, Month::try_from(month).unwrap(), day).unwrap()
+    }
+
+    fn snapshot(today: Date) -> Snapshot {
+        Snapshot {
+            state: CalendarState::new(today),
+            focus: Focus::Grid,
+            active: true,
+            origin: (-1000, 40),
+            layout: CalendarLayout::for_dpi(96),
+        }
+    }
+
+    fn accessible(window: HWND) -> CalendarAccessible {
+        CalendarAccessible::new(window, snapshot(d(2026, 12, 27)))
+    }
+
+    fn name(provider: &impl Interface) -> Result<String> {
+        let provider: IRawElementProviderSimple = provider.cast()?;
+        // SAFETY: an in-process provider; the BSTR is read and then freed, once.
+        unsafe {
+            let mut value = provider.GetPropertyValue(UIA_NamePropertyId)?;
+            let inner = &mut value.Anonymous.Anonymous;
+            assert_eq!(i32::from(inner.vt), VT_BSTR);
+            let text = String::from_utf16_lossy(&inner.Anonymous.bstrVal);
+            std::mem::ManuallyDrop::drop(&mut inner.Anonymous.bstrVal);
+            Ok(text)
+        }
+    }
+
+    fn step(
+        from: &IRawElementProviderFragment,
+        direction: NavigateDirection,
+    ) -> Option<IRawElementProviderFragment> {
+        // SAFETY: an in-process provider.
+        unsafe { from.Navigate(direction) }.ok()
+    }
+
+    fn children(of: &IRawElementProviderFragment) -> Vec<IRawElementProviderFragment> {
+        std::iter::successors(step(of, NavigateDirection_FirstChild), |child| {
+            step(child, NavigateDirection_NextSibling)
+        })
+        .collect()
+    }
+
+    fn root(accessible: &CalendarAccessible) -> IRawElementProviderFragment {
+        accessible.root().cast().unwrap()
+    }
+
+    fn pattern<T: Interface>(of: &IRawElementProviderFragment, id: PATTERNID) -> Result<T> {
+        let provider: IRawElementProviderSimple = of.cast()?;
+        // SAFETY: an in-process provider.
+        unsafe { provider.GetPatternProvider(id) }?.cast()
+    }
+
+    /// The providers of a `SAFEARRAY` the caller owns.
+    fn members(array: *mut SAFEARRAY) -> Vec<IRawElementProviderSimple> {
+        // SAFETY: a one-dimensional array of interface pointers; each read adds
+        // the reference that `from_raw` takes over.
+        unsafe {
+            let mut last = -1;
+            SafeArrayGetUBound(array, 1, &mut last).ok().unwrap();
+            let items = (0..=last)
+                .map(|mut index| {
+                    let mut raw = std::ptr::null_mut::<core::ffi::c_void>();
+                    SafeArrayGetElement(array, &mut index, std::ptr::from_mut(&mut raw).cast())
+                        .ok()
+                        .unwrap();
+                    IUnknown::from_raw(raw).cast().unwrap()
+                })
+                .collect();
+            SafeArrayDestroy(array).ok().unwrap();
+            items
+        }
+    }
+
+    fn names(array: *mut SAFEARRAY) -> Vec<String> {
+        members(array)
+            .iter()
+            .map(|item| name(item).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_tree_is_a_named_grid_with_headers_42_days_and_one_selection() {
+        let accessible = accessible(std::ptr::null_mut());
+        let root = root(&accessible);
+        assert_eq!(name(&root).unwrap(), "Calendar");
+        let top = children(&root);
+        assert_eq!(
+            top.iter().map(|c| name(c).unwrap()).collect::<Vec<_>>(),
+            [
+                "December 2026",
+                "Previous month",
+                "Next month",
+                "December 2026",
+                "Today"
+            ]
+        );
+        let grid = &top[3];
+        assert_eq!(children(grid).len(), 7 + 6 * 8);
+
+        let table: ITableProvider = pattern(grid, UIA_TablePatternId).unwrap();
+        let cells: IGridProvider = pattern(grid, UIA_GridPatternId).unwrap();
+        let selection: ISelectionProvider = pattern(grid, UIA_SelectionPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            assert_eq!(cells.RowCount().unwrap(), 6);
+            assert_eq!(cells.ColumnCount().unwrap(), 7);
+            assert!(cells.GetItem(6, 0).is_err() && cells.GetItem(0, -1).is_err());
+            assert_eq!(
+                names(table.GetColumnHeaders().unwrap()),
+                [
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday"
+                ]
+            );
+            assert_eq!(
+                names(table.GetRowHeaders().unwrap()),
+                [
+                    "Week 49", "Week 50", "Week 51", "Week 52", "Week 53", "Week 1"
+                ]
+            );
+            assert_eq!(
+                names(selection.GetSelection().unwrap()),
+                ["Sunday 27 December 2026, week 52, today"]
+            );
+            assert!(!selection.CanSelectMultiple().unwrap().as_bool());
+            assert!(selection.IsSelectionRequired().unwrap().as_bool());
+
+            let mut selected = 0;
+            for row in 0..6 {
+                for column in 0..7 {
+                    let day = cells.GetItem(row, column).unwrap();
+                    let day: IRawElementProviderFragment = day.cast().unwrap();
+                    let item: IGridItemProvider = pattern(&day, UIA_GridItemPatternId).unwrap();
+                    assert_eq!((item.Row().unwrap(), item.Column().unwrap()), (row, column));
+                    assert_eq!(
+                        (item.RowSpan().unwrap(), item.ColumnSpan().unwrap()),
+                        (1, 1)
+                    );
+                    assert_eq!(
+                        name(&item.ContainingGrid().unwrap()).unwrap(),
+                        "December 2026"
+                    );
+                    let choice: ISelectionItemProvider =
+                        pattern(&day, UIA_SelectionItemPatternId).unwrap();
+                    selected += i32::from(choice.IsSelected().unwrap().as_bool());
+                }
+            }
+            assert_eq!(selected, 1);
+
+            let first: IRawElementProviderFragment = cells.GetItem(0, 0).unwrap().cast().unwrap();
+            assert_eq!(name(&first).unwrap(), "Monday 30 November 2026, week 49");
+            let headers: ITableItemProvider = pattern(&first, UIA_TableItemPatternId).unwrap();
+            assert_eq!(names(headers.GetRowHeaderItems().unwrap()), ["Week 49"]);
+            assert_eq!(names(headers.GetColumnHeaderItems().unwrap()), ["Monday"]);
+            assert!(pattern::<IInvokeProvider>(&first, UIA_InvokePatternId).is_err());
+
+            // Screen coordinates, and back again.
+            let at = first.get_BoundingRectangle().unwrap();
+            let cell = snapshot(d(2026, 12, 27)).layout.day_cells[0][0];
+            assert_eq!(
+                (at.left, at.top),
+                (f64::from(cell.left - 1000), f64::from(cell.top + 40))
+            );
+            let points: IRawElementProviderFragmentRoot = root.cast().unwrap();
+            let hit = points
+                .ElementProviderFromPoint(at.left + 1.0, at.top + 1.0)
+                .unwrap();
+            assert_eq!(name(&hit).unwrap(), "Monday 30 November 2026, week 49");
+        }
+    }
+
+    #[test]
+    fn focus_is_the_selected_day_or_the_focused_button() {
+        let accessible = accessible(std::ptr::null_mut());
+        let points: IRawElementProviderFragmentRoot = accessible.root().cast().unwrap();
+        // SAFETY: an in-process provider.
+        let focus = || unsafe { points.GetFocus() }.ok().map(|f| name(&f).unwrap());
+        assert_eq!(
+            focus().as_deref(),
+            Some("Sunday 27 December 2026, week 52, today")
+        );
+        let mut next = snapshot(d(2026, 12, 27));
+        next.focus = Focus::NextMonth;
+        accessible.set(next);
+        assert_eq!(focus().as_deref(), Some("Next month"));
+        next.active = false;
+        accessible.set(next);
+        assert_eq!(focus(), None);
+    }
+
+    #[test]
+    fn invoke_select_and_set_focus_are_posted_to_the_window() {
+        // SAFETY: a hidden window of this thread, destroyed at the end.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                windows_core::w!("STATIC"),
+                windows_core::w!("calendar provider test"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        assert!(!window.is_null());
+        let accessible = accessible(window);
+        let top = children(&root(&accessible));
+        let day = children(&top[3])
+            .into_iter()
+            .find(|c| name(c).unwrap() == "Wednesday 9 December 2026, week 50")
+            .unwrap();
+        let invoke: IInvokeProvider = pattern(&top[2], UIA_InvokePatternId).unwrap();
+        let choice: ISelectionItemProvider = pattern(&day, UIA_SelectionItemPatternId).unwrap();
+        // SAFETY: in-process providers.
+        unsafe {
+            invoke.Invoke().ok().unwrap();
+            choice.Select().ok().unwrap();
+            top[4].SetFocus().ok().unwrap();
+            assert_eq!(
+                choice.AddToSelection(),
+                HRESULT(UIA_E_INVALIDOPERATION as i32)
+            );
+        }
+        let mut posted = Vec::new();
+        let mut message = MSG::default();
+        // SAFETY: drains this thread's messages for the test window.
+        unsafe {
+            while PeekMessageW(&mut message, Some(window), 0, 0, PM_REMOVE as u32).as_bool() {
+                if message.message == WM_POPUP_AUTOMATION {
+                    posted.push(Action::decode(message.wParam, message.lParam).unwrap());
+                }
+            }
+            let _ = DestroyWindow(window);
+        }
+        assert_eq!(
+            posted,
+            [
+                Action::Invoke(Element::NextMonth),
+                Action::Select(d(2026, 12, 9)),
+                Action::Focus(Element::Today),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_closed_pop_up_and_a_vanished_day_report_the_element_unavailable() {
+        let accessible = accessible(std::ptr::null_mut());
+        let root = root(&accessible);
+        let top = children(&root);
+        let grid = top[3].clone();
+        let cells: IGridProvider = pattern(&grid, UIA_GridPatternId).unwrap();
+        // SAFETY: an in-process provider.
+        let day: IRawElementProviderFragment =
+            unsafe { cells.GetItem(0, 0) }.unwrap().cast().unwrap();
+        let choice: ISelectionItemProvider = pattern(&day, UIA_SelectionItemPatternId).unwrap();
+        let invoke: IInvokeProvider = pattern(&top[2], UIA_InvokePatternId).unwrap();
+        let gone = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+        let code = |result: Result<String>| result.err().map(|error| error.code());
+
+        // Another month: the old days left the grid, the grid did not.
+        accessible.set(snapshot(d(2027, 3, 1)));
+        assert_eq!(code(name(&day)), Some(gone));
+        // SAFETY: in-process providers.
+        assert_eq!(unsafe { choice.Select() }, gone);
+        assert_eq!(name(&grid).unwrap(), "March 2027");
+
+        accessible.disconnect();
+        accessible.disconnect(); // idempotent
+        for element in [&root, &grid, &top[2]] {
+            assert_eq!(code(name(element)), Some(gone));
+        }
+        // SAFETY: in-process providers.
+        unsafe {
+            assert_eq!(invoke.Invoke(), gone);
+            assert_eq!(grid.SetFocus(), gone);
+            assert_eq!(cells.RowCount().err().map(|e| e.code()), Some(gone));
+            assert_eq!(
+                grid.Navigate(NavigateDirection_FirstChild)
+                    .err()
+                    .map(|e| e.code()),
+                Some(gone)
+            );
+        }
     }
 }
