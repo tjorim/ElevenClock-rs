@@ -1,0 +1,59 @@
+/* The version selector and notice, added to every version's pages. The colours are the
+   site's own, with fallbacks so that a release with other styles still reads. */
+.versions { position: relative; margin-right: auto; font-size: 0.92rem; }
+.versions [hidden] { display: none; }
+.versions-plain, .versions summary {
+  display: inline-block;
+  color: var(--ivory, #f5f3e9);
+  border: 1.5px solid rgba(245, 243, 233, 0.35);
+  border-radius: 999px;
+  padding: 0.3rem 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.versions summary { list-style: none; }
+.versions summary::-webkit-details-marker { display: none; }
+.versions summary::after { content: " \25BE"; }
+.versions-plain:hover, .versions summary:hover { border-color: var(--mint, #64d8cb); }
+.versions ul {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  top: calc(100% + 0.4rem);
+  min-width: 15rem;
+  max-height: 70vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.4rem;
+  list-style: none;
+  background: var(--navy-deep, #0f1e30);
+  border: 1px solid rgba(245, 243, 233, 0.3);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+}
+.versions li a {
+  display: block;
+  padding: 0.5rem 0.7rem;
+  border-radius: 6px;
+  color: var(--ivory, #f5f3e9);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.versions li a:hover { background: rgba(245, 243, 233, 0.1); }
+.versions li a[aria-current] { color: var(--mint, #64d8cb); font-weight: 600; }
+.version-note {
+  background: #fff1d6;
+  color: #1d2733;
+  border-bottom: 3px solid var(--orange, #cc4b29);
+  padding: 0.55rem 1.5rem;
+  text-align: center;
+  font-size: 0.95rem;
+}
+.version-note p { margin: 0; }
+.version-note a { color: #8f2f16; font-weight: 600; }
+.version-list { max-width: 700px; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+.version-list li { margin: 0.5rem 0; }
+@media (forced-colors: active) {
+  .versions ul { background: Canvas; }
+}
