@@ -485,3 +485,162 @@ fn the_example_in_the_documentation_is_a_usable_theme() {
     let theme = parse(example.as_bytes()).unwrap();
     assert_eq!(theme.colors.hard_to_read(), Vec::<&str>::new());
 }
+
+/// The website's theme editor follows the same rules; both are tested against
+/// these examples (`site/src/scripts/theme.js`).
+mod shared_examples {
+    use super::*;
+    use serde_json::Value;
+
+    const VECTORS: &str = include_str!("../../../tests/fixtures/theme-vectors.json");
+
+    fn list(section: &str) -> Vec<Value> {
+        let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+        let list = vectors[section].as_array().unwrap().clone();
+        assert!(!list.is_empty(), "{section}");
+        list
+    }
+
+    fn text(value: &Value) -> &str {
+        value.as_str().unwrap()
+    }
+
+    /// The bytes of an example: its text or its hexadecimal, padded with spaces.
+    fn bytes(example: &Value) -> Vec<u8> {
+        let mut bytes = match example["hex"].as_str() {
+            Some(hex) => (0..hex.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+                .collect(),
+            None => text(&example["file"]).as_bytes().to_vec(),
+        };
+        if let Some(length) = example["pad_to"].as_u64() {
+            bytes.resize(usize::try_from(length).unwrap(), b' ');
+        }
+        bytes
+    }
+
+    fn colors(value: &Value) -> ThemeColors {
+        let of = |field| color(text(&value[field]), field).unwrap();
+        ThemeColors {
+            background: of("background"),
+            text: of("text"),
+            muted_text: of("muted_text"),
+            week_numbers: of("week_numbers"),
+            today: of("today"),
+            selected: of("selected"),
+            border: of("border"),
+        }
+    }
+
+    fn document(value: &Value) -> ThemeDocument {
+        ThemeDocument {
+            name: text(&value["name"]).to_owned(),
+            colors: colors(value),
+            font: value["font"].as_str().map(str::to_owned),
+            corner_radius: value["corner_radius"]
+                .as_u64()
+                .map(|radius| u8::try_from(radius).unwrap()),
+        }
+    }
+
+    /// The category the website gives the same refusal.
+    fn category(error: ThemeError) -> String {
+        match error {
+            ThemeError::TooLarge => "too-large".into(),
+            ThemeError::NotJson => "not-json".into(),
+            ThemeError::Fields => "fields".into(),
+            ThemeError::Version => "version".into(),
+            ThemeError::Name => "name".into(),
+            ThemeError::Color(field) => format!("color:{field}"),
+            ThemeError::Font => "font".into(),
+            ThemeError::CornerRadius => "corner-radius".into(),
+            other => panic!("not about the contents: {other}"),
+        }
+    }
+
+    fn assert_colors(colors: ThemeColors, example: &Value) {
+        let about = example["about"].as_str().or(example["name"].as_str());
+        let derived = colors.calendar_colors();
+        let expected = |field| color(text(&example[field]), field).unwrap();
+        assert_eq!(
+            derived.selected_text,
+            expected("selected_text"),
+            "{about:?}"
+        );
+        assert_eq!(derived.hover, expected("hover"), "{about:?}");
+        let hard: Vec<_> = example["hard_to_read"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect();
+        assert_eq!(colors.hard_to_read(), hard, "{about:?}");
+    }
+
+    #[test]
+    fn valid_files_are_read_alike() {
+        for example in list("valid") {
+            let about = &example["about"];
+            assert_eq!(
+                parse(&bytes(&example)),
+                Ok(document(&example["theme"])),
+                "{about}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_files_are_refused_alike() {
+        for example in list("invalid") {
+            let about = &example["about"];
+            let error = parse(&bytes(&example)).expect_err(text(about));
+            assert_eq!(category(error), text(&example["reason"]), "{about}");
+        }
+    }
+
+    #[test]
+    fn the_files_the_website_writes_are_usable() {
+        for example in list("written") {
+            assert_eq!(
+                parse(text(&example["file"]).as_bytes()),
+                Ok(document(&example["theme"])),
+                "{}",
+                example["about"]
+            );
+        }
+    }
+
+    #[test]
+    fn derived_colors_and_warnings_are_the_same() {
+        for example in list("derived") {
+            assert_colors(colors(&example["colors"]), &example);
+        }
+    }
+
+    #[test]
+    fn the_built_in_themes_are_the_same() {
+        let examples = list("built_in");
+        assert_eq!(examples.len(), BuiltInTheme::ALL.len());
+        for (theme, example) in BuiltInTheme::ALL.into_iter().zip(examples) {
+            assert_eq!(theme.name(), text(&example["name"]));
+            assert_eq!(built_in(theme), colors(&example["colors"]), "{theme:?}");
+            assert_colors(built_in(theme), &example);
+        }
+    }
+
+    #[test]
+    fn file_names_are_judged_alike() {
+        for example in list("download_names") {
+            let name = text(&example["file"]);
+            assert!(ThemeFileName::new(name).is_some(), "{name}");
+        }
+        let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+        for (kind, usable) in [("accept", true), ("reject", false)] {
+            for name in vectors["file_names"][kind].as_array().unwrap() {
+                let name = text(name);
+                assert_eq!(ThemeFileName::new(name).is_some(), usable, "{name:?}");
+            }
+        }
+    }
+}

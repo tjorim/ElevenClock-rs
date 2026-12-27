@@ -3,6 +3,7 @@
 export const navigation = [
   ['Use', [
     ['README.md', 'User guide'],
+    ['docs/whats-new.md', 'What’s new'],
     ['docs/migration.md', 'Migration from ElevenClock'],
     ['docs/installer-deployment.md', 'Installer deployment'],
     ['docs/managed-deployment.md', 'Managed deployment'],

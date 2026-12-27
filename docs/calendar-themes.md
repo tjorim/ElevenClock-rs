@@ -16,6 +16,10 @@ is chosen.
 
 ## Your own themes
 
+The [theme editor](https://tjorim.github.io/ElevenClock-rs/theme-editor/) on the website
+previews your colors, warns about hard-to-read ones and downloads a theme file. It can
+also open a file you have. Or write the file by hand.
+
 Put theme files in `%LOCALAPPDATA%\ElevenClock-rs\themes`. **Open themes folder** creates
 the folder if needed and opens it. One file is one theme:
 
@@ -40,12 +44,12 @@ the folder if needed and opens it. One file is one theme:
 | `version` | Yes | The file format. This app reads `1` |
 | `name` | Yes | The name in the list: 1 to 48 characters, without spaces at either end |
 | `background` | Yes | The calendar's background |
-| `text` | Yes | Month, days of the month, buttons and the selected day's text box |
+| `text` | Yes | Month, days of the month, buttons, the selected day under **Today** and the frame around it in the grid |
 | `muted_text` | Yes | Weekday names, days of other months and the line between months |
 | `week_numbers` | Yes | ISO week numbers |
 | `today` | Yes | The mark and text of today |
 | `selected` | Yes | The fill of the selected day |
-| `border` | Yes | Outlines of the buttons, the box of the selected day and the current month's name strip, and the dividing lines |
+| `border` | Yes | Outlines of the calendar, its buttons and the current month's name strip, and the dividing lines |
 | `font` | No | The family name of an installed font, 1 to 128 characters |
 | `corner_radius` | No | Rounding of highlights and buttons, 0 to 12 pixels at 100% scaling |
 
