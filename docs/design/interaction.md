@@ -14,13 +14,14 @@
 | Menu **Settings** | `Platform::open_settings` → loop → `SettingsWindow::show_or_focus` | Never a second window |
 | Menu **Check taskbars again** | Runs the same bounded discovery as Settings → Support → Refresh status | If a checked taskbar still has an unverified clock, the tray notification points to Settings → Support |
 | Menu **Pause clock replacement** / **Resume clock replacement** | Core `Event::SetPaused`: every overlay is hidden (native clock shows) / shown again; tooltip reads "ElevenClock (paused)" | Session only: not persisted, a new process starts running |
+| Menu **What's new in X.Y.Z**, second, only while an update is [announced](settings.md#whats-new-after-an-update) | Opens the website's page of changes; X.Y.Z is the announced version | Its first letter is its key, like the other items' |
 | Menu **Exit** | `Quit`: overlays, tray icon, hooks and helper are removed; native clock untouched | Same path as the Settings Exit button |
 | UIA **Invoke** on the overlay element | Same as a left click (queued to the UI thread) | See below. The Windows-clock cover is not in the UIA tree |
 | Anything while paused, fullscreen-hidden, faulted, or for a stale generation | Ignored | The runtime re-checks the reducer's `OverlayState` before acting |
 
 Out of scope and absent: double/middle-click customization, keyboard
 shortcuts beyond standard menu navigation, a duplicated notification counter, shell
-injection, synthetic mouse relay. The menu has exactly three commands (`MenuCommand`).
+injection, synthetic mouse relay. The menu's commands are fixed (`MenuCommand`).
 
 ## Calendar strategy
 
@@ -357,6 +358,29 @@ Pause/Resume and Exit through the **notification-area icon** (registered with
 and through Start-menu relaunch for Settings. The Win32 popup menu provides arrow keys,
 Enter and Escape and native UIA/MSAA exposure.
 
+## Notification after an update
+
+For an update [worth one](settings.md#whats-new-after-an-update), the tray icon shows one
+notification: “ElevenClock-rs was updated to X.Y.Z” and “Click to see what's new.” It
+takes no focus and is sent with `NIIF_RESPECT_QUIET_TIME`; whether and when it appears is
+up to Windows. A click opens the page. Windows shows one notification at a time, so a
+click belongs to the one shown last: a later update or problem notification takes over.
+
+It is offered once a clock is visible and the icon is registered, so also after a start
+while Explorer is still loading, and not while the session is locked, a screen saver runs
+or another user is active (`SHQueryUserNotificationState`, which also covers a session
+locked before the app started). Nothing is scheduled for it: it is checked after the
+messages the loop handles anyway. A paused or never verified clock gets no notification in
+that run, and neither does a missing icon; the menu item and the banner remain.
+
+Once shown it is recorded and not repeated, also if the save fails (then for this run).
+The machine policy `DisableWhatsNewNotification` under
+`HKLM\Software\Policies\ElevenClock-rs` turns it off, with the
+[value rules](../adr/0003-update-checks.md#machine-policy) of `DisableUpdateChecks`: a
+missing value or a `REG_DWORD` of 0 allows it, anything else or an unreadable value turns
+it off. Only the notification is affected, and nothing is recorded, so removing the policy
+lets it appear. `DisableUpdateChecks` has no effect on it.
+
 ## Explorer restart
 
 `Runtime` calls `Platform::restore_tray` once at start and from `check_shell`, the single
@@ -374,7 +398,7 @@ restore uses `NIM_MODIFY` and never stacks a second icon.
   `Reason::ActionFailed(reason)` with the exact `SendInput` failure text.
 * **UI tests:** `AutomationId == "ElevenClock.Clock"`; overlay class
   `ElevenClock.Overlay`; tray icon id 1 on the host window class `ElevenClock.Runtime.Host`;
-  menu item ids 1..3.
+  menu item ids 1..5.
 
 ## Known limitations
 
