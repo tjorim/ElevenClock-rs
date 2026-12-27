@@ -1,16 +1,19 @@
 # ADR 0006: the calendar pop-up is drawn by the app
 
-Date: 2026-12-27. Status: **Proposed**. Decision for
+Date: 2026-12-27. Status: **Accepted**. Decision for
 [#240](https://github.com/tjorim/ElevenClock-rs/issues/240), part of
-[#239](https://github.com/tjorim/ElevenClock-rs/issues/239). The app does not have this
-calendar yet.
+[#239](https://github.com/tjorim/ElevenClock-rs/issues/239). No setting offers this
+calendar yet; [interaction.md](../design/interaction.md) describes how it behaves now.
 
-| Decision | Status |
+| Decision | |
 | --- | --- |
-| No UI library and no new dependencies; performance first | Settled by the maintainer |
-| Draw the grid with our own Win32, DirectWrite and Direct2D code | No UI library is settled. Drawing instead of using the Windows month control is proposed |
-| Screen-reader support by extending our UI Automation code, without AccessKit | Settled for a drawn grid |
-| Focus, failure, lifetime and performance limits | Proposed, awaiting the maintainer |
+| Drawing | Our own Win32, DirectWrite and Direct2D code. No UI library, no new dependencies, performance first |
+| Windows month control | Not used, and not tried first |
+| Screen reader | Our own UI Automation code, without AccessKit |
+| Windows refuses the focus | The pop-up stays open without the keyboard |
+| The pop-up cannot be created or drawn | The Windows calendar opens instead |
+| Lifetime | Created on open, released on close. A little memory staying in use after the first open is accepted |
+| Opening time | Under 50 ms, measured from the click on a real PC |
 
 ## Context
 
@@ -46,7 +49,7 @@ measurement is ours. The proof of concept drew light and dark.
 
 * **`windows-reactor`**: rejected. Slower, more memory, and needs the Windows App Runtime.
 * **GPUI**: rejected. Slowest to show, a much larger program and about 370 more packages.
-* **Windows month control (`SysMonthCal32`)**: not proposed. It was **not tried**. The
+* **Windows month control (`SysMonthCal32`)**: rejected without trying it. The
   following comes from reading Microsoft's documentation, not from testing.
   * Monday first can be set with
     [`MCM_SETFIRSTDAYOFWEEK`](https://learn.microsoft.com/en-us/windows/win32/controls/mcm-setfirstdayofweek)
@@ -64,8 +67,8 @@ measurement is ours. The proof of concept drew light and dark.
     locale, while the clock uses English.
 
   The control would bring keyboard handling and probably most screen-reader support, which
-  we now have to build. #240 suggested trying it briefly first. Accepting this record
-  without that trial gives that step up.
+  we have to build ourselves. #240 suggested trying it briefly first. The maintainer
+  skipped that, because our own version already worked.
 
 ## Screen reader
 
@@ -82,7 +85,7 @@ it works with a keyboard and a screen reader
   adapter (0.35.3) also brings in the `windows` crate and a second `windows-core` version.
 * **Mouse only**: rejected. The proof of concept exposes no named elements today.
 
-## Focus (proposed)
+## Focus
 
 The overlay still never activates. The pop-up asks for the foreground when it opens, so
 the keyboard works, and focus starts on today. It closes on Escape, a click elsewhere or a
@@ -91,13 +94,14 @@ does not activate, and must not close and reopen it. Closing with Escape or the 
 returns focus to the window that had it. A click elsewhere leaves focus where the user put
 it.
 
-If Windows refuses the foreground, this record suggests closing the pop-up and treating it
-as a failure to open. #240 leaves this open.
+If Windows refuses the foreground, the pop-up stays open without the keyboard. The mouse
+works, and a click on the pop-up gives it the keyboard. Until then it gets no deactivation,
+so a click elsewhere does not close it; a second click on the clock does.
 
-* **Keep it open without the keyboard**: the mouse would work, but the pop-up would get no
-  deactivation to close it on a click elsewhere.
+* **Close it and open the Windows calendar**: rejected by the maintainer. A click
+  should show the calendar that was chosen.
 * **Never activate, like the overlay**: rejected. The keyboard would not work.
-* **Force the foreground** with synthetic input or attached input queues: not proposed. It
+* **Force the foreground** with synthetic input or attached input queues: rejected. It
   works around a rule that protects what the user is typing in.
 
 Tried: the proof of concept took the keyboard when a CI script started it by itself. Keys,
@@ -108,10 +112,10 @@ opening after a screen-reader Invoke, and a refusal. Microsoft's
 allow the process that received the last input event, which suggests a click will work. An
 Invoke comes from another process without input to ours, so it may be refused.
 
-## Failure (proposed)
+## Failure
 
-If the pop-up cannot open, or cannot keep drawing, close it, log one line, keep the clock
-and open the Windows calendar instead.
+If the pop-up cannot be created or drawn when it opens, log one line, keep the clock and
+open the Windows calendar instead. If it stops drawing later, log it and close it.
 
 * **The current response to a failed calendar action**, hiding every overlay: rejected. It
   protects access to the native clock when sending Win+N fails. A broken pop-up does not
@@ -119,9 +123,7 @@ and open the Windows calendar instead.
 * **Only log it**: the click would appear to do nothing.
 * **A tray notification**: not needed when the fallback visibly opens a calendar.
 
-None of this was tried.
-
-## Lifetime (proposed)
+## Lifetime
 
 Create the window, its class and its drawing surface on open. Release them on close. No
 timer or thread exists for a closed calendar.
@@ -133,13 +135,14 @@ timer or thread exists for a closed calendar.
 The proof of concept works this way. In the first run, handles were 201 after both 2 and
 22 opens on ARM64, and #242 reports GDI and USER objects flat too. Releasing does not
 return all memory: closed after 2 opens it used 4.1 / 4.2 MiB, no less than while open.
-So the limit is no growth, not no cost after first use.
+So the limit is no growth, not no cost after first use. Freeing everything would need a
+separate process, which opens slower.
 
-## Performance limits (proposed)
+## Performance limits
 
 | Limit | Evidence so far |
 | --- | --- |
-| Opens in under 50 ms on a normal PC | 52 / 55 ms in the first run and 40 ms on ARM64 in the second, from process start on virtual machines. Not measured from a click, or on a PC |
+| Opens in under 50 ms from the click, on a real PC | 52 / 55 ms in the first run and 40 ms on ARM64 in the second, from process start on virtual machines. Not measured from a click, or on a PC |
 | No CPU use while open and idle | 0% of one core in the proof of concept |
 | Adds nothing to the clock's memory until first opened | Not measured: the proof of concept is a separate program |
 | Memory does not keep growing over repeated opens | 4.1 to 4.2 MiB on ARM64 and 4.2 to 4.9 MiB on x64, from 2 to 22 opens. Too few opens to tell |
