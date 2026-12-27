@@ -13,7 +13,9 @@
 //! --page NAME          Open at clock, position, calendar, general or support
 //! --managed            Act as a managed copy
 //! --updates-off        Act as if the organization turned update checks off
-//! --update-banner      Act as if the app had just been updated
+//! --update-banner      Act as if the app had just been updated; the banner shows
+//!                      only if this version has release notes (or with
+//!                      `--features whats-new-test`)
 //! --first-run          Act as the first start
 //! --startup STATE      What Windows holds: off (default), on, disabled, stale
 //!                      or unknown

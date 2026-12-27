@@ -1606,11 +1606,9 @@ fn the_startup_status_names_the_controls_this_window_has() {
         StartupState::DisabledInWindows,
         StartupState::Stale(Stale::Unrecognised),
         StartupState::Stale(Stale::Missing {
-            registered: registered.clone().into(),
+            registered: registered.clone(),
         }),
-        StartupState::Stale(Stale::OtherCopy {
-            registered: registered.into(),
-        }),
+        StartupState::Stale(Stale::OtherCopy { registered }),
     ] {
         let host = FakeHost {
             startup: Some(state),
