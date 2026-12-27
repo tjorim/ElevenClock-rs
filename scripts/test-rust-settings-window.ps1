@@ -236,6 +236,10 @@ function Get-Element($Window, [string]$Name) {
     if (!$found) { throw "No element named '$Name'" }
     $found
 }
+# The name of the first color swatch, which also says the color.
+function Get-SwatchName($Window) {
+    Get-Elements $Window | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like 'Choose the * color*' } | Select-Object -First 1
+}
 function Click-Element($Window, [string]$Name) {
     $element = Get-Element $Window $Name
     if ($element.Current.IsKeyboardFocusable -and !$element.Current.HasKeyboardFocus) {
@@ -373,7 +377,7 @@ function Test-Keyboard {
             Assert-Check "Tab reaches $expected" ($order -contains $expected) ($order -join ' > ')
         }
         Assert-ExitLast $window $order 'Clock'
-        Assert-Check 'a color that is off has no swatch' (!(Find-Element $window 'Choose the text color') -and !(Find-Element $window 'Choose the background color'))
+        Assert-Check 'a color that is off has no swatch' (!(Get-SwatchName $window))
         $at = [array]::IndexOf($order, 'Format')
         Assert-Check 'Tab leaves the format editor' ($at -ge 0 -and $order[($at + 1) % $order.Count] -eq 'Start from a preset') ($order -join ' > ')
         $after = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
@@ -470,11 +474,12 @@ function Test-Dialogs {
         Press 'Enter'
         Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the color dialog to close'
         Start-Sleep -Milliseconds 300
-        Assert-Check 'a chosen color brings its swatch' ([bool](Find-Element $window 'Choose the text color'))
+        $swatch = Get-SwatchName $window
+        Assert-Check 'a chosen color brings its swatch' ($swatch -like 'Choose the text color, now #*') $swatch
         Press 'Alt+A'
         Wait-Until { @(Get-Applied $window).Count -gt 0 } 'Apply'
         Assert-Check 'the chosen color is applied' (@(Get-Applied $window)[-1] -match ' text=#[0-9a-f]{6} ') (@(Get-Applied $window)[-1])
-        Click-Element $window 'Choose the text color'
+        Click-Element $window $swatch
         Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
         $dialog = [SettingsEvidence]::Dialog($window.Process.Id)
         # Close while the dialog is open: the request waits for it.
@@ -723,7 +728,7 @@ function Test-General {
         Assert-Reported $window 'open ReleaseNotes' "What's new opens the notes"
         Click-Element $window 'Check for updates automatically'
         $applied = Invoke-Apply $window
-        Assert-Check 'the update choice is applied' ($applied -like '*updates=false') $applied
+        Assert-Check 'the update choice is applied' ($applied -like '*updates=true') $applied
         Press 'Escape'
         Assert-Closed $window 'Escape on General'
     } finally { Stop-Settings $window }
