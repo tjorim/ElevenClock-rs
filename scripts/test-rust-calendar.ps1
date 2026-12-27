@@ -328,11 +328,33 @@ function Measure-Closed([int]$Cycles) {
     $use
 }
 
+# Hosted Windows 11 runners sometimes open a terminal of their own (an offer to install
+# WSL) that takes the focus. Closes it and returns whether there was one.
+function Close-RunnerTerminal {
+    $wsl = @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'")
+    if (!$wsl.Count) { return $false }
+    foreach ($process in $wsl) {
+        $parent = (Get-Process -Id $process.ParentProcessId -ErrorAction SilentlyContinue).ProcessName
+        Write-Host "The runner's own terminal is open: $($process.CommandLine), started by '$parent'"
+    }
+    Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    $true
+}
+
 # Runs one group of checks. An error fails the group by name and the others still run.
+# Only a focus taken by the runner's own terminal is tried again, once.
 function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
     Write-Host "== $Name"
-    try { & $Body }
-    catch {
+    try {
+        try { & $Body }
+        catch {
+            if ($_.Exception.Message -notmatch "not in front.*'WindowsTerminal'" -or !(Close-RunnerTerminal)) { throw }
+            Write-Host "== $Name, again: $($_.Exception.Message)"
+            foreach ($process in $started) { Stop-Calendar $process }
+            & $Body
+        }
+    } catch {
         Add-Failure "${Name}: $($_.Exception.Message)"
         try { Capture-Desktop "failed-$($Name -replace '[^A-Za-z0-9]+', '-')" } catch { Write-Host "No screenshot: $_" }
     } finally {
@@ -468,6 +490,55 @@ try {
         Assert-Check 'the client focuses the button it invokes' ((Get-FocusedName) -eq 'Next month') (Get-FocusedName)
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
+    }
+    # A frame drawn right after the window is shown can be lost while other windows appear,
+    # which leaves the calendar open, focused and invisible.
+    Invoke-Scenario 'drawn while other windows appear' {
+        $fixture.Hide()
+        [CalendarEvidence]::SetCursorPos(0, 0) | Out-Null
+        $opened = 0; $missing = 0
+        foreach ($round in 1..10) {
+            $terminal = $null
+            $runs = @(foreach ($place in 0..5) {
+                    if ($place -eq $round % 6) { $terminal = Start-Process cmd.exe -ArgumentList '/c ping -n 3 127.0.0.1 >nul' -PassThru }
+                    # Three open downwards from the top edge, three upwards from the taskbar.
+                    $anchor = "$(5 + 335 * ($place % 3)),$(if ($place -lt 3) { 5 } else { 714 }),302,4"
+                    $name = "crowd-$round-$place"
+                    $process = Start-Process $exe -PassThru -NoNewWindow -RedirectStandardError (Join-Path $output "$name.stderr.txt") `
+                        -ArgumentList @('--today', $today, '--no-dismiss', '--anchor', $anchor)
+                    $started.Add($process)
+                    [pscustomobject]@{ Name = $name; Process = $process; Window = [IntPtr]::Zero }
+                })
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 20
+                foreach ($run in $runs) { if ($run.Window -eq [IntPtr]::Zero) { $run.Window = [CalendarEvidence]::Find($run.Process.Id, $title) } }
+                $waiting = @($runs | Where-Object { $_.Window -eq [IntPtr]::Zero }).Count
+            } while ($waiting -and $watch.Elapsed.TotalSeconds -lt 20)
+            if ($waiting) { throw "$waiting of 6 calendars did not open" }
+            Start-Sleep -Milliseconds 1000
+            $areas = @(foreach ($run in $runs) {
+                    $rect = Get-WindowRectangle $run.Window
+                    [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
+                })
+            foreach ($i in 0..4) { foreach ($j in ($i + 1)..5) { if ($areas[$i].IntersectsWith($areas[$j])) { throw 'the calendars overlap, so nothing can be said about them' } } }
+            $before = $missing
+            foreach ($i in 0..5) {
+                $bitmap = New-Object Drawing.Bitmap $areas[$i].Width, $areas[$i].Height
+                $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.CopyFromScreen($areas[$i].Location, [Drawing.Point]::Empty, $bitmap.Size)
+                    $scale = [CalendarEvidence]::GetDpiForWindow($runs[$i].Window) / 96
+                    $opened++
+                    if (@(Get-BrokenEdges $bitmap $layout.todayEdges $scale).Count) { $missing++ }
+                } finally { $graphics.Dispose(); $bitmap.Dispose() }
+            }
+            if ($missing -gt $before) { Capture-Desktop "crowd-$round" }
+            foreach ($run in $runs) { Stop-Calendar $run.Process; Remove-Item (Join-Path $output "$($run.Name).stderr.txt") -ErrorAction SilentlyContinue }
+            $terminal.WaitForExit(5000) | Out-Null
+        }
+        $fixture.Show()
+        Assert-Check 'every calendar is drawn while other windows appear' ($missing -eq 0) "$missing of $opened were invisible"
     }
     # Recorded only: hosted runners are shared virtual machines and timings vary.
     Invoke-Scenario 'opening time' {

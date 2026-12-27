@@ -976,8 +976,13 @@ impl CalendarPopup {
                 open = false;
             }
         }
-        // Request one confirming paint now that the window is visible.
+        // Draw again now that the window is visible. A frame presented while hidden or
+        // straight after showing can be lost when another window appears at that
+        // moment, and EndDraw still succeeds: the pop-up then stays invisible until
+        // something else redraws it. After a compositor pass the frame arrives.
         if open {
+            // SAFETY: takes no arguments. On failure there is nothing to wait for.
+            let _ = unsafe { DwmFlush() };
             surface.mark_dirty();
             surface.paint(renderer, &state, colors, &layout, input)?;
         }

@@ -82,6 +82,7 @@ Windows.Win32.DestroyMenu
 Windows.Win32.DestroyWindow
 Windows.Win32.DeviceIoControl
 Windows.Win32.DispatchMessageW
+Windows.Win32.DwmFlush
 Windows.Win32.DwmSetWindowAttribute
 Windows.Win32.EM_LIMITTEXT
 // Bare name: comdlg32-style metadata does not export the font enum under a
