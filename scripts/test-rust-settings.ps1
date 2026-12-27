@@ -35,6 +35,25 @@ public static class SettingsNative {
         }, IntPtr.Zero);
         return found;
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int count);
+    // The process' first visible window that matches, or zero.
+    static IntPtr Find(int process, Func<IntPtr, bool> matches) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, parameter) => {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            if (owner != (uint)process || !IsWindowVisible(window) || !matches(window)) return true;
+            found = window; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    // The standard color dialog is the window with the red edit field (COLOR_RED).
+    public static IntPtr ColorDialog(int process) { return Find(process, window => GetDlgItem(window, 706) != IntPtr.Zero); }
+    public static IntPtr Clock(int process) {
+        return Find(process, window => {
+            var name = new StringBuilder(64); GetClassNameW(window, name, name.Capacity);
+            return name.ToString() == "ElevenClock-rs.Overlay";
+        });
+    }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
     public struct GuiInfo {
@@ -274,7 +293,7 @@ try {
     # 2. Structure: every page and control the contract names exists.
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
-    foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
+    foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319, 1309, 1310, 1340, 1341, 1342) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
     foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
@@ -457,6 +476,91 @@ try {
     Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_theme|app_calendar' } 'The default calendar was not saved'
     Show-Page $window 0
     $steps.calendarTheme = 'Lazy folder reading, theme file and built-in choice, broken files named, Tab order and the folder button passed'
+
+    # 8-background. The clock's custom background: chosen in the Windows color
+    #     dialog like the text color, saved, and seen on the real clock.
+    function Wait-For([scriptblock]$Condition, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(& $Condition)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw $Message }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    function Appearance([int]$Id) { Control $window $PAGE.Appearance $Id }
+    function Checked([int]$Id) { [SettingsNative]::SendMessageW((Appearance $Id), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1 } # BM_GETCHECK
+    # Clicks a control that opens the color dialog, then answers it: $null cancels.
+    function Pick-Color([int]$Id, $Color) {
+        Click (Appearance $Id)
+        Wait-For { [SettingsNative]::ColorDialog($app.Id) -ne [IntPtr]::Zero } "Control $Id did not open the color dialog"
+        $picker = [SettingsNative]::ColorDialog($app.Id)
+        if ($null -eq $Color) { Click ([SettingsNative]::GetDlgItem($picker, 2)) }
+        else {
+            foreach ($channel in 0..2) { [SettingsNative]::SetText([SettingsNative]::GetDlgItem($picker, 706 + $channel), "$($Color[$channel])") }
+            Click ([SettingsNative]::GetDlgItem($picker, 1))
+        }
+        Wait-For { [SettingsNative]::ColorDialog($app.Id) -eq [IntPtr]::Zero } 'The color dialog did not close'
+    }
+    # The share of the visible clock's pixels on screen that have this color.
+    function Clock-Share($Color, [string]$Save) {
+        $clock = [SettingsNative]::Clock($app.Id)
+        $rect = New-Object SettingsNative+Rect
+        if ($clock -eq [IntPtr]::Zero -or ![SettingsNative]::GetWindowRect($clock, [ref]$rect)) { return -1 }
+        $bitmap = [Drawing.Bitmap]::new(($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top))
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try { $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size) } finally { $graphics.Dispose() }
+            if ($Save) { $bitmap.Save((Join-Path (Resolve-Path $OutputDirectory) $Save), [Drawing.Imaging.ImageFormat]::Png) }
+            $same = 0
+            for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                for ($y = 0; $y -lt $bitmap.Height; $y++) {
+                    $pixel = $bitmap.GetPixel($x, $y)
+                    if ([Math]::Abs($pixel.R - $Color[0]) -le 2 -and [Math]::Abs($pixel.G - $Color[1]) -le 2 -and [Math]::Abs($pixel.B - $Color[2]) -le 2) { $same++ }
+                }
+            }
+            $same / ($bitmap.Width * $bitmap.Height)
+        } finally { $bitmap.Dispose() }
+    }
+    $background = 90, 0, 120
+    Show-Page $window 1
+    Assert ([SettingsNative]::AccessibleName((Appearance 1340)) -like 'Custom background*') "Background check box is named '$([SettingsNative]::AccessibleName((Appearance 1340)))'"
+    Assert ([SettingsNative]::AccessibleName((Appearance 1341)) -like 'Choose background*') "Background button is named '$([SettingsNative]::AccessibleName((Appearance 1341)))'"
+    Assert (-not (Checked 1340)) 'The custom background must be off by default'
+    Foreground $window
+    [SettingsNative]::SendMessageW($window, 0x0028, (Appearance 1309), [IntPtr]1) | Out-Null # WM_NEXTDLGCTL
+    Wait-For { (Focused-Id $window) -eq 1309 } 'The text color check box did not take the keyboard'
+    foreach ($id in 1310, 1340, 1341) { Press 9; Assert ((Focused-Id $window) -eq $id) "Appearance Tab must reach $id" }
+
+    Pick-Color 1340 $null
+    Wait-For { -not (Checked 1340) } 'Cancelling the color dialog must leave the background off'
+    Pick-Color 1340 $background
+    Wait-For { (Checked 1340) -and [SettingsNative]::IsWindowEnabled((Control $window 0 1105)) } 'The chosen background was not staged'
+    Click (Control $window 0 1105)
+    Assert-Saved '"background_color"\s*:\s*\[\s*90\s*,\s*0\s*,\s*120\s*\]' 'The background was not persisted'
+    if ([Windows.Forms.SystemInformation]::HighContrast) {
+        # High contrast decides the colors, so the chosen one must not appear.
+        Start-Sleep -Seconds 2
+        $share = Clock-Share $background
+        Assert ($share -ge 0 -and $share -lt 0.1) "High contrast must override the chosen background (share $share)"
+    } else {
+        Wait-For { (Clock-Share $background) -gt 0.5 } 'The clock on the taskbar does not show the chosen background'
+    }
+    Clock-Share $background 'background-clock.png' | Out-Null
+
+    # Two chosen colors that are hard to read together are named, not blocked.
+    Assert ([SettingsNative]::Text((Appearance 1342)) -eq '') 'No warning without a chosen text color'
+    Pick-Color 1310 (100, 0, 130)
+    Wait-For { [SettingsNative]::Text((Appearance 1342)) -like '*hard to read*' } 'The unreadable colors were not named'
+    Assert ([SettingsNative]::IsWindowEnabled((Control $window 0 1105))) 'The color warning must not block Apply'
+    Capture-Window $window 'appearance-colors.png'
+    Click (Appearance 1309)
+    Wait-For { [SettingsNative]::Text((Appearance 1342)) -eq '' } 'The warning stayed without a chosen text color'
+
+    Click (Appearance 1340)
+    Click (Control $window 0 1105)
+    Wait-For { (Get-Content $preferences -Raw) -notmatch 'background_color' } 'Turning the background off was not persisted'
+    Wait-For { $share = Clock-Share $background; $share -ge 0 -and $share -lt 0.1 } 'The clock kept the custom background'
+    Show-Page $window 0
+    $steps.background = 'Picker, cancel, names, Tab order, persistence, the color on the real clock and the contrast warning passed'
 
     # 8-consent. Automatic update checks are opt-in: enabling one is applied, persisted
     #     and shown again after reopening; it is switched back off so the run makes no

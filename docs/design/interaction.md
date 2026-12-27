@@ -140,6 +140,9 @@ The window, its class and its Direct2D surface exist only while it is open, and 
 has no timer. Its colors are one set (`CalendarColors`): the two system colors under
 high contrast, otherwise those of the chosen theme, or with *Follow the clock* (the
 default) the light or dark set that matches the clock's text, including *Match taskbar*.
+With a custom clock background, *Follow the clock* goes by that background: the set for
+black text on a light one, the set for white text on a dark one, whatever text color is
+chosen.
 
 ### Themes
 

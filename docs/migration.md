@@ -25,7 +25,9 @@ so choose your format again in its Settings window.
 | --- | --- |
 | Custom date/time format | Re-enter it in **Settings > Date and time**, or pick a preset. Plain date/time tokens are supported; the token list beside the editor shows which |
 | Clock on every display | **Settings > Appearance > All displays** (or primary display only) |
-| Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt, theme System / Light / Dark |
+| Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt, theme System / Light / Dark / Match taskbar |
+| Font and custom colors | **Settings > Appearance**: font family, bold, italic, a custom text color and a custom background color |
+| Background tint | **Settings > Appearance > Custom background color**. The color is opaque |
 | Clock width and horizontal position | **Settings > Position**: extra width 0–200 px, offset −200–200 px and **Show the clock on the left of the taskbar** |
 | Second clock on the other end of the taskbar | **Settings > Position > Show a second clock at the other end of the taskbar** |
 | Force the clock to the top or bottom of the screen, vertical offset | **Settings > Position**: **Clock location** and **Vertical offset** (−200–200 px) |
@@ -43,8 +45,7 @@ Removed, with no replacement planned:
   status.
 - Custom gestures, double/middle-click actions and running commands or scripts.
 - Format expressions: arithmetic, time offsets, extra time zones and HTML styling.
-- Choosing a font, custom colours, background tints and opacity. The clock uses the
-  Windows UI font and follows the taskbar's colours.
+- Opacity, see-through tints and background images.
 - Translations: the app is in English only.
 - In-app installation and telemetry. Self-managed copies can **Check now** or
   opt into **Check for updates automatically** in Settings (off by default,
