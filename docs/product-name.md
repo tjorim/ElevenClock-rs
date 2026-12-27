@@ -50,7 +50,7 @@ Use the following as a reviewable draft, subject to actual release validation:
   tjorim. Affiliation with or endorsement by the original ElevenClock project is
   not claimed.
 - **Description:** Choose a date/time format or ISO week-date preset, adjust the
-  font and clock theme, and manage login startup through the app's native Settings window.
+  font, and manage login startup through the app's native Settings window.
   Closing the app's Settings window keeps the clock running; Exit restores the
   native clock. This is a separate application from the original Python/Qt
   ElevenClock. Do not run both overlay applications simultaneously.

@@ -5,6 +5,15 @@ The changes in each version that you may notice. For versions before 0.6.0, see 
 
 ## Version 0.6.0
 
+### The clock matches your taskbar
+
+The clock now always takes the color of the taskbar it is on, on every monitor, and follows
+when your wallpaper changes. The text is black or white, so that you can read it.
+
+There is no clock theme to choose any more. **If you had chosen Light or Dark, your clock
+looks different now.** For a color of your own, set a **Background color** in
+**Settings > Appearance**.
+
 ### A calendar with ISO week numbers
 
 Click the clock to open a calendar beside it, with the week number in front of every week.
@@ -18,7 +27,7 @@ in **Settings > Interaction**. There you can also set:
 - **View**: one month, continuous weeks, or three months stacked or side by side.
 - **Spacing**: compact, comfortable or large, with larger text.
 - **Parts**: hide the week numbers, the **Today** button or the selected day.
-- **Theme**: follow the clock, or pick Harbor, Paper, Forest or Plum. You can also make your
+- **Theme**: follow the light or dark mode of Windows, or pick Harbor, Paper, Forest or Plum. You can also make your
   own.
 
 It works with the mouse, the wheel and the keyboard, and with screen readers.

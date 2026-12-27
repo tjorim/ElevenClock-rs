@@ -11,7 +11,8 @@
 | `Renderer` | `render/native.rs` | UI-thread factories (single-threaded D2D, shared DirectWrite), the system UI font (`lfMessageFont`, Segoe UI fallback) and an optional user family override (`set_font_family`; existence checked via the DWrite system font collection). `refresh_system_font()` after settings changes. `!Send`. |
 | `ClockSurface::paint(&Renderer, &PaintRequest) -> Result<PaintOutcome, RenderError>` | `render/native.rs` | `Painted`, `Unchanged` (identical text/palette/font/style/alignment/colour/region on a live device) or `Overflow`. Overflow draws nothing: the runtime must hide that monitor's overlay. A custom text colour applies unless the resolved palette is high contrast. When a sampled taskbar edge colour is present, a 1px line of it is painted across the top edge. Text is fitted in `text_area`. By default that is the native clock's rectangle inside the window, so the text stays put when slivers or the notification cover grow the overlay. Extra width and a horizontal offset let the text use the added space. When the clock is on the left of the taskbar, the text fills that left window. A second overlay paints only the background over the Windows clock unless covering is turned off. If the left interval cannot hold the overlay and covering is off, the custom clock sits off the Windows slot instead of replacing it. The cover fill recreates the render target once after `D2DERR_RECREATE_TARGET`. Alignment is left, centre (default) or right within that area. The background fills the whole window. With the notification-area cover on, a 1px vertical divider marks the clock/cover boundary (a +-64/255 luminance step off the background). |
 | `ClockSurface::{mark_dirty, invalidate_device}` | `render/native.rs` | Force a repaint; discard device-dependent objects (what `D2DERR_RECREATE_TARGET` does internally, with one automatic retry). |
-| `theme::{resolve, sampled_palette, clock_palette, needs_sample, Palette, SystemAppearance, AppearanceTracker}` | `theme.rs` | High contrast (system `COLOR_WINDOW`/`COLOR_WINDOWTEXT`) always wins; otherwise explicit Light/Dark; `System` follows `SystemUsesLightTheme`. Opaque colors only. The `Match taskbar` theme is the one exception to no pixel sampling: the runtime takes a one-shot screen capture of the clock region (most-frequent colour, plus its top row for the 1px edge line) while that one overlay is hidden, only on appearance changes or when the theme is chosen again - never per frame, and never under high contrast. A custom background takes the sample's place for the clock windows (`clock_palette`, without the edge line); a sample is then taken only for a taskbar with a cover (`needs_sample`). |
+| `theme::{fallback, text_color, taskbar_palette, clock_palette, needs_sample, TaskbarColors, Palette, SystemAppearance, AppearanceTracker}` | `theme.rs` | High contrast (system `COLOR_WINDOW`/`COLOR_WINDOWTEXT`) always wins. Otherwise the clock has the colors read from its taskbar, and until there are any, those of the Windows mode (`fallback`). Opaque colors only. The text is that of the Windows mode (black in light, white in dark), and the other one only when its contrast is under 4.5 to 1; the mode's own returns at 5 to 1, so the text does not flip at the limit. A custom background takes the taskbar's place for the clock windows (`clock_palette`, without the edge line); the taskbar is then read only when it has a cover (`needs_sample`). |
+| `matching::{free_regions, read, Matching}` | `matching.rs` | Where to read the taskbar's color, what counts as a usable read, what is remembered per taskbar and when to look again. Portable; see [Matching the taskbar](#matching-the-taskbar). |
 | `theme::{system_appearance, is_appearance_message}` | `theme.rs` | Windows-only queries. The tracker yields the reducer's `ThemeChanged { revision }` only when the resolved appearance really changed. |
 
 ### How the runtime drives it
@@ -20,7 +21,7 @@ On `CreateOverlay`/`SetBounds` size the HWND to the placed overlay rectangle
 (the verified clock, plus slivers, optional notification cover, extra width and
 horizontal offset, or the left of the taskbar with an optional cover over the
 Windows clock) and call `paint` on `Effect::Paint`. Build `PaintRequest` from the reducer's committed
-preferences (`font_size_pt`, `theme` → `resolve(theme, tracker.current())`), the
+preferences (`font_size_pt`), the taskbar's colors from `Matching`, the
 overlay's discovered `dpi`, the effect's `ClockText` and a `WorstCase` computed from
 `preferences.format()`. Hide the overlay on `PaintOutcome::Overflow` (and on `Err`)
 and surface the `Overflow` values in Settings/diagnostics. Route
@@ -29,6 +30,40 @@ and surface the `Overflow` values in Settings/diagnostics. Route
 `Renderer::refresh_system_font`. A `WM_PAINT`, `WM_DPICHANGED` or
 `WM_DISPLAYCHANGE` must call `mark_dirty` (the overlay prototype shows the pattern:
 the window procedure only bumps an epoch counter and validates the rectangle).
+
+## Matching the taskbar
+
+The only pixels read from the screen are small pieces of the clock's own taskbar.
+`runtime::Runtime` keeps the result per taskbar and drops it with the taskbar, so an
+Explorer restart or a removed display starts afresh. A read that finds nothing keeps the
+color that was known: a wrong color is worse than an old one.
+
+**Where.** A piece of empty taskbar beside our own windows: 48 by 5 pixels at 100%
+scaling, along the edge that faces the screen, of which the outer 2 rows are not counted
+(on a side taskbar, a strip 3 wide and 48 long). Up to four pieces are tried, before and
+after our windows, never under them or under Show Desktop. A piece is used only when a
+hit test at both ends finds the taskbar, so a menu, a tooltip or another window over it
+is not read, and when 90% of it is one color (within 8 per channel).
+
+When no piece is usable, a first read and an announced change hide this taskbar's
+windows for 24 ms and read the place of the clock itself, where half of the pixels must
+be one color. The regular check never hides anything.
+
+**When.**
+
+| Read | When |
+| --- | --- |
+| First | With the taskbar's first paint |
+| Announced | 2 s after a wallpaper, theme, accent or display change, a resume or an unlock, so that the cross-fade is over. More announcements put it off, at most 6 s after the first |
+| Regular | 10 s after the last one, for slideshows and wallpaper apps that announce nothing |
+
+Both later reads ride on wake-ups that exist anyway, the 2-second recovery poll and the
+clock's paints: no timer is added. Nothing is read while the clock is hidden, the session
+is locked, under high contrast, or when nothing drawn uses the color. The clock is
+repainted only when a channel differs by more than 3 or the text color changes.
+
+The clock has one background color. Over a transparent taskbar on an uneven picture, it
+can differ slightly from what is right beside it.
 
 ## Placement
 
@@ -61,8 +96,8 @@ area.
   palette), worst-case verdict (by font, region, padding, format fingerprint) and
   the last painted state. Resize reuses the target; failures drop it.
 - The `overlay_evidence` development example paints fixed black/white (its
-  harness checks pure-black corners) unless `ELEVENCLOCK_RS_THEME=system|light|dark`
-  is set, which uses the live theme/high-contrast resolution.
+  harness checks pure-black corners) unless `ELEVENCLOCK_RS_THEME=system` is set,
+  which uses the live Windows colors, high contrast included.
 
 ## Resource ownership
 

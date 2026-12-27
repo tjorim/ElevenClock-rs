@@ -1,7 +1,6 @@
 # Clock templates and sharing
 
-Templates carry the clock format, maximum font size (6–24 pt), and clock theme
-(system, light, dark or *Match taskbar*, written `taskbar`). Display selection, login startup, update-check consent,
+Templates carry the clock format and the maximum font size (6–24 pt). Display selection, login startup, update-check consent,
 onboarding, update history and organization configuration stay local. Templates do
 not contain account identifiers or machine information, but format literals can
 contain personal text; both the website and Settings explain this before sharing.
@@ -19,8 +18,8 @@ line. Selecting a piece exposes **Move earlier**, **Move later** and
 keyboard or on a touch device. Literal percent signs are escaped automatically.
 The plain format editor remains available and synchronizes the pieces.
 
-The live browser preview shows the chosen size and theme; a browser cannot sample the
-taskbar, so *Match taskbar* previews like system. Invalid inputs explain
+The live browser preview shows the chosen size on a light or dark taskbar; that switch is
+for the preview only, as the app takes the color of the real one. Invalid inputs explain
 the problem and disable copy/open actions; the preview keeps the last valid clock. **Copy format** copies only the format;
 **Copy share link** includes appearance too. **Open in ElevenClock-rs** opens the
 app for review when a compatible handler is registered. The app still measures fit
@@ -35,11 +34,11 @@ typed format (`design/#format=…`). `/theme-editor/` forwards to the **Colors**
 
 ## Links and import behavior
 
-Version 1 uses these forms (the example is `%H:%M`, 9 pt, system theme):
+Version 1 uses these forms (the example is `%H:%M`, 9 pt):
 
 ```text
-https://tjorim.github.io/ElevenClock-rs/#template=1&format=%25H%3A%25M&font=9&theme=system
-elevenclock://template?v=1&format=%25H%3A%25M&font=9&theme=system
+https://tjorim.github.io/ElevenClock-rs/#template=1&format=%25H%3A%25M&font=9&theme=taskbar
+elevenclock://template?v=1&format=%25H%3A%25M&font=9&theme=taskbar
 ```
 
 Links name the home page. It sends a usable one on to the design page with the same
@@ -50,7 +49,8 @@ until the user shares that link through their chosen service. Opening **Website
 editor** is an explicit browser action and puts the current draft in the fragment.
 
 The core parser accepts at most 4,096 UTF-8 bytes, exact supported prefixes, one
-supported version, and exactly the format/font/theme fields. Duplicates, unknown
+supported version, and exactly the format, font and theme fields. The theme is written as
+`taskbar`; `system`, `light` and `dark` from older links are accepted and mean the same. Duplicates, unknown
 fields, malformed percent/UTF-8 encoding, invalid formats, controls and out-of-range
 appearance are rejected. Decoding occurs once. Links cannot select an executable,
 file, download, startup action or private helper role. The app's `--template` action
@@ -74,7 +74,7 @@ message pump opens/focuses Settings. No pointer survives the callback, no worker
 owns a native handle, and no new timer or polling loop is introduced.
 
 The **Templates** page displays the received link without replacing existing edits.
-**Review template** explicitly stages format, font size and theme, then shows the
+**Review template** explicitly stages format and font size, then shows the
 Date and time page. The clock changes only after the normal validation, fit check,
 save and **Apply** path. Cancel discards the imported draft. Unsupported saved
 preference versions continue to block Apply, including template imports.
