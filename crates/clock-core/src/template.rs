@@ -58,9 +58,14 @@ impl ClockTemplate {
         let mut expanded = 0;
         while let Some(character) = chars.next() {
             expanded += if character == '%' {
-                match chars.next().ok_or(TemplateError::Invalid)? {
+                let mut token = chars.next().ok_or(TemplateError::Invalid)?;
+                // `-` drops zeros; the widest value stays the same.
+                if token == '-' {
+                    token = chars.next().ok_or(TemplateError::Invalid)?;
+                }
+                match token {
                     'A' | 'B' => 9,
-                    'a' | 'b' => 3,
+                    'a' | 'b' | 'j' => 3,
                     'Y' | 'G' => 4,
                     '%' | 'u' => 1,
                     _ => 2,
@@ -249,6 +254,16 @@ mod tests {
             ClockTemplate::from_link(&valid.replace("%25H", &"%25B".repeat(128))),
             Err(TemplateError::TooLong)
         );
+        // Days of the year count as three characters, padded or not.
+        let room = "%B".repeat(56) + "日日";
+        for token in ["%j", "%-j"] {
+            let fits = format!("{room}{token}{token}");
+            assert!(ClockTemplate::new(&fits, 12, Theme::System).is_ok());
+            assert_eq!(
+                ClockTemplate::new(&(fits + "x"), 12, Theme::System),
+                Err(TemplateError::TooLong)
+            );
+        }
         assert_eq!(
             ClockTemplate::new("%Q", 12, Theme::System),
             Err(TemplateError::Invalid)

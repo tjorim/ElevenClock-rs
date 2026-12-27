@@ -137,6 +137,7 @@ ISO week belongs to. Two-line formats show `line 1 ↵ line 2`.
 | Input | Message | Where |
 | --- | --- | --- |
 | `%Q` | "“%Q” is not a supported token. The token list below shows what you can use." | Under the format editor; the token is selected on Apply |
+| `%-A` | "“%-A” is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V." | same |
 | trailing `%` | "A % must be followed by a token. Use %% to show a percent sign." | same |
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
 | three lines, control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |

@@ -51,11 +51,12 @@ fn offset(text: &str, max: i16) -> Option<i16> {
 /// core accepts is listed (a test keeps the two in step).
 pub const TOKEN_HELP: &str = "\
 Time: %H hour (00 to 23)   %I hour (01 to 12)   %M minute   %S second   %p AM or PM\n\
-Date: %d day   %m month   %b short month   %B month   %a short weekday   %A weekday\n\
+Date: %d day   %j day of the year (001 to 366)   %m month   %b short month   %B month   %a short weekday   %A weekday\n\
 Calendar year: %Y (2026)   %y (26)\n\
 ISO week-year: %G (2026)   %g (26). This is the year the ISO week belongs to, so it \
 differs from the calendar year around 1 January.\n\
 ISO week and weekday: %V week (01 to 53)   %u weekday (Monday = 1 to Sunday = 7)\n\
+No leading zero: add - after the % in %-d %-m %-j %-H %-I %-M %-S %-V\n\
 %% shows a percent sign. Press Enter for another line. Text automatically shrinks to fit, down to 6 pt. Other \
 text is shown as typed.";
 
@@ -731,6 +732,9 @@ fn format_problem(text: &str, error: &FormatError) -> FormatProblem {
         FormatErrorKind::IncompleteDirective => {
             "A % must be followed by a token. Use %% to show a percent sign.".to_owned()
         }
+        FormatErrorKind::UnsupportedDirective if snippet.starts_with("%-") => format!(
+            "\u{201c}{snippet}\u{201d} is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V."
+        ),
         FormatErrorKind::UnsupportedDirective => format!(
             "\u{201c}{snippet}\u{201d} is not a supported token. The token list below shows what you can use."
         ),
@@ -1645,9 +1649,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_unpadded_token_is_explained_and_selected_whole() {
+        // The emoji is two UTF-16 units and the line break becomes CR LF.
+        let text = "🕒\n%-A x";
+        let error = CompiledFormat::parse(text).unwrap_err();
+        let problem = format_problem(text, &error);
+        assert!(problem.message.contains("\u{201c}%-A\u{201d}"));
+        assert!(problem.message.contains("%-d"));
+        assert_eq!(problem.selection, Some(4..7));
+    }
+
+    #[test]
     fn token_help_lists_every_supported_token() {
         for directive in clock_core::format::DIRECTIVES.chars() {
             let token = format!("%{directive}");
+            assert!(TOKEN_HELP.contains(&token), "help is missing {token}");
+        }
+        for directive in clock_core::format::UNPADDED_DIRECTIVES.chars() {
+            let token = format!("%-{directive}");
             assert!(TOKEN_HELP.contains(&token), "help is missing {token}");
         }
         assert!(TOKEN_HELP.contains("ISO week-year"));

@@ -450,6 +450,22 @@ mod tests {
         assert_eq!(two.candidates(1).count(), 7);
     }
     #[test]
+    fn worst_case_has_the_widest_value_of_every_numeric_token() {
+        // Unpadded text grows during the day, so fit is decided on the widest.
+        for (tokens, digits) in [("mdHIMSV", 2), ("j", 3)] {
+            for token in tokens.chars() {
+                for format in [format!("%{token}"), format!("%-{token}")] {
+                    let widest = worst(&format).candidates(0).map(str::len).max();
+                    assert_eq!(widest, Some(digits), "{format}");
+                }
+            }
+        }
+        // All of one line at once.
+        let line = worst("%-d/%-m %-H:%-M:%-S %-I %-V %-j");
+        let widest = line.candidates(0).map(str::len).max();
+        assert_eq!(widest, Some("31/12 23:59:59 11 53 366".len()));
+    }
+    #[test]
     fn worst_case_is_deterministic_and_content_addressed() {
         assert_eq!(worst("%B").fingerprint(), worst("%B").fingerprint());
         assert_ne!(worst("%B").fingerprint(), worst("%b").fingerprint());

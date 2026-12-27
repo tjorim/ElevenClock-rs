@@ -2,7 +2,7 @@
 
 `clock_core::CompiledFormat::parse(&str)` validates and owns its tokens.
 `render(time::OffsetDateTime)` returns `Result<ClockText, FormatError>`;
-`cadence()` returns `Second` when `%S` occurs, otherwise `Minute` (including
+`cadence()` returns `Second` when `%S` or `%-S` occurs, otherwise `Minute` (including
 literal `%%S` and date-only formats). No mutable time, OS queries, shell, HTML
 interpretation, arithmetic or offset-expression compatibility is involved.
 
@@ -18,6 +18,7 @@ format when parsing/rendering fails; Settings highlights the structured
 | `%Y`, `%y` | Calendar year, full / two digits |
 | `%G`, `%g` | ISO week-year, full / two digits |
 | `%m`, `%d` | Month / day, zero padded |
+| `%j` | Day of the year, zero padded to three digits (001–366) |
 | `%H`, `%I` | Hour, 24 / 12 hour, zero padded |
 | `%M`, `%S`, `%p` | Minute / second, zero padded; English AM/PM |
 | `%V`, `%u` | ISO week 01–53; weekday Monday=1 to Sunday=7 |
@@ -25,8 +26,13 @@ format when parsing/rendering fails; Settings highlights the structured
 | `%b`, `%B` | English abbreviated / full month |
 | `%%` | Literal percent |
 
+A `-` after the `%` drops the leading zeros: `%-d`, `%-m`, `%-j`, `%-H`, `%-I`, `%-M`,
+`%-S` and `%-V` (`%-d/%-m` gives `7/3`, `%-H:%M` gives `9:05` and `0:05`). It is accepted
+on these eight only. Text with these tokens changes width, for example from `9:59` to
+`10:00`; the app checks the fit against the widest values.
+
 Literal Unicode is supported. LF or CRLF separates nonempty lines; there is no fixed line-count cap.
-CRLF is normalized to LF. Other controls, empty input/lines, modifiers and every
+CRLF is normalized to LF. Other controls, empty input/lines, other modifiers and every
 unlisted directive are rejected. Spaces are literal content, not trimmed.
 Input is at most 256 Unicode scalars **before** normalization. Output is at
 most 512 scalars **including** the normalized separator. A single checked
@@ -39,8 +45,10 @@ Euclidean remainder (`99` for year −1).
 
 Error spans are half-open **original-input Unicode scalar indices**, not byte
 indices or normalized-string indices. CRLF counts as two source scalars.
-Unsupported directives cover `%` plus its next scalar (including modifiers);
-a dangling `%` covers one scalar. Controls/newlines cover their source scalars.
+Unsupported directives cover the whole token: `%`, any modifier characters
+(`-`, `_`, `^`, `#`, `:` and digits) and the next scalar, so `%-A` covers three.
+A dangling `%` covers one scalar; modifiers with no directive after them are
+also incomplete and cover `%` and the modifiers. Controls/newlines cover their source scalars.
 Empty lines have zero-width spans. Input overflow identifies 256..257. Render
 errors cover the whole input. Example: `🕒\r\n%Q` has span 3..5.
 
@@ -59,8 +67,8 @@ Amsterdam tests supply explicit +01:00/+02:00 snapshots on both sides of the
 ## A day without a time
 
 `CompiledFormat::render_day(date)` is the text for a day picked in the calendar. It
-drops every line that holds a time token (`%H`, `%I`, `%M`, `%S`, `%p`), even one that
-also shows the date. The other lines stay in order, with text beside
+drops every line that holds a time token (`%H`, `%I`, `%M`, `%S`, `%p`, padded or not), even
+one that also shows the date. The other lines stay in order, with text beside
 a date included. `%%H` is a literal `%H`, not a time token. If no line with a date is left,
 the result is the ISO week date `%g%V.%u`. The 512-scalar output bound of the clock does not apply.
 
