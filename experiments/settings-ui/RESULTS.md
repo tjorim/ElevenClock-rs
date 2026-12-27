@@ -1,5 +1,57 @@
 # Results for issue #249
 
+Two sets of runs. The **CI runs** (27 December 2026) cover real Windows 11 and include
+WinUI. The **first run** below them was on Windows Server 2022, where WinUI cannot start.
+
+## CI runs: Windows 11 and Windows Server 2025
+
+`scripts/test-candidates.ps1` and `scripts/measure.ps1` on GitHub's machines: Windows 11
+Enterprise 10.0.26200 (ARM64) and Windows Server 2025 10.0.26100 (x64), display 1280x1024
+at 100%, Windows App Runtime 2.7.2. They are shared virtual machines, so the timings only
+compare the candidates with each other. Memory was sampled for 10 seconds, not 60.
+
+| Median of five, ARM64 / x64 | Win32 copy | WinUI, installed runtime | GPUI Kit |
+| --- | --- | --- | --- |
+| Launch to first visible window | 51 / 35 ms | 160 / 155 ms | 127 / 120 ms |
+| Private working set, open | 1.4 / 1.3 MiB | 21.4 / 22.5 MiB | 12.7 / 13.0 MiB |
+| Private commit, open | 2.2 / 1.9 MiB | 33.5 / 33.1 MiB | 25.3 / 25.7 MiB |
+| CPU, open and idle, share of the machine | 0% | 0% | 0.07% |
+
+| Check, the same on both machines | WinUI | GPUI Kit |
+| --- | --- | --- |
+| Typing, live preview | works | works |
+| Tab through the page | works | works, after rebinding Tab |
+| Controls have names for a screen reader | yes | yes |
+| Format error reaches a screen reader | yes | yes, after giving it a role and name |
+| High contrast | follows Windows | ignored: the page stays white |
+| Close with a dialog open | **crashes, 5 of 5** (`0xC0000005`) | fine, 5 of 5 |
+| The same without the custom title bar | fine, 5 of 5 | - |
+| Font kept after Tab through the page | **no** when the list starts with a blank entry | yes |
+
+- The WinUI crash is [windows-rs#5440](https://github.com/microsoft/windows-rs/issues/5440).
+  `window_frame` always adds the `TitleBar` that triggers it. Setting only `window_title`
+  keeps the standard title bar and avoids it.
+- Runtime installer: 125 MB, silent with `--quiet`, 5 to 11 seconds. The Windows 11 image
+  already had the runtime; Server 2025 did not. Without it, WinUI shows a prompt that offers
+  the download page.
+- The Win32 copy's keyboard was not tested: the .NET automation client does not see its
+  controls as edit fields.
+
+### Verdict so far
+
+| Candidate | Settings | Reason |
+| --- | --- | --- |
+| WinUI, installed runtime | leading | Native look, high contrast and small download. Needs the standard title bar |
+| GPUI Kit | fallback | Fits the 10 MB limit narrowly and works, but ignores high contrast and adds about 370 packages |
+| WinUI, self-contained | reject | 24.8 MB |
+| Win32 | baseline | Lightest by far |
+
+Still open: a real PC, Narrator by ear, 150% and 200% scaling, several displays, a
+DisplayLink dock, memory after closing in the same process, the license and advisory audit,
+and carrying the runtime in the installer. The calendar pop-up is compared separately in #251.
+
+# First run: Windows Server 2022
+
 **Partial.** This ran on a Windows Server 2022 VM, not the Windows 11 PC the issue
 asks for. WinUI could not start there, so it has no runtime numbers. The limits in
 [`LIMITS.md`](LIMITS.md) were written before measuring, but the agent chose them
@@ -68,7 +120,7 @@ GPUI's Windows build includes terms outside the app's license allowlist: MPL-2.0
 Zlib (`foldhash`, `slotmap`) and BSD-2-Clause (`arrayref`). It also adds `windows`
 and `windows-core` 0.62. The license checker and the advisory audit were not run.
 
-## Verdicts against the limits
+## Verdicts against the original limits (superseded)
 
 | Candidate | Settings | Calendar | Reason |
 | --- | --- | --- | --- |

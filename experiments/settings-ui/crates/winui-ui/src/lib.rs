@@ -93,7 +93,8 @@ impl Component for SettingsPage {
 
         let presets = preset_labels();
         let preset_index = exp_model::preset_index(&self.format);
-        let fonts = sample_font_families();
+        let mut fonts = sample_font_families();
+        fonts.retain(|family| !family.is_empty());
 
         let mut children: Vec<View> = vec![
             "Preset".into(),
@@ -138,9 +139,10 @@ impl Component for SettingsPage {
             AutoSuggestBox::new()
                 .text(self.font_family.clone())
                 .automation_name("Font family")
-                // An editable ComboBox cannot bind its text (windows-rs#5617), and with one
-                // on this page Tab cleared the font, so this box stands alone.
+                // No blank entry for the system font: with one as the first suggestion,
+                // Tab through this box cleared the font.
                 .items_source(fonts)
+                .placeholder_text("System font")
                 .on_text_changed(context.callback(|text: Rc<str>| Message::Font(text.to_string())))
                 .into(),
             Button::new()
