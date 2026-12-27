@@ -108,7 +108,8 @@ forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
 Link the design page and the verification evidence in the pull request.
 
 - Put user preferences and format rules in `clock-core`; draft validation, availability,
-  messages and Apply rules in `settings_model`; then wire the controls in `settings.rs`.
+  messages and Apply rules in `settings_model`; then add the control to a page of
+  `settings_window`.
   OS-owned settings such as login startup stay in their own module, outside the preference
   file.
 - Model clock policy as state, events and effects in the reducer, and route user actions

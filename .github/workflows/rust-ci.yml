@@ -94,9 +94,6 @@ jobs:
           & $sdk.FullName "-inputresource:$exe;#1" '-out:app.manifest'
           if ($LASTEXITCODE -ne 0) { throw 'Missing embedded manifest' }
           if (!(Select-String -Path app.manifest -Pattern 'PerMonitorV2' -Quiet)) { throw 'Missing DPI-v2 manifest' }
-          # Dialog and icon resources must be present in the PE resource table.
-          $utf16 = [Text.Encoding]::Unicode.GetString($bytes)
-          if (!$utf16.Contains('ElevenClock-rs Settings')) { throw 'Missing Settings dialog resource' }
           $info = (Get-Item $exe).VersionInfo
           $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
             Where-Object name -eq 'clock-app' | Select-Object -ExpandProperty version
@@ -120,7 +117,7 @@ jobs:
           }
           $app = (Get-Item 'target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe').Length
           "Launcher: $($bytes.Length) bytes; app: $app bytes" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
-      - name: Native dialog launch, focus, capture and close smoke check
+      - name: Settings window in the real app
         shell: pwsh
         run: ./scripts/test-rust-settings.ps1
       # Writes the real machine policy on this disposable runner and removes it again.
