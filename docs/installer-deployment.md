@@ -200,7 +200,7 @@ Setup logs contain file paths, which include the user name. The app's own log is
 
 | Item | Upgrade | Uninstall |
 | --- | --- | --- |
-| Preferences, presets and logs in `%LOCALAPPDATA%\ElevenClock-rs` | Kept | Kept |
+| Preferences, presets, calendar themes and logs in `%LOCALAPPDATA%\ElevenClock-rs` | Kept | Kept |
 | Startup choice (`ElevenClockRust` in the user's `Run` key) | Kept | Removed if it starts the installed app |
 | `elevenclock:` template links | Kept | Removed if they open the installed app |
 | Other files in the program folder | Kept | Kept |
@@ -244,7 +244,7 @@ ElevenClock-rs-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART 
 | Managed copy | Becomes an installed copy. Setup removes the local launcher and the launcher's own files from the program folder |
 | Clock that is running, managed or portable | Is closed. The installed copy starts instead |
 | Startup entry or template links of the old copy | Point to the installed copy. Entries that this project did not write stay as they are. Setup never turns startup on, and an entry switched off in Windows stays off |
-| Preferences, presets, logs and managed inventory | Kept. All copies already share them |
+| Preferences, presets, calendar themes, logs and managed inventory | Kept. All copies already share them |
 
 Know what stays behind:
 

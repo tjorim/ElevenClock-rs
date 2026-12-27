@@ -39,7 +39,8 @@ Do not mix with the installer
   To remove a managed copy, run elevenclock-rs-launcher.exe --uninstall from the
   central folder. It deletes only the managed files and the startup entry.
   It also removes a template URL handler if that registration still belongs to
-  the local app. Local named presets, preferences and inventory are retained.
+  the local app. Local named presets, calendar themes,
+  preferences and inventory are retained.
 
 Where data lives
   Preferences and logs are in %LOCALAPPDATA%\ElevenClock-rs. The launcher writes

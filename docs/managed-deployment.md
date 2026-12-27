@@ -285,6 +285,7 @@ and details are in [Replacing a managed or portable copy](releasing.md#replacing
 | --- | --- |
 | App, launcher, the launcher's state file (`source.txt`) and a staged update (`elevenclock-rs.exe.staged-<sha-256>`) | `%LOCALAPPDATA%\Programs\ElevenClock-rs\` (the folder an installed copy uses) |
 | Preferences | `%LOCALAPPDATA%\ElevenClock-rs\` |
+| Calendar themes the user added | `%LOCALAPPDATA%\ElevenClock-rs\themes\` |
 | App log | `%LOCALAPPDATA%\ElevenClock-rs\logs\elevenclock-rs.log` |
 | Launcher log | `%LOCALAPPDATA%\ElevenClock-rs\logs\launcher.log` |
 | Startup entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ElevenClockRust` (the same value as for a normal copy) |
