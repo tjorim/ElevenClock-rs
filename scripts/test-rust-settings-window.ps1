@@ -603,6 +603,26 @@ function Invoke-Apply($Window) {
     @(Get-Applied $Window)[-1]
 }
 
+# A clock that is too wide is left out of the preview, and nothing keeps drawing.
+function Test-TooWide {
+    $window = Start-Settings @('--format', ('%A %d %B %Y ' * 6).Trim())
+    try {
+        Start-Sleep -Seconds 1
+        $message = @(Get-Elements $window | Where-Object { $_.Current.Name -like '*not fit*' })
+        Assert-Check 'a clock that does not fit is reported' ($message.Count -ge 1)
+        Start-Sleep -Seconds 1
+        $window.Process.Refresh()
+        $before = $window.Process.TotalProcessorTime
+        Start-Sleep -Seconds 3
+        $window.Process.Refresh()
+        $spent = [int]($window.Process.TotalProcessorTime - $before).TotalMilliseconds
+        Capture $window 'too-wide' | Out-Null
+        Assert-Check 'a clock that does not fit costs nothing while nothing changes' ($spent -le 100) "$spent ms in 3 s"
+        Press 'Escape'
+        Assert-Closed $window 'Escape with a clock that does not fit'
+    } finally { Stop-Settings $window }
+}
+
 function Test-Saving {
     $window = Start-Settings @('--format', '%H:%M')
     try {
@@ -904,7 +924,7 @@ function Test-Scaling {
 
 # Measured first, on the desktop as it was found. Each part runs even if one
 # before it failed.
-foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-Saving', 'Test-Position', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
+foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
     try { & $part } catch {
         $context.failed += "$part stopped: $_"
         Write-Host "::error::$part stopped: $_`n$($_.ScriptStackTrace)"

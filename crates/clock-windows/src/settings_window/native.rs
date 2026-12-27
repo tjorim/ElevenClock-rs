@@ -604,6 +604,9 @@ struct Preview {
     clock: Option<PreviewClock>,
     /// The worst case of the format it was built for.
     worst_case: Option<(CompiledFormat, WorstCase)>,
+    /// The clock that did not fit and the size it was given: it stays hidden until
+    /// either changes, rather than being tried again at every redraw.
+    too_large: Option<(PreviewClock, ClientRect, u32)>,
 }
 impl Preview {
     fn mark_dirty(&mut self) {
@@ -618,6 +621,8 @@ impl Preview {
 struct Edit {
     field: &'static Field,
     child: Child,
+    /// Whether it was last told to refuse typing.
+    readonly: Option<bool>,
 }
 
 struct Surface {
@@ -785,6 +790,7 @@ impl Surface {
         let edit = Edit {
             field,
             child: Child::new(hwnd),
+            readonly: None,
         };
         if field.limit > 0 {
             // SAFETY: our own control.
@@ -810,14 +816,16 @@ impl Surface {
             });
             let readonly = field.readonly || !widget.is_some_and(|w| w.enabled);
             moved |= edit.child.place(place);
-            // SAFETY: our own control.
-            unsafe {
-                SendMessageW(
-                    edit.child.hwnd,
-                    EM_SETREADONLY as u32,
-                    usize::from(readonly),
-                    0,
-                );
+            if edit.readonly.replace(readonly) != Some(readonly) {
+                // SAFETY: our own control.
+                unsafe {
+                    SendMessageW(
+                        edit.child.hwnd,
+                        EM_SETREADONLY as u32,
+                        usize::from(readonly),
+                        0,
+                    );
+                }
             }
         }
         if moved {
@@ -837,7 +845,20 @@ impl Surface {
         let strip = visible(Id::Preview);
         let mut moved = false;
         let rects = [Some(self.scene.clock), self.scene.second_clock];
-        let drawn = self.preview.clock.is_some();
+        let dpi = self.text.dpi.get();
+        let hopeless = self
+            .preview
+            .too_large
+            .as_ref()
+            .is_some_and(|(clock, rect, at)| {
+                self.preview.clock.as_ref() == Some(clock)
+                    && *rect == self.scene.clock
+                    && *at == dpi
+            });
+        if !hopeless {
+            self.preview.too_large = None;
+        }
+        let drawn = self.preview.clock.is_some() && !hopeless;
         let mut appeared = false;
         for (clock, rect) in self.preview.clocks.iter_mut().zip(rects) {
             let place = rect.zip(strip).filter(|_| drawn);
@@ -938,6 +959,7 @@ impl Surface {
             }
         }
         if hidden {
+            self.preview.too_large = Some((clock.clone(), self.scene.clock, self.text.dpi.get()));
             self.painted.clear();
             // SAFETY: our own window, to draw what the clock covered.
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
@@ -1499,6 +1521,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 calendar_surface: CalendarPictureSurface::new(calendar),
                 clock: session.preview_clock().cloned(),
                 worst_case: None,
+                too_large: None,
             },
             list: None,
             failure: None,
