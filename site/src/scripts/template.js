@@ -5,11 +5,14 @@ export const TOKENS = {
   H: 'Hour (24h)', I: 'Hour (12h)', M: 'Minute', S: 'Second', p: 'AM/PM',
   Y: 'Year', y: 'Short year', G: 'ISO week-year', g: 'Short ISO year',
   V: 'ISO week', u: 'Weekday number', m: 'Month number', d: 'Day',
-  a: 'Short weekday', A: 'Weekday', b: 'Short month', B: 'Month', '%': 'Percent sign',
+  j: 'Day of year', a: 'Short weekday', A: 'Weekday', b: 'Short month', B: 'Month', '%': 'Percent sign',
+  '-H': 'Hour (24h), no zero', '-I': 'Hour (12h), no zero', '-M': 'Minute, no zero', '-S': 'Second, no zero',
+  '-V': 'ISO week, no zero', '-m': 'Month number, no zero', '-d': 'Day, no zero', '-j': 'Day of year, no zero',
 };
 export const MAX_FORMAT_CHARS = 256;
 export function splitFormat(format) {
-  return format.match(/%[\s\S]?|\n|[^%\n]+/g) || [];
+  // A modified token such as %-d is one piece, but never swallows a line break.
+  return format.match(/%(?:[-_^#:0-9]+.?|[\s\S])?|\n|[^%\n]+/gu) || [];
 }
 export function validateTemplate(value) {
   const format = value.format.replace(/\r\n/g, '\n');
@@ -21,7 +24,7 @@ export function validateTemplate(value) {
   for (const piece of splitFormat(format)) {
     if (piece.startsWith('%')) {
       if (!(piece.slice(1) in TOKENS)) throw Error(`Unsupported token: ${piece}`);
-      maximum += ({ A: 9, B: 9, a: 3, b: 3, Y: 4, G: 4, '%': 1, u: 1 })[piece[1]] ?? 2;
+      maximum += ({ A: 9, B: 9, a: 3, b: 3, j: 3, Y: 4, G: 4, '%': 1, u: 1 })[piece.at(-1)] ?? 2;
     } else maximum += [...piece].length;
   }
   if (maximum > 512) throw Error('The rendered clock would be too long.');

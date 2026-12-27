@@ -1,39 +1,7 @@
 import { setupEditor } from './editor.js';
-// A small JavaScript copy of the app's format language (crates/clock-core/FORMAT.md),
-// used only to preview formats on this page.
+import { DAYS, isoWeek, render } from './format.js';
 (function () {
   "use strict";
-
-  const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-  const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
-    "August", "September", "October", "November", "December"];
-  const pad = (n) => String(n).padStart(2, "0");
-
-  function isoWeek(date) {
-    const day = date.getDay() || 7;
-    const thursday = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate() + 4 - day));
-    const year = thursday.getUTCFullYear();
-    const week = Math.ceil(((thursday - Date.UTC(year, 0, 1)) / 86400000 + 1) / 7);
-    return { year, week, day };
-  }
-
-  function render(format, date) {
-    const iso = isoWeek(date);
-    const hour12 = date.getHours() % 12 || 12;
-    const tokens = {
-      Y: String(date.getFullYear()), y: pad(date.getFullYear() % 100),
-      G: String(iso.year), g: pad(iso.year % 100),
-      m: pad(date.getMonth() + 1), d: pad(date.getDate()),
-      H: pad(date.getHours()), I: pad(hour12),
-      M: pad(date.getMinutes()), S: pad(date.getSeconds()),
-      p: date.getHours() < 12 ? "AM" : "PM",
-      V: pad(iso.week), u: String(iso.day),
-      a: DAYS[iso.day - 1].slice(0, 3), A: DAYS[iso.day - 1],
-      b: MONTHS[date.getMonth()].slice(0, 3), B: MONTHS[date.getMonth()],
-      "%": "%",
-    };
-    return format.replace(/%(.?)/g, (match, token) => (token in tokens ? tokens[token] : match));
-  }
 
   // Hero: cycle through the presets on a live clock.
   const heroClock = document.getElementById("hero-clock");
