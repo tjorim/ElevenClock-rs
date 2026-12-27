@@ -6,9 +6,9 @@
 //! exception). The window procedure only queues values; [`CalendarPopup::service`]
 //! acts on them outside the callback, and a panic never unwinds across FFI.
 use super::{
-    BUTTON_FONT_PT, CAPTION_FONT_PT, CalendarColors, CalendarLayout, ClientRect, CloseCause,
-    DAY_FONT_PT, DayLine, Focus, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome,
-    handle_click, handle_key, header_title, place_popup,
+    CalendarColors, CalendarLayout, ClientRect, CloseCause, DayLine, Focus, HitTarget, Key,
+    POPUP_GAP_DIP, PopupOutcome, calendar_fonts, handle_click, handle_key, header_title,
+    place_popup,
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
     themes::CalendarStyle,
     tree::{Action, Snapshot, notices},
@@ -26,7 +26,7 @@ use crate::{
     theme::Rgb,
 };
 use clock_core::{
-    CalendarOptions, CompiledFormat, PhysicalRect, TextAlignment, TextStyle,
+    CalendarOptions, CalendarSpacing, CompiledFormat, PhysicalRect, TextAlignment, TextStyle,
     calendar::{CalendarState, DAYS_PER_WEEK, GRID_WEEKS},
 };
 use std::{
@@ -161,6 +161,7 @@ fn to_d2d_stroke_rect(r: ClientRect, stroke_px: f32) -> D2D_RECT_F {
 
 struct CalendarFormats {
     dpi: u32,
+    spacing: CalendarSpacing,
     font_generation: u64,
     /// The theme's font, if it names one.
     family: Option<Arc<str>>,
@@ -176,8 +177,10 @@ impl CalendarFormats {
     fn create(
         renderer: &Renderer,
         dpi: u32,
+        spacing: CalendarSpacing,
         family: Option<Arc<str>>,
     ) -> Result<Self, RenderError> {
+        let fonts = calendar_fonts(spacing);
         let make = |pt: u8, bold: bool, alignment: TextAlignment| {
             let px = font_size_px(pt, dpi).ok_or(RenderError::InvalidScale)?;
             let style = TextStyle {
@@ -190,9 +193,9 @@ impl CalendarFormats {
                 None => renderer.text_format(px, style),
             }
         };
-        let value = make(DAY_FONT_PT, false, TextAlignment::Left)?;
+        let value = make(fonts.day, false, TextAlignment::Left)?;
         renderer.trim_with_ellipsis(&value)?;
-        let header = make(HEADER_FONT_PT, true, TextAlignment::Left)?;
+        let header = make(fonts.header, true, TextAlignment::Left)?;
         // A theme's font may be wider than the fonts the layout was made for.
         if family.is_some() {
             renderer.trim_with_ellipsis(&header)?;
@@ -200,12 +203,13 @@ impl CalendarFormats {
         Ok(Self {
             value,
             dpi,
+            spacing,
             font_generation: renderer.font_generation(),
             header,
-            button: make(BUTTON_FONT_PT, false, TextAlignment::Center)?,
-            caption: make(CAPTION_FONT_PT, false, TextAlignment::Center)?,
-            day: make(DAY_FONT_PT, false, TextAlignment::Center)?,
-            day_bold: make(DAY_FONT_PT, true, TextAlignment::Center)?,
+            button: make(fonts.button, false, TextAlignment::Center)?,
+            caption: make(fonts.caption, false, TextAlignment::Center)?,
+            day: make(fonts.day, false, TextAlignment::Center)?,
+            day_bold: make(fonts.day, true, TextAlignment::Center)?,
             family,
         })
     }
@@ -309,13 +313,17 @@ impl CalendarSurface {
         &mut self,
         renderer: &Renderer,
         dpi: u32,
+        spacing: CalendarSpacing,
         family: Option<Arc<str>>,
     ) -> Result<(), RenderError> {
         let matching = self.formats.as_ref().is_some_and(|f| {
-            f.dpi == dpi && f.font_generation == renderer.font_generation() && f.family == family
+            f.dpi == dpi
+                && f.spacing == spacing
+                && f.font_generation == renderer.font_generation()
+                && f.family == family
         });
         if !matching {
-            self.formats = Some(CalendarFormats::create(renderer, dpi, family)?);
+            self.formats = Some(CalendarFormats::create(renderer, dpi, spacing, family)?);
         }
         Ok(())
     }
@@ -346,7 +354,8 @@ impl CalendarSurface {
         if self.painted.as_ref() == Some(&key) && self.target.is_some() {
             return Ok(false);
         }
-        self.ensure_formats(renderer, layout.dpi, style.font.clone())?;
+        let spacing = layout.options.spacing;
+        self.ensure_formats(renderer, layout.dpi, spacing, style.font.clone())?;
 
         for attempt in 0..2 {
             match self.draw(renderer, state, day, style.colors, layout, input) {
@@ -981,7 +990,11 @@ impl CalendarPopup {
             if d == 0 { BASE_DPI } else { d }
         };
         let mut dpi = query_dpi(window.hwnd);
-        let layout_for = |dpi| CalendarLayout::new(dpi, options).with_corners(style.corner_radius);
+        // In a smaller spacing than the chosen one where that does not fit.
+        let layout_for = |dpi| {
+            CalendarLayout::fitting(dpi, options, anchor, work_area)
+                .with_corners(style.corner_radius)
+        };
         let mut layout = layout_for(dpi);
         let mut bounds = place_popup(
             anchor,
@@ -1129,8 +1142,9 @@ impl CalendarPopup {
         if follow {
             self.state.select(today);
         }
-        let layout =
-            CalendarLayout::new(self.layout.dpi, options).with_corners(style.corner_radius);
+        let work_area = monitor_work_area(self.anchor)?;
+        let layout = CalendarLayout::fitting(self.layout.dpi, options, self.anchor, work_area)
+            .with_corners(style.corner_radius);
         if layout.options != self.layout.options {
             // What was under the pointer has moved, and the focused part may be gone.
             self.hover = None;
@@ -1138,7 +1152,7 @@ impl CalendarPopup {
             self.focus = self.focus.within(options);
         }
         if layout.size != self.layout.size {
-            self.place(layout.size)?;
+            self.place(layout.size, work_area)?;
         }
         self.layout = layout;
         self.style = style;
@@ -1150,10 +1164,10 @@ impl CalendarPopup {
     }
 
     /// Size the open window anew, still beside its anchor and in the work area.
-    fn place(&mut self, size: PixelSize) -> Result<(), RenderError> {
+    fn place(&mut self, size: PixelSize, work_area: PhysicalRect) -> Result<(), RenderError> {
         let bounds = place_popup(
             self.anchor,
-            monitor_work_area(self.anchor)?,
+            work_area,
             size,
             scale_dip(POPUP_GAP_DIP, self.layout.dpi),
         );
@@ -1655,29 +1669,24 @@ mod tests {
         assert!(SNAPSHOT.with_borrow(Option::is_none));
     }
 
-    /// 100%, 125%, 150% and 200%, comfortable and compact.
-    const SCALES: [(u32, bool); 8] = [
-        (96, false),
-        (120, false),
-        (144, false),
-        (192, false),
-        (96, true),
-        (120, true),
-        (144, true),
-        (192, true),
-    ];
+    /// 100%, 125%, 150% and 200%, in every spacing.
+    fn scales() -> impl Iterator<Item = (u32, CalendarSpacing)> {
+        [96, 120, 144, 192]
+            .into_iter()
+            .flat_map(|dpi| CalendarSpacing::ALL.map(|spacing| (dpi, spacing)))
+    }
 
     /// Lines too wide for the box are cut to it, with the ellipsis.
     #[test]
     fn a_long_day_stays_inside_its_box() {
         let renderer = Renderer::new().unwrap();
-        for (dpi, compact) in SCALES {
+        for (dpi, spacing) in scales() {
             let options = CalendarOptions {
-                compact,
+                spacing,
                 ..Default::default()
             };
             let rect = CalendarLayout::new(dpi, options).day_text.unwrap();
-            let formats = CalendarFormats::create(&renderer, dpi, None).unwrap();
+            let formats = CalendarFormats::create(&renderer, dpi, spacing, None).unwrap();
             let long = "Wednesday ".repeat(40);
             for text in [long.clone(), format!("{long}\n{long} \u{2026}")] {
                 let layout = renderer
@@ -1694,7 +1703,7 @@ mod tests {
                 assert!(
                     metrics.widthIncludingTrailingWhitespace <= rect.width() as f32
                         && metrics.height <= rect.height() as f32,
-                    "dpi={dpi} compact={compact}: {}x{} in {}x{}",
+                    "dpi={dpi} {spacing:?}: {}x{} in {}x{}",
                     metrics.widthIncludingTrailingWhitespace,
                     metrics.height,
                     rect.width(),
@@ -1708,15 +1717,15 @@ mod tests {
     #[test]
     fn every_label_fits_its_box_at_every_scale_and_spacing() {
         let renderer = Renderer::new().unwrap();
-        for (dpi, compact) in SCALES {
+        for (dpi, spacing) in scales() {
             let options = CalendarOptions {
-                compact,
+                spacing,
                 ..Default::default()
             };
             let layout = CalendarLayout::new(dpi, options);
             let [today_button, copy_button, day_text] =
                 [layout.today_button, layout.copy_button, layout.day_text].map(Option::unwrap);
-            let formats = CalendarFormats::create(&renderer, dpi, None).unwrap();
+            let formats = CalendarFormats::create(&renderer, dpi, spacing, None).unwrap();
             let mut labels = vec![
                 (&formats.button, "\u{2039}", layout.prev_button),
                 (&formats.button, "\u{203A}", layout.next_button),
@@ -1774,7 +1783,7 @@ mod tests {
                 assert!(
                     metrics.widthIncludingTrailingWhitespace <= rect.width() as f32
                         && metrics.height <= rect.height() as f32,
-                    "dpi={dpi} compact={compact} {text}: {}x{} in {}x{}",
+                    "dpi={dpi} {spacing:?} {text}: {}x{} in {}x{}",
                     metrics.widthIncludingTrailingWhitespace,
                     metrics.height,
                     rect.width(),

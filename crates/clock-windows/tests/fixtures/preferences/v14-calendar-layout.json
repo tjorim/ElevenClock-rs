@@ -16,7 +16,7 @@
   "cover_notifications": false,
   "cover_windows_clock": false,
   "app_calendar": true,
-  "calendar_compact": true,
+  "calendar_spacing": "compact",
   "calendar_hide_today": true,
   "calendar_hide_selected_day": true
 }
