@@ -14,6 +14,12 @@ const VALID: &str = r##"{
     "corner_radius": 8
 }"##;
 
+/// A color of the shared vectors.
+fn color(value: &str) -> Rgb {
+    let [_, r, g, b] = u32::from_str_radix(&value[1..], 16).unwrap().to_be_bytes();
+    Rgb::new(r, g, b)
+}
+
 fn file(name: &str) -> ThemeFileName {
     ThemeFileName::new(name).unwrap()
 }
@@ -507,7 +513,7 @@ mod shared_examples {
     }
 
     fn colors(value: &Value) -> ThemeColors {
-        let of = |field| color(text(&value[field]), field).unwrap();
+        let of = |field| color(text(&value[field]));
         ThemeColors {
             background: of("background"),
             text: of("text"),
@@ -548,7 +554,7 @@ mod shared_examples {
     fn assert_colors(colors: ThemeColors, example: &Value) {
         let about = example["about"].as_str().or(example["name"].as_str());
         let derived = colors.calendar_colors();
-        let expected = |field| color(text(&example[field]), field).unwrap();
+        let expected = |field| color(text(&example[field]));
         assert_eq!(
             derived.selected_text,
             expected("selected_text"),

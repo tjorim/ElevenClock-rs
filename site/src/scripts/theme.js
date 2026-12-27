@@ -1,5 +1,6 @@
 // The calendar theme file rules, without any DOM. The app is the authority:
-// crates/clock-windows/src/calendar/themes.rs (the file and its colors) and
+// crates/clock-core/src/theme.rs (names, colors, font and corners, which
+// template.js needs too), crates/clock-windows/src/calendar/themes.rs (the file) and
 // ThemeFileName in crates/clock-core/src/preferences.rs (the file name). Both are
 // tested against crates/clock-windows/tests/fixtures/theme-vectors.json.
 
