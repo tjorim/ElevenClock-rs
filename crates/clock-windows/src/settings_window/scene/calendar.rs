@@ -1,7 +1,7 @@
 //! The Calendar page: what a click does, and the ElevenClock calendar.
 use super::{
     Builder, Kind, Press, buttons, close_card, drop_row, edit, heading, message, open_card,
-    switch_row,
+    reopen_card, switch_row,
 };
 use crate::settings_window::{Font, Id};
 
@@ -43,7 +43,7 @@ pub(super) fn page(
         Id::Click,
         (
             "When you click the clock",
-            "Every clock does the same. A program that cannot be opened is told in the tray.",
+            "The same for every clock. If a program cannot be opened, the tray icon tells you.",
             'l',
         ),
         (&data.click, editable),
@@ -95,11 +95,19 @@ pub(super) fn page(
     for (id, title, hint, key, value) in [
         (Id::View, "View", "", 'V', &data.view),
         (Id::Spacing, "Spacing", "", 'p', &data.spacing),
-        (Id::Theme, "Theme", "", 't', &data.theme),
     ] {
         drop_row(b, (x, &mut y, width), id, (title, hint, key), (value, on));
     }
-    let card = open_card(b, x, &mut y, width);
+    // One card: the theme, where theme files go, and what is wrong with them.
+    let card = b.widgets.len();
+    drop_row(
+        b,
+        (x, &mut y, width),
+        Id::Theme,
+        ("Theme", "", 't'),
+        (&data.theme, on),
+    );
+    reopen_card(b, &mut y);
     buttons(
         b,
         (x + pad, &mut y, inner),
@@ -120,10 +128,10 @@ pub(super) fn page(
     close_card(b, card, &mut y);
     for (id, title, key, set) in [
         (Id::WeekNumbers, "Show week numbers", 'w', data.week_numbers),
-        (Id::TodayButton, "Today button", 'y', data.today_button),
+        (Id::TodayButton, "Show Today button", 'y', data.today_button),
         (
             Id::SelectedDay,
-            "Selected day and Copy",
+            "Show selected day and Copy",
             'd',
             data.selected_day,
         ),

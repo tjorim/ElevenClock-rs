@@ -68,7 +68,6 @@ impl PageData {
             (Content::Position(p), Id::Offset) => &p.x_offset.0,
             (Content::Position(p), Id::VerticalOffset) => &p.y_offset.0,
             (Content::Calendar(c), Id::Path) => &c.path,
-            (Content::General(g), Id::StartupInfo) => &g.startup.text,
             (Content::Support(s), Id::StatusInfo) => &s.status,
             (Content::Support(s), Id::Report) => &s.report,
             _ => return None,
@@ -172,7 +171,7 @@ const fn digits(of: Field) -> Field {
 }
 
 /// Every edit control of the window. The first two exist from the start.
-pub const FIELDS: [Field; 11] = [
+pub const FIELDS: [Field; 10] = [
     Field {
         multiline: true,
         mono: true,
@@ -185,7 +184,6 @@ pub const FIELDS: [Field; 11] = [
     digits(field(Id::ExtraWidth, "Extra width in pixels", 3)),
     field(Id::Offset, "Offset in pixels", 4),
     field(Id::VerticalOffset, "Vertical offset in pixels", 4),
-    text_box(Id::StartupInfo, "Startup status", false),
     text_box(Id::StatusInfo, "Status", false),
     text_box(Id::Report, "Report text", true),
 ];
@@ -374,7 +372,7 @@ const PREVIEW_HEIGHT: i32 = 86;
 /// With room above the taskbar, for a clock that is off it.
 const RAISED_PREVIEW_HEIGHT: i32 = 136;
 /// With the calendar above the taskbar.
-const CALENDAR_PREVIEW_HEIGHT: i32 = 300;
+const CALENDAR_PREVIEW_HEIGHT: i32 = 240;
 const CLOCK_HEIGHT: i32 = 48;
 /// The preview's taskbar: the usual height, between a line above and below that
 /// the clock's window must not cover.
@@ -534,6 +532,12 @@ fn open_card(b: &mut Builder<'_>, x: i32, y: &mut i32, width: i32) -> usize {
     );
     *y += b.px(10);
     card
+}
+
+/// Go on in the card that a row has just closed; `close_card` closes it again.
+fn reopen_card(b: &Builder<'_>, y: &mut i32) {
+    // Past the gap after the card, onto its lower padding.
+    *y -= b.px(4) + b.px(2);
 }
 
 fn close_card(b: &mut Builder<'_>, card: usize, y: &mut i32) {

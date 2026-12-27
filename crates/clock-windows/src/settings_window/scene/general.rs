@@ -1,5 +1,5 @@
 //! The General page: starting with Windows, template links and updates.
-use super::{Builder, Kind, Press, buttons, close_card, edit, message, open_card, switch_row};
+use super::{Builder, Kind, Press, buttons, close_card, message, open_card, switch_row};
 use crate::{
     settings_model::{RUNNING_TEXT, StartupView, UPDATE_POLICY_TEXT},
     settings_window::{Font, Id},
@@ -45,14 +45,17 @@ pub(super) fn page(b: &mut Builder<'_>, data: &GeneralData, x: i32, mut y: i32, 
     widget.on = data.startup.on;
     widget.enabled = data.startup.can_toggle;
     y += tall.max(b.px(32)) + b.px(8);
-    y += edit(
-        b,
+    let status = b.measure.block(&data.startup.text, Font::Small, inner);
+    b.add(
         Id::StartupInfo,
-        (x + pad, y, inner),
-        3,
+        Kind::Text {
+            font: Font::Small,
+            dim: false,
+        },
+        ClientRect::new(x + pad, y, inner, status),
         &data.startup.text,
-        true,
     );
+    y += status;
     if data.startup.can_repair {
         y += b.px(8);
         buttons(

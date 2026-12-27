@@ -717,7 +717,7 @@ function Test-General {
         $welcome = @(Get-Elements $window | Where-Object { $_.Current.Name -like 'Welcome to ElevenClock-rs.*' })
         Assert-Check 'the first start is welcomed' ($welcome.Count -ge 1)
         Capture-Looks $window 'general'
-        Assert-Page $window 'General' @('Start with Windows', 'Startup status', 'Repair', 'Open template links', $whatsNew, 'Check for updates automatically')
+        Assert-Page $window 'General' @('Start with Windows', 'Repair', 'Open template links', $whatsNew, 'Check for updates automatically')
         Click-Element $window 'Repair'
         Assert-Reported $window 'startup Repair' 'Repair acts at once'
         Click-Element $window 'Start with Windows'

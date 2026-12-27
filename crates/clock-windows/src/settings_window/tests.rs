@@ -1616,7 +1616,7 @@ fn the_startup_status_names_the_controls_this_window_has() {
         };
         let mut w = Window::with(host, controller());
         w.show(Page::General);
-        let text = w.data().field_text(Id::StartupInfo).unwrap().to_owned();
+        let text = w.scene().widget(Id::StartupInfo).unwrap().text.clone();
         assert!(!text.contains("checkbox"), "{text}");
         assert!(!text.contains("startup entry to "), "{text}");
     }

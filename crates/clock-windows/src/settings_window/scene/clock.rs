@@ -375,7 +375,7 @@ fn save_and_share(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wid
     y += b.label(
         (x + pad_x, y, inner),
         "Save this clock as",
-        "The format and font size. An existing name is replaced.",
+        "Keeps the format and font size, and replaces a clock of the same name.",
         Some(('e', Id::SaveName)),
     );
     y += b.px(8);
@@ -412,7 +412,7 @@ fn save_and_share(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wid
         width,
         (
             "Saved clocks",
-            "Load one with Start from a preset.",
+            "To load one, use Start from a preset.",
             Some(('l', Id::SavedList)),
         ),
         (drop + gap + delete, button),

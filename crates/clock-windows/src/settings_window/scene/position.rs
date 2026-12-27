@@ -42,7 +42,7 @@ pub(super) fn page(
         Id::OnLeft,
         (
             "Clock on the left",
-            "On a taskbar at the side of the screen: at its top end.",
+            "On a taskbar at the side of the screen, at the top.",
             'l',
         ),
         (data.on_left, editable && data.left_applies),
@@ -60,7 +60,7 @@ pub(super) fn page(
         Id::CoverClock,
         (
             "Cover the Windows clock",
-            "When your clock is not in its place.",
+            "Only when your clock is somewhere else.",
             'W',
         ),
         (data.cover_windows_clock, editable && data.cover_applies),

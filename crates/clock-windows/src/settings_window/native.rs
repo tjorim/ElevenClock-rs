@@ -2163,11 +2163,7 @@ fn create_edit(parent: HWND, field: &'static Field) -> Result<HWND, RenderError>
     if field.multiline {
         style |= ES_MULTILINE | ES_AUTOVSCROLL;
         if field.readonly {
-            style |= ES_READONLY;
-            // A short text such as the startup status needs no bar.
-            if field.id != Id::StartupInfo {
-                style |= WS_VSCROLL;
-            }
+            style |= ES_READONLY | WS_VSCROLL;
         } else {
             style |= ES_WANTRETURN;
         }
