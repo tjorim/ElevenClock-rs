@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
 
 pub mod calendar;
+pub mod popup;
 
 /// Same token help as Settings.
 pub const TOKEN_HELP: &str = "\

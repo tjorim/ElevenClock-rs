@@ -45,10 +45,11 @@ pub fn month_grid(year: i32, month: Month) -> MonthGrid {
             iso_week,
             days: days.try_into().unwrap(),
         });
-        if cursor.month() != month || cursor.year() != year {
-            if weeks.len() >= 4 && cursor.weekday() == Weekday::Monday {
-                break;
-            }
+        if (cursor.month() != month || cursor.year() != year)
+            && weeks.len() >= 4
+            && cursor.weekday() == Weekday::Monday
+        {
+            break;
         }
         if weeks.len() >= 6 {
             break;
