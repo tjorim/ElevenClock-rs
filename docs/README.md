@@ -46,6 +46,7 @@ renders them, with relative links rewritten to the published pages, and
 | Managed launcher that deploys a local copy from a central source | [`0004-managed-launcher.md`](adr/0004-managed-launcher.md) |
 | `time` for date/time values, with in-house format tokens | [`0005-date-time-library.md`](adr/0005-date-time-library.md) |
 | Calendar pop-up drawn by the app | [`0006-calendar-popup.md`](adr/0006-calendar-popup.md) |
+| Settings window drawn by the app | [`0007-settings-window.md`](adr/0007-settings-window.md) |
 
 Screenshots used by a design file live next to it, in [`design/images/`](design/images).
 Docs describe the app as it is now, except [`whats-new.md`](whats-new.md). Verification logs, screenshots and dated run records
