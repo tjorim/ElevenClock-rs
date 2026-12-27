@@ -218,6 +218,9 @@ impl Render for SettingsPage {
                 this.child(
                     div()
                         .id("format-error")
+                        // Plain text is not in the accessibility tree without a role and name.
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
                         .text_color(cx.theme().danger)
                         .child(error),
                 )

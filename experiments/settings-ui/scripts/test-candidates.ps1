@@ -177,11 +177,13 @@ function Get-Controls([IntPtr]$Window) {
 
 function Test-Keyboard($Run) {
     $result = [ordered]@{ foreground = [Desk]::Activate($Run.Window) }
+    $getFont = { ($uia::FromHandle($Run.Window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'Font family*' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit } | ForEach-Object { Get-Text $_ }) -join ' | ' }
     $controls = @(Get-Controls $Run.Window)
     $result.controls = @($controls | ForEach-Object { "$($_.Type): $($_.Name)" })
     $result.unnamed = @($controls | Where-Object { $_.Focusable -and -not $_.Name } | ForEach-Object { $_.Type })
 
     $editor = $controls | Where-Object { $_.Type -in 'Edit', 'Document' -and $_.Name -like 'Format*' } | Select-Object -First 1
+    if (-not $result.foreground) { $result.typing = 'not tested: the window did not get the keyboard'; return $result }
     if (-not $editor) { $result.typing = 'format editor not found by name'; return $result }
     $editor.Element.SetFocus()
     Start-Sleep -Milliseconds 200
@@ -195,6 +197,7 @@ function Test-Keyboard($Run) {
     $result.typing = $result.previewText -match 'Now: \d{4}-\d\d'
 
     $order = @()
+    $result.fontBeforeTab = & $getFont
     $before = Get-Text $editor.Element
     for ($i = 0; $i -lt 14; $i++) {
         [Windows.Forms.SendKeys]::SendWait('{TAB}')
@@ -203,6 +206,8 @@ function Test-Keyboard($Run) {
         $order += "$($focused.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''): $($focused.Current.Name)"
     }
     $result.tabOrder = $order
+    $result.fontAfterTab = & $getFont
+    $result.foregroundKept = [Desk]::GetForegroundWindow() -eq $Run.Window
     $result.tabLeavesEditor = @($order | Where-Object { $_ -notlike '*: Format*' }).Count -gt 0 -and (Get-Text $editor.Element) -eq $before
 
     $editor.Element.SetFocus()
@@ -217,11 +222,23 @@ function Test-Keyboard($Run) {
 $session = (Get-Process -Id $PID).SessionId
 Get-Process -Name UserOOBEBroker, CloudExperienceHostBroker, CloudExperienceHost -ErrorAction SilentlyContinue |
     Where-Object SessionId -eq $session | Stop-Process -Force
-Start-Sleep -Seconds 1
+Start-Sleep -Seconds 2
+$setup = @()
+foreach ($i in 1..10) {
+    [uint32]$ownerId = 0
+    [Desk]::GetWindowThreadProcessId([Desk]::GetForegroundWindow(), [ref]$ownerId) | Out-Null
+    $owner = (Get-Process -Id $ownerId -ErrorAction SilentlyContinue).ProcessName
+    $setup += "$owner"
+    if ($owner -notmatch 'OOBE|Privacy|WWAHost|CloudExperience') { break }
+    # Accept the defaults of this throwaway profile; if that is not enough, end the host.
+    if ($i -le 6) { [Windows.Forms.SendKeys]::SendWait('{ENTER}') } else { Stop-Process -Id $ownerId -Force }
+    Start-Sleep -Milliseconds 1500
+}
 $os = Get-CimInstance Win32_OperatingSystem
 $report = [ordered]@{
     os = "$($os.Caption) $($os.Version) $($os.OSArchitecture)"
     display = [Desk]::Enlarge()
+    firstRunSetup = $setup
     candidates = [ordered]@{}
 }
 Start-Sleep -Seconds 1
@@ -267,9 +284,11 @@ foreach ($name in $Only) {
             $cases.plainNoTitleBar = @('--no-title-bar')
         }
         $result.close = [ordered]@{}
+        $result.closeForeground = [ordered]@{}
         foreach ($case in $cases.Keys) {
             $result.close[$case] = @(for ($i = 0; $i -lt $CloseRuns; $i++) {
                 $run = Start-Candidate $name $cases[$case]
+                if ([Desk]::GetForegroundWindow() -eq $run.Window) { $result.closeForeground[$case] = 1 + [int]$result.closeForeground[$case] }
                 if ($i -eq 0) { Save-Screen "$name-close-$case" $run.Window }
                 Close-Candidate $run
             })
@@ -283,11 +302,11 @@ foreach ($name in $Only) {
 }
 
 $lines = @("### Settings experiment checks", "", "$($report.os), display $($report.display)", "",
-    '| Candidate | Starts | Typing | Tab leaves editor | Error shown | Unnamed controls | Close exit codes |', '| --- | --- | --- | --- | --- | --- | --- |')
+    '| Candidate | Starts | Typing | Tab leaves editor | Error shown | Unnamed controls | Font after Tab | Close exit codes (in front) |', '| --- | --- | --- | --- | --- | --- | --- | --- |')
 foreach ($name in $report.candidates.Keys) {
     $r = $report.candidates[$name]
-    $close = if ($r.close) { ($r.close.Keys | ForEach-Object { "${_}: " + (($r.close[$_] | Group-Object | ForEach-Object { "$($_.Name) ×$($_.Count)" }) -join ', ') }) -join '<br>' } else { $r.exit }
-    $lines += "| $name | $($r.starts) | $($r.keyboard.typing) | $($r.keyboard.tabLeavesEditor) | $($r.keyboard.errorShown) | $(@($r.keyboard.unnamed) -join ', ') | $close $($r.error) |"
+    $close = if ($r.close) { ($r.close.Keys | ForEach-Object { "${_}: " + (($r.close[$_] | Group-Object | ForEach-Object { "$($_.Name) ×$($_.Count)" }) -join ', ') + " ($([int]$r.closeForeground[$_]) in front)" }) -join '<br>' } else { $r.exit }
+    $lines += "| $name | $($r.starts) | $($r.keyboard.typing) | $($r.keyboard.tabLeavesEditor) | $($r.keyboard.errorShown) | $(@($r.keyboard.unnamed) -join ', ') | $($r.keyboard.fontBeforeTab) → $($r.keyboard.fontAfterTab) | $close $($r.error) |"
 }
 $lines | Tee-Object -FilePath (Join-Path $OutputDirectory 'checks.md')
 if ($env:GITHUB_STEP_SUMMARY) { $lines | Add-Content $env:GITHUB_STEP_SUMMARY }

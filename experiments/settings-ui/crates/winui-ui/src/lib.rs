@@ -151,6 +151,7 @@ impl Component for SettingsPage {
                 .into(),
             ComboBox::new()
                 .header("Font family list")
+                .automation_name("Font family list")
                 .items_source(fonts)
                 .is_editable(true)
                 .selected_index(font_index)
