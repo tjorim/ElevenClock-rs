@@ -33,8 +33,9 @@ install it yourself as well.
 
 ### Use the portable ZIP
 
-If your browser or your organization blocks the installer, download the portable ZIP from
-the same release. Extract it to a folder that you can write to, and open
+If your browser or your organization blocks the installer, download
+`ElevenClock-rs-…-x64-portable.zip` from the same release. Right-click it, choose
+**Extract All**, and pick a folder of your own, such as one under **Documents**. Then open
 `elevenclock-rs.exe` in the `ElevenClock-rs` folder.
 
 ### Start with Windows
@@ -53,6 +54,8 @@ Choose **Apply** or **OK** to use your changes. **Cancel** discards them.
 choose **Apply** or **OK**. Closing the window leaves your clock running.
 
 ## Set the format
+
+The format says what your clock shows.
 
 1. On the **Date and time** page, choose a **Preset**, for example *ISO week date*, which
    shows `2642.2` for Tuesday of week 42 in 2026.
@@ -131,8 +134,8 @@ format of one or two lines.
 
 **To use a link:**
 
-1. Choose **Open in ElevenClock-rs** on the web page. Or paste the link into
-   **Template link** on the **Templates** page.
+1. Open the link, and on the web page choose **Open in ElevenClock-rs**. Or paste the link
+   into **Template link** on the **Templates** page.
 2. Choose **Review template**. Your clock does not change yet.
 3. Choose **Apply** when it looks right.
 
