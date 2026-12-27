@@ -126,20 +126,14 @@ public static class SettingsEvidence {
         if (ChangeDisplaySettingsExW(null, ref mode, IntPtr.Zero, 0, IntPtr.Zero) != 0)
             throw new InvalidOperationException("Display mode change failed");
     }
-}
-'@
-# On its own: naming an assembly leaves out the ones that are there by default.
-Add-Type -ReferencedAssemblies Accessibility @'
-using System;
-using System.Runtime.InteropServices;
-public static class SettingsAccessible {
-    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
-    // The name a screen reader takes for a standard control.
+    // The name a screen reader takes for a standard control. Through IDispatch, so
+    // that no assembly has to be named.
+    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IDispatch)] out object accessible);
     public static string Name(IntPtr window) {
-        Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-        Accessibility.IAccessible accessible;
+        var iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+        object accessible;
         Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(window, 0xfffffffc, ref iid, out accessible));
-        return accessible.get_accName(0);
+        return (string)accessible.GetType().InvokeMember("accName", System.Reflection.BindingFlags.GetProperty, null, accessible, new object[] { 0 });
     }
 }
 '@
@@ -286,7 +280,7 @@ function Test-Keyboard {
             ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.ClassName)" })
         Assert-Check 'every focusable control has a name' ($unnamed.Count -eq 0) ($unnamed -join ', ')
         $edits = Get-Edits $window
-        $names = @([SettingsAccessible]::Name($edits.Format), [SettingsAccessible]::Name($edits.Size))
+        $names = @([SettingsEvidence]::Name($edits.Format), [SettingsEvidence]::Name($edits.Size))
         Assert-Check 'the text fields are named' ($names[0] -eq 'Format' -and $names[1] -eq 'Maximum font size in points') ($names -join ' | ')
         $context.observed.editFields = @($edits.Format, $edits.Size | ForEach-Object {
                 $element = [Windows.Automation.AutomationElement]::FromHandle($_)
