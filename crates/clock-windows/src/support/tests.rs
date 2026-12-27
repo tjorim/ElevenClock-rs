@@ -665,7 +665,7 @@ fn a_theme_that_cannot_be_read_leaves_no_file_name_or_path_in_the_report() {
         "calendar theme not used, following the clock: a field is missing, unknown or \
          repeated, or has the wrong kind of value"
     );
-    for secret in ["Private", ".json", &directory.path().to_string_lossy()] {
-        assert!(!text.contains(secret), "{secret} leaked:\n{text}");
+    for hidden in ["Private", ".json", &directory.path().to_string_lossy()] {
+        assert!(!text.contains(hidden), "{hidden} is in the report:\n{text}");
     }
 }
