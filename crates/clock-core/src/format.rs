@@ -143,9 +143,17 @@ const MONTHS: [&str; 12] = [
 fn weekday_index(weekday: time::Weekday) -> usize {
     usize::from(weekday.number_days_from_monday())
 }
+/// English full weekday name, as `%A` renders it.
+pub fn weekday_name(weekday: time::Weekday) -> &'static str {
+    WEEKDAYS[weekday_index(weekday)]
+}
 /// English three-letter weekday name, as `%a` renders it.
 pub fn weekday_abbreviation(weekday: time::Weekday) -> &'static str {
     &WEEKDAYS[weekday_index(weekday)][..3]
+}
+/// English full month name, as `%B` renders it.
+pub fn month_name(month: time::Month) -> &'static str {
+    MONTHS[month as usize - 1]
 }
 /// English three-letter month name, as `%b` renders it.
 pub fn month_abbreviation(month: time::Month) -> &'static str {
