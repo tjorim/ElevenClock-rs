@@ -179,6 +179,18 @@ impl CalendarTheme {
     }
 }
 
+/// How tightly the ElevenClock calendar is spaced and which of its parts it
+/// shows. The default is comfortable, with everything shown.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct CalendarOptions {
+    /// Smaller cells and gaps.
+    pub compact: bool,
+    /// Leave out the Today button.
+    pub hide_today: bool,
+    /// Leave out the selected day in the clock format and its Copy button.
+    pub hide_selected_day: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preferences {
     pub format: String,
@@ -200,6 +212,8 @@ pub struct Preferences {
     pub click_action: ClickAction,
     /// The colors of the ElevenClock calendar.
     pub calendar_theme: CalendarTheme,
+    /// The spacing and parts of the ElevenClock calendar.
+    pub calendar_options: CalendarOptions,
     /// Phase 5b: grow the overlay right across the notification area so the
     /// strip reads clean. A click on the covered strip opens the notification
     /// center; Show Desktop is never covered.
@@ -248,6 +262,7 @@ impl Default for Preferences {
             font_family: None,
             click_action: ClickAction::default(),
             calendar_theme: CalendarTheme::default(),
+            calendar_options: CalendarOptions::default(),
             extra_width_dip: 0,
             x_offset_dip: 0,
             clock_on_left: false,
@@ -405,6 +420,9 @@ impl ValidatedPreferences {
     }
     pub fn calendar_theme(&self) -> &CalendarTheme {
         &self.draft.calendar_theme
+    }
+    pub fn calendar_options(&self) -> CalendarOptions {
+        self.draft.calendar_options
     }
     pub fn cover_notifications(&self) -> bool {
         self.draft.cover_notifications

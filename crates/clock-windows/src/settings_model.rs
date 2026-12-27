@@ -21,9 +21,10 @@ use crate::{
 };
 use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
-    CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX, FontColor,
-    FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError, TextAlignment,
-    TextStyle, Theme, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
+    CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
+    FontColor, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError,
+    TextAlignment, TextStyle, Theme, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX,
+    format::PRESETS,
 };
 use std::ops::Range;
 use time::{Date, Month, OffsetDateTime, UtcOffset};
@@ -93,6 +94,8 @@ pub struct Draft {
     pub click_path: String,
     /// The ElevenClock calendar's colors.
     pub calendar_theme: CalendarTheme,
+    /// The ElevenClock calendar's spacing and parts.
+    pub calendar_options: CalendarOptions,
     /// Extra clock width in 96-DPI pixels, as typed.
     pub extra_width: String,
     /// Horizontal clock offset in 96-DPI pixels, as typed.
@@ -133,6 +136,7 @@ impl Draft {
                 ClickAction::Calendar | ClickAction::AppCalendar => String::new(),
             },
             calendar_theme: preferences.calendar_theme.clone(),
+            calendar_options: preferences.calendar_options,
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
             clock_on_left: preferences.clock_on_left,
@@ -193,6 +197,7 @@ impl Draft {
                 ClickChoice::Launch => ClickAction::Launch(self.click_path.clone()),
             },
             calendar_theme: self.calendar_theme.clone(),
+            calendar_options: self.calendar_options,
             extra_width_dip: self.extra_width().ok()?,
             x_offset_dip: self.x_offset().ok()?,
             clock_on_left: self.clock_on_left,
@@ -217,6 +222,7 @@ impl Draft {
             && self.click == other.click
             && self.click_path.trim() == other.click_path.trim()
             && self.calendar_theme == other.calendar_theme
+            && self.calendar_options == other.calendar_options
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.font_size == other.font_size,
@@ -405,6 +411,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_calendar_theme(&mut self, theme: CalendarTheme) {
         self.draft.calendar_theme = theme;
+    }
+    pub fn set_calendar_options(&mut self, options: CalendarOptions) {
+        self.draft.calendar_options = options;
     }
     pub fn set_click_path(&mut self, text: &str) {
         self.draft.click_path = text.to_owned();
@@ -1359,6 +1368,28 @@ mod tests {
         ));
         c.reset_to_defaults();
         assert_eq!(c.draft().calendar_theme, CalendarTheme::FollowClock);
+    }
+
+    #[test]
+    fn the_calendar_layout_is_applied_with_the_other_settings() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        let options = CalendarOptions {
+            compact: true,
+            hide_today: true,
+            hide_selected_day: true,
+        };
+        c.set_calendar_options(options);
+        assert!(c.is_dirty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert_eq!(applied.calendar_options(), options);
+        assert_eq!(c.draft().calendar_options, options);
+        assert!(!c.is_dirty());
+        c.reset_to_defaults();
+        assert_eq!(c.draft().calendar_options, CalendarOptions::default());
+        assert!(c.is_dirty());
     }
 
     #[test]

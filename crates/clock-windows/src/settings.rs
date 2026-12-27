@@ -29,8 +29,8 @@ use crate::{
     update_policy,
 };
 use clock_core::{
-    CalendarTheme, ClockLocation, FontColor, Monitors, TextAlignment, Theme, format::PRESETS,
-    template::TemplateError,
+    CalendarOptions, CalendarTheme, ClockLocation, FontColor, Monitors, TextAlignment, Theme,
+    format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -113,6 +113,9 @@ const ID_CLICK_APP_CALENDAR: i32 = 1318;
 const ID_CALENDAR_THEME: i32 = 1329;
 const ID_THEMES_FOLDER: i32 = 1330;
 const ID_THEME_NOTICE: i32 = 1331;
+const ID_CALENDAR_COMPACT: i32 = 1350;
+const ID_CALENDAR_TODAY: i32 = 1351;
+const ID_CALENDAR_DAY: i32 = 1352;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -1089,6 +1092,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 control(dialog, PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
                 draft.click == ClickChoice::AppCalendar,
             );
+            // Stored as what is hidden, asked as what is shown.
+            let calendar = draft.calendar_options;
+            for (id, on) in [
+                (ID_CALENDAR_COMPACT, calendar.compact),
+                (ID_CALENDAR_TODAY, !calendar.hide_today),
+                (ID_CALENDAR_DAY, !calendar.hide_selected_day),
+            ] {
+                checked(control(dialog, PAGE_INTERACTION, id), on);
+            }
             checked(
                 control(dialog, PAGE_POSITION, ID_COVER),
                 draft.cover_notifications,
@@ -1161,6 +1173,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_CALENDAR_THEME),
+            (PAGE_INTERACTION, ID_CALENDAR_COMPACT),
+            (PAGE_INTERACTION, ID_CALENDAR_TODAY),
+            (PAGE_INTERACTION, ID_CALENDAR_DAY),
             (PAGE_POSITION, ID_COVER),
             (PAGE_POSITION, ID_SECOND_CLOCK),
             (PAGE_POSITION, ID_EXTRA_WIDTH),
@@ -1171,8 +1186,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         ] {
             enable(dialog, control(dialog, page_id, id), editable);
         }
-        // The path field and the theme list follow their radio buttons.
-        self.enable_calendar_theme(dialog);
+        // The path field and the calendar's controls follow their radio buttons.
+        self.enable_calendar_choices(dialog);
         self.show_themes(dialog);
         let launch_on = self.controller.draft().click == ClickChoice::Launch && editable;
         enable(
@@ -1542,15 +1557,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
     }
 
-    /// The list only matters while the ElevenClock calendar is chosen.
-    fn enable_calendar_theme(&self, dialog: HWND) {
+    /// The theme and layout only matter while the ElevenClock calendar is chosen.
+    fn enable_calendar_choices(&self, dialog: HWND) {
         let on = self.controller.draft().click == ClickChoice::AppCalendar
             && !self.controller.saving_blocked();
-        enable(
-            dialog,
-            control(dialog, PAGE_INTERACTION, ID_CALENDAR_THEME),
-            on,
-        );
+        for id in [
+            ID_CALENDAR_THEME,
+            ID_CALENDAR_COMPACT,
+            ID_CALENDAR_TODAY,
+            ID_CALENDAR_DAY,
+        ] {
+            enable(dialog, control(dialog, PAGE_INTERACTION, id), on);
+        }
     }
 
     /// Create the themes folder if need be, and show it. The user asked for both.
@@ -2221,7 +2239,23 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         control(dialog, PAGE_INTERACTION, ID_CLICK_BROWSE),
                         launch && editable,
                     );
-                    self.enable_calendar_theme(dialog);
+                    self.enable_calendar_choices(dialog);
+                    edited(self, runtime);
+                }
+                (ID_CALENDAR_COMPACT | ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
+                    let on = |id| {
+                        send(
+                            control(dialog, PAGE_INTERACTION, id),
+                            BM_GETCHECK as u32,
+                            0,
+                            0,
+                        ) == 1
+                    };
+                    self.controller.set_calendar_options(CalendarOptions {
+                        compact: on(ID_CALENDAR_COMPACT),
+                        hide_today: !on(ID_CALENDAR_TODAY),
+                        hide_selected_day: !on(ID_CALENDAR_DAY),
+                    });
                     edited(self, runtime);
                 }
                 (ID_CALENDAR_THEME, code) if code == CBN_SELCHANGE as u32 => {

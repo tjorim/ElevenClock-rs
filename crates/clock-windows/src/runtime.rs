@@ -38,9 +38,10 @@ use crate::{
     theme::{AppearanceTracker, SystemAppearance},
 };
 use clock_core::{
-    CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy, Effect, Event,
-    FontColor, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State,
-    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, Theme, ValidatedPreferences, reduce,
+    CalendarOptions, CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy,
+    Effect, Event, FontColor, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration,
+    State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, Theme, ValidatedPreferences,
+    reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -350,6 +351,8 @@ pub struct PopupLook {
     pub format: CompiledFormat,
     /// The chosen theme. A theme file is read by the platform, once per opening.
     pub calendar_theme: CalendarTheme,
+    /// Spacing and parts.
+    pub calendar_options: CalendarOptions,
 }
 
 /// Which of a taskbar's overlay windows was clicked.
@@ -1744,6 +1747,7 @@ impl<P: Platform> Runtime<P> {
             background_color: self.state().preferences().background_color(),
             format: self.state().preferences().format().clone(),
             calendar_theme: self.state().preferences().calendar_theme().clone(),
+            calendar_options: self.state().preferences().calendar_options(),
         }
     }
 
@@ -1780,8 +1784,8 @@ impl<P: Platform> Runtime<P> {
     }
 
     /// Close the pop-up once it is no longer the chosen action or its clock is no
-    /// longer where it was opened, and redraw it when the date, appearance or
-    /// clock format changed. The clock timer already wakes at midnight, so the
+    /// longer where it was opened, and redraw it when the date, appearance,
+    /// layout or clock format changed. The clock timer already wakes at midnight, so the
     /// pop-up needs no timer of its own.
     fn sync_popup(&mut self) {
         let Some(popup) = self.popup.clone() else {

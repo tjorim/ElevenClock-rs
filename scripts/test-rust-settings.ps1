@@ -294,7 +294,7 @@ try {
     foreach ($id in 1100, 1102, 1003, 1104, 1105, 1, 2) { Assert ((Control $window 0 $id) -ne [IntPtr]::Zero) "Missing main control $id" }
     foreach ($id in 1201, 1202, 1203, 1204, 1205) { Assert ((Control $window $PAGE.Date $id) -ne [IntPtr]::Zero) "Missing Date and time control $id" }
     foreach ($id in 1301, 1302, 1303, 1304, 1305, 1306, 1319, 1309, 1310, 1340, 1341, 1342) { Assert ((Control $window $PAGE.Appearance $id) -ne [IntPtr]::Zero) "Missing Appearance control $id" }
-    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
+    foreach ($id in 1312, 1313, 1314, 1315, 1316, 1318, 1329, 1330, 1331, 1350, 1351, 1352) { Assert ((Control $window $PAGE.Interaction $id) -ne [IntPtr]::Zero) "Missing Interaction control $id" }
     foreach ($id in 1317, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328) { Assert ((Control $window $PAGE.Position $id) -ne [IntPtr]::Zero) "Missing Position control $id" }
     Assert ((Control $window $PAGE.Startup 1401) -ne [IntPtr]::Zero) 'Missing Startup page'
     Assert ((Control $window $PAGE.Support 1501) -ne [IntPtr]::Zero) 'Missing Support page'
@@ -421,6 +421,9 @@ try {
     Show-Page $window 5
     $combo = Control $window $PAGE.Interaction 1329
     Assert (-not [SettingsNative]::IsWindowEnabled($combo)) 'The theme list must be disabled for the Windows calendar'
+    foreach ($id in 1350, 1351, 1352) {
+        Assert (-not [SettingsNative]::IsWindowEnabled((Control $window $PAGE.Interaction $id))) "Calendar layout control $id must be disabled for the Windows calendar"
+    }
     Click (Control $window $PAGE.Interaction 1318)
     Wait-Until { [SettingsNative]::IsWindowEnabled($combo) } 'The ElevenClock calendar must enable the theme list'
     Assert ([SettingsNative]::AccessibleName($combo) -like 'Calendar theme*') "Theme list is named '$([SettingsNative]::AccessibleName($combo))'"
@@ -451,10 +454,54 @@ try {
     # Tab order of the page, with Apply disabled again.
     Foreground $window
     [SettingsNative]::SendMessageW($window, 0x0028, (Control $window 0 1100), [IntPtr]1) | Out-Null
-    $themeOrder = 1100, 1318, 1329, 1330, 1003, 1104, 1, 2
+    $themeOrder = 1100, 1318, 1329, 1330, 1350, 1351, 1352, 1003, 1104, 1, 2
     $visited = @(Focused-Id $window)
     1..($themeOrder.Count - 1) | ForEach-Object { Press 9; $visited += Focused-Id $window }
     Assert (($visited -join ',') -eq ($themeOrder -join ',')) "Interaction Tab order was $($visited -join ',')"
+
+    # The layout: comfortable with both parts shown at first, saved when changed,
+    # shown again after reopening, and left out of the file when changed back.
+    function Layout-Checks {
+        @(1350, 1351, 1352 | ForEach-Object {
+            [SettingsNative]::SendMessageW((Control $window $PAGE.Interaction $_), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() # BM_GETCHECK
+        }) -join ''
+    }
+    function Toggle-Layout { foreach ($id in 1350, 1351, 1352) { Click (Control $window $PAGE.Interaction $id) } }
+    foreach ($control in @(@(1350, 'Compact spacing*'), @(1351, 'Show Today button*'), @(1352, 'Show selected day and Copy*'))) {
+        $box = Control $window $PAGE.Interaction $control[0]
+        Assert ([SettingsNative]::IsWindowEnabled($box)) "The ElevenClock calendar must enable control $($control[0])"
+        Assert ([SettingsNative]::AccessibleName($box) -like $control[1]) "Control $($control[0]) is named '$([SettingsNative]::AccessibleName($box))'"
+    }
+    Assert ((Layout-Checks) -eq '011') "The default layout shows as $(Layout-Checks)"
+    # The three fit beside each other: inside the window, apart, and with room for
+    # the box and the label in the dialog's font (9 pt).
+    $scale = [SettingsNative]::GetDpiForWindow($window) / 96
+    $font = New-Object Drawing.Font 'Segoe UI Variable Text', ([single](12 * $scale)), ([Drawing.GraphicsUnit]::Pixel)
+    $frame = New-Object SettingsNative+Rect
+    Assert ([SettingsNative]::GetWindowRect($window, [ref]$frame)) 'Could not measure Settings window'
+    $right = $frame.Left
+    foreach ($id in 1350, 1351, 1352) {
+        $box = Control $window $PAGE.Interaction $id
+        $area = New-Object SettingsNative+Rect
+        Assert ([SettingsNative]::GetWindowRect($box, [ref]$area)) "Could not measure control $id"
+        $label = [SettingsNative]::Text($box).Replace('&', '')
+        $needed = [Windows.Forms.TextRenderer]::MeasureText($label, $font, [Drawing.Size]::Empty, [Windows.Forms.TextFormatFlags]::NoPadding).Width + 18 * $scale
+        Assert ($area.Right - $area.Left -ge $needed) "'$label' is clipped: $($area.Right - $area.Left) px, needs $([int]$needed)"
+        Assert ($area.Left -ge $right -and $area.Right -le $frame.Right) "'$label' overlaps its neighbour or leaves the window"
+        $right = $area.Right
+    }
+    $font.Dispose()
+    Toggle-Layout
+    Click (Control $window 0 1105)
+    foreach ($field in 'calendar_compact', 'calendar_hide_today', 'calendar_hide_selected_day') {
+        Assert-Saved "`"$field`"\s*:\s*true" "$field was not persisted"
+    }
+    Restart-Settings
+    Assert ((Layout-Checks) -eq '100') "The saved layout shows as $(Layout-Checks)"
+    Capture-Window $window 'calendar-layout.png'
+    Toggle-Layout
+    Click (Control $window 0 1105)
+    Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_compact|calendar_hide' } 'The default layout was not saved'
 
     # The button creates a missing folder and shows it.
     Remove-Item -LiteralPath $themes -Recurse -Force
@@ -475,7 +522,7 @@ try {
     Click (Control $window 0 1105)
     Wait-Until { (Get-Content $preferences -Raw) -notmatch 'calendar_theme|app_calendar' } 'The default calendar was not saved'
     Show-Page $window 0
-    $steps.calendarTheme = 'Lazy folder reading, theme file and built-in choice, broken files named, Tab order and the folder button passed'
+    $steps.calendarTheme = 'Lazy folder reading, theme file and built-in choice, broken files named, layout choices, Tab order and the folder button passed'
 
     # 8-background. The clock's custom background: chosen in the Windows color
     #     dialog like the text color, saved, and seen on the real clock.
