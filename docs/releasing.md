@@ -73,7 +73,7 @@ cargo build -p clock-app --release --target x86_64-pc-windows-msvc --locked
 
 This is not a byte-for-byte reproducibility guarantee.
 
-Rules for the artifacts, enforced by `scripts/rust-release.py`:
+Rules for the artifacts (the build gates are in `scripts/rust-release.py`):
 
 - The managed ZIP stores the app as `elevenclock-rs.data`, so nobody runs it from the
   share. There is no managed installer. The launcher is only in the managed ZIP, and has no
@@ -103,6 +103,8 @@ shortcut to the user's Start menu. The startup value is **`ElevenClockRust`**.
   deletion; private data and unowned files stay. It removes the Run and StartupApproved
   values only when the command is the quoted installed executable plus `--startup`. Portable
   copies' values and `elevenClock` are left alone. Updates keep the opt-in at the same path.
+- Setup registers the `elevenclock:` template links unless another copy or program owns
+  them, and uninstall removes them only when they open the installed app.
 - The launcher uses the same install folder, and the two never manage it together: setup
   refuses when `elevenclock-rs-launcher.exe` is there, the uninstaller's file list never
   includes the launcher, and the launcher refuses when the installer's uninstall entry
@@ -135,8 +137,8 @@ why it works in that order. The rules to keep:
   launcher, its `.old` copy, `source.txt`, `template-links.txt` and staged or temporary
   copies with the launcher's exact naming. A portable folder is never changed or deleted.
 - Startup and template links move only if the value is exactly the quoted path of the local
-  launcher or of an `elevenclock-rs.exe` (plus `--startup` for startup). Nothing is created,
-  and an entry turned off in Windows stays off.
+  launcher or of an `elevenclock-rs.exe`, with its own argument. Setup never turns startup
+  on, and an entry turned off in Windows stays off.
 - A switch that fails before the new files are in place leaves the old copy usable. An
   incomplete one exits with code 20, and a second run finishes it.
 
