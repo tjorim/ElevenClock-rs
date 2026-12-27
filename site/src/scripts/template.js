@@ -1,4 +1,7 @@
-// Version 1 presentation contract shared with clock-core::template.
+// Share links, the same as in the app: version 1 (clock-core::template) carries
+// the clock, version 2 (clock-core::design) the calendar as well.
+import { BUILT_INS, COLOR_FIELDS, CORNER_RADIUS_MAX, checkName, checkColor, checkFont } from './theme.js';
+
 export const WEB_PREFIX = 'https://tjorim.github.io/ElevenClock-rs/#';
 export const APP_PREFIX = 'elevenclock://template?';
 export const TOKENS = {
@@ -41,24 +44,143 @@ export function templateLinks(value) {
   const query = `1&format=${encode(t.format)}&font=${t.font}&theme=taskbar`;
   return { web: `${WEB_PREFIX}template=${query}`, app: `${APP_PREFIX}v=${query}` };
 }
-export function parseTemplateLink(link) {
-  if (new TextEncoder().encode(link).length > 4096) throw Error('This template link is too long.');
+const MAX_LINK_BYTES = 4096;
+const byteLength = text => new TextEncoder().encode(text).length;
+const ENCODED = /^(?:[A-Za-z0-9_.~+\-]|%[\da-f]{2})*$/i;
+const decode = raw => {
+  if (!ENCODED.test(raw)) throw Error('Invalid template fields.');
+  return decodeURIComponent(raw.replace(/\+/g, ' '));
+};
+// The part after a supported prefix, and the name of its version field.
+function splitPrefix(link) {
   let query, version;
   if (link.startsWith(WEB_PREFIX)) { query = link.slice(WEB_PREFIX.length); version = 'template'; }
   else if (link.startsWith(APP_PREFIX)) { query = link.slice(APP_PREFIX.length); version = 'v'; }
   else if (link.startsWith('elevenclock://template/?')) { query = link.slice('elevenclock://template/?'.length); version = 'v'; }
   else throw Error('Use an ElevenClock template link.');
+  return { query, version };
+}
+// The links that reach the website. It opens version 1 only, until the design
+// page can take over a calendar; parseSharedLink reads both.
+export function parseTemplateLink(link) {
+  if (byteLength(link) > MAX_LINK_BYTES) throw Error('This template link is too long.');
+  const { query, version } = splitPrefix(link);
   const values = Object.create(null);
   for (const part of query.split('&')) {
     const index = part.indexOf('=');
     if (index < 0) throw Error('Invalid template link.');
     const key = part.slice(0, index), raw = part.slice(index + 1);
-    if (![version, 'format', 'font', 'theme'].includes(key) || key in values || !/^(?:[A-Za-z0-9_.~+\-]|%[\da-f]{2})*$/i.test(raw)) throw Error('Invalid template fields.');
-    values[key] = decodeURIComponent(raw.replace(/\+/g, ' '));
+    if (![version, 'format', 'font', 'theme'].includes(key) || key in values) throw Error('Invalid template fields.');
+    values[key] = decode(raw);
   }
   if (values[version] !== '1' || !/^[+]?\d+$/.test(values.font ?? '') || values.format === undefined) throw Error('Invalid or unsupported template version.');
   if (!THEMES.includes(values.theme)) throw Error('Invalid or unsupported template theme.');
   return validateTemplate(values);
+}
+
+// Version 2. A design is { format, font } and, when the link carries the
+// calendar, calendar: { view, spacing, hide, theme, custom }. `theme` is
+// 'follow', a built-in theme's name in lower case, or 'custom'; only then there
+// is `custom`, shaped like a theme file without its version.
+export const VIEWS = ['month', 'continuous', 'stacked', 'side_by_side'];
+export const SPACINGS = ['compact', 'comfortable', 'large'];
+export const HIDEABLE = ['today', 'selected', 'weeks'];
+export const CALENDAR_THEMES = ['follow', ...Object.keys(BUILT_INS).map(name => name.toLowerCase()), 'custom'];
+const CUSTOM_FIELDS = ['name', ...COLOR_FIELDS, 'calendar_font', 'corner_radius'];
+const V2_FIELDS = ['format', 'font', 'view', 'spacing', 'hide', 'calendar', ...CUSTOM_FIELDS];
+
+function customFields(custom) {
+  checkName(custom.name);
+  const fields = [['name', encode(custom.name)]];
+  for (const field of COLOR_FIELDS) {
+    checkColor(custom[field], field);
+    fields.push([field, encode(custom[field].toUpperCase())]);
+  }
+  if (custom.font !== undefined) {
+    checkFont(custom.font);
+    fields.push(['calendar_font', encode(custom.font)]);
+  }
+  const radius = custom.corner_radius;
+  if (radius !== undefined) {
+    if (!Number.isInteger(radius) || radius < 0 || radius > CORNER_RADIUS_MAX) throw Error('Invalid corner radius.');
+    fields.push(['corner_radius', radius]);
+  }
+  return fields;
+}
+// The one way to write a design. Without a calendar it is a version 1 link.
+export function sharedLinks(design) {
+  const { calendar } = design;
+  if (calendar === undefined) return templateLinks(design);
+  const { format, font } = validateTemplate(design);
+  const { view, spacing, hide, theme } = calendar;
+  if (!VIEWS.includes(view) || !SPACINGS.includes(spacing) || !CALENDAR_THEMES.includes(theme)
+    || !hide.every(part => HIDEABLE.includes(part))) throw Error('Invalid calendar.');
+  const fields = [
+    ['format', encode(format)], ['font', font], ['view', view], ['spacing', spacing],
+    ['hide', HIDEABLE.filter(part => hide.includes(part)).join(',')], ['calendar', theme],
+    ...(theme === 'custom' ? customFields(calendar.custom) : []),
+  ];
+  const query = ['2', ...fields.map(([key, value]) => `${key}=${value}`)].join('&');
+  const links = { web: `${WEB_PREFIX}template=${query}`, app: `${APP_PREFIX}v=${query}` };
+  // The web form is the longer of the two.
+  if (byteLength(links.web) > MAX_LINK_BYTES) throw Error('This design is too long for a share link.');
+  return links;
+}
+
+// A whole number of one or two digits, without sign or leading zero.
+function wholeNumber(raw) {
+  if (!/^(?:0|[1-9]\d?)$/.test(raw)) throw Error('Invalid number.');
+  return Number(raw);
+}
+function readVersion2(query, version) {
+  const fields = new Map();
+  for (const part of query.split('&')) {
+    const index = part.indexOf('=');
+    const key = part.slice(0, index);
+    if (index < 0 || (key !== version && !V2_FIELDS.includes(key)) || fields.has(key)) throw Error('Invalid fields.');
+    fields.set(key, part.slice(index + 1));
+  }
+  // Whatever is left at the end does not belong in this link.
+  const take = key => {
+    if (!fields.has(key)) throw Error('Missing field.');
+    const raw = fields.get(key);
+    fields.delete(key);
+    return raw;
+  };
+  take(version);
+  const format = decode(take('format'));
+  const font = wholeNumber(take('font'));
+  // Names from fixed lists are read as written, without percent encoding.
+  const view = take('view'), spacing = take('spacing'), hidden = take('hide'), theme = take('calendar');
+  const hide = hidden === '' ? [] : hidden.split(',');
+  // Each part at most once, in the order of HIDEABLE.
+  if (HIDEABLE.filter(part => hide.includes(part)).join(',') !== hidden) throw Error('Invalid parts.');
+  const calendar = { view, spacing, hide, theme };
+  if (theme === 'custom') {
+    const custom = calendar.custom = { name: decode(take('name')) };
+    for (const field of COLOR_FIELDS) custom[field] = decode(take(field));
+    if (fields.has('calendar_font')) custom.font = decode(take('calendar_font'));
+    if (fields.has('corner_radius')) custom.corner_radius = wholeNumber(take('corner_radius'));
+    // Checked first: capitals can make hex digits of other letters.
+    for (const field of COLOR_FIELDS) {
+      checkColor(custom[field], field);
+      custom[field] = custom[field].toUpperCase();
+    }
+  }
+  if (fields.size) throw Error('Unexpected fields.');
+  const design = { ...validateTemplate({ format, font }), calendar };
+  // Writing it checks the lists, the theme's rules and the length.
+  sharedLinks(design);
+  return design;
+}
+// Read a version 1 or version 2 link.
+export function parseSharedLink(link) {
+  if (byteLength(link) > MAX_LINK_BYTES) throw Error('This template link is too long.');
+  const { query, version } = splitPrefix(link);
+  // One message for everything: it must not repeat what the link says.
+  try {
+    return query.split('&').includes(`${version}=2`) ? readVersion2(query, version) : parseTemplateLink(link);
+  } catch { throw Error('Invalid template link.'); }
 }
 
 // A shared link may replace only an unchanged draft or one the user agrees to
