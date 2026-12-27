@@ -1428,6 +1428,7 @@ mod tests {
             popup.state().selected(),
             Date::from_calendar_date(2027, time::Month::January, 27).unwrap()
         );
+        assert_eq!(popup.focus, Focus::Grid, "Invoke leaves the focus alone");
         drop(popup);
         // SAFETY: as above.
         let after = unsafe { next.GetPropertyValue(UIA_NamePropertyId) };

@@ -463,7 +463,9 @@ try {
         Assert-Check 'Invoke on Next month shows January' ($name -eq 'January 2027') $name
         $chosen = @(Get-SelectedNames $grid) -join ', '
         Assert-Check 'the selection moved with the month' ($chosen -eq 'Wednesday 27 January 2027, week 4') $chosen
-        Assert-Check 'Invoke leaves the focus where it was' ((Get-FocusedName) -eq 'Previous month') (Get-FocusedName)
+        # The client does this: by default UI Automation calls SetFocus before Invoke
+        # (IUIAutomation2::AutoSetFocus). The pop-up's own Invoke leaves the focus alone.
+        Assert-Check 'the client focuses the button it invokes' ((Get-FocusedName) -eq 'Next month') (Get-FocusedName)
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
     }

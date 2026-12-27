@@ -106,7 +106,9 @@ Another month also raises StructureChanged on the grid, and a client's Invoke ra
 Invoked. Events are raised only while `UiaClientsAreListening`, and the provider is
 created only when a client asks or listens, so without one there is no extra work. Calls
 arrive on other threads: they read a copy of the pop-up's state, and Invoke, Select and
-SetFocus are posted to the window, so they take effect after the call returns. Before the
+SetFocus are posted to the window, so they take effect after the call returns. Invoke
+itself leaves the focus alone, but clients call SetFocus first by default
+(`IUIAutomation2::AutoSetFocus`). Before the
 window is destroyed the provider is disconnected; later calls return
 `UIA_E_ELEMENTNOTAVAILABLE`.
 
