@@ -40,6 +40,10 @@ public static class SettingsEvidence {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wparam, string lparam, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")] static extern IntPtr GetTextMessage(IntPtr window, uint message, IntPtr count, StringBuilder text);
+    public static string ControlText(IntPtr control) { // WM_GETTEXT
+        var text = new StringBuilder(8192); GetTextMessage(control, 0x000D, (IntPtr)text.Capacity, text); return text.ToString();
+    }
     [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, Input[] inputs, int size);
     public static IntPtr Find(int process, string title) {
         IntPtr found = IntPtr.Zero;
@@ -173,6 +177,22 @@ function Type-Text([string]$Text) {
     Start-Sleep -Milliseconds 300
 }
 
+# Windows may keep the Start menu or another app in front of a window that opens;
+# a click on the title bar then brings it there, as a user would.
+function Show-InFront([IntPtr]$Handle) {
+    foreach ($attempt in 1..5) {
+        if ([SettingsEvidence]::GetForegroundWindow() -eq $Handle) { return }
+        [SettingsEvidence]::SetForegroundWindow($Handle) | Out-Null
+        Start-Sleep -Milliseconds 300
+        if ([SettingsEvidence]::GetForegroundWindow() -eq $Handle) { return }
+        $r = Get-Rect $Handle
+        [SettingsEvidence]::SetCursorPos([int]($r.Left + ($r.Right - $r.Left) * 0.6), $r.Top + 16) | Out-Null
+        [SettingsEvidence]::Click()
+        Start-Sleep -Milliseconds 500
+    }
+    if ([SettingsEvidence]::GetForegroundWindow() -ne $Handle) { throw 'The Settings window does not come to the front' }
+}
+
 function Start-Settings([string[]]$Arguments = @()) {
     $report = Join-Path $output 'report.txt'
     Remove-Item $report -ErrorAction SilentlyContinue
@@ -181,8 +201,8 @@ function Start-Settings([string[]]$Arguments = @()) {
     $null = $process.Handle
     Wait-Until { [SettingsEvidence]::Find($process.Id, $title) -ne [IntPtr]::Zero } 'the Settings window' 30
     $handle = [SettingsEvidence]::Find($process.Id, $title)
-    [SettingsEvidence]::SetForegroundWindow($handle) | Out-Null
     Start-Sleep -Milliseconds 700
+    Show-InFront $handle
     [pscustomobject]@{ Process = $process; Handle = $handle; Report = $report }
 }
 function Stop-Settings($Window) {
@@ -213,24 +233,25 @@ function Get-Element($Window, [string]$Name) {
     $found
 }
 function Click-Element($Window, [string]$Name) {
-    $bounds = (Get-Element $Window $Name).Current.BoundingRectangle
+    $element = Get-Element $Window $Name
+    if ($element.Current.IsKeyboardFocusable -and !$element.Current.HasKeyboardFocus) {
+        # Also scrolls it into view.
+        $element.SetFocus()
+        Start-Sleep -Milliseconds 200
+        $element = Get-Element $Window $Name
+    }
+    $bounds = $element.Current.BoundingRectangle
     [SettingsEvidence]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2)) | Out-Null
     [SettingsEvidence]::Click()
     Start-Sleep -Milliseconds 400
 }
 function Get-Focused { [Windows.Automation.AutomationElement]::FocusedElement.Current.Name }
 function Get-Edits($Window) {
-    $format = [SettingsEvidence]::FindWindowExW($Window.Handle, [IntPtr]::Zero, 'Edit', $null)
-    $size = [SettingsEvidence]::FindWindowExW($Window.Handle, $format, 'Edit', $null)
+    $format = [SettingsEvidence]::FindWindowExW($Window.Handle, [IntPtr]::Zero, 'Edit', [NullString]::Value)
+    $size = [SettingsEvidence]::FindWindowExW($Window.Handle, $format, 'Edit', [NullString]::Value)
     @{ Format = $format; Size = $size }
 }
-function Get-EditText([IntPtr]$Edit) {
-    $element = [Windows.Automation.AutomationElement]::FromHandle($Edit)
-    $pattern = $null
-    if ($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { return $pattern.Current.Value }
-    $text = $element.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
-    $text.DocumentRange.GetText(-1)
-}
+function Get-EditText([IntPtr]$Edit) { [SettingsEvidence]::ControlText($Edit) }
 function Set-EditText($Window, [string]$Name, [string]$Text) {
     $edit = (Get-Edits $Window)[$Name]
     $rect = New-Object SettingsEvidence+Rect
@@ -434,7 +455,9 @@ function Test-Looks {
         [SettingsEvidence]::Contrast(($contrast.Flags -bor 1), 'High Contrast Black')
         Start-Sleep -Seconds 2
         $high = Capture $window 'high-contrast'
-        Assert-Check 'high contrast applies while open' ($high -lt 16) "brightness=$high"
+        $system = [Drawing.SystemColors]::Window
+        $expected = [int](($system.R + $system.G + $system.B) / 3)
+        Assert-Check 'high contrast applies while open' ([Math]::Abs($high - $expected) -le 2) "brightness=$high window color=$expected"
         Press 'Tab'
         Capture $window 'high-contrast-keyboard-focus' | Out-Null
         $unnamed = @(Get-Elements $window | Where-Object { $_.Current.IsKeyboardFocusable -and !$_.Current.Name })
@@ -494,7 +517,7 @@ function Test-Measurement {
     foreach ($run in 1..$Runs) {
         $process = Start-Process $app -ArgumentList '--startup' -PassThru
         try {
-            Wait-Until { [SettingsEvidence]::FindWindowW('ElevenClock-rs.Runtime.Host', $null) -ne [IntPtr]::Zero } 'the app' 30
+            Wait-Until { [SettingsEvidence]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value) -ne [IntPtr]::Zero } 'the app' 30
             Start-Sleep -Seconds 5
             # A first start may show Settings by itself.
             $shown = [SettingsEvidence]::Find($process.Id, $title)
@@ -502,7 +525,7 @@ function Test-Measurement {
                 [SettingsEvidence]::PostMessageW($shown, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
                 Wait-Until { [SettingsEvidence]::Find($process.Id, $title) -eq [IntPtr]::Zero } 'the first Settings window to close'
             }
-            $hostWindow = [SettingsEvidence]::FindWindowW('ElevenClock-rs.Runtime.Host', $null)
+            $hostWindow = [SettingsEvidence]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value)
             $current += Measure-Window $process { [SettingsEvidence]::PostMessageW($hostWindow, 0x8002, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
         } finally {
             $process.Kill(); $process.WaitForExit(5000) | Out-Null

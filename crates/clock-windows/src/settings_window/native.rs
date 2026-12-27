@@ -522,17 +522,27 @@ impl Child {
         Self { hwnd, placed: None }
     }
     /// Put it at `rect`, showing only what lies inside `clip`; `None` hides it.
-    fn place(&mut self, place: Option<(ClientRect, ClientRect)>) {
+    /// Returns whether anything changed, which may leave its old picture behind.
+    fn place(&mut self, place: Option<(ClientRect, ClientRect)>) -> bool {
         if self.placed == place {
-            return;
+            return false;
         }
         self.placed = place;
         // SAFETY: moves and clips our own child; the region passes to the window.
         unsafe {
             let Some((rect, clip)) = place else {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
-                return;
+                return true;
             };
+            // Clipped by a region rather than hidden, so that a field scrolled
+            // away keeps the keyboard. Clipped before it moves, so that it never
+            // paints outside.
+            let left = (clip.left - rect.left).clamp(0, rect.width());
+            let top = (clip.top - rect.top).clamp(0, rect.height());
+            let right = (clip.right - rect.left).clamp(0, rect.width());
+            let bottom = (clip.bottom - rect.top).clamp(0, rect.height());
+            let region = CreateRectRgn(left, top, right, bottom);
+            let _ = SetWindowRgn(self.hwnd, Some(region), false);
             let _ = SetWindowPos(
                 self.hwnd,
                 None,
@@ -540,18 +550,12 @@ impl Child {
                 rect.top,
                 rect.width(),
                 rect.height(),
-                (SWP_NOACTIVATE | SWP_NOZORDER) as u32,
+                (SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS) as u32,
             );
-            // Clipped by a region rather than hidden, so that a field scrolled
-            // away keeps the keyboard.
-            let left = (clip.left - rect.left).clamp(0, rect.width());
-            let top = (clip.top - rect.top).clamp(0, rect.height());
-            let right = (clip.right - rect.left).clamp(0, rect.width());
-            let bottom = (clip.bottom - rect.top).clamp(0, rect.height());
-            let region = CreateRectRgn(left, top, right, bottom);
-            let _ = SetWindowRgn(self.hwnd, Some(region), true);
+            let _ = InvalidateRect(Some(self.hwnd), None, true);
             let _ = ShowWindow(self.hwnd, SW_SHOWNA);
         }
+        true
     }
 }
 
@@ -725,7 +729,11 @@ impl Surface {
             } else {
                 &mut self.size_edit
             };
-            child.place(place);
+            if child.place(place) {
+                // What it uncovered.
+                self.painted.clear();
+                self.preview.surface.mark_dirty();
+            }
             // SAFETY: our own control.
             unsafe {
                 SendMessageW(child.hwnd, EM_SETREADONLY as u32, usize::from(!enabled), 0);
@@ -1252,7 +1260,7 @@ impl<S: PreferencesStore, H: Host> SettingsWindow<S, H> {
                     0,
                     class,
                     text,
-                    (WS_CHILD | style) as u32,
+                    (WS_CHILD | WS_CLIPSIBLINGS | style) as u32,
                     0,
                     0,
                     0,

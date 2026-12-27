@@ -636,6 +636,22 @@ fn every_control_can_be_scrolled_into_view_and_has_a_name() {
     }
 }
 
+/// The clock is a window of its own and would cover the lines around it.
+#[test]
+fn the_clock_leaves_the_lines_of_the_preview_alone() {
+    for dpi in [96, 120, 144, 168, 192, 240] {
+        let mut w = Window::new();
+        w.dpi = dpi;
+        let scene = w.scene();
+        let line = scale_dip(1, dpi);
+        let preview = scene.widget(Id::Preview).unwrap().rect;
+        let taskbar = preview.bottom - super::scene::taskbar_height(dpi);
+        assert!(scene.clock.top >= taskbar + line, "{dpi}");
+        assert!(scene.clock.bottom <= preview.bottom - line, "{dpi}");
+        assert_eq!(scene.clock.height(), scale_dip(48, dpi), "{dpi}");
+    }
+}
+
 /// A touchpad sends a notch in small parts, which move as far as the notch does.
 #[test]
 fn small_turns_of_the_wheel_add_up_to_a_notch() {

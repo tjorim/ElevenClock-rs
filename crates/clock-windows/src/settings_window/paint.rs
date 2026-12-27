@@ -573,7 +573,7 @@ impl Painter<'_> {
         let c = self.chrome;
         let r = widget.rect;
         let radius = self.px(6);
-        let taskbar = self.px(48).min(r.height());
+        let taskbar = super::scene::taskbar_height(self.dpi).min(r.height());
         let desk = ClientRect {
             bottom: r.bottom - taskbar,
             ..r

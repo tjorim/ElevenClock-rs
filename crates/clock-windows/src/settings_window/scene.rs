@@ -223,8 +223,13 @@ const PINNED_PREVIEW_HEIGHT: i32 = 460;
 const NAV_WIDTH: i32 = 172;
 const FOOTER_HEIGHT: i32 = 56;
 const BUTTON_HEIGHT: i32 = 30;
-const PREVIEW_HEIGHT: i32 = 84;
-const TASKBAR_HEIGHT: i32 = 48;
+const PREVIEW_HEIGHT: i32 = 86;
+const CLOCK_HEIGHT: i32 = 48;
+/// The preview's taskbar: the usual height, between a line above and below that
+/// the clock's window must not cover.
+pub(super) fn taskbar_height(dpi: u32) -> i32 {
+    scale_dip(CLOCK_HEIGHT, dpi) + scale_dip(1, dpi) * 2
+}
 /// The narrowest a label column beside a control may be.
 const LABEL_WIDTH: i32 = 160;
 
@@ -840,9 +845,9 @@ pub fn layout(
     // The clock sits on the preview's taskbar, clear of where Show Desktop is.
     let preview = b.widgets[preview_index].rect;
     let (clock_width, clock_height) = data.preview.clock;
-    let taskbar = b.px(TASKBAR_HEIGHT);
+    let taskbar = taskbar_height(dpi);
     let clock_width = clock_width.min(preview.width() - b.px(16));
-    let clock_height = clock_height.min(taskbar);
+    let clock_height = clock_height.min(b.px(CLOCK_HEIGHT));
     let clock = ClientRect::new(
         if data.preview.on_left {
             preview.left + b.px(8)
