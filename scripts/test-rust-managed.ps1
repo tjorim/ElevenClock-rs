@@ -47,11 +47,6 @@ public static class ManagedWindow {
   [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
-  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint msg, int w, StringBuilder text);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
-  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
   public static IntPtr Settings(int process) {
     IntPtr result = IntPtr.Zero;
     EnumWindows((window, data) => {
@@ -62,18 +57,9 @@ public static class ManagedWindow {
     }, IntPtr.Zero);
     return result;
   }
-  public static string Text(IntPtr control) {
-    var text = new StringBuilder(16384); SendMessage(control, 0x000D, 16384, text); // WM_GETTEXT
-    return text.ToString().Replace("\r\n", "\n");
-  }
 }
 '@
-# Pages are children of the dialog and controls children of pages (settings.rc).
-$PAGE = @{ Startup = 113; Support = 114; Templates = 115 }
-function Control([IntPtr]$window, [int]$page, [int]$id) {
-    if ($page -eq 0) { return [ManagedWindow]::GetDlgItem($window, $id) }
-    [ManagedWindow]::GetDlgItem([ManagedWindow]::GetDlgItem($window, $page), $id)
-}
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 function Wait-App {
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -84,10 +70,14 @@ function Wait-App {
     throw 'Launch did not open one Settings window'
 }
 function Exit-App($app) {
-    $window = [ManagedWindow]::Settings($app.Id)
-    Assert ($window -ne [IntPtr]::Zero) 'No Settings window for Exit'
-    [ManagedWindow]::SendMessage($window, 0x111, [IntPtr]1003, [IntPtr]::Zero) | Out-Null
+    Click-Element (Open-Window $app) 'Exit ElevenClock-rs'
     Assert ($app.WaitForExit(20000)) 'App did not exit through Settings'
+}
+# The visible Settings window of the app, once its first frame and names are there.
+function Open-Window($app) {
+    $window = Wait-Settings $app
+    Show-InFront $window
+    $window
 }
 function Invoke-Launcher([string]$launcher, [string[]]$arguments = @()) {
     $p = if ($arguments) { Start-Process -FilePath $launcher -ArgumentList $arguments -PassThru } else { Start-Process -FilePath $launcher -PassThru }
@@ -97,9 +87,10 @@ function Invoke-Launcher([string]$launcher, [string[]]$arguments = @()) {
 function Hash([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
 # Waits for the Support page to show a line; its text follows the registry and diagnostics.
 function Wait-Report($window, [string]$expected) {
+    Show-Page $window 'Support'
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
-        $report = [ManagedWindow]::Text((Control $window $PAGE.Support 1503))
+        $report = Get-Field $window 'Report text'
         if ($report.Contains($expected)) { return $report }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
@@ -124,40 +115,29 @@ try {
     $results.deploy = 'passed: local copy matches the source and the app started'
     Wait-Until { (Read-Handler) -eq $linkCommand } "The first launch did not register template links: '$(Read-Handler)'"
     Assert (Test-Path (Join-Path $install 'template-links.txt')) 'The launcher did not record the registration'
-    $window = [ManagedWindow]::Settings($app.Id)
-    [ManagedWindow]::SendMessage((Control $window $PAGE.Templates 1610), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null  # turn off
+    $window = Open-Window $app
+    Show-Page $window 'General'
+    Click-Element $window 'Open template links'  # turn off
     Wait-Until { !(Test-Path -LiteralPath $protocol) } 'Template links were not turned off'
 
     # 2. The app is in managed mode: the version carries the note and the report says so.
-    $window = [ManagedWindow]::Settings($app.Id)
-    $status = [ManagedWindow]::Text((Control $window $PAGE.Support 1501))
-    Assert ($status -like 'ElevenClock-rs version * (managed by your organization)*') "Support status lacks the managed note: $status"
     $report = Wait-Report $window 'Managed: yes'
+    $status = Get-Field $window 'Status'
+    Assert ($status -like 'ElevenClock-rs version * (managed by your organization)*') "Support status lacks the managed note: $status"
     Assert ($report.Contains('Startup: off')) "Startup should start off: $report"
-    # The update controls are on the Support page (tab 3): show it (TCM_SETCURFOCUS), or
-    # they would be invisible whatever managed mode did.
-    [ManagedWindow]::SendMessage((Control $window 0 1100), 0x1330, [IntPtr]3, [IntPtr]::Zero) | Out-Null
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    while (![ManagedWindow]::IsWindowVisible((Control $window $PAGE.Support 1501)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-    Assert ([ManagedWindow]::IsWindowVisible((Control $window $PAGE.Support 1501))) 'The Support page did not show'
-    foreach ($id in 1108, 1109, 1110) {
-        $control = Control $window $PAGE.Support $id
-        Assert ($control -ne [IntPtr]::Zero) "Update control $id is missing from Settings"
-        Assert (![ManagedWindow]::IsWindowVisible($control)) "Managed mode must hide update control $id"
-    }
-    Assert ([ManagedWindow]::IsWindowVisible((Control $window $PAGE.Support 1510))) 'Managed mode must show What''s new'
-    [ManagedWindow]::SendMessage($window, 0x0111, [IntPtr]1109, [IntPtr]::Zero) | Out-Null
-    # A started check disables the button until it completes.
-    Assert ([ManagedWindow]::IsWindowEnabled((Control $window $PAGE.Support 1109))) 'Synthetic Check now must not start a managed check'
-    $report = [ManagedWindow]::Text((Control $window $PAGE.Support 1503))
+    # Managed mode leaves no update control: Support offers no check, General no switch.
+    Assert ([bool](Find-Element $window 'Copy diagnostics')) 'The Support page did not show'
+    Assert (!(Find-Element $window 'Check now') -and !(Find-Element $window 'GitHub Releases')) 'Managed mode must remove the update buttons'
     Assert ($report -like '*Update checks: disabled (managed)*') 'Managed update policy missing from diagnostics'
-    Assert ($report -like '*Last update check: not checked*') 'Synthetic Check now must not start a managed check'
+    Assert ($report -like '*Last update check: not checked*') 'A managed copy must not check for updates'
+    Show-Page $window 'General'
+    Assert ([bool](Find-Element $window "What$([char]0x2019)s new")) 'Managed mode must show What''s new'
+    Assert (!(Find-Element $window 'Check for updates automatically')) 'Managed mode must remove the automatic switch'
     $results.managedMode = 'passed: version note and "Managed: yes" in diagnostics'
 
     # 3. Startup stays the user's choice, but registers the sibling launcher.
     Assert ($null -eq (Read-Run $value)) 'The launcher must not register startup on its own'
-    $check = Control $window $PAGE.Startup 1402
-    [ManagedWindow]::SendMessage($check, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null  # BM_CLICK
+    Click-Element $window 'Start with Windows'
     $expected = '"' + $localLauncher + '" --startup'
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     while ((Read-Run $value) -ne $expected -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
@@ -276,7 +256,9 @@ try {
     Assert (Select-String -LiteralPath "$evidence/refused-close.log" -SimpleMatch 'refused: managed copy present' -Quiet) 'The installer stopped, but not because of the managed copy'
     Assert (!$app.HasExited -and (Hash $localApp) -eq $before) 'Refused installer closed or changed the managed app'
     # Turned on again, so that uninstall has a registration to remove.
-    [ManagedWindow]::SendMessage((Control ([ManagedWindow]::Settings($app.Id)) $PAGE.Templates 1610), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $window = Open-Window $app
+    Show-Page $window 'General'
+    Click-Element $window 'Open template links'
     Wait-Until { (Read-Handler) -eq $linkCommand } 'Template links were not turned on'
     Exit-App $app
     $results.installerRefusal = 'passed, also with /CLOSEAPP and the managed app running'
