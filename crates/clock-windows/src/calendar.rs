@@ -505,7 +505,7 @@ pub fn place_popup(
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
-pub use native::{CalendarPopup, CalendarSurface, default_anchor};
+pub use native::{CalendarPopup, CalendarSurface, default_anchor, monitor_work_area};
 
 #[cfg(test)]
 mod tests {
