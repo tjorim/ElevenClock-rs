@@ -331,42 +331,17 @@ function Measure-Closed([int]$Cycles) {
 # Closes the terminals of wsl.exe. Only on Windows 11: a hosted Windows Server 2025 runner
 # shut down when every Windows Terminal was closed, probably because it runs in one.
 $isWindows11 = (Get-CimInstance Win32_OperatingSystem).ProductType -eq 1
+$wslBlock = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
 function Stop-Terminals {
     if (!$isWindows11) { return }
     Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
-# Hosted Windows 11 runners sometimes open a terminal of their own (an offer to install
-# WSL) that takes the focus. Closes it and returns whether there was one.
-function Close-RunnerTerminal {
-    if (!$isWindows11) { return $false }
-    $wsl = @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'")
-    if (!$wsl.Count) { return $false }
-    foreach ($process in $wsl) {
-        $parent = (Get-Process -Id $process.ParentProcessId -ErrorAction SilentlyContinue).ProcessName
-        Write-Host "The runner's own terminal is open: $($process.CommandLine), started by '$parent'"
-    }
-    Stop-Terminals
-    Start-Sleep -Milliseconds 500
-    $true
-}
-
 # Runs one group of checks. An error fails the group by name and the others still run.
-# Only a focus taken by the runner's own terminal is tried again, once.
 function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
     Write-Host "== $Name"
-    $failedBefore = $context.failed
-    try {
-        try { & $Body }
-        catch {
-            if ($_.Exception.Message -notmatch "not in front.*'WindowsTerminal'" -or !(Close-RunnerTerminal)) { throw }
-            Write-Host "== $Name, again: $($_.Exception.Message)"
-            foreach ($process in $started) { Stop-Calendar $process }
-            # The interrupted attempt says nothing; the second one runs every check again.
-            $context.failed = $failedBefore
-            & $Body
-        }
-    } catch {
+    try { & $Body }
+    catch {
         Add-Failure "${Name}: $($_.Exception.Message)"
         try { Capture-Desktop "failed-$($Name -replace '[^A-Za-z0-9]+', '-')" } catch { Write-Host "No screenshot: $_" }
     } finally {
@@ -512,6 +487,8 @@ try {
         $desktop = New-Object Drawing.Bitmap $b.Width, $b.Height
         $copier = [Drawing.Graphics]::FromImage($desktop)
         $opened = 0; $missing = 0
+        # The workflow keeps wsl.exe from starting; this group needs its terminal.
+        Remove-Item $wslBlock -Recurse -ErrorAction SilentlyContinue
         foreach ($round in 1..10) {
             # The click also closes a Start menu, which would cover the calendars.
             $fixture.Show()
@@ -570,6 +547,7 @@ try {
             Stop-Terminals
         }
         $copier.Dispose(); $desktop.Dispose()
+        if ($isWindows11) { & "$PSScriptRoot/block-wsl-prompt.ps1" }
         $fixture.Show()
         Assert-Check 'every calendar is drawn while other windows appear' ($missing -eq 0) "$missing of $opened were invisible"
     }
