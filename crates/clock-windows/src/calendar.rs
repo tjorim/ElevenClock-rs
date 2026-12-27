@@ -4,6 +4,10 @@
 //!
 //! Everything in this file is portable and tested on any host. The native
 //! Direct2D/Win32 window and drawing surface live in `calendar/native.rs`.
+//! What a screen reader is told is modelled in [`tree`] and served on Windows by
+//! `calendar/provider.rs`.
+pub mod tree;
+
 use crate::{
     render::{BASE_DPI, PixelSize, scale_dip},
     theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
@@ -159,7 +163,8 @@ impl ClientRect {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
 
-    /// Shrink on every side by `px`, clamped so the rectangle never inverts.
+    /// Shrink on every side by `px`, clamped so the rectangle never inverts; a
+    /// negative `px` grows it.
     pub fn inset(self, px: i32) -> Self {
         let dx = px.min(self.width() / 2);
         let dy = px.min(self.height() / 2);
@@ -339,6 +344,56 @@ pub fn weekday_header_label(weekday: time::Weekday) -> &'static str {
     &weekday_abbreviation(weekday)[..2]
 }
 
+/// The controls that can have the keyboard, in Tab order (reading order).
+///
+/// The grid is one stop. Its focused day is always the selected day, so moving
+/// between controls never changes the date.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Focus {
+    PreviousMonth,
+    NextMonth,
+    /// Where the pop-up starts.
+    #[default]
+    Grid,
+    Today,
+}
+impl Focus {
+    pub const ORDER: [Self; 4] = [
+        Self::PreviousMonth,
+        Self::NextMonth,
+        Self::Grid,
+        Self::Today,
+    ];
+
+    /// The control Tab (or, `backwards`, Shift+Tab) moves to; it wraps around.
+    pub fn step(self, backwards: bool) -> Self {
+        let count = Self::ORDER.len();
+        let at = Self::ORDER.iter().position(|f| *f == self).unwrap_or(0);
+        let by = if backwards { count - 1 } else { 1 };
+        Self::ORDER[(at + by) % count]
+    }
+
+    /// What Enter or Space presses; nothing on the grid.
+    pub const fn button(self) -> Option<HitTarget> {
+        match self {
+            Self::PreviousMonth => Some(HitTarget::PrevMonth),
+            Self::NextMonth => Some(HitTarget::NextMonth),
+            Self::Today => Some(HitTarget::Today),
+            Self::Grid => None,
+        }
+    }
+
+    /// The control a mouse press on `target` gives the keyboard to.
+    pub const fn of(target: HitTarget) -> Self {
+        match target {
+            HitTarget::PrevMonth => Self::PreviousMonth,
+            HitTarget::NextMonth => Self::NextMonth,
+            HitTarget::Today => Self::Today,
+            HitTarget::Day { .. } => Self::Grid,
+        }
+    }
+}
+
 /// Keys handled by the calendar pop-up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Key {
@@ -351,7 +406,13 @@ pub enum Key {
     Home,
     End,
     Escape,
+    /// The T key.
     Today,
+    Tab,
+    /// Shift+Tab.
+    BackTab,
+    Enter,
+    Space,
 }
 
 /// Result of handling one keyboard or mouse action.
@@ -362,10 +423,31 @@ pub enum PopupOutcome {
     Close,
 }
 
-/// Map a key press onto `CalendarState` or a close request.
-pub fn handle_key(state: &mut CalendarState, key: Key, shift_or_ctrl: bool) -> PopupOutcome {
+/// Apply a key press.
+///
+/// As in the ARIA date-grid pattern, the keys that move through dates (arrows,
+/// Home, End, Page Up and Page Down) act only while the grid has the keyboard,
+/// and Enter and Space press the focused button. Escape and T act everywhere:
+/// they belong to the window, not to a control.
+pub fn handle_key(
+    state: &mut CalendarState,
+    focus: &mut Focus,
+    key: Key,
+    shift_or_ctrl: bool,
+) -> PopupOutcome {
     let action = match key {
         Key::Escape => return PopupOutcome::Close,
+        Key::Tab | Key::BackTab => {
+            *focus = focus.step(key == Key::BackTab);
+            return PopupOutcome::Repaint;
+        }
+        Key::Enter | Key::Space => {
+            return focus
+                .button()
+                .map_or(PopupOutcome::Ignored, |target| handle_click(state, target));
+        }
+        Key::Today => CalendarMove::Today,
+        _ if *focus != Focus::Grid => return PopupOutcome::Ignored,
         Key::Left => CalendarMove::PrevDay,
         Key::Right => CalendarMove::NextDay,
         Key::Up => CalendarMove::PrevWeek,
@@ -376,7 +458,6 @@ pub fn handle_key(state: &mut CalendarState, key: Key, shift_or_ctrl: bool) -> P
         Key::PageUp => CalendarMove::PrevMonth,
         Key::PageDown if shift_or_ctrl => CalendarMove::NextYear,
         Key::PageDown => CalendarMove::NextMonth,
-        Key::Today => CalendarMove::Today,
     };
     if state.apply(action) {
         PopupOutcome::Repaint
@@ -546,6 +627,8 @@ pub fn place_popup(
 
 #[cfg(windows)]
 mod native;
+#[cfg(windows)]
+mod provider;
 #[cfg(windows)]
 pub use native::{CalendarPopup, default_anchor, monitor_work_area};
 
@@ -860,27 +943,98 @@ mod tests {
     }
 
     #[test]
+    fn tab_walks_every_control_in_reading_order_without_changing_the_date() {
+        let mut state = CalendarState::new(d(2026, 12, 27));
+        let before = state;
+        let mut focus = Focus::default();
+        assert_eq!(focus, Focus::Grid);
+        let mut press = |focus: &mut Focus, key| {
+            assert_eq!(
+                handle_key(&mut state, focus, key, false),
+                PopupOutcome::Repaint
+            );
+            *focus
+        };
+        use Focus::{Grid, NextMonth, PreviousMonth, Today};
+        for expected in [Today, PreviousMonth, NextMonth, Grid] {
+            assert_eq!(press(&mut focus, Key::Tab), expected);
+        }
+        for expected in [NextMonth, PreviousMonth, Today, Grid] {
+            assert_eq!(press(&mut focus, Key::BackTab), expected);
+        }
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn date_keys_need_the_grid_and_enter_and_space_need_a_button() {
+        let start = CalendarState::new(d(2026, 12, 9));
+        let press = |mut focus, key| {
+            let mut state = start;
+            let outcome = handle_key(&mut state, &mut focus, key, false);
+            (outcome, state.selected(), focus)
+        };
+        use Key::{Down, End, Enter, Home, Left, PageDown, PageUp, Right, Space, Up};
+        for focus in [Focus::PreviousMonth, Focus::NextMonth, Focus::Today] {
+            for key in [Left, Right, Up, Down, Home, End, PageUp, PageDown] {
+                assert_eq!(
+                    press(focus, key),
+                    (PopupOutcome::Ignored, start.selected(), focus),
+                    "{focus:?} {key:?}"
+                );
+            }
+        }
+        for key in [Enter, Space] {
+            assert_eq!(press(Focus::Grid, key).0, PopupOutcome::Ignored);
+            assert_eq!(
+                press(Focus::PreviousMonth, key),
+                (PopupOutcome::Repaint, d(2026, 11, 9), Focus::PreviousMonth)
+            );
+            assert_eq!(press(Focus::NextMonth, key).1, d(2027, 1, 9));
+            // Already on today.
+            let mut state = CalendarState::new(d(2026, 12, 27));
+            let mut focus = Focus::Today;
+            assert_eq!(
+                handle_key(&mut state, &mut focus, key, false),
+                PopupOutcome::Ignored
+            );
+            state.apply(CalendarMove::NextMonth);
+            handle_key(&mut state, &mut focus, key, false);
+            assert_eq!(state.selected(), d(2026, 12, 27));
+        }
+        // Escape and T belong to the window.
+        for focus in Focus::ORDER {
+            assert_eq!(press(focus, Key::Escape).0, PopupOutcome::Close);
+            let mut state = CalendarState::new(d(2026, 12, 27));
+            state.apply(CalendarMove::NextMonth);
+            let mut now = focus;
+            handle_key(&mut state, &mut now, Key::Today, false);
+            assert_eq!((state.selected(), now), (d(2026, 12, 27), focus));
+        }
+    }
+
+    #[test]
     fn keyboard_and_mouse_handlers_drive_state_and_close_on_escape() {
+        let mut focus = Focus::Grid;
         let mut state = CalendarState::new(d(2026, 12, 27));
         assert_eq!(
-            handle_key(&mut state, Key::Escape, false),
+            handle_key(&mut state, &mut focus, Key::Escape, false),
             PopupOutcome::Close
         );
 
         assert_eq!(
-            handle_key(&mut state, Key::Right, false),
+            handle_key(&mut state, &mut focus, Key::Right, false),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2026, 12, 28));
 
         assert_eq!(
-            handle_key(&mut state, Key::PageUp, false),
+            handle_key(&mut state, &mut focus, Key::PageUp, false),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2026, 11, 28));
 
         assert_eq!(
-            handle_key(&mut state, Key::PageDown, true),
+            handle_key(&mut state, &mut focus, Key::PageDown, true),
             PopupOutcome::Repaint
         );
         assert_eq!(state.selected(), d(2027, 11, 28));

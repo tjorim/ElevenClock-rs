@@ -16,11 +16,20 @@ pub use generated::*;
 // The default metadata has no `UIAutomationCore.dll` exports or UIA id constants
 // (UIAutomationClient.h/UIAutomationCoreApi.h), and no KnownFolders.h GUIDs.
 
+pub const UIA_E_ELEMENTNOTENABLED: u32 = 0x8004_0200;
 pub const UIA_E_ELEMENTNOTAVAILABLE: u32 = 0x8004_0201;
+pub const UIA_E_INVALIDOPERATION: u32 = 0x8013_1509;
 pub const UiaRootObjectId: i32 = -25;
+pub const UiaAppendRuntimeId: i32 = 3;
 
 pub const UIA_InvokePatternId: PATTERNID = 10000;
+pub const UIA_SelectionPatternId: PATTERNID = 10001;
 pub const UIA_ValuePatternId: PATTERNID = 10002;
+pub const UIA_GridPatternId: PATTERNID = 10006;
+pub const UIA_GridItemPatternId: PATTERNID = 10007;
+pub const UIA_SelectionItemPatternId: PATTERNID = 10010;
+pub const UIA_TablePatternId: PATTERNID = 10012;
+pub const UIA_TableItemPatternId: PATTERNID = 10013;
 pub const UIA_TogglePatternId: PATTERNID = 10015;
 
 pub const UIA_ControlTypePropertyId: PROPERTYID = 30003;
@@ -32,8 +41,22 @@ pub const UIA_AutomationIdPropertyId: PROPERTYID = 30011;
 pub const UIA_HelpTextPropertyId: PROPERTYID = 30013;
 pub const UIA_IsControlElementPropertyId: PROPERTYID = 30016;
 pub const UIA_IsContentElementPropertyId: PROPERTYID = 30017;
+pub const UIA_LiveSettingPropertyId: PROPERTYID = 30135;
 
 pub const UIA_ButtonControlTypeId: CONTROLTYPEID = 50000;
+pub const UIA_CalendarControlTypeId: CONTROLTYPEID = 50001;
+pub const UIA_TextControlTypeId: CONTROLTYPEID = 50020;
+pub const UIA_DataItemControlTypeId: CONTROLTYPEID = 50029;
+pub const UIA_PaneControlTypeId: CONTROLTYPEID = 50033;
+pub const UIA_HeaderItemControlTypeId: CONTROLTYPEID = 50035;
+
+/// `LiveSetting` value for a polite live region.
+pub const LIVE_SETTING_POLITE: i32 = 1;
+
+pub const UIA_AutomationFocusChangedEventId: i32 = 20005;
+pub const UIA_Invoke_InvokedEventId: i32 = 20009;
+pub const UIA_SelectionItem_ElementSelectedEventId: i32 = 20012;
+pub const UIA_LiveRegionChangedEventId: i32 = 20024;
 
 pub const FOLDERID_LocalAppData: windows_core::GUID =
     windows_core::GUID::from_u128(0xf1b32785_6fba_4fcf_9d55_7b8e7f157091);
@@ -71,6 +94,42 @@ where
 {
     windows_core::link!("uiautomationcore.dll" "system" fn UiaDisconnectProvider(pprovider: *mut core::ffi::c_void) -> windows_core::HRESULT);
     unsafe { UiaDisconnectProvider(pprovider.param().abi()).ok() }
+}
+
+#[inline]
+pub unsafe fn UiaClientsAreListening() -> bool {
+    windows_core::link!("uiautomationcore.dll" "system" fn UiaClientsAreListening() -> windows_core::BOOL);
+    unsafe { UiaClientsAreListening().as_bool() }
+}
+
+#[inline]
+pub unsafe fn UiaRaiseAutomationEvent<P0>(provider: P0, event: i32) -> windows_core::Result<()>
+where
+    P0: windows_core::Param<IRawElementProviderSimple>,
+{
+    windows_core::link!("uiautomationcore.dll" "system" fn UiaRaiseAutomationEvent(provider: *mut core::ffi::c_void, id: i32) -> windows_core::HRESULT);
+    unsafe { UiaRaiseAutomationEvent(provider.param().abi(), event).ok() }
+}
+
+#[inline]
+pub unsafe fn UiaRaiseStructureChangedEvent<P0>(
+    provider: P0,
+    change: StructureChangeType,
+    runtime_id: &mut [i32],
+) -> windows_core::Result<()>
+where
+    P0: windows_core::Param<IRawElementProviderSimple>,
+{
+    windows_core::link!("uiautomationcore.dll" "system" fn UiaRaiseStructureChangedEvent(provider: *mut core::ffi::c_void, change: StructureChangeType, runtimeid: *mut i32, length: i32) -> windows_core::HRESULT);
+    unsafe {
+        UiaRaiseStructureChangedEvent(
+            provider.param().abi(),
+            change,
+            runtime_id.as_mut_ptr(),
+            runtime_id.len() as i32,
+        )
+        .ok()
+    }
 }
 
 /// Handle-returning APIs that report failure as null (or `INVALID_HANDLE_VALUE`) and set the
