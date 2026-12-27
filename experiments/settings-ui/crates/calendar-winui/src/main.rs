@@ -481,8 +481,8 @@ mod native {
                         .on_click(context.callback(|()| WinMessage::Click(HitTarget::PrevMonth)))
                         .content(
                             Border::new()
-                                .width(nav_w)
-                                .height(nav_h)
+                                .width(nav_w - 2.0) // the button has its own 1 px border
+                                .height(nav_h - 2.0)
                                 .border_brush(border_brush)
                                 .border_thickness(Thickness::uniform(1.0))
                                 .corner_radius(radius)
@@ -506,8 +506,8 @@ mod native {
                         .on_click(context.callback(|()| WinMessage::Click(HitTarget::NextMonth)))
                         .content(
                             Border::new()
-                                .width(nav_w)
-                                .height(nav_h)
+                                .width(nav_w - 2.0) // the button has its own 1 px border
+                                .height(nav_h - 2.0)
                                 .border_brush(border_brush)
                                 .border_thickness(Thickness::uniform(1.0))
                                 .corner_radius(radius)
@@ -732,8 +732,8 @@ mod native {
                 .on_click(context.callback(|()| WinMessage::Click(HitTarget::Today)))
                 .content(
                     Border::new()
-                        .width(today_w)
-                        .height(today_h)
+                        .width(today_w - 2.0)
+                        .height(today_h - 2.0)
                         .border_brush(border_brush)
                         .border_thickness(Thickness::uniform(1.0))
                         .corner_radius(radius)
@@ -763,7 +763,7 @@ mod native {
                     let _ = key_sender.send(WinMessage::Key(key, shift_or_ctrl));
                     true
                 }))
-                .content(StackPanel::new().spacing(8.0).children((
+                .content(StackPanel::new().spacing(5.0).children((
                     header,
                     month_grid,
                     Border::new().height(1.0).background(border_brush),
