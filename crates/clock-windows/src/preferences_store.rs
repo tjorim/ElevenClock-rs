@@ -1,7 +1,7 @@
 //! Private per-user persistence. No configuration path or file schema is a user API.
 use clock_core::{
-    CalendarOptions, CalendarTheme, ClickAction, ClockLocation, FontColor, Monitors, Preferences,
-    PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
+    CalendarOptions, CalendarSpacing, CalendarTheme, ClickAction, ClockLocation, FontColor,
+    Monitors, Preferences, PreferencesError, TextAlignment, TextStyle, Theme, ValidatedPreferences,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -331,8 +331,10 @@ struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background_color: Option<[u8; 3]>,
     // Also version 14: the calendar's layout. All absent in the default one.
+    // "compact" or "large"; read like the theme, so that anything else costs only
+    // the spacing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    calendar_compact: Option<bool>,
+    calendar_spacing: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_hide_today: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -409,7 +411,12 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .and_then(CalendarTheme::from_stored)
                 .unwrap_or_default(),
             calendar_options: CalendarOptions {
-                compact: doc.calendar_compact.unwrap_or(false),
+                spacing: doc
+                    .calendar_spacing
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(CalendarSpacing::from_stored)
+                    .unwrap_or_default(),
                 hide_today: doc.calendar_hide_today.unwrap_or(false),
                 hide_selected_day: doc.calendar_hide_selected_day.unwrap_or(false),
             },
@@ -495,7 +502,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         pin_to_desktop: p.pin_to_desktop().then_some(true),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
         calendar_theme: p.calendar_theme().stored().map(Into::into),
-        calendar_compact: p.calendar_options().compact.then_some(true),
+        calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),
         calendar_hide_today: p.calendar_options().hide_today.then_some(true),
         calendar_hide_selected_day: p.calendar_options().hide_selected_day.then_some(true),
         template_links_declined: value.template_links_declined.then_some(true),
@@ -1480,7 +1487,7 @@ mod tests {
         assert_eq!(
             stored.preferences.calendar_options(),
             CalendarOptions {
-                compact: true,
+                spacing: CalendarSpacing::Compact,
                 hide_today: true,
                 hide_selected_day: true,
             }
@@ -1496,11 +1503,43 @@ mod tests {
             CalendarOptions::default()
         );
         // Each choice is its own, and only a chosen one is written.
-        for field in [
-            "calendar_compact",
-            "calendar_hide_today",
-            "calendar_hide_selected_day",
+        for spacing in CalendarSpacing::ALL {
+            let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
+            if let Some(name) = spacing.stored() {
+                doc["calendar_spacing"] = name.into();
+            }
+            let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(one.preferences.calendar_options().spacing, spacing);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&encode(&one).unwrap()).unwrap(),
+                doc,
+                "{spacing:?}"
+            );
+        }
+        // Unknown names and other kinds of value: the spacing is dropped and
+        // everything else stays.
+        for bad in [
+            serde_json::json!("huge"),
+            serde_json::json!("comfortable "),
+            serde_json::json!(true),
+            serde_json::json!({"name": "large"}),
+            serde_json::Value::Null,
         ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            doc["calendar_spacing"] = bad.clone();
+            let stored = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            assert_eq!(
+                stored.preferences.calendar_options(),
+                CalendarOptions {
+                    spacing: CalendarSpacing::Comfortable,
+                    hide_today: true,
+                    hide_selected_day: true,
+                },
+                "{bad}"
+            );
+            assert_eq!(stored.preferences.font_size_pt(), 24, "{bad}");
+        }
+        for field in ["calendar_hide_today", "calendar_hide_selected_day"] {
             let mut doc: serde_json::Value = serde_json::from_slice(plain).unwrap();
             doc[field] = true.into();
             let one = decode(&serde_json::to_vec(&doc).unwrap()).unwrap();

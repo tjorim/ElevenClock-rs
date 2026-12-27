@@ -179,12 +179,45 @@ impl CalendarTheme {
     }
 }
 
-/// How tightly the ElevenClock calendar is spaced and which of its parts it
-/// shows. The default is comfortable, with everything shown.
+/// The size of the ElevenClock calendar's cells, gaps and text.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum CalendarSpacing {
+    /// Smaller cells and gaps.
+    Compact,
+    #[default]
+    Comfortable,
+    /// Bigger cells, gaps and text.
+    Large,
+}
+
+impl CalendarSpacing {
+    /// From the smallest up.
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Large];
+
+    /// The spacing that `stored` names; the default is never stored.
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        match stored {
+            "compact" => Some(Self::Compact),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    /// What to store; nothing for the default.
+    pub const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Compact => Some("compact"),
+            Self::Comfortable => None,
+            Self::Large => Some("large"),
+        }
+    }
+}
+
+/// How the ElevenClock calendar is spaced and which of its parts it shows. The
+/// default is comfortable, with everything shown.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct CalendarOptions {
-    /// Smaller cells and gaps.
-    pub compact: bool,
+    pub spacing: CalendarSpacing,
     /// Leave out the Today button.
     pub hide_today: bool,
     /// Leave out the selected day in the clock format and its Copy button.

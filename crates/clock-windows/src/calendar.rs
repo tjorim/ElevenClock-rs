@@ -15,7 +15,7 @@ use crate::{
     theme::{PaletteKind, Rgb, SystemAppearance, contrast_ratio, overlay_palette},
 };
 use clock_core::{
-    CalendarOptions, CompiledFormat, PhysicalRect, Theme,
+    CalendarOptions, CalendarSpacing, CompiledFormat, PhysicalRect, Theme,
     calendar::{CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, YearMonth},
     format::{month_name, weekday_abbreviation},
 };
@@ -25,8 +25,9 @@ use time::Date;
 /// Default gap between the pop-up window and its anchor rectangle, in 96-DPI DIPs.
 pub const POPUP_GAP_DIP: i32 = 8;
 
-/// The sizes, in 96-DPI DIPs, of one spacing.
+/// The sizes, in 96-DPI DIPs, of one spacing, and its text sizes.
 struct Metrics {
+    fonts: CalendarFonts,
     padding: i32,
     header_height: i32,
     nav_button: i32,
@@ -53,6 +54,12 @@ struct Metrics {
     today_bar_borders: i32,
 }
 const COMFORTABLE: Metrics = Metrics {
+    fonts: CalendarFonts {
+        header: 11,
+        button: 10,
+        day: 9,
+        caption: 8,
+    },
     padding: 12,
     header_height: 32,
     nav_button: 28,
@@ -76,6 +83,7 @@ const COMFORTABLE: Metrics = Metrics {
 /// Days and buttons stay at least 24 DIPs each way. The header keeps its height:
 /// a failed copy is said there, on two lines, when the selected day is hidden.
 const COMPACT: Metrics = Metrics {
+    fonts: COMFORTABLE.fonts,
     padding: 8,
     header_height: 32,
     nav_button: 24,
@@ -95,6 +103,35 @@ const COMPACT: Metrics = Metrics {
     copy_button_width: 56,
     copy_gap: 6,
     today_bar_borders: 1,
+};
+/// About a third larger than comfortable, with days of at least 40 by 40 and
+/// buttons at least 32 high.
+const LARGE: Metrics = Metrics {
+    fonts: CalendarFonts {
+        header: 14,
+        button: 13,
+        day: 12,
+        caption: 11,
+    },
+    padding: 16,
+    header_height: 44,
+    nav_button: 36,
+    nav_gap: 6,
+    header_gap: 8,
+    week_col_width: 42,
+    week_divider_gap: 10,
+    day_cell_width: 44,
+    day_cell_height: 40,
+    weekday_height: 30,
+    weekday_gap: 4,
+    footer_gap: 10,
+    footer_height: 36,
+    today_button_width: 96,
+    day_row_gap: 6,
+    day_row_height: 44,
+    copy_button_width: 80,
+    copy_gap: 10,
+    today_bar_borders: 3,
 };
 const CORNER_RADIUS_DIP: i32 = 4;
 /// How many lines of the selected day the pop-up shows.
@@ -191,10 +228,28 @@ pub enum CloseCause {
 }
 
 /// Point sizes of the pop-up's text.
-pub const HEADER_FONT_PT: u8 = 11;
-pub const BUTTON_FONT_PT: u8 = 10;
-pub const DAY_FONT_PT: u8 = 9;
-pub const CAPTION_FONT_PT: u8 = 8;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CalendarFonts {
+    pub header: u8,
+    pub button: u8,
+    /// Days, and the selected day in the clock format.
+    pub day: u8,
+    /// Weekday headers and week numbers.
+    pub caption: u8,
+}
+
+const fn metrics(spacing: CalendarSpacing) -> &'static Metrics {
+    match spacing {
+        CalendarSpacing::Compact => &COMPACT,
+        CalendarSpacing::Comfortable => &COMFORTABLE,
+        CalendarSpacing::Large => &LARGE,
+    }
+}
+
+/// The text sizes of `spacing`.
+pub const fn calendar_fonts(spacing: CalendarSpacing) -> CalendarFonts {
+    metrics(spacing).fonts
+}
 
 /// Client-space rectangle in physical pixels (origin at top-left of the window).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -296,15 +351,46 @@ impl CalendarLayout {
         Self::new(dpi, CalendarOptions::default())
     }
 
+    /// The layout for a pop-up opened beside `anchor` on a display with
+    /// `work_area`: in the chosen spacing, or in the largest smaller one that
+    /// fits there, and compact when none does. `options` of the result says
+    /// which it is.
+    pub fn fitting(
+        dpi: u32,
+        options: CalendarOptions,
+        anchor: PhysicalRect,
+        work_area: PhysicalRect,
+    ) -> Self {
+        CalendarSpacing::ALL
+            .into_iter()
+            .rev()
+            .skip_while(|&spacing| spacing != options.spacing)
+            .map(|spacing| Self::new(dpi, CalendarOptions { spacing, ..options }))
+            .find(|layout| layout.fits_beside(anchor, work_area))
+            .unwrap_or_else(|| {
+                let spacing = CalendarSpacing::Compact;
+                Self::new(dpi, CalendarOptions { spacing, ..options })
+            })
+    }
+
+    /// Whether the whole window is inside the work area with the usual gap
+    /// between it and `anchor`, where [`place_popup`] puts it.
+    fn fits_beside(&self, anchor: PhysicalRect, work_area: PhysicalRect) -> bool {
+        let gap = scale_dip(POPUP_GAP_DIP, self.dpi);
+        let popup = place_popup(anchor, work_area, self.size, gap);
+        popup.width() == self.size.width
+            && popup.height() == self.size.height
+            && (popup.right() <= anchor.left().saturating_sub(gap)
+                || popup.left() >= anchor.right().saturating_add(gap)
+                || popup.bottom() <= anchor.top().saturating_sub(gap)
+                || popup.top() >= anchor.bottom().saturating_add(gap))
+    }
+
     /// Compute all client-space regions for `dpi` (zero falls back to 96 DPI).
     pub fn new(dpi: u32, options: CalendarOptions) -> Self {
         let dpi = if dpi == 0 { BASE_DPI } else { dpi };
         let px = |dip: i32| scale_dip(dip, dpi);
-        let metrics = if options.compact {
-            &COMPACT
-        } else {
-            &COMFORTABLE
-        };
+        let metrics = metrics(options.spacing);
 
         let pad = px(metrics.padding);
         let header_h = px(metrics.header_height);
@@ -1053,34 +1139,35 @@ mod tests {
     fn labels_have_room_inside_the_window_at_every_scale_and_combination() {
         for (dpi, options) in every_layout() {
             let layout = CalendarLayout::new(dpi, options);
+            let fonts = calendar_fonts(options.spacing);
             let mut labels = vec![
-                (layout.header_title, HEADER_FONT_PT, "September 9998"),
-                (layout.prev_button, BUTTON_FONT_PT, "<"),
-                (layout.next_button, BUTTON_FONT_PT, ">"),
+                (layout.header_title, fonts.header, "September 9998"),
+                (layout.prev_button, fonts.button, "<"),
+                (layout.next_button, fonts.button, ">"),
                 // The longest message about a failed copy.
                 (
                     layout.status_rect(),
-                    DAY_FONT_PT,
+                    fonts.day,
                     "The clipboard is unchanged.",
                 ),
-                (layout.week_header, CAPTION_FONT_PT, "Wk"),
-                (layout.week_cells[5], CAPTION_FONT_PT, "53"),
-                (layout.day_cells[5][6], DAY_FONT_PT, "31"),
+                (layout.week_header, fonts.caption, "Wk"),
+                (layout.week_cells[5], fonts.caption, "53"),
+                (layout.day_cells[5][6], fonts.day, "31"),
             ];
             labels.extend(
                 layout
                     .today_button
-                    .map(|rect| (rect, BUTTON_FONT_PT, "Today")),
+                    .map(|rect| (rect, fonts.button, "Today")),
             );
             labels.extend(
                 layout
                     .copy_button
-                    .map(|rect| (rect, BUTTON_FONT_PT, "Copied")),
+                    .map(|rect| (rect, fonts.button, "Copied")),
             );
             labels.extend(
                 layout
                     .weekday_headers
-                    .map(|rect| (rect, CAPTION_FONT_PT, "Mo")),
+                    .map(|rect| (rect, fonts.caption, "Mo")),
             );
             for (rect, points, text) in labels {
                 let font = font_size_px(points, dpi).unwrap();
@@ -1102,11 +1189,14 @@ mod tests {
 
     /// Every spacing and choice of parts.
     fn every_options() -> Vec<CalendarOptions> {
-        (0..8u8)
-            .map(|bits| CalendarOptions {
-                compact: bits & 1 != 0,
-                hide_today: bits & 2 != 0,
-                hide_selected_day: bits & 4 != 0,
+        CalendarSpacing::ALL
+            .into_iter()
+            .flat_map(|spacing| {
+                (0..4u8).map(move |bits| CalendarOptions {
+                    spacing,
+                    hide_today: bits & 1 != 0,
+                    hide_selected_day: bits & 2 != 0,
+                })
             })
             .collect()
     }
@@ -1126,11 +1216,11 @@ mod tests {
         assert_eq!((layout.size.width, layout.size.height), (302, 344));
         assert_eq!(layout.today_button, Some(ClientRect::new(214, 268, 76, 28)));
         assert_eq!(layout.copy_button, Some(ClientRect::new(226, 302, 64, 28)));
-        let size = |compact, hide_today, hide_selected_day| {
+        let size = |spacing, hide_today, hide_selected_day| {
             let size = CalendarLayout::new(
                 96,
                 CalendarOptions {
-                    compact,
+                    spacing,
                     hide_today,
                     hide_selected_day,
                 },
@@ -1138,13 +1228,146 @@ mod tests {
             .size;
             (size.width, size.height)
         };
-        assert_eq!(size(false, true, false), (302, 312));
-        assert_eq!(size(false, false, true), (302, 308));
-        assert_eq!(size(false, true, true), (302, 272));
-        assert_eq!(size(true, false, false), (280, 298));
-        assert_eq!(size(true, true, false), (280, 270));
-        assert_eq!(size(true, false, true), (280, 262));
-        assert_eq!(size(true, true, true), (280, 230));
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        assert_eq!(size(Comfortable, true, false), (302, 312));
+        assert_eq!(size(Comfortable, false, true), (302, 308));
+        assert_eq!(size(Comfortable, true, true), (302, 272));
+        assert_eq!(size(Compact, false, false), (280, 298));
+        assert_eq!(size(Compact, true, false), (280, 270));
+        assert_eq!(size(Compact, false, true), (280, 262));
+        assert_eq!(size(Compact, true, true), (280, 230));
+        assert_eq!(size(Large, false, false), (392, 454));
+        assert_eq!(size(Large, true, false), (392, 412));
+        assert_eq!(size(Large, false, true), (392, 404));
+        assert_eq!(size(Large, true, true), (392, 358));
+    }
+
+    #[test]
+    fn large_has_what_the_desktop_checks_click_and_bigger_targets_and_text() {
+        use CalendarSpacing::{Comfortable, Large};
+        // What scripts/test-rust-calendar.ps1 clicks, at 100%.
+        let layout = CalendarLayout::new(
+            96,
+            CalendarOptions {
+                spacing: Large,
+                ..Default::default()
+            },
+        );
+        assert_eq!(layout.today_button, Some(ClientRect::new(280, 352, 96, 36)));
+        assert_eq!(layout.copy_button, Some(ClientRect::new(296, 398, 80, 36)));
+        assert_eq!(layout.prev_button, ClientRect::new(298, 20, 36, 36));
+        assert_eq!(layout.next_button, ClientRect::new(340, 20, 36, 36));
+        assert_eq!(layout.header_title, ClientRect::new(16, 16, 276, 44));
+        assert_eq!(layout.day_cells[1][2], ClientRect::new(156, 142, 44, 40));
+        for cell in layout.day_cells.iter().flatten() {
+            assert!(cell.width() >= 40 && cell.height() >= 40);
+        }
+        for button in [
+            layout.prev_button,
+            layout.next_button,
+            layout.today_button.unwrap(),
+            layout.copy_button.unwrap(),
+        ] {
+            assert!(button.height() >= 32 && button.width() >= 32);
+        }
+        let (usual, large) = (calendar_fonts(Comfortable), calendar_fonts(Large));
+        for (small, big) in [
+            (usual.header, large.header),
+            (usual.button, large.button),
+            (usual.day, large.day),
+            (usual.caption, large.caption),
+        ] {
+            assert!(
+                u32::from(big) * 4 >= u32::from(small) * 5,
+                "{small} to {big}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_largest_spacing_up_to_the_chosen_one_that_fits_beside_the_clock_is_used() {
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        // A display's size, its scaling, and what Large becomes there, with the
+        // clock on a bottom taskbar 48 pixels high at 100%.
+        for (width, height, dpi, expected) in [
+            (1024, 768, 96, Large),
+            (1366, 768, 96, Large),
+            (1366, 768, 144, Large),
+            (1920, 1080, 192, Large),
+            (1920, 1080, 240, Comfortable),
+            (1366, 768, 168, Comfortable),
+            (1366, 768, 192, Compact),
+            (1280, 720, 192, Compact),
+            // Nothing fits: compact all the same.
+            (1024, 600, 192, Compact),
+        ] {
+            let bar = scale_dip(48, dpi);
+            let work = rect(0, 0, width, height - bar);
+            let clock = rect(width - 2 * bar, height - bar, 2 * bar, bar);
+            for chosen in CalendarSpacing::ALL {
+                let options = CalendarOptions {
+                    spacing: chosen,
+                    ..Default::default()
+                };
+                let layout = CalendarLayout::fitting(dpi, options, clock, work);
+                let order = |s| CalendarSpacing::ALL.iter().position(|&o| o == s);
+                let wanted = if order(chosen) < order(expected) {
+                    chosen
+                } else {
+                    expected
+                };
+                assert_eq!(
+                    layout.options.spacing, wanted,
+                    "{width}x{height} at {dpi}, {chosen:?}"
+                );
+                assert_eq!(layout, CalendarLayout::new(dpi, layout.options));
+                let gap = scale_dip(POPUP_GAP_DIP, dpi);
+                let popup = place_popup(clock, work, layout.size, gap);
+                assert!(work.contains(popup));
+            }
+        }
+    }
+
+    #[test]
+    fn the_clock_and_the_gap_beside_it_count_towards_fitting() {
+        use CalendarSpacing::{Comfortable, Compact, Large};
+        let large = CalendarOptions {
+            spacing: Large,
+            ..Default::default()
+        };
+        let fitted = |options, clock, work| {
+            CalendarLayout::fitting(96, options, clock, work)
+                .options
+                .spacing
+        };
+        // Above a bottom taskbar: 454 and the gap of 8 are needed, not 454 alone.
+        let clock = |top| rect(900, top, 100, 48);
+        assert_eq!(fitted(large, clock(462), rect(0, 0, 1000, 462)), Large);
+        assert_eq!(
+            fitted(large, clock(461), rect(0, 0, 1000, 461)),
+            Comfortable
+        );
+        // Beside a side taskbar it is the width that counts.
+        let side = rect(0, 500, 64, 48);
+        assert_eq!(fitted(large, side, rect(64, 0, 400, 600)), Large);
+        assert_eq!(fitted(large, side, rect(64, 0, 399, 600)), Comfortable);
+        // A clock as wide as the screen, off the taskbar: only room above or
+        // below it counts, and a pop-up must not cover it.
+        let work = rect(0, 0, 1024, 720);
+        let across = rect(0, 400, 1024, 320);
+        assert_eq!(fitted(large, across, work), Comfortable);
+        assert_eq!(fitted(large, rect(0, 310, 1024, 410), work), Compact);
+        // A side with room keeps Large for a clock in the middle of the screen.
+        assert_eq!(fitted(large, rect(500, 360, 100, 48), work), Large);
+        // Hidden parts make it shorter, and so it fits where the whole did not.
+        let short = CalendarOptions {
+            spacing: Large,
+            hide_today: true,
+            hide_selected_day: true,
+        };
+        let work = rect(0, 0, 1000, 370);
+        assert_eq!(fitted(short, clock(370), work), Large);
+        assert_eq!(fitted(large, clock(370), work), Comfortable);
     }
 
     #[test]
@@ -1270,6 +1493,21 @@ mod tests {
                 );
             }
 
+            // Large: days of 40 by 40 and buttons 32 high, at least.
+            if options.spacing == CalendarSpacing::Large {
+                for (target, r) in &rects {
+                    let least = scale_dip(
+                        if matches!(target, HitTarget::Day { .. }) {
+                            40
+                        } else {
+                            32
+                        },
+                        layout.dpi,
+                    );
+                    assert!(r.height() >= least, "dpi={dpi} {target:?}: {r:?}");
+                }
+            }
+
             // The footer is as tall as what is in it: the window ends one margin
             // below the last thing shown, and the divider is there only above it.
             let grid_bottom = layout.day_cells[GRID_WEEKS - 1][0].bottom;
@@ -1293,11 +1531,11 @@ mod tests {
                 assert!(text.bottom <= bounds.bottom);
                 assert!(copy.right <= bounds.right);
                 assert_eq!(layout.hit_test(text.left + 1, text.top + 1), None);
-                let font = font_size_px(DAY_FONT_PT, layout.dpi).unwrap();
+                let font = font_size_px(calendar_fonts(options.spacing).day, layout.dpi).unwrap();
                 assert!(text.height() as f32 >= 2.0 * font * 1.33, "dpi={dpi}");
             }
             // A failed copy has two lines in the title too.
-            let font = font_size_px(DAY_FONT_PT, layout.dpi).unwrap();
+            let font = font_size_px(calendar_fonts(options.spacing).day, layout.dpi).unwrap();
             assert!(layout.status_rect().height() as f32 >= 2.0 * font * 1.33);
 
             // Outer padding and week-number column are not interactive targets.

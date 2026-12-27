@@ -83,8 +83,9 @@ On the taskbar:
   clipboard; selecting a day copies nothing. Lines of your format that show a time are
   left out, and if no date is left, you get the ISO week date.
 - The ElevenClock calendar has built-in and [custom themes](docs/calendar-themes.md).
-  It can be made compact, and its **Today** button and the selected day with **Copy**
-  can be hidden; **T** and **Ctrl+C** keep working.
+  Its spacing can be compact, comfortable or large, with larger text, and its **Today**
+  button and the selected day with **Copy** can be hidden; **T** and **Ctrl+C** keep
+  working.
 - **Right-click** the clock or the tray icon for **Settings**, **Pause clock
   replacement** (shows the Windows clock until you resume) and **Exit**.
 - Starting ElevenClock-rs again from the Start menu opens Settings for the clock that

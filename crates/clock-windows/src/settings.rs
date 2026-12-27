@@ -30,8 +30,8 @@ use crate::{
     update_policy,
 };
 use clock_core::{
-    CalendarOptions, CalendarTheme, ClockLocation, FontColor, Monitors, TextAlignment, Theme,
-    format::PRESETS, template::TemplateError,
+    CalendarOptions, CalendarSpacing, CalendarTheme, ClockLocation, FontColor, Monitors,
+    TextAlignment, Theme, format::PRESETS, template::TemplateError,
 };
 use std::{cell::Cell, cell::RefCell, fmt, time::Instant};
 use windows_core::{PCWSTR, PWSTR, w};
@@ -114,9 +114,9 @@ const ID_CLICK_APP_CALENDAR: i32 = 1318;
 const ID_CALENDAR_THEME: i32 = 1329;
 const ID_THEMES_FOLDER: i32 = 1330;
 const ID_THEME_NOTICE: i32 = 1331;
-const ID_CALENDAR_COMPACT: i32 = 1350;
 const ID_CALENDAR_TODAY: i32 = 1351;
 const ID_CALENDAR_DAY: i32 = 1352;
+const ID_CALENDAR_SPACING: i32 = 1353;
 const ID_EXTRA_WIDTH: i32 = 1320;
 const ID_X_OFFSET: i32 = 1321;
 const ID_LAYOUT_ERROR: i32 = 1322;
@@ -131,6 +131,11 @@ const LOCATIONS: [(ClockLocation, &str); 3] = [
     (ClockLocation::Taskbar, "On the taskbar"),
     (ClockLocation::ScreenTop, "Top of the screen"),
     (ClockLocation::ScreenBottom, "Bottom of the screen"),
+];
+const SPACINGS: [(CalendarSpacing, &str); 3] = [
+    (CalendarSpacing::Compact, "Compact"),
+    (CalendarSpacing::Comfortable, "Comfortable"),
+    (CalendarSpacing::Large, "Large"),
 ];
 
 /// Startup page: the status text, the checkbox that is the registration itself,
@@ -1050,6 +1055,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         for (_, label) in LOCATIONS {
             add_string(location, label);
         }
+        let spacing = control(dialog, PAGE_INTERACTION, ID_CALENDAR_SPACING);
+        for (_, label) in SPACINGS {
+            add_string(spacing, label);
+        }
         let spin = control(dialog, PAGE_APPEARANCE, ID_FONT_SPIN);
         send(spin, UDM_SETBUDDY as u32, font as usize, 0);
         // The arrows are a separate accessible object; give them a name of their own.
@@ -1149,8 +1158,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             );
             // Stored as what is hidden, asked as what is shown.
             let calendar = draft.calendar_options;
+            let spacing = SPACINGS
+                .iter()
+                .position(|(spacing, _)| *spacing == calendar.spacing)
+                .unwrap_or(0);
+            send(
+                control(dialog, PAGE_INTERACTION, ID_CALENDAR_SPACING),
+                CB_SETCURSEL as u32,
+                spacing,
+                0,
+            );
             for (id, on) in [
-                (ID_CALENDAR_COMPACT, calendar.compact),
                 (ID_CALENDAR_TODAY, !calendar.hide_today),
                 (ID_CALENDAR_DAY, !calendar.hide_selected_day),
             ] {
@@ -1228,7 +1246,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             (PAGE_INTERACTION, ID_CLICK_APP_CALENDAR),
             (PAGE_INTERACTION, ID_CLICK_LAUNCH),
             (PAGE_INTERACTION, ID_CALENDAR_THEME),
-            (PAGE_INTERACTION, ID_CALENDAR_COMPACT),
+            (PAGE_INTERACTION, ID_CALENDAR_SPACING),
             (PAGE_INTERACTION, ID_CALENDAR_TODAY),
             (PAGE_INTERACTION, ID_CALENDAR_DAY),
             (PAGE_POSITION, ID_COVER),
@@ -1618,7 +1636,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             && !self.controller.saving_blocked();
         for id in [
             ID_CALENDAR_THEME,
-            ID_CALENDAR_COMPACT,
+            ID_CALENDAR_SPACING,
             ID_CALENDAR_TODAY,
             ID_CALENDAR_DAY,
         ] {
@@ -2306,7 +2324,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.enable_calendar_choices(dialog);
                     edited(self, runtime);
                 }
-                (ID_CALENDAR_COMPACT | ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
+                (ID_CALENDAR_SPACING, code) if code == CBN_SELCHANGE as u32 => {
+                    let selected = send(
+                        control(dialog, PAGE_INTERACTION, ID_CALENDAR_SPACING),
+                        CB_GETCURSEL as u32,
+                        0,
+                        0,
+                    );
+                    let spacing = usize::try_from(selected)
+                        .ok()
+                        .and_then(|index| SPACINGS.get(index))
+                        .map_or(CalendarSpacing::default(), |(spacing, _)| *spacing);
+                    self.controller.set_calendar_options(CalendarOptions {
+                        spacing,
+                        ..self.controller.draft().calendar_options
+                    });
+                    edited(self, runtime);
+                }
+                (ID_CALENDAR_TODAY | ID_CALENDAR_DAY, 0) => {
                     let on = |id| {
                         send(
                             control(dialog, PAGE_INTERACTION, id),
@@ -2316,9 +2351,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         ) == 1
                     };
                     self.controller.set_calendar_options(CalendarOptions {
-                        compact: on(ID_CALENDAR_COMPACT),
                         hide_today: !on(ID_CALENDAR_TODAY),
                         hide_selected_day: !on(ID_CALENDAR_DAY),
+                        ..self.controller.draft().calendar_options
                     });
                     edited(self, runtime);
                 }
