@@ -1262,8 +1262,34 @@ fn svg(cmds: &[Cmd], (width, height): (i32, i32), dpi: u32, out: &mut String) {
                 font,
                 color,
             } => {
-                let lines: Vec<_> = text.split('\n').map(str::to_owned).collect();
-                text_lines(out, &measure, *rect, &lines, *font, *color, Align::Left);
+                // The control shows what fits, from the top.
+                let many = (rect.height() / measure.line(*font)).max(1) as usize;
+                let long = rect.height() >= measure.line(*font) * 2;
+                let mut lines: Vec<_> = if long {
+                    measure.wrap(text, *font, rect.width())
+                } else {
+                    text.split('\n').map(str::to_owned).collect()
+                };
+                lines.truncate(many);
+                let id = format!("e{}", out.len());
+                let _ = write!(
+                    out,
+                    r#"<clipPath id="{id}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><g clip-path="url(#{id})">"#,
+                    rect.left,
+                    rect.top,
+                    rect.width(),
+                    rect.height()
+                );
+                let shown = if long {
+                    ClientRect {
+                        bottom: rect.top + measure.line(*font) * lines.len() as i32,
+                        ..*rect
+                    }
+                } else {
+                    *rect
+                };
+                text_lines(out, &measure, shown, &lines, *font, *color, Align::Left);
+                out.push_str("</g>");
             }
             Cmd::Clip(r) => {
                 clips += 1;
@@ -1324,55 +1350,118 @@ fn text_lines(
     }
 }
 
-/// The preview's clock, which the window draws with the clock's own code.
+/// The preview's clocks, which the window draws with the clock's own code.
 fn clock_svg(out: &mut String, scene: &Scene, data: &PageData, dpi: u32) {
-    let r = scene.clock;
     let p = &data.preview;
     let color = if p.stale {
-        session::dimmed(p.text, p.taskbar)
+        session::dimmed(p.text, p.background)
     } else {
         p.text
     };
     let line = scale_dip(16, dpi);
-    let top = r.top + (r.height() - line * p.lines.len() as i32) / 2;
-    for (at, text) in p.lines.iter().enumerate() {
+    for r in std::iter::once(scene.clock).chain(scene.second_clock) {
+        if p.background != p.taskbar {
+            let _ = write!(
+                out,
+                r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                hex(p.background)
+            );
+        }
+        let top = r.top + (r.height() - line * p.lines.len() as i32) / 2;
+        for (at, text) in p.lines.iter().enumerate() {
+            let _ = write!(
+                out,
+                r#"<text x="{}" y="{}" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', sans-serif" font-size="{}" fill="{}">{}</text>"#,
+                (r.left + r.right) / 2,
+                top + line * at as i32 + line * 3 / 4,
+                scale_dip(12, dpi),
+                hex(color),
+                escape(text)
+            );
+        }
+    }
+}
+
+/// A stand-in for the calendar, from the layout the real drawing uses: enough to
+/// see where it is and how large.
+fn calendar_svg(out: &mut String, scene: &Scene, data: &PageData, chrome: Chrome) {
+    let (Some((at, dpi)), Some(picture)) = (scene.calendar, data.preview.calendar.as_deref())
+    else {
+        return;
+    };
+    let layout = CalendarLayout::new(dpi, picture.options);
+    let colors = picture.style.colors;
+    let _ = write!(
+        out,
+        r#"<g transform="translate({} {})"><rect width="{}" height="{}" rx="{}" fill="{}" stroke="{}"/>"#,
+        at.left,
+        at.top,
+        at.width(),
+        at.height(),
+        layout.corner_radius_px,
+        hex(colors.background),
+        hex(chrome.line),
+    );
+    let mut text = |r: ClientRect, value: &str| {
+        let size = scale_dip(12, dpi);
         let _ = write!(
             out,
-            r#"<text x="{}" y="{}" text-anchor="middle" font-family="'Segoe UI', 'Noto Sans', sans-serif" font-size="{}" fill="{}">{}</text>"#,
+            r#"<text x="{}" y="{}" text-anchor="middle" font-family="'Noto Sans', sans-serif" font-size="{size}" fill="{}">{}</text>"#,
             (r.left + r.right) / 2,
-            top + line * at as i32 + line * 3 / 4,
-            scale_dip(12, dpi),
-            hex(color),
-            escape(text)
+            (r.top + r.bottom) / 2 + size / 3,
+            hex(colors.text),
+            escape(value)
         );
+    };
+    text(layout.header_title, "December 2026");
+    for (row, days) in layout.day_cells.iter().enumerate() {
+        for (column, cell) in days.iter().enumerate() {
+            text(*cell, &(row * 7 + column + 1).to_string());
+        }
     }
+    if let Some(button) = layout.today_button {
+        text(button, "Today");
+    }
+    if let Some(button) = layout.copy_button {
+        text(button, "Copy");
+    }
+    out.push_str("</g>");
 }
 
 fn picture(w: &mut Window, chrome: Chrome) -> String {
     let data = w.data();
-    let scene = w.scene();
-    let measure = Approximate { dpi: w.dpi };
+    picture_of(&w.view, w.dpi, w.size, &data, chrome)
+}
+
+fn picture_of(view: &View, dpi: u32, size: (i32, i32), data: &PageData, chrome: Chrome) -> String {
+    let scene = scene_of(data, size, dpi, view.scroll);
+    let measure = Approximate { dpi };
     let (width, height) = scene.size;
     let mut body = String::new();
     svg(
-        &paint(&scene, &w.view, chrome, &data.preview, &measure),
+        &paint(&scene, view, chrome, &data.preview, &measure),
         scene.size,
-        w.dpi,
+        dpi,
         &mut body,
     );
     if scene
         .widget(Id::Preview)
         .is_some_and(|p| scene.visible(p).is_some())
     {
-        clock_svg(&mut body, &scene, &data, w.dpi);
+        clock_svg(&mut body, &scene, data, dpi);
+        calendar_svg(&mut body, &scene, data, chrome);
     }
-    if let Some(popup) = &w.view.popup {
+    if let Some(popup) = &view.popup {
         let owner = scene.widget(popup.owner).unwrap().rect;
-        let (row, border) = list_metrics(w.dpi);
+        let (row, border) = list_metrics(dpi);
         let (rect, _) = place_list(
             owner,
             ClientRect::new(0, 0, width, height),
-            (scale_dip(230, w.dpi), row, border),
+            (scale_dip(230, dpi), row, border),
             popup.items.len(),
         );
         let _ = write!(
@@ -1381,9 +1470,9 @@ fn picture(w: &mut Window, chrome: Chrome) -> String {
             rect.left, rect.top
         );
         svg(
-            &paint_popup(popup, (rect.width(), rect.height()), chrome, w.dpi),
+            &paint_popup(popup, (rect.width(), rect.height()), chrome, dpi),
             (rect.width(), rect.height()),
-            w.dpi,
+            dpi,
             &mut body,
         );
         body.push_str("</g>");
@@ -1440,17 +1529,30 @@ fn pictures() {
     };
     for (theme, appearance, system) in appearances {
         let chrome = Chrome::new(appearance);
-        for (percent, dpi) in [(100, 96), (200, 192)] {
-            let mut w = Window::new();
-            w.dpi = dpi;
+        // Every page and state: as the window opens, and the whole of it.
+        for tall in [false, true] {
+            for (state, mut w) in states() {
+                let slug = state.replace(' ', "-");
+                w.host.system = system;
+                if tall {
+                    w.size = (PREFERRED_SIZE.0, 1400);
+                    w.view.focus = Id::Nav(w.view.page);
+                }
+                let height = if tall { "-tall" } else { "" };
+                save(format!("{slug}-{theme}{height}"), picture(&mut w, chrome));
+            }
+        }
+        for page in Page::ALL {
+            let slug = page.title().to_lowercase();
+            // At the smallest size, and scaled.
+            let mut w = Window::at(page);
             w.host.system = system;
-            save(format!("clock-{theme}-{percent}"), picture(&mut w, chrome));
-            // The whole page at once.
-            w.size = (PREFERRED_SIZE.0, 1040);
-            save(
-                format!("clock-{theme}-{percent}-tall"),
-                picture(&mut w, chrome),
-            );
+            w.size = MINIMUM_SIZE;
+            save(format!("{slug}-{theme}-small"), picture(&mut w, chrome));
+            let mut w = Window::at(page);
+            w.host.system = system;
+            w.dpi = 192;
+            save(format!("{slug}-{theme}-200"), picture(&mut w, chrome));
         }
         let mut w = Window::new();
         w.host.system = system;
@@ -1467,18 +1569,57 @@ fn pictures() {
         w.key_with(Key::Char('Y'), ALT);
         w.key(Key::Space);
         save(format!("clock-{theme}-list"), picture(&mut w, chrome));
-        let mut w = Window::new();
+        // The calendar at the other side, in its widest view, with a problem.
+        let mut w = Window::at(Page::Position);
         w.host.system = system;
-        w.key(Key::Tab);
-        w.key(Key::Tab);
-        w.key(Key::Tab);
-        save(format!("clock-{theme}-focus"), picture(&mut w, chrome));
-        let mut w = Window::new();
+        w.click(Id::OnLeft);
+        w.show(Page::Calendar);
+        w.choose(Id::Click, 1);
+        w.choose(Id::View, 3);
+        save(
+            format!("calendar-wide-left-{theme}"),
+            picture(&mut w, chrome),
+        );
+        let mut w = Window::at(Page::Position);
         w.host.system = system;
-        w.size = MINIMUM_SIZE;
-        w.set(Id::Size, "99");
-        w.click(Id::Apply);
-        w.view.scroll = 0;
-        save(format!("clock-{theme}-small"), picture(&mut w, chrome));
+        w.click(Id::CoverNotifications);
+        w.set(Id::ExtraWidth, "60");
+        w.set(Id::Offset, "900");
+        let effects = w.click(Id::Apply);
+        assert!(!effects.is_empty());
+        save(format!("position-invalid-{theme}"), picture(&mut w, chrome));
+        let mut data = Window::new();
+        data.host.system = system;
+        let mut page = data.data();
+        page.banner = Some(Banner::Updated("10.20.30".into()));
+        save(
+            format!("updated-{theme}"),
+            picture_of(&data.view, data.dpi, data.size, &page, chrome),
+        );
+    }
+}
+
+#[test]
+fn the_startup_status_names_the_controls_this_window_has() {
+    let registered = r"C:\Old\elevenclock-rs.exe".to_owned();
+    for state in [
+        StartupState::DisabledInWindows,
+        StartupState::Stale(Stale::Unrecognised),
+        StartupState::Stale(Stale::Missing {
+            registered: registered.clone().into(),
+        }),
+        StartupState::Stale(Stale::OtherCopy {
+            registered: registered.into(),
+        }),
+    ] {
+        let host = FakeHost {
+            startup: Some(state),
+            ..FakeHost::default()
+        };
+        let mut w = Window::with(host, controller());
+        w.show(Page::General);
+        let text = w.data().field_text(Id::StartupInfo).unwrap().to_owned();
+        assert!(!text.contains("checkbox"), "{text}");
+        assert!(!text.contains("startup entry to "), "{text}");
     }
 }

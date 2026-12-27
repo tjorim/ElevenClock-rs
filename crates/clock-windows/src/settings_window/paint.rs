@@ -620,19 +620,21 @@ impl Painter<'_> {
         // Four places for apps, left of whatever is at the right.
         let (size, gap) = (self.px(20), self.px(10));
         let apps = size * 4 + gap * 3;
+        // Between a clock at the left and whatever is at the right.
         let mut x = r.left + (r.width() - apps) / 2;
-        let taken = scene.clock.left.min(scene.tray.left) - gap;
-        x = x.min(taken - apps);
-        if let Some(second) = scene.second_clock {
-            x = x.max(second.right + gap);
+        let (mut from, mut taken) = (r.left, scene.tray.left - gap);
+        for clock in std::iter::once(scene.clock).chain(scene.second_clock) {
+            if clock.left + clock.right < r.left + r.right {
+                from = from.max(clock.right + gap);
+            } else {
+                taken = taken.min(clock.left - gap);
+            }
         }
+        x = x.min(taken - apps).max(from);
         let y = r.bottom - taskbar + (taskbar - size) / 2;
         for _ in 0..4 {
             // Where a clock leaves no room, fewer apps.
-            let under = |clock: ClientRect| x < clock.right && x + size > clock.left;
-            let hidden =
-                x + size > taken || under(scene.clock) || scene.second_clock.is_some_and(under);
-            if !hidden {
+            if x + size <= taken {
                 if c.high_contrast {
                     self.outline(
                         ClientRect::new(x, y, size, size),
@@ -658,9 +660,11 @@ impl Painter<'_> {
     /// The notification icons and, where the app leaves it, the Windows clock.
     fn windows_corner(&mut self, scene: &Scene, data: &PreviewData) {
         let c = self.chrome;
-        let color = if c.high_contrast { c.text } else { data.text };
-        // The preview has no text color of its own for this; the clock's taskbar
-        // gives it.
+        let color = if c.high_contrast {
+            c.text
+        } else {
+            data.taskbar_text
+        };
         let tray = scene.tray;
         let covered = |x: i32| {
             (x >= scene.clock.left && x < scene.clock.right)

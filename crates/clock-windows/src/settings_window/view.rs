@@ -226,8 +226,22 @@ impl View {
         let Some(widget) = scene.widget(id).filter(|w| w.scrolls) else {
             return;
         };
-        let (rect, view) = (widget.rect, scene.viewport);
+        let view = scene.viewport;
         let room = scale_dip(12, scene.dpi);
+        let mut rect = widget.rect;
+        // A field comes with its card, where the message about it is.
+        if matches!(widget.kind, Kind::Edit { .. })
+            && let Some(card) = scene.widgets.iter().find(|w| {
+                w.kind == Kind::Card
+                    && w.rect.top <= rect.top
+                    && w.rect.bottom >= rect.bottom
+                    && w.rect.left <= rect.left
+                    && w.rect.right >= rect.right
+            })
+            && card.rect.height() + room * 2 <= view.height()
+        {
+            rect = card.rect;
+        }
         let by = if rect.top - room < view.top {
             rect.top - room - view.top
         } else if rect.bottom + room > view.bottom {

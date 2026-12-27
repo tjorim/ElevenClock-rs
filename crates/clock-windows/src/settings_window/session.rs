@@ -1202,7 +1202,7 @@ impl<S: PreferencesStore> Session<S> {
 
     fn general_data(&self) -> GeneralData {
         GeneralData {
-            startup: self.startup.clone().unwrap_or_default(),
+            startup: self.startup_shown(),
             startup_feedback: self.startup_feedback.clone(),
             links: link_sentence(self.links).to_owned(),
             links_on: self.links == Some(Links::On),
@@ -1210,6 +1210,17 @@ impl<S: PreferencesStore> Session<S> {
             updates: self.environment.update_access(),
             check_automatically: self.controller.draft().update_check_enabled,
         }
+    }
+
+    /// What Windows holds, naming this window's switch and button.
+    fn startup_shown(&self) -> StartupView {
+        let mut view = self.startup.clone().unwrap_or_default();
+        view.text = view
+            .text
+            .replace("Select the checkbox", "Turn the switch on")
+            .replace("clear the checkbox", "turn the switch off")
+            .replace("Choose Repair startup entry", "Choose Repair");
+        view
     }
 
     fn support_data(&self, host: &mut dyn Host) -> SupportData {
@@ -1242,8 +1253,11 @@ impl<S: PreferencesStore> Session<S> {
             .filter(|_| !high_contrast)
             .map_or(palette.foreground, Rgb::from);
         let now = host.now();
+        let (bar, _) = clock_palette(taskbar.system, taskbar.colors, None);
         PreviewData {
-            taskbar: palette.background,
+            taskbar: bar.background,
+            taskbar_text: bar.foreground,
+            background: palette.background,
             text,
             lines: clock.map_or_else(Vec::new, |c| c.lines.clone()),
             clock: (

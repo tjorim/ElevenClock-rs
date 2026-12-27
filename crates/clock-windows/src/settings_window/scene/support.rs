@@ -53,14 +53,14 @@ pub(super) fn page(b: &mut Builder<'_>, data: &SupportData, x: i32, mut y: i32, 
         b,
         Id::StatusInfo,
         (x + pad, y, inner),
-        5,
+        7,
         &data.status,
         true,
     );
     y += b.px(8);
     let mut actions = vec![Press::new(Id::Refresh, "Refresh status", 'f', true)];
     if data.restart {
-        actions.push(Press::new(Id::Restart, "Restart", 'e', true));
+        actions.push(Press::new(Id::Restart, "Restart ElevenClock-rs", 'e', true));
     }
     actions.push(Press::new(Id::LogFolder, "Open log folder", 'l', true));
     buttons(b, (x + pad, &mut y, inner), &actions);

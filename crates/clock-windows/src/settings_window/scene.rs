@@ -105,7 +105,11 @@ impl Banner {
 /// What the preview shows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreviewData {
+    /// The taskbar and the text of what Windows draws on it.
     pub taskbar: Rgb,
+    pub taskbar_text: Rgb,
+    /// The clock's own colors.
+    pub background: Rgb,
     pub text: Rgb,
     pub lines: Vec<String>,
     /// The width and height of the Windows clock's place at the window's DPI.
