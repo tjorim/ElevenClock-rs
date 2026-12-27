@@ -1,0 +1,15 @@
+[package]
+name = "calendar-custom"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "calendar-custom"
+path = "src/main.rs"
+
+[dependencies]
+clock-windows.workspace = true
+exp-model.workspace = true

@@ -6,6 +6,9 @@ members = [
     "crates/winui-settings",
     "crates/winui-settings-sc",
     "crates/gpui-settings",
+    "crates/calendar-custom",
+    "crates/calendar-gpui",
+    "crates/calendar-winui",
 ]
 resolver = "3"
 
@@ -18,6 +21,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 exp-model = { path = "crates/exp-model" }
 clock-core = { path = "../../crates/clock-core" }
+clock-windows = { path = "../../crates/clock-windows" }
 time = { version = "0.3.55", default-features = false, features = ["std", "local-offset"] }
 windows-reactor = "0.101.0"
 windows-reactor-setup = "0.101.0"
