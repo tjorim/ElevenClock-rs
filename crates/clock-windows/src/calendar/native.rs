@@ -1030,8 +1030,10 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_LBUTTONUP => {
                 let (x, y) = unpack_client_point(lp);
-                let _ = ReleaseCapture();
+                // Queue the click first: ReleaseCapture sends WM_CAPTURECHANGED before it
+                // returns, and the CancelPress that queues would discard the press.
                 push_event(PopupEvent::MouseUp { x, y });
+                let _ = ReleaseCapture();
                 0
             }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
