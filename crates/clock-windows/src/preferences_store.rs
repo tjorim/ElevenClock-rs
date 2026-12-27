@@ -195,9 +195,21 @@ impl<S: PreferencesStore> PreferenceSession<S> {
                 .notified
                 .as_deref()
                 .or(self.active.last_notified_notes_version.as_deref()),
-            first_run_completed: self.active.first_run_completed,
+            used_before: self.active.first_run_completed || self.active.last_seen_version.is_some(),
             loaded: self.load_error.is_none(),
         }
+    }
+    /// A start without a window, where the first run may never happen: store the
+    /// running version once, so that later updates are announced to this user too.
+    pub fn quiet_start(&mut self, release: &whats_new::Release) -> Result<(), StoreError> {
+        if self.load_error.is_some() || self.seen().used_before {
+            return Ok(());
+        }
+        let mut next = self.active.clone();
+        next.last_seen_version = Some(release.running.to_owned());
+        self.store.save(&next)?;
+        self.active = next;
+        Ok(())
     }
     /// Whether to show the banner and the menu item of an update.
     pub fn announces_update(&self, release: &whats_new::Release) -> bool {
@@ -283,14 +295,16 @@ impl<S: PreferencesStore> PreferenceSession<S> {
             first_run_completed,
             updates: self.active.updates.clone(),
             template_links_declined: self.template_links_declined(),
-            // A new installation starts at the version it was set up with.
-            last_seen_version: if first_run_completed && !self.active.first_run_completed {
-                Some(whats_new::RELEASE.running.to_owned())
-            } else {
-                self.notes_opened
-                    .clone()
-                    .or_else(|| self.active.last_seen_version.clone())
-            },
+            // A new installation starts at the version it was set up with, unless
+            // quiet starts came before.
+            last_seen_version: self
+                .notes_opened
+                .clone()
+                .or_else(|| self.active.last_seen_version.clone())
+                .or_else(|| {
+                    (first_run_completed && !self.active.first_run_completed)
+                        .then(|| whats_new::RELEASE.running.to_owned())
+                }),
             last_notified_notes_version: self
                 .notified
                 .clone()
@@ -1230,6 +1244,35 @@ mod tests {
             written(&path)["last_seen_version"],
             whats_new::RELEASE.running
         );
+    }
+
+    #[test]
+    fn quiet_starts_alone_are_enough_to_hear_of_an_update() {
+        let (_dir, store) = temporary();
+        let path = store.path.clone();
+        let mut session = PreferenceSession::open(store);
+        session.quiet_start(&release("0.5.0")).unwrap();
+        assert_eq!(written(&path)["last_seen_version"], "0.5.0");
+        assert!(!session.first_run_completed());
+        assert!(!session.announces_update(&release("0.5.0")));
+        // Later starts write nothing, also after an update.
+        let before = fs::read(&path).unwrap();
+        let mut session = open(&path);
+        session.quiet_start(&release("0.6.0")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(session.announces_update(&release("0.6.0")));
+        assert!(session.notifies_update(&release("0.6.0")));
+        // The first run comes first and does not end the announcement.
+        session.complete_first_run().unwrap();
+        assert!(open(&path).announces_update(&release("0.6.0")));
+        // Neither a completed first run nor unusable preferences are touched.
+        let (_dir, path) = updated_from_0_5();
+        let mut session = open(&path);
+        session.quiet_start(&release("0.6.0")).unwrap();
+        assert_eq!(written(&path).get("last_seen_version"), None);
+        fs::write(&path, b"damaged").unwrap();
+        open(&path).quiet_start(&release("0.6.0")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"damaged");
     }
 
     #[test]

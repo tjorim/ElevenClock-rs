@@ -126,7 +126,8 @@ stored in the [preferences](preferences.md) with two set in `clock-windows/src/w
 
 A user who skips versions still hears of them. A completed first run without a stored
 version counts as older than everything; a new installation stores its version with the
-first run and hears nothing. A downgrade, or an update that raises neither version, shows
+first run, or with a first start at sign-in, and hears nothing. A user who never opens
+Settings therefore hears of later updates too. A downgrade, or an update that raises neither version, shows
 and writes nothing. Damaged, unsupported or unreadable preferences announce nothing. No
 network request is made, and the update check, its consent, history and policy play no
 part.
@@ -137,7 +138,7 @@ the introduction line above the tabs, so it is beside every page and nothing els
 system's info colours, so high contrast themes apply. The window still starts at the page
 tabs; the two buttons come before them in the tab order. They have no access keys, because
 no letter of their names is free on every page. The text is announced when Settings opens.
-The welcome text of a first run never competes with it.
+The welcome text of a first run comes first; the banner is there the next time.
 
 **Support page.** A **What's new** button beside the version is there in every mode,
 also where the update controls are hidden.

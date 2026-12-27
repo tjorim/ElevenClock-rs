@@ -62,10 +62,11 @@ the Settings draft: it is saved at once with the committed preferences, later sa
 it, and nothing is written while saving is blocked.
 Version 14 also added `last_seen_version` and `last_notified_notes_version` for
 [what's new](settings.md#whats-new-after-an-update): the version whose changes the user has
-seen, written when the first run completes and when the changes are opened or dismissed,
+seen, written when the first run completes, at the first start without a window before
+that, and when the changes are opened or dismissed,
 and the version the user was notified about, written once when the notification is shown.
 Neither is part of the Settings draft: Cancel and Reset to defaults leave them, other saves
-keep them, and an ordinary start writes nothing for them. A value that is not text or not a
+keep them, and any later start writes nothing for them. A value that is not text or not a
 version counts as absent and costs nothing else; the next write replaces it.
 In a file older than version 11 without `cover_windows_clock`, a clock on the left keeps covering on, so it looks as before; otherwise the
 default applies. Replacement placement always covers that slot.

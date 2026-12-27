@@ -322,7 +322,8 @@ menu, until they open or dismiss it, and for some releases one Windows notificat
 Nothing opens by itself. No request is made until a user clicks; then their default browser
 opens `https://tjorim.github.io/ElevenClock-rs/docs/whats-new/`, a page of the changes
 without downloads. If your web filter blocks that address, the browser shows its own
-error. Users who have never opened Settings are not told.
+error. Someone who has never opened Settings hears nothing of the update from 0.5.0, which
+left no trace of its use, but does hear of later ones.
 
 To turn off the notification for every user of a PC, set this machine policy as an
 administrator or SYSTEM:

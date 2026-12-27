@@ -535,6 +535,11 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn notifies_update(&self) -> bool {
         self.session.notifies_update(&whats_new::RELEASE)
     }
+    /// This start shows no window; see [`PreferenceSession::quiet_start`].
+    pub fn quiet_start(&mut self) {
+        let saved = self.session.quiet_start(&whats_new::RELEASE);
+        log_unsaved(saved);
+    }
     /// The changes were opened or dismissed. Saved at once; the draft stays as it is.
     pub fn release_notes_seen(&mut self) {
         let saved = self.session.release_notes_seen(&whats_new::RELEASE);

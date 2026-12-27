@@ -1266,6 +1266,9 @@ pub fn run<S: PreferencesStore>(
     // Apply persists through it.
     let initial = session.active().clone();
     let mut settings = SettingsWindow::new(session)?;
+    if launch == LaunchMode::Startup {
+        settings.quiet_start();
+    }
     let host = HostWindow::create(&instance.names().window_title).map_err(start_error)?;
     let renderer = Renderer::new().map_err(|e| start_error(render_error(e)))?;
     let class = OverlayClass::register().map_err(start_error)?;

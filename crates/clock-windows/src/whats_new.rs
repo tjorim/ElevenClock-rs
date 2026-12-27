@@ -56,8 +56,9 @@ pub struct Seen<'a> {
     pub last_seen: Option<&'a str>,
     /// The version the user was last notified about.
     pub last_notified: Option<&'a str>,
-    /// False for a new installation.
-    pub first_run_completed: bool,
+    /// False for a new installation: no first run was completed and no quiet start
+    /// stored a version.
+    pub used_before: bool,
     /// False when the preferences are damaged, unsupported or unreadable.
     pub loaded: bool,
 }
@@ -84,14 +85,14 @@ impl Release<'_> {
 
     /// Whether to show the banner and the menu item.
     pub fn announces(&self, seen: &Seen) -> bool {
-        seen.loaded && seen.first_run_completed && self.is_new(self.notes, seen.last_seen)
+        seen.loaded && seen.used_before && self.is_new(self.notes, seen.last_seen)
     }
 
     /// Whether to show the Windows notification. Seeing the changes or having been
     /// notified ends it.
     pub fn notifies(&self, seen: &Seen) -> bool {
         seen.loaded
-            && seen.first_run_completed
+            && seen.used_before
             && self.is_new(self.highlight, seen.last_seen)
             && self.is_new(self.highlight, seen.last_notified)
     }
@@ -124,7 +125,7 @@ mod tests {
         Seen {
             last_seen,
             last_notified,
-            first_run_completed: true,
+            used_before: true,
             loaded: true,
         }
     }
@@ -168,7 +169,7 @@ mod tests {
         // A new installation, and preferences that could not be loaded.
         for unknown in [
             Seen {
-                first_run_completed: false,
+                used_before: false,
                 ..seen(Some("0.5.0"), None)
             },
             Seen {

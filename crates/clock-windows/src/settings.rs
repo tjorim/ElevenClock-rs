@@ -759,7 +759,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             let _ = SetForegroundWindow(dialog);
         }
         // Said once for each opening, like a status message.
-        if self.controller.announces_update() {
+        if self.shows_banner() {
             announce(control(dialog, BANNER, ID_BANNER_TEXT));
         }
         Ok(())
@@ -1176,10 +1176,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         Ok(())
     }
 
-    /// The banner takes the introduction's place while an update is announced. A
-    /// first run announces nothing, so the welcome text is never replaced.
+    /// The welcome text of a first run comes before the banner of an update, which
+    /// is then there the next time.
+    fn shows_banner(&self) -> bool {
+        self.controller.announces_update() && !self.welcome
+    }
+
+    /// The banner takes the introduction's place while an update is announced.
     fn show_banner(&self, dialog: HWND) {
-        let announced = self.controller.announces_update();
+        let announced = self.shows_banner();
         let banner = item(dialog, BANNER);
         // SAFETY: shows or hides our own child windows. A hidden control cannot keep
         // the keyboard, so focus moves to the tabs, where a window starts.
@@ -1198,6 +1203,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 if announced { SW_HIDE } else { SW_SHOW },
             );
         }
+    }
+
+    /// This start shows no window.
+    pub fn quiet_start(&mut self) {
+        self.controller.quiet_start();
     }
 
     /// Whether an update is announced.
