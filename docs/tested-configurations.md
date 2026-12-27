@@ -65,8 +65,11 @@ The script cannot see timer-wake or discovery rates.
 - **ElevenClock calendar.** CI drives the pop-up window with keys, clicks and a UI
   Automation client on hosted runners, started without the clock. The lifecycle check
   also chooses it in Settings, then opens it from the real clock with a mouse click and
-  with UI Automation Invoke. Not tested: Narrator, high contrast on a real screen, 200%
-  scaling, several displays and a real Windows 11 PC.
+  with UI Automation Invoke. The pop-up check copies the selected day with clicks, keys
+  and UI Automation Invoke and reads the clipboard back, also while the script holds the
+  clipboard. It does not check that the copy announcement reaches a client, how cut-off
+  text looks, or pasting into other programs. Not tested: Narrator, high contrast on a
+  real screen, 200% scaling, several displays and a real Windows 11 PC.
 - **Managed ZIP.** The launcher flow (deploy, managed mode, launcher startup entry,
   update on the next launch, installer refusal, uninstall) runs on the hosted Windows
   runner only. Inventory configuration/publication and summary reads were checked over

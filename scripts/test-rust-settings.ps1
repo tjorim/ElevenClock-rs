@@ -227,6 +227,17 @@ try {
         } while ($isOpen -ne $Open -and [DateTime]::UtcNow -lt $deadline)
         if ($isOpen -ne $Open) { throw "Timed out waiting for: $What" }
     }
+    # Apply is handled after the click returns, and saving can be slow on a busy machine.
+    # Settings' own message is part of the failure, to tell a refusal from a lost change.
+    function Assert-Saved([string]$Pattern, [string]$Message) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $text = if (Test-Path $preferences) { Get-Content $preferences -Raw -ErrorAction SilentlyContinue }
+            $saved = $text -match $Pattern
+            if (!$saved) { Start-Sleep -Milliseconds 100 }
+        } while (!$saved -and [DateTime]::UtcNow -lt $deadline)
+        Assert $saved "$Message; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
+    }
     function Foreground([IntPtr]$Window) {
         [SettingsNative]::SetForegroundWindow($Window) | Out-Null
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -304,7 +315,7 @@ try {
     Press 65 0x11; Type-Text '%y%V.%u'
     Click (Control $window 0 1105)
     Assert ([SettingsNative]::Text((Control $window 0 1102)) -like 'Settings applied*') 'Apply did not report success'
-    Assert ((Test-Path $preferences) -and ((Get-Content $preferences -Raw) -like '*%y%V.%u*')) 'Applied format was not persisted'
+    Assert-Saved ([regex]::Escape('%y%V.%u')) 'Applied format was not persisted'
     Assert (-not [SettingsNative]::IsWindowEnabled((Control $window 0 1105))) 'Apply must disable again once applied'
     $steps.apply = 'Apply reported success and persisted the format without a restart'
 
@@ -343,7 +354,7 @@ try {
     Click $auto
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1) 'Clicking the automatic checkbox must check it'
     Click (Control $window 0 1105)
-    Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*true') "Enabled consent was not persisted; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
+    Assert-Saved '"update_check_enabled"\s*:\s*true' 'Enabled consent was not persisted'
     Click (Control $window 0 2)
     Wait-Settings $false 'Cancel to close Settings after enabling checks'
     $again = Start-Process $Executable -PassThru
@@ -357,7 +368,7 @@ try {
     Click $auto
     Assert ([SettingsNative]::SendMessageW($auto, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) 'Clicking the automatic checkbox must clear it'
     Click (Control $window 0 1105)
-    Assert ((Get-Content $preferences -Raw) -match '"update_check_enabled"\s*:\s*false') "Disabled consent was not persisted; Settings says '$([SettingsNative]::Text((Control $window 0 1102)))'"
+    Assert-Saved '"update_check_enabled"\s*:\s*false' 'Disabled consent was not persisted'
     Show-Page $window 0
     $steps.consent = 'Automatic-check consent persisted when enabled, survived a reopen and was switched back off'
 

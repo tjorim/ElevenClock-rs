@@ -14,10 +14,11 @@ use crate::bindings::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWriteCreateFactory, DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect, HWND, ID2D1Factory,
-    ID2D1HwndRenderTarget, ID2D1SolidColorBrush, IDWriteFactory, IDWriteFontCollection,
-    IDWriteTextFormat, NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
+    DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect, HWND, ID2D1Factory, ID2D1HwndRenderTarget,
+    ID2D1SolidColorBrush, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat,
+    NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
 };
 use crate::theme::{Palette, Rgb};
 use clock_core::{ClockText, FontColor, TextAlignment, TextStyle};
@@ -434,6 +435,25 @@ impl Renderer {
         }
         Ok(format)
     }
+    /// Cut a line that is too wide with an ellipsis instead of letting it run on.
+    pub(crate) fn trim_with_ellipsis(&self, format: &IDWriteTextFormat) -> Result<(), RenderError> {
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            ..Default::default()
+        };
+        // SAFETY: valid factory and format; the format keeps the sign alive.
+        unsafe {
+            let sign = self
+                .dwrite
+                .CreateEllipsisTrimmingSign(format)
+                .map_err(native("CreateEllipsisTrimmingSign"))?;
+            format
+                .SetTrimming(&trimming, &sign)
+                .ok()
+                .map_err(native("SetTrimming"))
+        }
+    }
+
     pub(crate) fn text_layout(
         &self,
         format: &IDWriteTextFormat,

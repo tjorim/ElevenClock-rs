@@ -50,14 +50,31 @@ does a click on the covered notification area. It has keyboard and screen-reader
 | Another click action is applied in Settings | Closes it |
 | Clock paused, fullscreen-hidden, faulted, moved or gone; session lock; Explorer restart; display, work-area or DPI change; sleep; exit | Closes it |
 | Auto-hide taskbar sliding away | Stays open |
-| Midnight, clock or appearance change | Redrawn by the existing clock and signal wake-ups |
+| Midnight, clock, appearance or clock format change | Redrawn by the existing clock and signal wake-ups |
 | Windows refuses it the focus | Logged, and it stays open without the keyboard. A click on it gives it the keyboard; until then only a second click on the clock closes it |
 | It cannot be created or drawn | Logged, and the Windows calendar opens instead. The overlays stay |
+
+### The selected day
+
+Below **Today** the pop-up shows the selected day in the clock format, with a **Copy**
+button. The [format rule](../../crates/clock-core/FORMAT.md#a-day-without-a-time) leaves
+out lines with a time. Only **Copy** and Ctrl+C copy; selecting a day never does.
+
+| Case | What happens |
+| --- | --- |
+| More than two lines | The first two are shown, the second ending in `…` |
+| A line wider than the box | It is cut with `…` |
+| Copy | The whole text goes to the clipboard, with Windows line ends, also what the box cuts off |
+| It worked | The button reads **Copied** until another day is selected or the text changes |
+| It failed | The box says why, and whether the clipboard was cleared, instead of the day, until then |
+
+There is no timer behind the confirmation. Copying uses the same clipboard code as
+**Copy diagnostics**: it waits at most about 40 ms for another program to let go.
 
 ### Keyboard
 
 The keyboard starts on the grid, at today. Tab and Shift+Tab go around previous month,
-next month, the grid and **Today**, in that order; moving between them does not change the
+next month, the grid, **Today** and **Copy**, in that order; moving between them does not change the
 date. One of them always shows a frame: around the focused button, or around the selected
 day when the grid has the keyboard. A mouse press moves the keyboard to what was pressed.
 
@@ -69,11 +86,12 @@ day when the grid has the keyboard. A mouse press moves the keyboard to what was
 | Shift or Ctrl with Page Up / Page Down (grid) | Previous or next year |
 | Enter or Space (button) | Presses it |
 | T | Today |
+| Ctrl+C | Copies the selected day; holding it copies once |
 | Escape | Closes the pop-up |
 
 The date keys act only while the grid has the keyboard, as in the
 [ARIA date-grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/);
-T and Escape belong to the window and act everywhere.
+T, Ctrl+C and Escape belong to the window and act everywhere.
 
 ### Screen reader
 
@@ -84,14 +102,17 @@ The pop-up has its own UI Automation provider (`calendar/tree.rs` says what ther
 | --- | --- | --- |
 | Window (Pane) | `Calendar` | |
 | ├─ Month title (Text, polite live region) | `December 2026` | |
-| ├─ Buttons | `Previous month`, `Next month`, `Today` | Invoke |
+| ├─ Buttons | `Previous month`, `Next month`, `Today`, `Copy` | Invoke |
+| ├─ Selected day (Text) | `2642.2`; lines are joined with `, ` | |
+| ├─ Copy status (Text, polite live region) | `Copied to the clipboard.` or why not; empty and out of the control view before a copy | |
 | └─ Grid (Calendar), 6 rows by 7 columns | `December 2026` | Grid, Table, Selection (one day, required) |
 | &nbsp;&nbsp;&nbsp;├─ Column headers (HeaderItem) | `Monday` to `Sunday` | |
 | &nbsp;&nbsp;&nbsp;├─ Row headers (HeaderItem) | `Week 49` | |
 | &nbsp;&nbsp;&nbsp;└─ 42 days (DataItem) | `Tuesday 13 October 2026, week 42` (today adds `, today`) | GridItem, TableItem, SelectionItem |
 
-The window, the month title and both buttons come before the grid and **Today** after it,
-in the order of Tab. Keyboard focus is reported on the focused button or, for the grid, on
+The window, the month title and both month buttons come before the grid. After it come
+**Today**, the selected day, **Copy** and the copy status, so the buttons are in the order
+of Tab. Keyboard focus is reported on the focused button or, for the grid, on
 the selected day. A day or week header is identified by its date, so another month is made
 of other elements; days past the supported range are disabled.
 
@@ -103,6 +124,7 @@ One change raises one announcement:
 | Another day on the grid, in this month or another | Focus changed and ElementSelected, both on the day |
 | Another month while a button has the keyboard | LiveRegionChanged on the month title |
 | Another day of the same month while a button has the keyboard | ElementSelected |
+| A copy, successful or not, each time | LiveRegionChanged on the copy status |
 
 Another month also raises StructureChanged on the grid, and a client's Invoke raises
 Invoked. Events are raised only while `UiaClientsAreListening`, and the provider is

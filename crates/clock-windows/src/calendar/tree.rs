@@ -9,13 +9,16 @@
 //! ├─ "December 2026"          the grid: 6 rows, 7 columns
 //! │  ├─ Monday .. Sunday      column headers
 //! │  └─ per row: "Week 49", then 7 days
-//! └─ Today
+//! ├─ Today
+//! ├─ "2652.7"                 the selected day in the clock format
+//! ├─ Copy
+//! └─ ""                       how the last copy went; a live region
 //! ```
 //!
 //! Days and week headers are identified by their date, not their place, so
 //! another month is made of other elements.
 use super::{
-    CalendarLayout, ClientRect, Focus, HitTarget, PopupOutcome, handle_click, header_title,
+    CalendarLayout, ClientRect, DayLine, Focus, HitTarget, PopupOutcome, handle_click, header_title,
 };
 use clock_core::{
     calendar::{CalendarDay, CalendarState, DAYS_PER_WEEK, GRID_WEEKS},
@@ -28,9 +31,10 @@ pub const ROOT_NAME: &str = "Calendar";
 
 /// Everything a UI Automation thread may read: a copy, never a reference into the
 /// window.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Snapshot {
     pub state: CalendarState,
+    pub day: DayLine,
     pub focus: Focus,
     /// Whether the window has the keyboard.
     pub active: bool,
@@ -52,6 +56,9 @@ pub enum Element {
     WeekHeader(Date),
     Day(Date),
     Today,
+    SelectedDay,
+    Copy,
+    CopyStatus,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -139,6 +146,9 @@ impl Element {
                 Self::NextMonth,
                 Self::Grid,
                 Self::Today,
+                Self::SelectedDay,
+                Self::Copy,
+                Self::CopyStatus,
             ],
             Self::Grid => {
                 let mut children: Vec<_> =
@@ -168,8 +178,8 @@ impl Element {
     pub const fn kind(self) -> Kind {
         match self {
             Self::Root => Kind::Pane,
-            Self::Title => Kind::Text,
-            Self::PreviousMonth | Self::NextMonth | Self::Today => Kind::Button,
+            Self::Title | Self::SelectedDay | Self::CopyStatus => Kind::Text,
+            Self::PreviousMonth | Self::NextMonth | Self::Today | Self::Copy => Kind::Button,
             Self::Grid => Kind::Calendar,
             Self::ColumnHeader(_) | Self::WeekHeader(_) => Kind::HeaderItem,
             Self::Day(_) => Kind::DataItem,
@@ -184,6 +194,10 @@ impl Element {
             Self::PreviousMonth => "Previous month".into(),
             Self::NextMonth => "Next month".into(),
             Self::Today => "Today".into(),
+            // Lines are read as the clock reads its own.
+            Self::SelectedDay => snapshot.day.text().replace('\n', ", "),
+            Self::Copy => "Copy".into(),
+            Self::CopyStatus => snapshot.day.status().replace('\n', " "),
             Self::ColumnHeader(col) => state
                 .rule()
                 .weekdays()
@@ -209,6 +223,9 @@ impl Element {
             Self::WeekHeader(first) => format!("Week-{first}"),
             Self::Day(date) => format!("Day-{date}"),
             Self::Today => "Today".into(),
+            Self::SelectedDay => "SelectedDay".into(),
+            Self::Copy => "Copy".into(),
+            Self::CopyStatus => "CopyStatus".into(),
         }
     }
 
@@ -220,10 +237,20 @@ impl Element {
         }
     }
 
+    /// Whether clients list it: the status says nothing until a copy was tried.
+    pub fn is_listed(self, snapshot: &Snapshot) -> bool {
+        self != Self::CopyStatus || snapshot.day.copied().is_some()
+    }
+
     pub fn is_focusable(self, snapshot: &Snapshot) -> bool {
         matches!(
             self,
-            Self::PreviousMonth | Self::NextMonth | Self::Grid | Self::Day(_) | Self::Today
+            Self::PreviousMonth
+                | Self::NextMonth
+                | Self::Grid
+                | Self::Day(_)
+                | Self::Today
+                | Self::Copy
         ) && self.is_enabled(snapshot)
     }
 
@@ -244,6 +271,8 @@ impl Element {
                 cell(&snapshot.state, date).map(|(row, col, _)| layout.day_cells[row][col])
             }
             Self::Today => Some(layout.today_button),
+            Self::SelectedDay | Self::CopyStatus => Some(layout.day_text),
+            Self::Copy => Some(layout.copy_button),
         }
     }
 
@@ -254,6 +283,8 @@ impl Element {
             Self::PreviousMonth,
             Self::NextMonth,
             Self::Today,
+            Self::SelectedDay,
+            Self::Copy,
         ]
         .into_iter()
         .chain(Self::Grid.children(snapshot))
@@ -274,6 +305,7 @@ impl Element {
             Focus::NextMonth => Self::NextMonth,
             Focus::Grid => Self::Day(snapshot.state.selected()),
             Focus::Today => Self::Today,
+            Focus::Copy => Self::Copy,
         }
     }
 
@@ -293,6 +325,9 @@ impl Element {
             Self::WeekHeader(first) => (6, first.to_julian_day()),
             Self::Day(date) => (7, date.to_julian_day()),
             Self::Today => (8, 0),
+            Self::SelectedDay => (9, 0),
+            Self::Copy => (10, 0),
+            Self::CopyStatus => (11, 0),
         }
     }
 
@@ -308,6 +343,9 @@ impl Element {
             6 => Self::WeekHeader(date()?),
             7 => Self::Day(date()?),
             8 => Self::Today,
+            9 => Self::SelectedDay,
+            10 => Self::Copy,
+            11 => Self::CopyStatus,
             _ => return None,
         })
     }
@@ -317,6 +355,7 @@ impl Element {
             Self::PreviousMonth => Some(HitTarget::PrevMonth),
             Self::NextMonth => Some(HitTarget::NextMonth),
             Self::Today => Some(HitTarget::Today),
+            Self::Copy => Some(HitTarget::Copy),
             _ => None,
         }
     }
@@ -404,6 +443,8 @@ pub enum Notice {
     /// The month changed while the keyboard was not on the grid, so no day is
     /// announced: the title, a polite live region, says the new month.
     MonthAnnounced,
+    /// A copy was tried: the status, a polite live region, says how it went.
+    CopyAnnounced,
 }
 
 /// What changed between two snapshots, so that a screen reader says it once: a
@@ -426,13 +467,29 @@ pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
             notices.push(Notice::Selected(Element::Day(new.state.selected())));
         }
     }
+    if old.day.attempts() != new.day.attempts() {
+        notices.push(Notice::CopyAnnounced);
+    }
     notices
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::{Clipboard, ClipboardError};
+    use clock_core::CompiledFormat;
     use time::Month;
+
+    struct Works;
+    impl Clipboard for Works {
+        fn set_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Ok(())
+        }
+    }
+
+    fn format() -> CompiledFormat {
+        CompiledFormat::parse("%H:%M\n%g%V.%u").unwrap()
+    }
 
     fn d(year: i32, month: u8, day: u8) -> Date {
         Date::from_calendar_date(year, Month::try_from(month).unwrap(), day).unwrap()
@@ -441,6 +498,7 @@ mod tests {
     fn snapshot(today: Date) -> Snapshot {
         Snapshot {
             state: CalendarState::new(today),
+            day: DayLine::new(&format(), today),
             focus: Focus::Grid,
             active: true,
             origin: (100, 200),
@@ -485,7 +543,10 @@ mod tests {
                 "Previous month",
                 "Next month",
                 "December 2026",
-                "Today"
+                "Today",
+                "2652.7",
+                "Copy",
+                ""
             ]
         );
         let grid = Element::Grid.children(&snapshot);
@@ -520,7 +581,8 @@ mod tests {
                 );
                 let (kind, value) = child.key();
                 assert_eq!(Element::from_key(kind, value), Some(*child));
-                if *child != Element::Grid {
+                // The status shares its place with the day and is not hit.
+                if !matches!(child, Element::Grid | Element::CopyStatus) {
                     let rect = child.rect(&snapshot).unwrap();
                     assert_eq!(Element::at(&snapshot, rect.left + 1, rect.top + 1), *child);
                 }
@@ -550,6 +612,14 @@ mod tests {
     #[test]
     fn actions_survive_the_message_queue_and_only_focus_moves_the_keyboard() {
         let mut snapshot = snapshot(d(2026, 12, 27));
+        for element in [Element::Copy, Element::CopyStatus, Element::SelectedDay] {
+            assert_eq!(Element::from_key(element.key().0, 0), Some(element));
+        }
+        // Only the window can copy, and Invoke says so.
+        assert_eq!(
+            Action::Invoke(Element::Copy).apply(&mut snapshot.state, &mut snapshot.focus),
+            PopupOutcome::Copy
+        );
         let mut apply = |action: Action| {
             let (first, second) = action.encode();
             assert_eq!(Action::decode(first, second), Some(action));
@@ -573,6 +643,10 @@ mod tests {
             (d(2026, 12, 9), Focus::Today)
         );
         assert_eq!(
+            apply(Action::Focus(Element::Copy)),
+            (d(2026, 12, 9), Focus::Copy)
+        );
+        assert_eq!(
             apply(Action::Focus(Element::Day(d(2026, 12, 10)))),
             (d(2026, 12, 10), Focus::Grid)
         );
@@ -587,10 +661,10 @@ mod tests {
 
     #[test]
     fn a_change_is_announced_once() {
-        use Notice::{Focused, GridRebuilt, MonthAnnounced, Selected};
+        use Notice::{CopyAnnounced, Focused, GridRebuilt, MonthAnnounced, Selected};
         let start = snapshot(d(2026, 12, 27));
         let changed = |change: fn(&mut Snapshot)| {
-            let mut new = start;
+            let mut new = start.clone();
             change(&mut new);
             notices(&start, &new)
         };
@@ -611,9 +685,9 @@ mod tests {
             [GridRebuilt, Focused(day), Selected(day)]
         );
         // From a button, the month is said by its title alone.
-        let mut on_button = start;
+        let mut on_button = start.clone();
         on_button.focus = Focus::NextMonth;
-        let mut next = on_button;
+        let mut next = on_button.clone();
         next.state.select(d(2027, 1, 27));
         assert_eq!(notices(&on_button, &next), [GridRebuilt, MonthAnnounced]);
         // Tab moves only the focus.
@@ -623,5 +697,15 @@ mod tests {
         );
         // Windows reports the focus itself when the window gains or loses it.
         assert_eq!(changed(|s| s.active = false), []);
+        // Every copy is said once, the second time too.
+        let mut copied = start.clone();
+        copied.day.copy(&mut Works);
+        assert_eq!(notices(&start, &copied), [CopyAnnounced]);
+        let mut again = copied.clone();
+        again.day.copy(&mut Works);
+        assert_eq!(notices(&copied, &again), [CopyAnnounced]);
+        assert_eq!(notices(&again, &again), []);
+        assert_eq!(Element::CopyStatus.name(&again), "Copied to the clipboard.");
+        assert!(Element::CopyStatus.is_listed(&again) && !Element::CopyStatus.is_listed(&start));
     }
 }

@@ -7,8 +7,8 @@
 //! acts on them outside the callback, and a panic never unwinds across FFI.
 use super::{
     BUTTON_FONT_PT, CAPTION_FONT_PT, CalendarColors, CalendarLayout, ClientRect, CloseCause,
-    DAY_FONT_PT, Focus, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome, handle_click,
-    handle_key, header_title, place_popup,
+    DAY_FONT_PT, DayLine, Focus, HEADER_FONT_PT, HitTarget, Key, POPUP_GAP_DIP, PopupOutcome,
+    handle_click, handle_key, header_title, place_popup,
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
     tree::{Action, Snapshot, notices},
     weekday_header_label,
@@ -21,10 +21,11 @@ use crate::{
         native::{RECREATE_TARGET, color, native},
         scale_dip,
     },
+    support::WindowsClipboard,
     theme::Rgb,
 };
 use clock_core::{
-    PhysicalRect, TextAlignment, TextStyle,
+    CompiledFormat, PhysicalRect, TextAlignment, TextStyle,
     calendar::{CalendarState, DAYS_PER_WEEK, GRID_WEEKS},
 };
 use std::{
@@ -66,14 +67,14 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// What a screen reader would be told, from before the window is shown
     /// until it is destroyed.
-    static SNAPSHOT: Cell<Option<Snapshot>> = const { Cell::new(None) };
+    static SNAPSHOT: RefCell<Option<Snapshot>> = const { RefCell::new(None) };
     /// Created when a UI Automation client first asks or listens. Never borrowed
     /// across a call out: the `Rc` is cloned first.
     static ACCESSIBLE: RefCell<Option<Rc<CalendarAccessible>>> = const { RefCell::new(None) };
 }
 
 fn accessible(hwnd: HWND) -> Option<Rc<CalendarAccessible>> {
-    let snapshot = SNAPSHOT.get()?;
+    let snapshot = SNAPSHOT.with_borrow(Clone::clone)?;
     Some(ACCESSIBLE.with(|slot| {
         slot.borrow_mut()
             .get_or_insert_with(|| Rc::new(CalendarAccessible::new(hwnd, snapshot)))
@@ -83,11 +84,11 @@ fn accessible(hwnd: HWND) -> Option<Rc<CalendarAccessible>> {
 
 /// Give UI Automation the new state and, if anyone listens, say what changed.
 fn publish(hwnd: HWND, snapshot: Snapshot, invoked: &[Action]) {
-    let old = SNAPSHOT.replace(Some(snapshot));
+    let old = SNAPSHOT.replace(Some(snapshot.clone()));
+    let notices = old.map_or_else(Vec::new, |old| notices(&old, &snapshot));
     if let Some(current) = ACCESSIBLE.with(|slot| slot.borrow().clone()) {
         current.set(snapshot);
     }
-    let notices = old.map_or_else(Vec::new, |old| notices(&old, &snapshot));
     // SAFETY: a plain query.
     if (notices.is_empty() && invoked.is_empty()) || !unsafe { UiaClientsAreListening() } {
         return;
@@ -161,6 +162,8 @@ struct CalendarFormats {
     caption: IDWriteTextFormat,
     day: IDWriteTextFormat,
     day_bold: IDWriteTextFormat,
+    /// The selected day in the user's format.
+    value: IDWriteTextFormat,
 }
 impl CalendarFormats {
     fn create(renderer: &Renderer, dpi: u32) -> Result<Self, RenderError> {
@@ -175,7 +178,10 @@ impl CalendarFormats {
                 },
             )
         };
+        let value = make(DAY_FONT_PT, false, TextAlignment::Left)?;
+        renderer.trim_with_ellipsis(&value)?;
         Ok(Self {
+            value,
             dpi,
             font_generation: renderer.font_generation(),
             header: make(HEADER_FONT_PT, true, TextAlignment::Left)?,
@@ -187,9 +193,10 @@ impl CalendarFormats {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct PaintKey {
     state: CalendarState,
+    day: DayLine,
     colors: CalendarColors,
     dpi: u32,
     size: PixelSize,
@@ -297,12 +304,14 @@ impl CalendarSurface {
         &mut self,
         renderer: &Renderer,
         state: &CalendarState,
+        day: &DayLine,
         colors: CalendarColors,
         layout: &CalendarLayout,
         input: InputState,
     ) -> Result<bool, RenderError> {
         let key = PaintKey {
             state: *state,
+            day: day.clone(),
             colors,
             dpi: layout.dpi,
             size: layout.size,
@@ -318,7 +327,7 @@ impl CalendarSurface {
         self.ensure_formats(renderer, layout.dpi)?;
 
         for attempt in 0..2 {
-            match self.draw(renderer, state, colors, layout, input) {
+            match self.draw(renderer, state, day, colors, layout, input) {
                 Ok(()) => {
                     self.painted = Some(PaintKey {
                         device_generation: self.device_generation,
@@ -344,6 +353,7 @@ impl CalendarSurface {
         &mut self,
         renderer: &Renderer,
         state: &CalendarState,
+        day_line: &DayLine,
         colors: CalendarColors,
         layout: &CalendarLayout,
         input: InputState,
@@ -392,6 +402,19 @@ impl CalendarSurface {
             "Today",
             layout.today_button.width() as f32,
             layout.today_button.height() as f32,
+        )?;
+
+        let day_text_layout = renderer.text_layout(
+            &formats.value,
+            &day_line.shown(),
+            layout.day_text.width() as f32,
+            layout.day_text.height() as f32,
+        )?;
+        let copy_layout = renderer.text_layout(
+            &formats.button,
+            day_line.button_label(),
+            layout.copy_button.width() as f32,
+            layout.copy_button.height() as f32,
         )?;
 
         let mut weekday_layouts = Vec::with_capacity(DAYS_PER_WEEK);
@@ -662,6 +685,19 @@ impl CalendarSurface {
             // Footer: Today button.
             draw_button(layout.today_button, HitTarget::Today, &today_btn_layout);
 
+            // The selected day. Clipped, so that no text can leave its box.
+            set_brush(colors.text);
+            target.DrawTextLayout(
+                windows_numerics::Vector2 {
+                    x: layout.day_text.left as f32,
+                    y: layout.day_text.top as f32,
+                },
+                &day_text_layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            draw_button(layout.copy_button, HitTarget::Copy, &copy_layout);
+
             target.EndDraw(None, None)
         }
         .ok()
@@ -809,6 +845,8 @@ pub struct CalendarPopup {
     window: OwnedHwnd,
     _class: CalendarClass,
     state: CalendarState,
+    format: CompiledFormat,
+    day: DayLine,
     colors: CalendarColors,
     layout: CalendarLayout,
     bounds: PhysicalRect,
@@ -828,8 +866,9 @@ impl CalendarPopup {
         anchor: PhysicalRect,
         today: Date,
         colors: CalendarColors,
+        format: &CompiledFormat,
     ) -> Result<Self, RenderError> {
-        Self::open_with_dismiss(renderer, anchor, today, colors, true)
+        Self::open_with_dismiss(renderer, anchor, today, colors, format, true)
     }
 
     /// Create, place, paint and show the pop-up beside `anchor`, optionally
@@ -839,6 +878,7 @@ impl CalendarPopup {
         anchor: PhysicalRect,
         today: Date,
         colors: CalendarColors,
+        format: &CompiledFormat,
         dismiss_on_focus_loss: bool,
     ) -> Result<Self, RenderError> {
         reset_callback_state();
@@ -939,10 +979,11 @@ impl CalendarPopup {
         };
 
         let state = CalendarState::new(today);
+        let day = DayLine::new(format, state.selected());
         let mut surface = CalendarSurface::new(window.hwnd);
         // Paint the first frame before exposing the window to avoid a blank flash.
         let input = InputState::default();
-        surface.paint(renderer, &state, colors, &layout, input)?;
+        surface.paint(renderer, &state, &day, colors, &layout, input)?;
 
         // Placing the hidden window may itself report a DPI change.
         let _ = drain_events();
@@ -950,12 +991,13 @@ impl CalendarPopup {
         // Ready before the window can be asked about.
         let mut snapshot = Snapshot {
             state,
+            day: day.clone(),
             focus: input.focus,
             active: false,
             origin: (bounds.left(), bounds.top()),
             layout,
         };
-        publish(window.hwnd, snapshot, &[]);
+        publish(window.hwnd, snapshot.clone(), &[]);
 
         // SAFETY: shows and attempts to focus our own popup on the UI thread.
         unsafe {
@@ -979,10 +1021,11 @@ impl CalendarPopup {
             // SAFETY: takes no arguments. On failure there is nothing to wait for.
             let _ = unsafe { DwmFlush() };
             surface.mark_dirty();
-            surface.paint(renderer, &state, colors, &layout, input)?;
+            surface.paint(renderer, &state, &day, colors, &layout, input)?;
         }
 
         snapshot.active = focused && open;
+        let active = snapshot.active;
         publish(window.hwnd, snapshot, &[]);
 
         Ok(Self {
@@ -990,6 +1033,8 @@ impl CalendarPopup {
             window,
             _class: class,
             state,
+            format: format.clone(),
+            day,
             colors,
             layout,
             bounds,
@@ -997,19 +1042,20 @@ impl CalendarPopup {
             pressed: None,
             focus: input.focus,
             focused,
-            active: snapshot.active,
+            active,
             dismiss_on_focus_loss,
             open,
         })
     }
 
-    /// Move "today" (midnight, clock change) or recolor (theme change), and
-    /// redraw. A selection still on the old today follows it.
+    /// Move "today" (midnight, clock change), recolor (theme change) or take
+    /// the changed clock format, and redraw. A selection still on the old today follows it.
     pub fn update(
         &mut self,
         renderer: &Renderer,
         today: Date,
         colors: CalendarColors,
+        format: &CompiledFormat,
     ) -> Result<(), RenderError> {
         let follow = self.state.selected() == self.state.today();
         self.state.set_today(today);
@@ -1017,6 +1063,9 @@ impl CalendarPopup {
             self.state.select(today);
         }
         self.colors = colors;
+        self.format = format.clone();
+        self.day.reformat(&self.format);
+        self.day.follow(&self.format, self.state.selected());
         self.publish(&[]);
         self.repaint(renderer)
     }
@@ -1026,6 +1075,7 @@ impl CalendarPopup {
             self.window.hwnd,
             Snapshot {
                 state: self.state,
+                day: self.day.clone(),
                 focus: self.focus,
                 active: self.active,
                 origin: (self.bounds.left(), self.bounds.top()),
@@ -1039,6 +1089,7 @@ impl CalendarPopup {
         self.surface.paint(
             renderer,
             &self.state,
+            &self.day,
             self.colors,
             &self.layout,
             InputState {
@@ -1052,6 +1103,12 @@ impl CalendarPopup {
 
     pub fn state(&self) -> &CalendarState {
         &self.state
+    }
+
+    /// Copy the selected day, which the events before this one may have moved.
+    fn copy_day(&mut self) {
+        self.day.follow(&self.format, self.state.selected());
+        self.day.copy(&mut WindowsClipboard::new(self.window.hwnd));
     }
 
     pub fn bounds(&self) -> PhysicalRect {
@@ -1080,6 +1137,7 @@ impl CalendarPopup {
         let mut need_paint = false;
         let mut closed = None;
         let mut invoked = Vec::new();
+        let copies = self.day.attempts();
         for event in drain_events() {
             match event {
                 PopupEvent::Paint => {
@@ -1119,9 +1177,12 @@ impl CalendarPopup {
                     }
                     if let (Some(down), Some(up)) = (was_pressed, released)
                         && down == up
-                        && handle_click(&mut self.state, up) == PopupOutcome::Repaint
                     {
-                        need_paint = true;
+                        match handle_click(&mut self.state, up) {
+                            PopupOutcome::Copy => self.copy_day(),
+                            PopupOutcome::Repaint => need_paint = true,
+                            PopupOutcome::Close | PopupOutcome::Ignored => {}
+                        }
                     }
                 }
                 PopupEvent::CancelPress => {
@@ -1133,12 +1194,15 @@ impl CalendarPopup {
                     match handle_key(&mut self.state, &mut self.focus, key, shift_or_ctrl) {
                         PopupOutcome::Close => closed = Some(CloseCause::Requested),
                         PopupOutcome::Repaint => need_paint = true,
+                        PopupOutcome::Copy => self.copy_day(),
                         PopupOutcome::Ignored => {}
                     }
                 }
                 PopupEvent::Automation(action) => {
-                    if action.apply(&mut self.state, &mut self.focus) == PopupOutcome::Repaint {
-                        need_paint = true;
+                    match action.apply(&mut self.state, &mut self.focus) {
+                        PopupOutcome::Repaint => need_paint = true,
+                        PopupOutcome::Copy => self.copy_day(),
+                        PopupOutcome::Close | PopupOutcome::Ignored => {}
                     }
                     if matches!(action, Action::Invoke(_)) {
                         invoked.push(action);
@@ -1158,6 +1222,9 @@ impl CalendarPopup {
                 return Ok(closed);
             }
         }
+        // A copy repaints: its result is part of what is shown.
+        need_paint |= copies != self.day.attempts();
+        self.day.follow(&self.format, self.state.selected());
         self.publish(&invoked);
         if need_paint {
             self.repaint(renderer)?;
@@ -1231,6 +1298,7 @@ fn translate_vk(wparam: WPARAM) -> Option<Key> {
         VK_RETURN => Some(Key::Enter),
         VK_SPACE => Some(Key::Space),
         code if code == i32::from(b'T') => Some(Key::Today),
+        code if code == i32::from(b'C') => Some(Key::Copy),
         _ => None,
     }
 }
@@ -1326,9 +1394,12 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             WM_KEYDOWN => {
-                if let Some(key) = translate_vk(wp) {
-                    let shift = GetKeyState(VK_SHIFT) < 0;
-                    let ctrl = GetKeyState(VK_CONTROL) < 0;
+                let shift = GetKeyState(VK_SHIFT) < 0;
+                let ctrl = GetKeyState(VK_CONTROL) < 0;
+                // C copies only as Ctrl+C: not with Shift or AltGr, and once
+                // however long it is held.
+                let copies = ctrl && !shift && GetKeyState(VK_MENU) >= 0 && lp & (1 << 30) == 0;
+                if let Some(key) = translate_vk(wp).filter(|key| *key != Key::Copy || copies) {
                     let key = if key == Key::Tab && shift {
                         Key::BackTab
                     } else {
@@ -1396,6 +1467,7 @@ mod tests {
             default_anchor().unwrap(),
             today,
             CalendarColors::DARK,
+            &CompiledFormat::parse("%g%V.%u").unwrap(),
             false,
         )
         .unwrap();
@@ -1436,7 +1508,40 @@ mod tests {
             after.err().map(|error| error.code().0),
             Some(UIA_E_ELEMENTNOTAVAILABLE as i32)
         );
-        assert!(SNAPSHOT.get().is_none());
+        assert!(SNAPSHOT.with_borrow(Option::is_none));
+    }
+
+    /// Lines too wide for the box are cut to it, with the ellipsis.
+    #[test]
+    fn a_long_day_stays_inside_its_box() {
+        let renderer = Renderer::new().unwrap();
+        for dpi in [96, 144, 192] {
+            let rect = CalendarLayout::for_dpi(dpi).day_text;
+            let formats = CalendarFormats::create(&renderer, dpi).unwrap();
+            let long = "Wednesday ".repeat(40);
+            for text in [long.clone(), format!("{long}\n{long} \u{2026}")] {
+                let layout = renderer
+                    .text_layout(
+                        &formats.value,
+                        &text,
+                        rect.width() as f32,
+                        rect.height() as f32,
+                    )
+                    .unwrap();
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                // SAFETY: `metrics` is writable.
+                unsafe { layout.GetMetrics(&mut metrics) }.ok().unwrap();
+                assert!(
+                    metrics.widthIncludingTrailingWhitespace <= rect.width() as f32
+                        && metrics.height <= rect.height() as f32,
+                    "dpi={dpi}: {}x{} in {}x{}",
+                    metrics.widthIncludingTrailingWhitespace,
+                    metrics.height,
+                    rect.width(),
+                    rect.height()
+                );
+            }
+        }
     }
 
     /// Real DirectWrite measurement of every kind of label against its box.
@@ -1450,6 +1555,28 @@ mod tests {
                 (&formats.button, "\u{2039}", layout.prev_button),
                 (&formats.button, "\u{203A}", layout.next_button),
                 (&formats.button, "Today", layout.today_button),
+                (&formats.button, "Copy", layout.copy_button),
+                (&formats.button, "Copied", layout.copy_button),
+                (
+                    &formats.value,
+                    "The clipboard is in use.\nNothing was copied.",
+                    layout.day_text,
+                ),
+                (
+                    &formats.value,
+                    "Copying failed.\nThe clipboard is unchanged.",
+                    layout.day_text,
+                ),
+                (
+                    &formats.value,
+                    "Copying failed.\nThe clipboard was cleared.",
+                    layout.day_text,
+                ),
+                (
+                    &formats.value,
+                    "Wednesday 30 September\n2026",
+                    layout.day_text,
+                ),
                 (&formats.caption, "Wk", layout.week_header),
                 (&formats.caption, "53", layout.week_cells[0]),
                 (&formats.day, "30", layout.day_cells[0][0]),

@@ -8,6 +8,8 @@
 //! --anchor left,top,width,height   Rectangle to open beside, in physical pixels
 //!                                  (default: bottom right of the primary display)
 //! --today YYYY-MM-DD               Date to treat as today (default: local date)
+//! --format FORMAT                  Clock format for the selected day; `\n` starts
+//!                                  a new line (default: the app's default)
 //! --no-dismiss                     Stay open when focus is lost
 //! --cycles N                       Open and close N+1 times, then idle until killed
 //! --result-file PATH               Write the selected day here instead of stdout
@@ -19,7 +21,7 @@
 // Only the argument parser and its tests are built on other hosts.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use clock_core::{PhysicalRect, calendar::is_in_range};
+use clock_core::{CompiledFormat, PhysicalRect, calendar::is_in_range};
 use std::path::PathBuf;
 use time::{Date, Month};
 
@@ -35,6 +37,7 @@ struct Options {
     theme: ThemeArg,
     anchor: Option<PhysicalRect>,
     today: Option<Date>,
+    format: Option<CompiledFormat>,
     no_dismiss: bool,
     cycles: u32,
     result_file: Option<PathBuf>,
@@ -91,6 +94,13 @@ where
             }
             "--anchor" => options.anchor = Some(parse_anchor(&value()?)?),
             "--today" => options.today = Some(parse_today(&value()?)?),
+            "--format" => {
+                let raw = value()?.replace("\\n", "\n");
+                options.format = Some(
+                    CompiledFormat::parse(&raw)
+                        .map_err(|error| format!("Invalid --format '{raw}': {error}"))?,
+                );
+            }
             "--no-dismiss" => options.no_dismiss = true,
             "--cycles" => {
                 let raw = value()?;
@@ -130,6 +140,7 @@ fn main() {
 
 #[cfg(windows)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use clock_core::Preferences;
     use clock_windows::{
         calendar::{CalendarColors, CalendarPopup, default_anchor},
         clock_time::local_now,
@@ -148,12 +159,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => default_anchor()?,
     };
     let today = options.today.unwrap_or_else(|| local_now().date());
+    let format = match options.format {
+        Some(format) => format,
+        None => CompiledFormat::parse(&Preferences::default().format)?,
+    };
     let renderer = Renderer::new()?;
 
     if options.cycles > 0 {
         // One warm-up cycle, then `cycles` more to compare resources against.
         for _ in 0..=options.cycles {
-            CalendarPopup::open_with_dismiss(&renderer, anchor, today, colors, false)?
+            CalendarPopup::open_with_dismiss(&renderer, anchor, today, colors, &format, false)?
                 .run_for(&renderer, CYCLE_OPEN)?;
         }
         // Stay alive with no pop-up, and the renderer the app would keep, until
@@ -163,8 +178,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let dismiss = !options.no_dismiss;
     let mut popup =
-        CalendarPopup::open_with_dismiss(&renderer, anchor, today, colors, !options.no_dismiss)?;
+        CalendarPopup::open_with_dismiss(&renderer, anchor, today, colors, &format, dismiss)?;
     popup.run_until_closed(&renderer)?;
     let selected = popup.state().selected();
     drop(popup);
@@ -190,6 +206,8 @@ mod tests {
                 "-200,1032,76,48",
                 "--today",
                 "2026-12-27",
+                "--format",
+                "%A\\n%Y",
                 "--no-dismiss",
                 "--cycles",
                 "5",
@@ -200,6 +218,7 @@ mod tests {
                 theme: ThemeArg::Light,
                 anchor: Some(PhysicalRect::new(-200, 1032, 76, 48).unwrap()),
                 today: Some(Date::from_calendar_date(2026, Month::December, 27).unwrap()),
+                format: Some(CompiledFormat::parse("%A\n%Y").unwrap()),
                 no_dismiss: true,
                 cycles: 5,
                 result_file: Some("out.txt".into()),
@@ -215,6 +234,7 @@ mod tests {
             &["--anchor", "1,2,3"],
             &["--today", "2025-02-29"],
             &["--today", "1800-01-01"],
+            &["--format", "%Q"],
             &["--cycles", "-1"],
             &["--result-file"],
             &["--unknown"],

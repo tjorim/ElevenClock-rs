@@ -820,7 +820,7 @@ impl Platform for NativePlatform {
         // Its window class is registered per pop-up, so the old one goes first.
         self.popup = None;
         let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
-        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, colors)
+        let popup = CalendarPopup::open(&self.renderer, anchor, look.today, colors, &look.format)
             .map_err(|error| error.to_string())?;
         if !popup.is_open() {
             return Err("it was closed while opening".into());
@@ -835,7 +835,7 @@ impl Platform for NativePlatform {
         let colors = CalendarColors::for_clock(look.theme, look.appearance, self.sampled);
         match &mut self.popup {
             Some(popup) => popup
-                .update(&self.renderer, look.today, colors)
+                .update(&self.renderer, look.today, colors, &look.format)
                 .map_err(|error| error.to_string()),
             None => Ok(()),
         }
