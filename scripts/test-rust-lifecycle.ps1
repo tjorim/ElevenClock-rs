@@ -187,27 +187,25 @@ function Get-ForegroundName {
     [Lifecycle]::GetWindowThreadProcessId([Lifecycle]::GetForegroundWindow(), [ref]$owner) | Out-Null
     "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName)"
 }
-# Windows 11 can open Start by itself after an Explorer restart. While it is open, Windows
-# keeps the taskbar above the clock. Escape goes only to those shell panels.
-function Close-Start {
-    foreach ($attempt in 1..5) {
-        if ((Get-ForegroundName) -notin 'StartMenuExperienceHost', 'SearchHost', 'ShellExperienceHost') { return }
-        [Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Start-Sleep -Milliseconds 700
-    }
-    throw "Could not close the shell panel of $(Get-ForegroundName)"
-}
-function Click-Clock([Diagnostics.Process]$P, [Diagnostics.Stopwatch]$Since) {
+# The middle of the visible clock, once nothing covers it.
+function Find-Clock([Diagnostics.Process]$P) {
     $clock = [Lifecycle]::Find([uint32]$P.Id, 'ElevenClock-rs.Overlay')
     $rect = New-Object Lifecycle+Rect
     if (![Lifecycle]::GetWindowRect($clock, [ref]$rect)) { throw 'No visible clock to click' }
     $x = [int](($rect.Left + $rect.Right) / 2); $y = [int](($rect.Top + $rect.Bottom) / 2)
-    # The clock takes its place above the taskbar again on a later poll.
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    while (![Lifecycle]::Hits($x, $y, $clock)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw "Another window covers the clock at $x,$y; foreground process: '$(Get-ForegroundName)'" }
-        Start-Sleep -Milliseconds 100
+    # Windows 11 can open Start by itself after an Explorer restart. While it is open,
+    # Windows keeps the taskbar above the clock. The clock takes its place again on a
+    # later poll. Escape goes only to those shell panels, which can keep the foreground
+    # after they have closed.
+    foreach ($attempt in 1..10) {
+        if ([Lifecycle]::Hits($x, $y, $clock)) { return $x, $y }
+        if ((Get-ForegroundName) -in 'StartMenuExperienceHost', 'SearchHost', 'ShellExperienceHost') { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+        Start-Sleep -Seconds 1
     }
+    throw "Another window covers the clock at $x,$y; foreground process: '$(Get-ForegroundName)'"
+}
+function Click-Clock([Diagnostics.Process]$P, [Diagnostics.Stopwatch]$Since) {
+    $x, $y = Find-Clock $P
     [Lifecycle]::SetCursorPos($x, $y) | Out-Null
     if ($Since) { $Since.Start() }
     [Lifecycle]::Press()
@@ -315,7 +313,7 @@ try {
         $results.steps.calendar = $steps
         try {
             Wait-Until { (Overlay-Count $app) -gt 0 } 20 'a visible clock'
-            Close-Start
+            Find-Clock $app | Out-Null
             Set-ClickAction $app 1318
             if ((Get-Content $preferences -Raw) -notmatch '"app_calendar"\s*:\s*true') { throw 'The chosen calendar was not saved' }
 
