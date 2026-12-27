@@ -40,3 +40,8 @@ test = true
 name = "calendar_popup"
 path = "examples/calendar_popup.rs"
 test = true
+
+[[example]]
+name = "settings_window"
+path = "examples/settings_window.rs"
+test = true

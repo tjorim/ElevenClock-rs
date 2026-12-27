@@ -220,7 +220,7 @@ Windows.Win32.ICON_BIG
 Windows.Win32.ICON_SMALL
 Windows.Win32.ID2D1Factory::{CreateHwndRenderTarget}
 Windows.Win32.ID2D1HwndRenderTarget::{Resize}
-Windows.Win32.ID2D1RenderTarget::{BeginDraw, Clear, CreateSolidColorBrush, DrawRectangle, DrawRoundedRectangle, DrawTextLayout, EndDraw, FillRoundedRectangle, GetPixelSize, SetTextAntialiasMode, SetTransform}
+Windows.Win32.ID2D1RenderTarget::{BeginDraw, Clear, CreateSolidColorBrush, DrawLine, DrawRectangle, DrawRoundedRectangle, DrawTextLayout, EndDraw, FillRoundedRectangle, PopAxisAlignedClip, PushAxisAlignedClip, GetPixelSize, SetTextAntialiasMode, SetTransform}
 Windows.Win32.ID2D1Resource
 Windows.Win32.ID2D1SolidColorBrush::{SetColor}
 Windows.Win32.IDCANCEL
@@ -607,3 +607,51 @@ Windows.Win32.SetBkColor
 Windows.Win32.WM_CTLCOLORDLG
 Windows.Win32.WM_CTLCOLORSTATIC
 Windows.Win32.WM_CTLCOLORBTN
+Windows.Win32.GetDpiForSystem
+Windows.Win32.AdjustWindowRectExForDpi
+Windows.Win32.SetWindowRgn
+Windows.Win32.CreateRectRgn
+Windows.Win32.CreateFontW
+Windows.Win32.CreateSolidBrush
+Windows.Win32.WM_SETFONT
+Windows.Win32.WM_CTLCOLOREDIT
+Windows.Win32.WM_SYSKEYDOWN
+Windows.Win32.WM_MOVE
+Windows.Win32.WM_GETMINMAXINFO
+Windows.Win32.MINMAXINFO
+Windows.Win32.WM_NCLBUTTONDOWN
+Windows.Win32.WM_EXITSIZEMOVE
+Windows.Win32.EM_REPLACESEL
+Windows.Win32.EM_SETMARGINS
+Windows.Win32.EC_LEFTMARGIN
+Windows.Win32.EC_RIGHTMARGIN
+Windows.Win32.EN_CHANGE
+Windows.Win32.EN_SETFOCUS
+Windows.Win32.ES_MULTILINE
+Windows.Win32.ES_WANTRETURN
+Windows.Win32.ES_AUTOVSCROLL
+Windows.Win32.ES_AUTOHSCROLL
+Windows.Win32.WS_CHILD
+Windows.Win32.WS_OVERLAPPEDWINDOW
+Windows.Win32.WS_CLIPCHILDREN
+Windows.Win32.SW_SHOWNA
+Windows.Win32.VK_F4
+Windows.Win32.DWRITE_WORD_WRAPPING_WRAP
+Windows.Win32.D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
+Windows.Win32.DWMWA_USE_IMMERSIVE_DARK_MODE
+Windows.Win32.COLOR_BTNFACE
+Windows.Win32.COLOR_BTNTEXT
+Windows.Win32.COLOR_HIGHLIGHT
+Windows.Win32.COLOR_HIGHLIGHTTEXT
+Windows.Win32.COLOR_GRAYTEXT
+Windows.Win32.RRF_RT_REG_BINARY
+Windows.Win32.EM_SETREADONLY
+Windows.Win32.IToggleProvider::{Toggle, get_ToggleState}
+Windows.Win32.IExpandCollapseProvider::{Expand, Collapse, get_ExpandCollapseState}
+Windows.Win32.IValueProvider::{SetValue, get_Value, get_IsReadOnly}
+Windows.Win32.ClientToScreen
+Windows.Win32.MONITOR_DEFAULTTOPRIMARY
+Windows.Win32.ToggleState_On
+Windows.Win32.ToggleState_Off
+Windows.Win32.ExpandCollapseState_Expanded
+Windows.Win32.ExpandCollapseState_Collapsed

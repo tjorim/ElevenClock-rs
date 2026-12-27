@@ -7,11 +7,18 @@
 //! [`session`] (the draft, through `settings_model`). Windows only: `native` (the
 //! window, its two child controls and the Direct2D drawing) and `provider` (UI
 //! Automation). Every rule about a setting is in `settings_model`.
+#[cfg(windows)]
+mod native;
 pub mod paint;
+#[cfg(windows)]
+mod provider;
 pub mod scene;
 pub mod session;
 pub mod theme;
 pub mod view;
+
+#[cfg(windows)]
+pub use native::{Idle, SettingsWindow, idle_like_the_app, preview_taskbar, system_appearance};
 
 #[cfg(test)]
 mod tests;

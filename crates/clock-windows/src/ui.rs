@@ -8,7 +8,7 @@ pub(crate) mod native;
 pub(crate) mod uia;
 
 /// Client-space rectangle in physical pixels (origin at top-left of the window).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub struct ClientRect {
     pub left: i32,
     pub top: i32,

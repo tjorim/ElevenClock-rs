@@ -573,7 +573,11 @@ impl NativePlatform {
 
 /// Capture and read one region, unless something else is over it: a menu, a
 /// tooltip or another program's window would give its own color.
-fn read_region(taskbar: HWND, region: SampleRegion, share: usize) -> Option<TaskbarSample> {
+pub(crate) fn read_region(
+    taskbar: HWND,
+    region: SampleRegion,
+    share: usize,
+) -> Option<TaskbarSample> {
     let rect = region.rect;
     let on_taskbar = |x, y| {
         // SAFETY: read-only hit tests of screen points.
