@@ -46,18 +46,27 @@ stays open without the keyboard until it is clicked.
 The window, its class and its Direct2D surface exist only while it is open, and it has no
 timer: it is redrawn by the existing clock and signal wake-ups.
 
-### Layout, views and keys
+### Layout
 
-The saved spacing and view are wishes: what does not fit beside the clock is replaced when
-the pop-up opens or Settings are applied, and the saved choice does not change. A view
-gives way before the spacing does. Hidden parts are not drawn, clickable, reachable by Tab
-or in the UI Automation tree, but their keys (**T**, **Ctrl+C**) still work. Holding
-Ctrl+C copies once.
+Settings offers the spacing, the view, the week numbers, the Today button and the selected
+day with Copy. The saved choices are wishes: what does not fit beside the clock is replaced
+when the pop-up opens or Settings are applied, and the saved choice does not change. Hidden
+parts are not drawn, clickable, reachable by Tab or in the UI Automation tree, but their
+keys (**T**, **Ctrl+C**) still work.
+
+### Views
+
+One month, continuous weeks (ten weeks with a strip of month names), three months stacked
+(ten rows) and three months side by side. A view gives way before the spacing does: large
+spacing without room for a large tall view shows one large month. The tall views keep their
+height while the month changes. The stacked and side-by-side views leave the days of other
+months blank, so that each date is on screen once.
+
+### Keys and copy
 
 The date keys act only while the grid has the keyboard, as in the
 [ARIA date-grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/);
-T, Ctrl+C and Escape belong to the window. The stacked and side-by-side views leave the
-days of other months blank, so that each date is on screen once.
+T, Ctrl+C and Escape belong to the window. Holding Ctrl+C copies once.
 
 Only **Copy** and Ctrl+C copy; selecting a day never does. The copy shares the clipboard
 code of [Copy diagnostics](diagnostics.md#copy-diagnostics-and-the-clipboard).
