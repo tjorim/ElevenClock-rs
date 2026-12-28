@@ -22,7 +22,7 @@ test('the pages for users and administrators have routes, the README is About', 
 });
 
 test('developer documentation and other Markdown are not published', () => {
-  for (const source of ['docs/design/settings.md', 'docs/adr/0001-taskbar-discovery.md', 'docs/developers.md',
+  for (const source of ['docs/design/settings.md', 'docs/design/discovery.md', 'docs/decisions.md', 'docs/developers.md',
     'docs/dependency-notices/README.md', 'site/README.md', 'CODE_OF_CONDUCT.md', 'CONTRIBUTING.md', 'assets/README.md']) {
     assert.equal(documentRoute(source), undefined, source);
   }
@@ -40,7 +40,7 @@ test('the navigation has users first and no developer page', () => {
   const developer = developerSources();
   for (const source of [...menu, ...listSources()]) {
     assert.ok(!developer.includes(source), source);
-    assert.doesNotMatch(source, /^docs\/(design|adr)\/|contributing|releasing|dependenc|licensing|product-name|^site\//);
+    assert.doesNotMatch(source, /^docs\/(design\/|decisions)|contributing|releasing|dependenc|licensing|product-name|^site\//);
   }
 });
 
@@ -80,6 +80,18 @@ test('forwarding addresses lead to a page or to the file on GitHub', () => {
   const html = forwardPage(guide);
   assert.match(html, /<meta http-equiv="refresh" content="0;url=\/ElevenClock-rs\/docs\/user-guide\/">/);
   assert.match(html, /data-from="uninstall-and-rollback" href="\/ElevenClock-rs\/docs\/user-guide\/#uninstall"/);
+});
+
+test('the old decision records lead to where their content is', () => {
+  const to = new Map(forwards().map(forward => [forward.route, forward]));
+  const github = 'https://github.com/tjorim/ElevenClock-rs/blob/main/docs/';
+  assert.equal(to.get('docs/adr/0002-same-executable-discovery-helper/').to,
+    `${github}decisions.md#adr-0001-and-adr-0002-finding-the-taskbar-clock`);
+  const updates = to.get('docs/adr/0003-update-checks.md/');
+  assert.equal(updates.to, `${base}docs/privacy/`);
+  assert.equal(new Map(updates.anchors).get('machine-policy'), `${base}docs/privacy/#machine-policy`);
+  assert.equal(new Map(to.get('docs/adr/0004-managed-launcher/').anchors).get('replacing-a-managed-copy-2026-12-24'),
+    `${github}design/managed-launcher.md#replacing-a-managed-copy`);
 });
 
 test('a forwarding page keeps an anchor, or follows where it moved', t => {

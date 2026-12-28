@@ -290,22 +290,16 @@ Its settings are not imported, so users choose their format again. The
 ## Network and update checks
 
 Setup makes no network requests. The app makes none either, unless the user selects
-**Check now** or turns on automatic checks, which are off by default. A check sends one
-HTTPS request to `api.github.com`, which sees the IP address and the app version. It does
-not use the system proxy. The app only shows that a newer version exists. It never
-downloads or installs one.
-
-To turn the checks off for every user of a PC, set this machine policy as an administrator
-or SYSTEM:
+**Check now** or turns on automatic checks, which are off by default. To turn the checks
+off for every user of a PC, set this machine policy as an administrator or SYSTEM, apart
+from the setup:
 
 ```bat
 reg add "HKLM\Software\Policies\ElevenClock-rs" /v DisableUpdateChecks /t REG_DWORD /d 1 /f
 ```
 
-The app then hides the update controls and says "Update checks are turned off by your
-organization." It needs no restart. Setup neither creates nor removes the value, so deploy
-it separately. All values and their effect are in
-[Machine policy](adr/0003-update-checks.md#machine-policy).
+[Privacy and machine policies](privacy.md) says what a check sends, and gives all values of
+the policy and their effect.
 
 ## What users see after an update
 
@@ -318,16 +312,13 @@ without downloads. If your web filter blocks that address, the browser shows its
 error. Someone who has never opened Settings hears nothing of the update from 0.5.0, which
 left no trace of its use, but does hear of later ones.
 
-To turn off the notification for every user of a PC, set this machine policy as an
-administrator or SYSTEM:
+To turn off the notification for every user of a PC, set this
+[machine policy](privacy.md#machine-policy) as an administrator or SYSTEM. The banner, the
+menu item and the **What's new** button stay:
 
 ```bat
 reg add "HKLM\Software\Policies\ElevenClock-rs" /v DisableWhatsNewNotification /t REG_DWORD /d 1 /f
 ```
-
-It takes the same values as `DisableUpdateChecks`, which does not affect it. The banner,
-the menu item and the **What's new** button stay. The rules are in
-[Notification after an update](design/interaction.md#notification-after-an-update).
 
 ## Trust and AppLocker
 

@@ -7,7 +7,7 @@ For developers. The language itself, with its limits, is described for users in
 `OffsetDateTime`. It does no OS queries, shell, HTML or time arithmetic, and a fixed UTC
 offset never implies a time zone rule. Callers supply every snapshot, for previews too.
 Each directive is rendered by this crate, not by a library formatter
-([ADR 0005](../adr/0005-date-time-library.md)). Settings keeps the last valid format when
+([ADR 0005](../decisions.md#adr-0005-date-library)). Settings keeps the last valid format when
 parsing or rendering fails.
 
 Error spans are half-open indices in **Unicode scalars of the original input**, not bytes

@@ -63,7 +63,8 @@ the `[advisories] ignore` list of a `.cargo/audit.toml` at the repository root, 
 
 ## Optional features
 
-A heavyweight or network-dependent capability needs an explicit design decision before
+A heavyweight or network-dependent capability needs an explicit [design
+decision](decisions.md) before
 implementation. It covers:
 
 - product need, and dependency size, maintenance and license impact;

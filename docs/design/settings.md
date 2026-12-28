@@ -1,6 +1,6 @@
 # Settings and the preference flow
 
-The window is drawn by the app ([ADR 0007](../adr/0007-settings-window.md)).
+The window is drawn by the app ([ADR 0007](../decisions.md#adr-0006-and-adr-0007-calendar-and-settings-drawn-by-the-app)).
 
 ## What the user gets
 
@@ -89,7 +89,7 @@ default browser. **Check now** makes one bounded GitHub request on a worker, onl
 when clicked. The disabled button shows “Checking…” while Settings remains usable.
 The status says “You have the latest version.”, “Version X.Y.Z is available”, or
 “Couldn't check for updates.” (also the result behind a proxy: the check connects directly
-and ignores the system proxy; see [ADR 0003](../adr/0003-update-checks.md)). An available result makes GitHub Releases open that release's
+and ignores the system proxy; see [update checks](update-check.md#the-request)). An available result makes GitHub Releases open that release's
 validated page, and explains updating: run the new setup, or exit and replace the
 portable exe. Nothing is downloaded or installed.
 
@@ -110,9 +110,9 @@ Requests time out after ten seconds overall, accept at most 64 KiB, never overla
 and respect server rate-limit backoff, persisted across restarts.
 Managed copies show “managed by your organization” beside the version, have neither
 button nor the automatic switch and reject request dispatch, because their launcher handles updates.
-See [ADR 0003](../adr/0003-update-checks.md) for data sent and GitHub retention.
+See [privacy](../privacy.md#update-checks) for data sent and GitHub retention.
 
-The [machine policy](../adr/0003-update-checks.md#machine-policy) `DisableUpdateChecks`
+The [machine policy](../privacy.md#machine-policy) `DisableUpdateChecks`
 removes the same controls and shows “Update checks are turned off by your organization.”
 in their place. Nothing else in Settings changes. An open window follows a policy change.
 The saved automatic choice stays as it was on Apply, OK and Reset to defaults, and returns
@@ -198,6 +198,8 @@ later overflow, and Settings shows that in its status line when it is open.
 * The app side is `settings_app`. It owns the `PreferenceSession` while no window is open,
   the update checks and their notification, and lends the open window a `session::Host`
   for each call. Nothing is kept from it between calls.
+* `scripts/test-rust-settings-window.ps1` measures the window in the real app, and beside an
+  older build where one is given.
 * One message loop serves the clock and the window. Window procedures only queue values.
   What the window asks of the runtime (applied preferences, an update check) is noted and
   done after its call has returned, outside the boundary that catches the window's panics.

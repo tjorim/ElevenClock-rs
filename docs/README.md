@@ -8,6 +8,7 @@ Pick the part that is about you.
 - [Format strings](../crates/clock-core/FORMAT.md): every token for your own clock format
 - [Calendar themes](calendar-themes.md): your own colors for the calendar
 - [Moving from ElevenClock](migration.md): what is different, and how to go back
+- [Privacy and machine policies](privacy.md): what is sent over the network, and how to turn it off
 - [What's new](whats-new.md): the changes in each version since 0.6.0
 
 ## For administrators

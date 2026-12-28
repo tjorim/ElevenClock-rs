@@ -46,7 +46,7 @@ layout may change and nothing parses it.
 - There is no telemetry, upload or crash reporter. Copy diagnostics only writes the
   clipboard, on that click; **Report a problem** opens a fixed URL, and the user decides
   what to submit. The only network requests are the update checks of
-  [ADR 0003](../adr/0003-update-checks.md), and their diagnostics hold the mode and the
+  [update checking](../privacy.md#update-checks), and their diagnostics hold the mode and the
   last result kind, never URLs, responses, addresses or raw network errors.
 
 ## Copy diagnostics and the clipboard
@@ -64,7 +64,7 @@ never per tick or repaint. Write errors are swallowed, and only the primary inst
 a launch that only signals the running copy, and a failure before there is a primary
 instance, leave nothing.
 
-The managed launcher ([ADR 0004](../adr/0004-managed-launcher.md)) writes `launcher.log`
+The managed launcher ([ADR 0004](../decisions.md#adr-0004-managed-launcher)) writes `launcher.log`
 beside the app's files, with the same rotation and redaction, one line per decision and
 never a path or user name. Copy diagnostics does not read it.
 

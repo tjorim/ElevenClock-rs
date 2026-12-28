@@ -49,7 +49,26 @@ export const movedSections = {
   ].map(anchor => [anchor, [inventory, anchor]])),
 };
 
-const pageUrl = ([source, anchor]) => siteUrl(documentRoute(source)) + (anchor ? `#${anchor}` : '');
+// The decision records that docs/adr/ held. Each leads to where its content is now: a
+// page of the website, else the file on GitHub.
+const decision = anchor => ({ to: ['docs/decisions.md', anchor] });
+const discovery = decision('adr-0001-and-adr-0002-finding-the-taskbar-clock');
+const drawn = decision('adr-0006-and-adr-0007-calendar-and-settings-drawn-by-the-app');
+const records = {
+  '0001-taskbar-discovery': discovery,
+  '0002-same-executable-discovery-helper': discovery,
+  '0003-update-checks': { to: ['docs/privacy.md'], anchors: { 'machine-policy': ['docs/privacy.md', 'machine-policy'] } },
+  '0004-managed-launcher': {
+    ...decision('adr-0004-managed-launcher'),
+    anchors: { 'replacing-a-managed-copy-2026-12-24': ['docs/design/managed-launcher.md', 'replacing-a-managed-copy'] },
+  },
+  '0005-date-time-library': decision('adr-0005-date-library'),
+  '0006-calendar-popup': drawn,
+  '0007-settings-window': drawn,
+};
+
+const pageUrl = ([source, anchor]) => (documentRoute(source) === undefined
+  ? sourceUrl(source) : siteUrl(documentRoute(source))) + (anchor ? `#${anchor}` : '');
 export const anchorLinks = anchors => Object.entries(anchors ?? {}).map(([from, to]) => [from, pageUrl(to)]);
 
 // Every forwarding address as { route, to, anchors }.
@@ -60,6 +79,9 @@ export function forwards() {
   // The Markdown paths, for links written against them.
   for (const source of listSources()) {
     if (source !== 'README.md') add(`${source}/`, pageUrl([source]));
+  }
+  for (const [name, { to, anchors }] of Object.entries(records)) {
+    for (const route of [`docs/adr/${name}/`, `docs/adr/${name}.md/`]) add(route, pageUrl(to), anchors);
   }
   for (const source of developerSources()) {
     for (const route of [developerRoute(source), `${source}/`]) add(route, sourceUrl(source));

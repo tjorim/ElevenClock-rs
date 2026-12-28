@@ -15,6 +15,9 @@ Windows. What the code and tests already say is not repeated.
 | --- | --- |
 | Clock state, scheduling and effects (pure core) | [`state-and-scheduling.md`](design/state-and-scheduling.md) |
 | Format strings in the code | [`format.md`](design/format.md) |
+| Finding the taskbar clock and the helper process | [`discovery.md`](design/discovery.md) |
+| Update checks: request, worker and scheduling | [`update-check.md`](design/update-check.md) |
+| The managed launcher and switching to the installer | [`managed-launcher.md`](design/managed-launcher.md) |
 | Saved preferences: encoding, validation, recovery | [`preferences.md`](design/preferences.md) |
 | DirectWrite rendering, DPI, theme, overflow | [`rendering.md`](design/rendering.md) |
 | Runtime, monitors, Explorer recovery, shutdown | [`lifecycle.md`](design/lifecycle.md) |
@@ -29,17 +32,9 @@ itself is in [`FORMAT.md`](../crates/clock-core/FORMAT.md).
 
 ## Decisions
 
-Architecture decisions that were weighed and settled.
-
-| Decision | File |
-| --- | --- |
-| Fail-closed taskbar discovery in an isolated process | [`0001-taskbar-discovery.md`](adr/0001-taskbar-discovery.md) |
-| The discovery helper is the app's own executable | [`0002-same-executable-discovery-helper.md`](adr/0002-same-executable-discovery-helper.md) |
-| Optional update checks against GitHub Releases | [`0003-update-checks.md`](adr/0003-update-checks.md) |
-| Managed launcher that deploys a local copy from a central source | [`0004-managed-launcher.md`](adr/0004-managed-launcher.md) |
-| `time` for date/time values, with in-house format tokens | [`0005-date-time-library.md`](adr/0005-date-time-library.md) |
-| Calendar pop-up drawn by the app | [`0006-calendar-popup.md`](adr/0006-calendar-popup.md) |
-| Settings window drawn by the app | [`0007-settings-window.md`](adr/0007-settings-window.md) |
+[`decisions.md`](decisions.md) has a short entry for each choice that was weighed and
+settled, numbered ADR 0001 onwards: what was decided, why, and what was rejected. When to
+add one is in the [contributor guide](contributing.md#website-and-documentation).
 
 ## Project
 

@@ -76,15 +76,10 @@ repository's GitHub Actions workflow, and each release is approved by hand.
 - Committers and reviewers: [tjorim](https://github.com/tjorim)
 - Approvers: [tjorim](https://github.com/tjorim)
 
-**Privacy policy:** The app makes no network requests except when you click
-**Check now** on the Support page in Settings or turn on **Check for updates
-automatically** on the General page (off by default). These checks contact GitHub Releases with your IP address and
-app version ([details and GitHub retention](docs/adr/0003-update-checks.md)). The check
-connects directly and does not use a system proxy, so behind a proxy it reports
-“Couldn't check for updates.” (the **GitHub Releases** button still works in your browser).
-Managed copies never check GitHub, and an administrator can turn the checks off for every
-user of a PC with a [machine policy](docs/adr/0003-update-checks.md#machine-policy). There is no telemetry, upload or crash reporter;
-Copy diagnostics only copies local text to your clipboard.
+**Privacy policy:** The app makes no network requests except to check for a newer version
+on GitHub, when you click **Check now** or turn on automatic checks (off by default). There
+is no telemetry, upload or crash reporter. [Privacy and machine policies](docs/privacy.md)
+says what is sent, to whom and how to turn it off.
 
 ## License
 

@@ -66,6 +66,12 @@ Every page is for one reader: someone who uses the app, an administrator or a de
 - **Say which reader a page is for**, in its first lines, and write for that reader. Users are
   not technical: task by task, short sentences, the names as they are on screen.
 - **Write why, not what.** Record the reasons, the limits and what is surprising.
+- **Record a decision** in [decisions.md](decisions.md) when a choice was weighed against
+  real alternatives that someone may propose again: a dependency, network traffic, the way
+  the app is deployed, or changing one of these rules. Add it at the end under the next
+  number (`## ADR 0008: …`), with what was decided, why, and what was rejected and why, in
+  100 to 200 words. How the result works goes in its design page and is kept up to date
+  there; the entry changes only when the decision does.
 - **Don't describe what the code or a test already says.** A list of names or values that a
   test pins down only goes out of date.
 
@@ -91,16 +97,15 @@ of the run.
 ## Boundaries and ownership
 
 Dependencies go app → windows → core and app → core; the launcher
-([ADR 0004](adr/0004-managed-launcher.md)) goes launcher → windows → core. Core has no
-Windows crate, only `time` values ([ADR 0005](adr/0005-date-time-library.md)). App and core
+([ADR 0004](decisions.md#adr-0004-managed-launcher)) goes launcher → windows → core. Core has no
+Windows crate, only `time` values ([ADR 0005](decisions.md#adr-0005-date-library)). App and core
 forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
 
 - Discovery owns snapshot validation: a clock rect means **proven clock-only bounds**, with
   a nonzero DPI, inside the taskbar and monitor, excluding neighboring controls. Unknown
   visibility or geometry must not produce an overlay.
 - Discovery is blocking work in a separate helper process and never runs in a callback
-  ([ADR 0001](adr/0001-taskbar-discovery.md),
-  [ADR 0002](adr/0002-same-executable-discovery-helper.md)). UIA objects stay in the helper.
+  ([discovery](design/discovery.md)). UIA objects stay in the helper.
 - Discovery responses and overlay effects carry the `ShellGeneration`; stale ones are
   discarded. Monitor and taskbar IDs are process-local, never raw handles or persisted IDs.
 - Native handles and COM pointers never cross worker channels. Window callbacks

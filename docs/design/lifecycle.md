@@ -21,7 +21,7 @@ a cheap recovery poll stands behind them. The timers, all one-shots:
 | Transition poll, 100 ms, a bounded number | After a taskbar WinEvent, while it animates |
 | Topology settle, 250 ms, and discovery backoff up to 60 s | While a discovery is due |
 | Clock | At the next local second or minute boundary |
-| [Update check](../adr/0003-update-checks.md) | Only with automatic checks on |
+| [Update check](update-check.md#scheduling-and-saved-state) | Only with automatic checks on |
 
 Clock ticks never postpone a poll, and nothing runs at a high frequency. Do not add a timer
 that fires while nothing has changed. Explorer creates a secondary taskbar late, at times
@@ -49,19 +49,8 @@ host or session end.
 
 ## Found on Windows
 
-`tests/uia_lifetime.rs` records HRESULTs for a hung, a killed and a healthy UI Automation
-provider and for Explorer killed mid-call. It shaped the design:
-
-- A call in flight when the shell dies is **not** guaranteed to fail (one returned `S_OK`),
-  so a late or successful-looking helper result is never trusted: only the generation and
-  shell-identity check and the helper deadline are.
-- Retained elements fail with `0x80040201`, so none is kept across a generation.
-- On the hosted Server image Windows did not restart the shell after `taskkill`; the test
-  started `explorer.exe` itself. That proves correlation and stale objects, not Windows' own
-  auto-restart timing.
-
-`tests/discovery_worker.rs` supervises a fixture process, not a UI Automation provider.
-Overlay visibility, z-order and DPI need the desktop checks.
+What Windows does to a UI Automation call when its provider or Explorer dies shaped the
+design: see [finding the taskbar clock](discovery.md#measured-on-windows).
 
 ## Known limitations
 

@@ -20,7 +20,7 @@ ADDRESSES = ROOT.parent / "scripts" / "site-addresses.txt"
 # The one link of the documentation menu that leaves the website.
 DEVELOPERS = "docs/developers.md"
 # The addresses of developer documentation, which the menu must not have as pages.
-DEVELOPER_PAGES = re.compile(r"docs/(design|adr|developers|contributing|releasing|dependenc|licensing|"
+DEVELOPER_PAGES = re.compile(r"docs/(design|adr|decisions|developers|contributing|releasing|dependenc|licensing|"
                              r"product-name|website|code-of-conduct)")
 # Every release has these; the current checkout (a single build, or Next) has more.
 ALWAYS = ("index.html", "docs/index.html", "404.html")

@@ -17,6 +17,8 @@ docs/adr/0005-date-time-library/index.html
 docs/adr/0005-date-time-library.md/index.html
 docs/adr/0006-calendar-popup/index.html
 docs/adr/0006-calendar-popup.md/index.html
+docs/adr/0007-settings-window/index.html
+docs/adr/0007-settings-window.md/index.html
 docs/calendar-themes/index.html
 docs/calendar-themes.md/index.html
 docs/code-of-conduct/index.html

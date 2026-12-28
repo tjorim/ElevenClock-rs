@@ -2,7 +2,7 @@
 
 For deployment managers who provide ElevenClock-rs to many users from one central location. It
 covers the `…-managed.zip` release asset; the reasoning behind its design is in
-[ADR 0004](adr/0004-managed-launcher.md).
+[ADR 0004](decisions.md#adr-0004-managed-launcher).
 
 This is an organizational role, not a requirement to use a Windows administrator
 account. The launcher, inventory summary tool and per-user app run without elevation.
@@ -195,9 +195,11 @@ installed the update. Only a click makes a request: the user's browser opens
 `https://tjorim.github.io/ElevenClock-rs/docs/whats-new/`. Someone who has
 never opened Settings hears nothing of the update from 0.5.0, which left no trace of its
 use, but does hear of later ones. To turn off the notification for every user of a PC, set
-`DisableWhatsNewNotification` (`REG_DWORD` 1) under
-`HKLM\Software\Policies\ElevenClock-rs`; see
-[Notification after an update](design/interaction.md#notification-after-an-update).
+this [machine policy](privacy.md#machine-policy) as an administrator or SYSTEM:
+
+```bat
+reg add "HKLM\Software\Policies\ElevenClock-rs" /v DisableWhatsNewNotification /t REG_DWORD /d 1 /f
+```
 
 ## Login startup
 
@@ -295,7 +297,7 @@ and details are in
 - Updates no longer come from the share, so deploy new versions with your own tool. The
   installed app gets the update controls in Settings. Automatic checks are off by default,
   but a user who turned them on earlier, in a portable or installed copy, gets them back. To
-  prevent that, set the [machine policy](adr/0003-update-checks.md#machine-policy) before
+  prevent that, set the [machine policy](privacy.md#machine-policy) `DisableUpdateChecks` before
   the switch.
 
 ## Where things are on a client
@@ -406,7 +408,8 @@ folder of yours. It is off until you turn it on. See [Inventory and reports](inv
 
 ## Related
 
-- [ADR 0004: managed launcher](adr/0004-managed-launcher.md), the decision and its limits
+- [ADR 0004: managed launcher](decisions.md#adr-0004-managed-launcher), the decision, and its [design](design/managed-launcher.md)
+- [Privacy and machine policies](privacy.md)
 - [Startup](design/startup.md) and [Diagnostics](design/diagnostics.md)
 - [Inventory and reports](inventory.md)
 - [Releasing](releasing.md), for what the managed ZIP contains and how it is tested

@@ -34,7 +34,7 @@ There is deliberately no synthetic mouse relay or shell injection.
 ## ElevenClock calendar
 
 The app's own month pop-up (`clock-windows::calendar`) is a click action, not the default
-([ADR 0006](../adr/0006-calendar-popup.md)). With it, a left click no longer opens Windows
+([ADR 0006](../decisions.md#adr-0006-and-adr-0007-calendar-and-settings-drawn-by-the-app)). With it, a left click no longer opens Windows
 notifications: Win+N does, as does a click on the covered notification area.
 
 Whatever hides or moves the clock closes the pop-up; an auto-hidden taskbar sliding away
@@ -70,6 +70,31 @@ T, Ctrl+C and Escape belong to the window. Holding Ctrl+C copies once.
 
 Only **Copy** and Ctrl+C copy; selecting a day never does. The copy shares the clipboard
 code of [Copy diagnostics](diagnostics.md#copy-diagnostics-and-the-clipboard).
+
+### Focus, failure and limits
+
+- The overlay never activates, so the pop-up asks for the foreground and focus starts on
+  today. It closes on Escape, a click elsewhere or a second click on the clock. That second
+  click is handled on purpose, because the overlay does not activate, and must not close and
+  reopen the pop-up.
+- Never force the foreground with synthetic input or attached input queues: that works
+  around the rule that protects what the user is typing in. Microsoft's
+  [`SetForegroundWindow` rules](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)
+  favor the process that received the last input, so a screen reader's Invoke, which comes
+  from another process, may be refused. Without the focus there is no deactivation either,
+  so only a second click on the clock closes the pop-up until it has been clicked.
+- A pop-up that cannot be opened does not block the Windows clock, so it must not hide the
+  overlays as a failed calendar action does. One log line, then the Windows calendar; if
+  that fails too, the usual response to a failed action applies. A pop-up that stops
+  drawing later is logged and closed.
+- Releasing the window does not return all memory, and that is accepted. The limit is no
+  growth over repeated openings.
+- Limits for changes to the calendar: it opens within 50 ms of the click on a real PC, uses
+  no CPU while open and idle, adds nothing to the clock's memory until first opened and does
+  not grow. No PC has been measured. A release build on hosted virtual machines needed about
+  32 ms once it had been open before, and 50 to 130 ms the first time. Compare with the
+  [measured evidence](../contributing.md#performance-and-resource-guards) procedure; CI
+  runners are too noisy to enforce times.
 
 ### Website preview
 
@@ -138,12 +163,8 @@ is locked, a screen saver runs or another user is active
 started). Nothing is scheduled for it. Without a visible clock or icon in a run there is no
 notification; the menu item and banner remain. Once shown it is not repeated.
 
-The machine policy `DisableWhatsNewNotification` under
-`HKLM\Software\Policies\ElevenClock-rs` turns it off, with the
-[value rules](../adr/0003-update-checks.md#machine-policy) of `DisableUpdateChecks`: a
-missing value or a `REG_DWORD` of 0 allows it, anything else or an unreadable value turns
-it off. Only the notification is affected and nothing is recorded, so removing the policy
-lets it appear. `DisableUpdateChecks` has no effect on it.
+The [machine policy](../privacy.md#machine-policy) `DisableWhatsNewNotification` turns it
+off. Nothing is recorded then, so removing the policy lets it appear.
 
 ## Known limits of placement
 

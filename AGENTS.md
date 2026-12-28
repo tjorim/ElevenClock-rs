@@ -5,7 +5,7 @@ This file provides guidance to coding agents (including Claude Code) when workin
 ElevenClock-rs is a Rust rewrite of ElevenClock: a Windows 11 app that draws a custom
 date/time overlay on top of the taskbar clock (never modifying or hiding the native
 clock). `docs/contributing.md` is the authoritative contributor guide; `docs/developers.md`
-maps the design records and ADRs.
+maps the design pages and decisions.
 
 ## Commands
 
@@ -86,7 +86,8 @@ Crates (dependency direction app → windows → core, app → core):
   It builds on `clock-windows` (instance names, log writer, Run key, atomic replace).
 - **`clock-bindgen`**: development-only generator for the Win32 bindings.
 
-Cross-cutting rules (details in `docs/contributing.md` and the ADRs):
+Cross-cutting rules (details in `docs/contributing.md`, the design pages and
+`docs/decisions.md`):
 
 - Taskbar discovery (UI Automation probing) is blocking work done in a separate helper
   process: the same executable started with a private marker (ADR 0001, ADR 0002). It
@@ -117,6 +118,8 @@ A new website page goes into `site/lib/paths.mjs` and `site/lib/nav.mjs`; a new 
 goes into `docs/developers.md` (details in `site/README.md`).
 
 Docs describe the app as it is now, except `docs/whats-new.md` (user-visible changes per
-version, the source of the release notes); development history lives in Git. New or updated
-dependencies follow `docs/dependencies.md` (license inventory via
-`scripts/rust-license-check.py`; release DLL allowlist in `scripts/rust-release.py`).
+version, the source of the release notes); development history lives in Git. A weighed choice
+gets a short entry in `docs/decisions.md` (rule in `docs/contributing.md`); how it works goes
+in the design page. New or updated dependencies follow `docs/dependencies.md` (license
+inventory via `scripts/rust-license-check.py`; release DLL allowlist in
+`scripts/rust-release.py`).
