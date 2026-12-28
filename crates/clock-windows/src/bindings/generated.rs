@@ -627,6 +627,26 @@ pub unsafe fn GetLastError() -> DWORD {
     unsafe { GetLastError() }
 }
 #[inline]
+pub unsafe fn GetLocaleInfoEx<P0>(
+    lplocalename: P0,
+    lctype: LCTYPE,
+    lplcdata: Option<windows_core::PWSTR>,
+    cchdata: i32,
+) -> i32
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetLocaleInfoEx(lplocalename : windows_core::PCWSTR, lctype : LCTYPE, lplcdata : windows_core::PWSTR, cchdata : i32) -> i32);
+    unsafe {
+        GetLocaleInfoEx(
+            lplocalename.param().abi(),
+            lctype,
+            lplcdata.unwrap_or(core::mem::zeroed()) as _,
+            cchdata,
+        )
+    }
+}
+#[inline]
 pub unsafe fn GetMessageW(
     lpmsg: LPMSG,
     hwnd: Option<HWND>,
@@ -6599,6 +6619,55 @@ pub struct LARGE_INTEGER_1 {
     pub LowPart: DWORD,
     pub HighPart: LONG,
 }
+pub type LCTYPE = u32;
+pub const LOCALE_RETURN_GENITIVE_NAMES: i32 = 268435456;
+pub const LOCALE_S1159: i32 = 40;
+pub const LOCALE_S2359: i32 = 41;
+pub const LOCALE_SABBREVDAYNAME1: i32 = 49;
+pub const LOCALE_SABBREVDAYNAME2: i32 = 50;
+pub const LOCALE_SABBREVDAYNAME3: i32 = 51;
+pub const LOCALE_SABBREVDAYNAME4: i32 = 52;
+pub const LOCALE_SABBREVDAYNAME5: i32 = 53;
+pub const LOCALE_SABBREVDAYNAME6: i32 = 54;
+pub const LOCALE_SABBREVDAYNAME7: i32 = 55;
+pub const LOCALE_SABBREVMONTHNAME1: i32 = 68;
+pub const LOCALE_SABBREVMONTHNAME10: i32 = 77;
+pub const LOCALE_SABBREVMONTHNAME11: i32 = 78;
+pub const LOCALE_SABBREVMONTHNAME12: i32 = 79;
+pub const LOCALE_SABBREVMONTHNAME2: i32 = 69;
+pub const LOCALE_SABBREVMONTHNAME3: i32 = 70;
+pub const LOCALE_SABBREVMONTHNAME4: i32 = 71;
+pub const LOCALE_SABBREVMONTHNAME5: i32 = 72;
+pub const LOCALE_SABBREVMONTHNAME6: i32 = 73;
+pub const LOCALE_SABBREVMONTHNAME7: i32 = 74;
+pub const LOCALE_SABBREVMONTHNAME8: i32 = 75;
+pub const LOCALE_SABBREVMONTHNAME9: i32 = 76;
+pub const LOCALE_SDAYNAME1: i32 = 42;
+pub const LOCALE_SDAYNAME2: i32 = 43;
+pub const LOCALE_SDAYNAME3: i32 = 44;
+pub const LOCALE_SDAYNAME4: i32 = 45;
+pub const LOCALE_SDAYNAME5: i32 = 46;
+pub const LOCALE_SDAYNAME6: i32 = 47;
+pub const LOCALE_SDAYNAME7: i32 = 48;
+pub const LOCALE_SMONTHNAME1: i32 = 56;
+pub const LOCALE_SMONTHNAME10: i32 = 65;
+pub const LOCALE_SMONTHNAME11: i32 = 66;
+pub const LOCALE_SMONTHNAME12: i32 = 67;
+pub const LOCALE_SMONTHNAME2: i32 = 57;
+pub const LOCALE_SMONTHNAME3: i32 = 58;
+pub const LOCALE_SMONTHNAME4: i32 = 59;
+pub const LOCALE_SMONTHNAME5: i32 = 60;
+pub const LOCALE_SMONTHNAME6: i32 = 61;
+pub const LOCALE_SMONTHNAME7: i32 = 62;
+pub const LOCALE_SMONTHNAME8: i32 = 63;
+pub const LOCALE_SMONTHNAME9: i32 = 64;
+pub const LOCALE_SSHORTESTDAYNAME1: i32 = 96;
+pub const LOCALE_SSHORTESTDAYNAME2: i32 = 97;
+pub const LOCALE_SSHORTESTDAYNAME3: i32 = 98;
+pub const LOCALE_SSHORTESTDAYNAME4: i32 = 99;
+pub const LOCALE_SSHORTESTDAYNAME5: i32 = 100;
+pub const LOCALE_SSHORTESTDAYNAME6: i32 = 101;
+pub const LOCALE_SSHORTESTDAYNAME7: i32 = 102;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LOGFONTW {

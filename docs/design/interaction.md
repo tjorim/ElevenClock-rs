@@ -86,7 +86,11 @@ The pop-up has its own UI Automation provider: `calendar/tree.rs` says what ther
 when it is announced, `calendar/provider.rs` serves it. Nobody has listened to it with
 Narrator yet.
 
-- Names are English, like the clock. One change raises one announcement, and no date is
+- Day and month names are those of the clock: English, or those of the Windows regional
+  format ([format strings](../../crates/clock-core/FORMAT.md#day-and-month-names)). The
+  other words are English. Screen readers get the full names; the weekday heads show
+  Windows' shortest ones, and a month heading that is too long is cut.
+- One change raises one announcement, and no date is
   read twice.
 - Events are raised only while `UiaClientsAreListening`, and the provider is created only
   when a client asks or listens, so without one there is no extra work.

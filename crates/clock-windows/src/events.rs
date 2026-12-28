@@ -60,6 +60,8 @@ pub enum Signal {
     WallpaperChanged,
     /// Another setting changed, which may touch fonts or colors.
     SettingsChanged,
+    /// The regional format changed: day, month and AM/PM names may differ.
+    RegionChanged,
     /// System time, zone or DST rules changed: take a fresh local snapshot.
     TimeChanged,
     Suspended,
@@ -93,13 +95,14 @@ pub fn signal_for_message(
         WM_SETTINGCHANGE => match setting {
             // Windows posts this when taskbar auto-hide, size or alignment change.
             Some("TraySettings") => Some(Signal::TopologyChanged),
+            Some("intl") => Some(Signal::RegionChanged),
             Some("ImmersiveColorSet" | "WindowsThemeElement") => {
                 Some(Signal::AppearanceMaybeChanged)
             }
             Some(_) if wparam == SPI_SETWORKAREA => Some(Signal::TopologyChanged),
             None if wparam == SPI_SETWORKAREA => Some(Signal::TopologyChanged),
-            // Other settings (locale, fonts, accessibility) can change appearance
-            // or time formatting inputs; appearance is deduplicated downstream.
+            // Other settings (fonts, accessibility) can change appearance;
+            // appearance is deduplicated downstream.
             _ if wparam == SPI_SETDESKWALLPAPER => Some(Signal::WallpaperChanged),
             _ => Some(Signal::SettingsChanged),
         },
@@ -162,6 +165,7 @@ const TASKBAR: u8 = 8;
 const FOREGROUND: u8 = 16;
 const WALLPAPER: u8 = 32;
 const SETTINGS: u8 = 64;
+const REGION: u8 = 128;
 
 /// Coalescing queue between callbacks and the message loop. Order-sensitive
 /// signals (power, session, Explorer, shutdown) keep their sequence; idempotent
@@ -179,6 +183,7 @@ impl Pending {
             Signal::TimeChanged => self.flags |= TIME,
             Signal::WallpaperChanged => self.flags |= WALLPAPER,
             Signal::SettingsChanged => self.flags |= SETTINGS,
+            Signal::RegionChanged => self.flags |= REGION,
             Signal::Shell(ShellEvent::TaskbarChanged) => self.flags |= TASKBAR,
             Signal::Shell(ShellEvent::ForegroundChanged) => self.flags |= FOREGROUND,
             ordered => {
@@ -202,6 +207,7 @@ impl Pending {
             (APPEARANCE, Signal::AppearanceMaybeChanged),
             (WALLPAPER, Signal::WallpaperChanged),
             (SETTINGS, Signal::SettingsChanged),
+            (REGION, Signal::RegionChanged),
             (TIME, Signal::TimeChanged),
             (TASKBAR, Signal::Shell(ShellEvent::TaskbarChanged)),
             (FOREGROUND, Signal::Shell(ShellEvent::ForegroundChanged)),
@@ -285,6 +291,10 @@ mod tests {
         assert_eq!(
             map(WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, None),
             Some(Signal::WallpaperChanged)
+        );
+        assert_eq!(
+            map(WM_SETTINGCHANGE, 0, Some("intl")),
+            Some(Signal::RegionChanged)
         );
         assert_eq!(
             map(WM_SETTINGCHANGE, 0, Some("Environment")),

@@ -565,3 +565,19 @@ fn repeated_events_on_four_displays_emit_no_overlay_work_but_changes_emit_exactl
         );
     }
 }
+
+#[test]
+fn other_names_repaint_even_when_today_reads_the_same() {
+    use clock_core::{DateName, DateNames};
+    let (state, _) = reduce(ready(), Event::PreferencesApplied(prefs("%H:%M")));
+    let names = DateNames::from_source(|which| match which {
+        DateName::Am => Some("fm".into()),
+        _ => Some("x".into()),
+    })
+    .unwrap();
+    let named = prefs("%H:%M").with_names(names.into());
+    let (state, effects) = reduce(state, Event::PreferencesApplied(named.clone()));
+    assert_eq!(paints(&effects), 2, "the widest text may have changed");
+    let (_, effects) = reduce(state, Event::PreferencesApplied(named));
+    assert!(effects.is_empty());
+}

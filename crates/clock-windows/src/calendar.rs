@@ -16,11 +16,10 @@ use crate::{
     theme::{Rgb, SystemAppearance},
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect,
+    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, DateNames, Names, PhysicalRect,
     calendar::{
         CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, MAX_MONTHS, TALL_WEEKS, YearMonth,
     },
-    format::{month_name, weekday_abbreviation},
 };
 use std::{borrow::Cow, sync::Arc};
 use time::Date;
@@ -698,15 +697,14 @@ impl CalendarLayout {
 
 /// What the continuous view's strip can call a month: in full, and short for
 /// where that does not fit. January always has its year.
-pub fn span_labels(month: YearMonth) -> [String; 2] {
-    let name = month_name(month.month());
-    let short = &name[..3];
+pub fn span_labels(names: &DateNames, month: YearMonth) -> [String; 2] {
+    let [full, short] = title_labels(names, month);
     [
-        header_title(month),
+        full,
         if month.month() == time::Month::January {
-            format!("{short} {}", month.year())
+            short
         } else {
-            short.into()
+            names.month_short(month.month(), false).into()
         },
     ]
 }
@@ -729,15 +727,19 @@ pub fn handle_wheel(state: &mut CalendarState, months: i32) -> PopupOutcome {
     outcome
 }
 
-/// Format `"Month YYYY"` using the same English month names as the clock.
-pub fn header_title(month: YearMonth) -> String {
-    format!("{} {}", month_name(month.month()), month.year())
+/// Format `"Month YYYY"` with the clock's month names.
+pub fn header_title(names: &DateNames, month: YearMonth) -> String {
+    format!("{} {}", names.month(month.month(), false), month.year())
 }
 
-/// Two-letter weekday header label (`"Mo"`..`"Su"`), derived from the clock's
-/// English weekday abbreviations.
-pub fn weekday_header_label(weekday: time::Weekday) -> &'static str {
-    &weekday_abbreviation(weekday)[..2]
+/// What a title over the grid can say: in full, and short for where that does
+/// not fit.
+pub fn title_labels(names: &DateNames, month: YearMonth) -> [String; 2] {
+    let short = names.month_short(month.month(), false);
+    [
+        header_title(names, month),
+        format!("{short} {}", month.year()),
+    ]
 }
 
 /// How the last copy of the selected day went.
@@ -749,6 +751,8 @@ pub struct DayLine {
     date: Date,
     /// All its lines, joined by `\n`: what Copy takes and a screen reader reads.
     text: Arc<str>,
+    /// The names of the clock's format, for the rest of the calendar.
+    names: Names,
     copied: Option<CopyResult>,
     /// How often a copy was tried, so that each one is announced.
     attempts: u32,
@@ -758,6 +762,7 @@ impl DayLine {
         Self {
             date,
             text: format.render_day(date).lines.join("\n").into(),
+            names: format.names().clone(),
             copied: None,
             attempts: 0,
         }
@@ -773,9 +778,10 @@ impl DayLine {
         }
     }
 
-    /// The clock format changed.
+    /// The clock format or its names changed.
     pub fn reformat(&mut self, format: &CompiledFormat) {
-        let text = Self::new(format, self.date).text;
+        let Self { text, names, .. } = Self::new(format, self.date);
+        self.names = names;
         if text != self.text {
             self.text = text;
             self.copied = None;
@@ -790,6 +796,10 @@ impl DayLine {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn names(&self) -> &Names {
+        &self.names
     }
 
     pub const fn copied(&self) -> Option<CopyResult> {
@@ -2549,9 +2559,18 @@ mod tests {
             assert!(length >= 8.0 * font * 0.52, "{dpi} {options:?}: {length}");
         }
         let month = |year, month| YearMonth::of(d(year, month, 1));
-        assert_eq!(span_labels(month(2026, 12)), ["December 2026", "Dec"]);
-        assert_eq!(span_labels(month(2027, 1)), ["January 2027", "Jan 2027"]);
-        assert_eq!(span_labels(month(1899, 12)), ["December 1899", "Dec"]);
+        assert_eq!(
+            span_labels(&DateNames::ENGLISH, month(2026, 12)),
+            ["December 2026", "Dec"]
+        );
+        assert_eq!(
+            span_labels(&DateNames::ENGLISH, month(2027, 1)),
+            ["January 2027", "Jan 2027"]
+        );
+        assert_eq!(
+            span_labels(&DateNames::ENGLISH, month(1899, 12)),
+            ["December 1899", "Dec"]
+        );
     }
 
     #[test]
@@ -2632,5 +2651,27 @@ mod tests {
         assert_eq!(handle_wheel(&mut state, 2), PopupOutcome::Ignored);
         let mut state = CalendarState::new(clock_core::calendar::min_date());
         assert_eq!(handle_wheel(&mut state, -1), PopupOutcome::Ignored);
+    }
+
+    #[test]
+    fn headings_and_the_day_line_use_the_names_of_the_format() {
+        let names = crate::test_names::dutch();
+        let month = |year, month| YearMonth::of(d(year, month, 1));
+        assert_eq!(
+            span_labels(&names, month(2027, 1)),
+            ["januari 2027", "jan 2027"]
+        );
+        assert_eq!(header_title(&names, month(2026, 12)), "december 2026");
+        assert_eq!(
+            title_labels(&names, month(2026, 12)),
+            ["december 2026", "dec 2026"]
+        );
+
+        let plain = clock_core::CompiledFormat::parse("%A %d %B").unwrap();
+        let mut day = DayLine::new(&plain, d(2026, 10, 13));
+        assert_eq!(*day.names(), clock_core::Names::default());
+        day.reformat(&plain.with_names(names.clone()));
+        assert_eq!(*day.names(), names);
+        assert_eq!(&*day.text, "dinsdag 13 oktober");
     }
 }

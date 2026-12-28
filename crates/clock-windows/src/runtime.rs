@@ -40,8 +40,8 @@ use crate::{
 };
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy,
-    Effect, Event, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State,
-    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
+    Effect, Event, HiddenReason, Monitors, Names, OverlayState, PhysicalRect, ShellGeneration,
+    State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -388,6 +388,11 @@ pub trait Platform {
     /// One fresh OS-local snapshot (zone and DST resolved by the OS).
     fn local_now(&mut self) -> OffsetDateTime;
     fn system_appearance(&mut self) -> SystemAppearance;
+    /// Read the names of the user's regional format; English where they cannot
+    /// be read.
+    fn date_names(&mut self) -> Names {
+        Names::default()
+    }
     /// Re-read the system UI font; true if it changed.
     fn refresh_fonts(&mut self) -> bool;
     /// Apply the user's font family override (`None` = system font).
@@ -663,6 +668,11 @@ pub struct Runtime<P: Platform> {
     matching: Matching,
     worst_case: WorstCase,
     fit_cache: Option<FitCache>,
+    /// Windows' names as last read; `None` until something asks for them, and
+    /// again once the regional format has changed.
+    windows_names: Option<Names>,
+    /// Counts those changes, for an open Settings window.
+    region_revision: u64,
     shell: Option<ShellIdentity>,
     snapshots: BTreeMap<u64, TaskbarSnapshot>,
     last_seen: Vec<TaskbarDiagnostic>,
@@ -772,7 +782,16 @@ impl<P: Platform> Runtime<P> {
         // A saved family override must reach the renderer before the first paint.
         platform.set_font_family(preferences.font_family());
         platform.set_click_action(preferences.click_action());
+        let windows_names = preferences
+            .windows_date_names()
+            .then(|| platform.date_names());
+        let preferences = match &windows_names {
+            Some(names) => preferences.with_names(names.clone()),
+            None => preferences,
+        };
         Self {
+            windows_names,
+            region_revision: 0,
             worst_case: WorstCase::for_format(preferences.format()),
             platform,
             placed: BTreeMap::new(),
@@ -883,19 +902,7 @@ impl<P: Platform> Runtime<P> {
             }
             Input::Discovery(report) => self.discovery(report),
             Input::Action(action) => self.action(action),
-            Input::Preferences(preferences) => {
-                if self.state().preferences().format_source() != preferences.format_source() {
-                    self.worst_case = WorstCase::for_format(preferences.format());
-                }
-                if self.state().preferences().font_family() != preferences.font_family() {
-                    self.platform.set_font_family(preferences.font_family());
-                }
-                if self.state().preferences().click_action() != preferences.click_action() {
-                    self.platform.set_click_action(preferences.click_action());
-                }
-                self.dispatch(Event::PreferencesApplied(preferences));
-                self.reconcile_placement();
-            }
+            Input::Preferences(preferences) => self.apply_preferences(preferences),
             Input::PopupClosed(cause) => self.popup_closed(cause),
             Input::Quit => self.quit(),
         }
@@ -904,6 +911,50 @@ impl<P: Platform> Runtime<P> {
         }
         self.sync_overlay_failures();
         self.log_transitions();
+    }
+
+    /// Windows' names, read if they have not been since the last change of the
+    /// regional format.
+    pub fn windows_date_names(&mut self) -> Names {
+        self.windows_names
+            .get_or_insert_with(|| self.platform.date_names())
+            .clone()
+    }
+
+    /// How often the regional format has changed since the start.
+    pub fn region_revision(&self) -> u64 {
+        self.region_revision
+    }
+
+    /// Run on `preferences`, with Windows' names where they ask for them.
+    fn apply_preferences(&mut self, preferences: ValidatedPreferences) {
+        let preferences = if preferences.windows_date_names() {
+            let names = self.windows_date_names();
+            preferences.with_names(names)
+        } else {
+            preferences.with_names(Names::default())
+        };
+        let current = self.state().preferences();
+        if current.format() != preferences.format() {
+            self.worst_case = WorstCase::for_format(preferences.format());
+        }
+        if self.state().preferences().font_family() != preferences.font_family() {
+            self.platform.set_font_family(preferences.font_family());
+        }
+        if self.state().preferences().click_action() != preferences.click_action() {
+            self.platform.set_click_action(preferences.click_action());
+        }
+        self.dispatch(Event::PreferencesApplied(preferences));
+        self.reconcile_placement();
+    }
+
+    /// Forget the names, and read them again only if the clock writes them.
+    fn region_changed(&mut self) {
+        self.windows_names = None;
+        self.region_revision = self.region_revision.wrapping_add(1);
+        if self.state().preferences().windows_date_names() {
+            self.apply_preferences(self.state().preferences().clone());
+        }
     }
 
     /// Reconcile failures from native upkeep before diagnostics or another action.
@@ -1221,6 +1272,11 @@ impl<P: Platform> Runtime<P> {
             }
             Signal::WallpaperChanged => self.announce_backdrop(),
             Signal::SettingsChanged => self.appearance_changed(),
+            // The same message may also bring another font.
+            Signal::RegionChanged => {
+                self.region_changed();
+                self.appearance_changed();
+            }
             Signal::TimeChanged => {
                 let now = self.platform.local_now();
                 self.dispatch(Event::TimeChanged(now));
@@ -2041,6 +2097,9 @@ impl<P: Platform> Runtime<P> {
 /// Settings asks the runtime, which owns the measured clock slots and the renderer,
 /// whether a draft would fit before it is applied.
 impl<P: Platform> LayoutCheck for Runtime<P> {
+    fn date_names(&mut self) -> Names {
+        self.windows_date_names()
+    }
     fn has_font(&mut self, family: &str) -> bool {
         self.platform.font_family_exists(family)
     }

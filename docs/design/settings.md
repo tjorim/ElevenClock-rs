@@ -12,7 +12,7 @@ a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |
 | --- | --- |
-| Clock | Format editor with buttons that insert its parts and a list of every token; a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
+| Clock | Format editor with buttons that insert its parts and a list of every token; a switch for the [day and month names of Windows](#day-and-month-names); a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
 | Calendar | What a left click opens: the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) or a program or document. With the ElevenClock calendar, its [layout](interaction.md#layout), [view](interaction.md#views) and [theme](../calendar-themes.md), and a picture of it in the preview |
 | General | Login startup ([details](startup.md)), template links, [What's new](#whats-new-after-an-update) and the [automatic update check](#version-and-update-checks) |
@@ -150,6 +150,15 @@ browser, at the entry of `NOTES_VERSION` (`#version-060` for `## Version 0.6.0`;
 anchor in a build older than it). Opening counts as seen, as does **Dismiss**: the banner
 and the menu item go, also from an open window. If the page cannot be opened, they stay
 and Settings says so.
+
+## Day and month names
+
+**Use day and month names from Windows** sits below the format, because it changes what
+the format writes. It is off by default, so that nothing changes on an upgrade. The names
+are read only while something writes them, at start and when the regional format changes
+(`WM_SETTINGCHANGE` with `intl`), and never on a tick. If Windows does not give all of
+them, all are English and the log says so once. The names are never saved, and links
+carry only the format.
 
 ## Preview
 

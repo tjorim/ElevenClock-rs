@@ -87,6 +87,11 @@ On the website you can also
 [design your clock](https://tjorim.github.io/ElevenClock-rs/design/) with pieces that you
 drag into order, and try the calendar and its colors.
 
+Day and month names are in English. For those of your Windows regional format, turn on
+**Use day and month names from Windows**, below the format. The clock, the preview and the
+ElevenClock calendar then use them, also in what you copy from the calendar. The rest of
+the app stays in English.
+
 ## Change the look
 
 Below the format, under **Look**, you can set the **Font family** and the largest font size
