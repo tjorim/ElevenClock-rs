@@ -99,4 +99,5 @@ off, in **Settings > Clock**; the preview there shows it while you edit it.
   `DisableWhatsNewNotification` turns it off; see
   [what users see after an update](installer-deployment.md#what-users-see-after-an-update).
 - **Shared templates**: 0.5.0 refuses a template that uses one of the new format tokens or
-  has more than two lines.
+  has more than two lines. If one of your saved clocks holds such a format, 0.5.0 shows none of
+  your saved clocks; the file is kept.
