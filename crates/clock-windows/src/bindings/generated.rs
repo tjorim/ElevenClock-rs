@@ -2432,7 +2432,9 @@ impl Default for DYNAMIC_TIME_ZONE_INFORMATION {
 pub const EC_LEFTMARGIN: i32 = 1;
 pub const EC_RIGHTMARGIN: i32 = 2;
 pub const EM_LIMITTEXT: i32 = 197;
+pub const EM_LINESCROLL: i32 = 182;
 pub const EM_REPLACESEL: i32 = 194;
+pub const EM_SCROLLCARET: i32 = 183;
 pub const EM_SETMARGINS: i32 = 211;
 pub const EM_SETREADONLY: i32 = 207;
 pub const EM_SETSEL: i32 = 177;

@@ -519,7 +519,7 @@ pub struct FormatPreset {
     pub name: &'static str,
     pub format: &'static str,
 }
-pub const PRESETS: [FormatPreset; 3] = [
+pub const PRESETS: [FormatPreset; 4] = [
     FormatPreset {
         name: "ISO week date",
         format: "%g%V.%u",
@@ -531,6 +531,10 @@ pub const PRESETS: [FormatPreset; 3] = [
     FormatPreset {
         name: "Time + ISO week date",
         format: "%H:%M\n%g%V.%u",
+    },
+    FormatPreset {
+        name: "Time + ISO week date + date",
+        format: "%H:%M\n%g%V.%u\n%d/%m/%Y",
     },
 ];
 

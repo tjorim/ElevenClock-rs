@@ -196,7 +196,7 @@ to.
 | a part and no zone chosen | "Choose a time zone for the part between %{ and %}." | Under **Second time zone** |
 | the same mistakes in the tooltip format | the same sentences | Under the tooltip format; only while the tooltip is on. It is not measured against the taskbar |
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
-| three lines, control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |
+| control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |
 | font `30`, `5`, empty, `abc` | "Font size must be between 6 and 24 pt." | Under the font size |
 | extra width `201`, empty, `abc` | "Extra width must be between 0 and 200 px." | Under the Position width and offset fields |
 | offset `201`, `-201`, empty, `abc` | "Horizontal offset must be between -200 and 200 px." | same |

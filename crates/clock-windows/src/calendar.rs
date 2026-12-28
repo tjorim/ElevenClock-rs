@@ -2332,8 +2332,19 @@ mod tests {
             let mut clipboard = FakeClipboard::default();
             assert_eq!((day.status(), day.button_label()), ("", "Copy"));
             day.copy(&mut clipboard);
-            assert_eq!(clipboard.texts, ["2642.2"], "{}", preset.name);
-            assert_eq!(day.shown(), "2642.2", "{}", preset.name);
+            let expected = if preset.format.contains("%d/") {
+                "2642.2\n13/10/2026"
+            } else {
+                "2642.2"
+            };
+            // The clipboard takes CR LF between lines.
+            assert_eq!(
+                clipboard.texts,
+                [expected.replace('\n', "\r\n")],
+                "{}",
+                preset.name
+            );
+            assert_eq!(day.shown(), expected, "{}", preset.name);
             assert_eq!(
                 (day.status(), day.button_label()),
                 ("Copied to the clipboard.", "Copied")
