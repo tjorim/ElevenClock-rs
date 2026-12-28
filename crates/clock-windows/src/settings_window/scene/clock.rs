@@ -18,6 +18,8 @@ pub struct ClockData {
     pub format: String,
     /// Day and month names follow the Windows regional format.
     pub windows_names: bool,
+    /// Something in the draft writes day or month names.
+    pub names_apply: bool,
     pub tooltip: bool,
     /// The tooltip format editor's text, LF separated.
     pub tooltip_format: String,
@@ -98,17 +100,20 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     debug_assert!(y > top);
     y += b.px(4);
 
-    switch_row(
-        b,
-        (x, &mut y, width),
-        Id::WindowsNames,
-        (
-            "Use day and month names from Windows",
-            "Those of your regional format. Off: English.",
-            'm',
-        ),
-        (data.windows_names, editable),
-    );
+    // Without anything that writes them, the choice is kept but not offered.
+    if data.names_apply {
+        switch_row(
+            b,
+            (x, &mut y, width),
+            Id::WindowsNames,
+            (
+                "Use day and month names from Windows",
+                "In the clock, its tooltip and the calendar. Off: English.",
+                'm',
+            ),
+            (data.windows_names, editable),
+        );
+    }
 
     let drop_width = b.px(230).min(inner);
     let button = b.px(32);

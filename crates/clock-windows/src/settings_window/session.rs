@@ -25,7 +25,7 @@ use crate::{
     whats_new,
 };
 use clock_core::{
-    CalendarOptions, CalendarTheme, FontColor, ThemeFileName, ValidatedPreferences,
+    CalendarOptions, CalendarTheme, CompiledFormat, FontColor, ThemeFileName, ValidatedPreferences,
     design::{SharedCalendar, SharedDesign, SharedTheme},
     format::PRESETS,
     template::{ClockTemplate, TemplateError},
@@ -182,6 +182,11 @@ pub struct Session<S> {
     status: String,
     problems: Problems,
     shown: Option<Shown>,
+    /// Whether the clock format and the tooltip format write day or month
+    /// names, as of when each was last valid, so that the switch for them does
+    /// not come and go while a token is typed.
+    format_writes_names: bool,
+    tooltip_writes_names: bool,
     welcome: bool,
     environment: Environment,
     families: Vec<String>,
@@ -242,6 +247,8 @@ impl<S: PreferencesStore> Session<S> {
             status: String::new(),
             problems: Problems::default(),
             shown: None,
+            format_writes_names: false,
+            tooltip_writes_names: false,
             environment: Environment::unknown(),
             families: Vec::new(),
             typed: TypeAhead::default(),
@@ -397,6 +404,15 @@ impl<S: PreferencesStore> Session<S> {
 
     /// Look at the draft again. Nothing else measures or renders it.
     pub fn evaluate(&mut self, host: &mut dyn Host) {
+        let draft = self.controller.draft();
+        for (format, writes) in [
+            (&draft.format, &mut self.format_writes_names),
+            (&draft.tooltip_format, &mut self.tooltip_writes_names),
+        ] {
+            if let Ok(format) = CompiledFormat::parse(format) {
+                *writes = format.writes_names();
+            }
+        }
         let now = host.now();
         self.problems = self.controller.evaluate(host, now);
         match self.controller.preview_clock(host, now) {
@@ -1275,6 +1291,9 @@ impl<S: PreferencesStore> Session<S> {
         ClockData {
             format: draft.format.clone(),
             windows_names: draft.windows_date_names,
+            names_apply: self.format_writes_names
+                || draft.tooltip && self.tooltip_writes_names
+                || draft.click == ClickChoice::AppCalendar,
             tooltip: draft.tooltip,
             tooltip_format: draft.tooltip_format.clone(),
             tooltip_message: self

@@ -153,9 +153,12 @@ and Settings says so.
 
 ## Day and month names
 
-**Use day and month names from Windows** sits below the format, because it changes what
+**Use day and month names from Windows** is offered only while the draft writes such names:
+the clock format, the tooltip format while the tooltip is on, or the ElevenClock calendar. A
+format with a mistake counts as it last did, so that the row does not come and go while
+typing. Hiding it leaves the choice as it is. It sits below the format, because it changes what
 the format writes. It is off by default, so that nothing changes on an upgrade. The names
-are read only while something writes them, at start and when the regional format changes
+are read only while the switch is on, at start and when the regional format changes
 (`WM_SETTINGCHANGE` with `intl`), and never on a tick. If Windows does not give all of
 them, all are English and the log says so once. The names are never saved, and links
 carry only the format.

@@ -478,6 +478,12 @@ function Test-Names {
         Assert-Check 'an off tooltip has no format field' (![SettingsUi]::IsWindowVisible((Get-Edit $window 'Tooltip format')))
         $applied = Invoke-Apply $window
         Assert-Check 'turning the tooltip off is applied' ($applied -like '* tooltip=false *') $applied
+        Set-EditText $window 'Format' '%H:%M'
+        Wait-Ui { !(Find-Element $window $names) } 'the names switch to go when nothing writes names'
+        $applied = Invoke-Apply $window
+        Assert-Check 'a hidden names switch keeps its choice' ($applied -like '* names=true *') $applied
+        Set-EditText $window 'Format' '%A'
+        Wait-Ui { Find-Element $window $names } 'the names switch to come back'
         Press 'Escape'
         Assert-Closed $window 'Escape with Windows names'
     } finally { Stop-Settings $window }

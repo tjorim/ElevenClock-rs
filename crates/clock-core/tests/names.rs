@@ -207,3 +207,14 @@ fn the_tooltip_writes_the_clocks_names_and_can_be_turned_off() {
         Err(clock_core::PreferencesError::TooltipFormat(_))
     ));
 }
+
+#[test]
+fn a_format_says_whether_it_writes_names() {
+    let writes = |format: &str| CompiledFormat::parse(format).unwrap().writes_names();
+    for format in ["%a", "%A", "%b", "%B", "%p", "%H:%M\n%-d %b"] {
+        assert!(writes(format), "{format}");
+    }
+    for format in ["%H:%M", "%d/%m/%Y", "%%a %%B", "Week %V.%u"] {
+        assert!(!writes(format), "{format}");
+    }
+}

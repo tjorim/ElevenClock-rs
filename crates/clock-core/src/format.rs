@@ -307,6 +307,23 @@ impl CompiledFormat {
         self.cadence
     }
 
+    /// Whether it writes a day or month name, or AM and PM: what [`Names`] holds.
+    pub fn writes_names(&self) -> bool {
+        self.pieces.iter().any(|piece| {
+            matches!(
+                piece,
+                Piece::Directive {
+                    directive: Directive::AmPm
+                        | Directive::WeekdayShort
+                        | Directive::WeekdayLong
+                        | Directive::MonthShort
+                        | Directive::MonthLong,
+                    ..
+                }
+            )
+        })
+    }
+
     /// The same format writing `names`. Formats with other names are unequal,
     /// so whatever is kept per format is made again.
     pub fn with_names(mut self, names: Names) -> Self {

@@ -1875,3 +1875,63 @@ fn the_tooltip_switch_shows_its_format_which_is_checked() {
     let applied = w.host.applied.last().unwrap();
     assert_eq!(applied.tooltip_format_source(), "%Y");
 }
+
+#[test]
+fn the_names_switch_is_offered_only_while_something_writes_names() {
+    let mut w = Window::new();
+    let offered = |w: &mut Window| w.scene().widget(Id::WindowsNames).is_some();
+    w.set(Id::Format, "%H:%M");
+    assert!(offered(&mut w), "the tooltip writes them");
+    w.click(Id::WindowsNames);
+    w.click(Id::Tooltip);
+    assert!(!offered(&mut w));
+    assert!(w.clock().windows_names, "the choice is kept");
+
+    // Typing a token does not make the row come and go.
+    w.set(Id::Format, "%A");
+    assert!(offered(&mut w));
+    w.set(Id::Format, "%A %");
+    assert!(offered(&mut w));
+    w.set(Id::Format, "%H");
+    assert!(!offered(&mut w));
+    w.set(Id::Format, "%H %");
+    assert!(!offered(&mut w));
+
+    // The ElevenClock calendar writes them too.
+    w.show(Page::Calendar);
+    w.choose(Id::Click, 1);
+    w.show(Page::Clock);
+    assert!(offered(&mut w));
+}
+
+#[test]
+fn a_tooltip_format_without_names_does_not_offer_the_switch() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%H:%M");
+    w.set(Id::TooltipFormat, "%d/%m/%Y");
+    assert!(w.scene().widget(Id::WindowsNames).is_none());
+    w.set(Id::TooltipFormat, "%d %B");
+    assert!(w.scene().widget(Id::WindowsNames).is_some());
+}
+
+#[test]
+fn focus_and_tab_order_follow_the_names_switch() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%H:%M");
+    let scene = w.scene();
+    w.view.set_focus(&scene, Id::WindowsNames);
+    w.set(Id::TooltipFormat, "%d");
+    let scene = w.scene();
+    w.view.settle(&scene);
+    assert_eq!(w.view.focus, Id::StartFrom);
+    assert!(!w.view.tab_stops(&scene).contains(&Id::WindowsNames));
+
+    // It comes and goes without taking the focus from the editor.
+    w.view.set_focus(&scene, Id::Format);
+    for format in ["%A", "%H"] {
+        w.set(Id::Format, format);
+        let scene = w.scene();
+        w.view.settle(&scene);
+        assert_eq!(w.view.focus, Id::Format);
+    }
+}
