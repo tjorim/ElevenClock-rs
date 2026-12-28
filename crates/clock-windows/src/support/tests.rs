@@ -100,6 +100,7 @@ fn diagnostics(taskbars: Vec<TaskbarDiagnostic>) -> Diagnostics {
         discovery_health: Default::default(),
         shell_running: true,
         discovery_pending: false,
+        second_zone: Default::default(),
         discovery_completed: 1,
     }
 }
@@ -189,6 +190,7 @@ Managed: no
 Update checks: manual only
 Last update check: not checked
 Startup: off
+Second time zone: not used
 
 Clock replacement: Active on some taskbars
 Summary: The ElevenClock-rs clock is showing on 1 of 2 taskbars. The Windows clock remains on the others. Taskbar 2: ElevenClock-rs could not verify where the Windows clock is on this taskbar, so it leaves the Windows clock alone. Choose Check taskbars again from the clock or tray menu to retry. If it persists, go to Settings → Support → Copy diagnostics.

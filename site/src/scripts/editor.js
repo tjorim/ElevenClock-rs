@@ -1,5 +1,5 @@
 // The clock format editor: the pieces, the plain field and the size.
-import { TOKENS, MAX_FORMAT_CHARS, splitFormat, validateTemplate } from './template.js';
+import { MAX_FORMAT_CHARS, TOKENS, describePiece, splitFormat, validateTemplate } from './template.js';
 
 // `onChange(value)` gets the checked { format, font }, or `undefined`
 // while a field cannot be used; the error field says why.
@@ -13,13 +13,12 @@ export function setupEditor(onChange) {
   // Oversized input is left to validateTemplate to reject; it is never split into chips.
   const piecesOf = text => [...text].length > MAX_FORMAT_CHARS ? [] : splitFormat(text);
   let pieces = piecesOf(input.value), selected = -1;
-  const describe = piece => piece === '\n' ? 'New line' : piece.startsWith('%') ? `${TOKENS[piece.slice(1)] ?? 'Token'} ${piece}` : `Text: ${piece}`;
   function draw() {
     parts.replaceChildren();
     pieces.forEach((piece, index) => {
       const li = document.createElement('li');
       const chip = document.createElement('button');
-      chip.type = 'button'; chip.draggable = true; chip.textContent = describe(piece);
+      chip.type = 'button'; chip.draggable = true; chip.textContent = describePiece(piece);
       chip.setAttribute('aria-pressed', String(index === selected));
       chip.addEventListener('click', () => { selected = index; draw(); parts.children[index]?.firstChild.focus(); });
       chip.addEventListener('dragstart', event => event.dataTransfer.setData('application/x-elevenclock-piece', JSON.stringify({ index })));
@@ -74,6 +73,14 @@ export function setupEditor(onChange) {
     button.addEventListener('dragstart', event => event.dataTransfer.setData('application/x-elevenclock-piece', JSON.stringify({ token })));
     (token.startsWith('-') ? shortPalette : palette).append(button);
   }
+  const zone = document.createElement('button');
+  zone.type = 'button'; zone.textContent = 'Second time zone %{%H:%M%}';
+  zone.addEventListener('click', () => {
+    const index = selected < 0 ? pieces.length : selected + 1;
+    const part = splitFormat('%{%H:%M%}');
+    pieces.splice(index, 0, ...part); selected = index + part.length - 1; refresh();
+  });
+  palette.append(zone);
   parts.addEventListener('dragover', event => event.preventDefault());
   parts.addEventListener('drop', event => drop(event, pieces.length));
   for (const [id, direction] of [['piece-left', -1], ['piece-right', 1]]) {

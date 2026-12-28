@@ -4,8 +4,9 @@
 
 A customizable clock for the Windows 11 taskbar ([website](https://tjorim.github.io/ElevenClock-rs/)). It shows your own
 date and time format, such as the ISO week date `2642.2` (2026, week 42, Tuesday), in place
-of the taskbar clock on one or every display. The Windows clock is never changed or
-disabled; it sits underneath, so exiting always brings it straight back.
+of the taskbar clock on one or every display. It can show a second time zone beside your
+own. The Windows clock is never changed or disabled; it sits underneath, so exiting always
+brings it straight back.
 
 - **Light.** About 3 MiB of memory and around 0.01% CPU while running
   ([measured](https://tjorim.github.io/ElevenClock-rs/docs/tested-configurations/#resource-use)). There is no busy loop: the

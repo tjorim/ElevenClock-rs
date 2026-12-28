@@ -22,6 +22,8 @@ Automation runs on the UI thread. The wait for the answer is bounded as well.
 machine; newer versions add lines. It is plain text for a person, with no schema: the
 layout may change and nothing parses it.
 
+- **Second time zone** says only whether a format uses one and whether it can be shown,
+  never which zone.
 - **Discovery helpers** lists the helpers the app had to terminate, with the stage they had
   reached, and stays after discovery recovers. *While starting* means that process start
   itself was slow (a busy sign-in or security software); *while reading taskbar windows* or

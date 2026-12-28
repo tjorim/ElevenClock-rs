@@ -59,6 +59,18 @@ pub fn local_snapshot(filetime: i64, utc: Civil, local: Civil) -> Option<OffsetD
         .checked_to_offset(zone)
 }
 
+/// The instant `at` with the offset of the zone that reads `civil` there; `None`
+/// for impossible fields.
+pub fn in_zone(at: OffsetDateTime, civil: Civil) -> Option<OffsetDateTime> {
+    let utc = at.to_offset(UtcOffset::UTC);
+    let whole = utc.replace_nanosecond(0).ok()?.unix_timestamp();
+    let offset = civil.seconds()?.checked_sub(whole)?;
+    if offset.abs() >= 86_400 {
+        return None;
+    }
+    at.checked_to_offset(UtcOffset::from_whole_seconds(i32::try_from(offset).ok()?).ok()?)
+}
+
 #[cfg(windows)]
 pub fn local_now() -> OffsetDateTime {
     use crate::bindings::{
@@ -176,6 +188,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(west.offset().whole_seconds(), -8 * 3600 - 1800);
+    }
+
+    #[test]
+    fn a_zones_civil_reading_of_an_instant_gives_its_offset() {
+        let at = utc_instant("2026-12-31T23:00:00.25+01:00");
+        let india = in_zone(at, civil(2027, 1, 1, 3, 30, 0)).unwrap();
+        assert_eq!(india.offset().whole_seconds(), 19_800);
+        assert_eq!(india, at, "the same instant");
+        assert_eq!(india.nanosecond(), 250_000_000);
+        let nepal = in_zone(at, civil(2027, 1, 1, 3, 45, 0)).unwrap();
+        assert_eq!(nepal.offset().whole_seconds(), 20_700);
+        assert!(in_zone(at, civil(2027, 1, 3, 0, 0, 0)).is_none());
+        assert!(in_zone(at, civil(2027, 2, 30, 0, 0, 0)).is_none());
     }
 
     #[test]

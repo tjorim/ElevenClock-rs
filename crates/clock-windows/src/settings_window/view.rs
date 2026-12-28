@@ -129,11 +129,23 @@ impl TypeAhead {
         };
         (0..items.len())
             .map(|step| (start + step) % items.len())
-            .find(|&at| items[at].to_lowercase().starts_with(&wanted))
+            .find(|&at| starts(&items[at].to_lowercase(), &wanted))
     }
     pub fn clear(&mut self) {
         self.letters.clear();
     }
+}
+
+/// Whether the letters lead to this entry. Every time zone starts with its
+/// offset, so there any later word counts too: the cities.
+fn starts(item: &str, wanted: &str) -> bool {
+    item.starts_with(wanted)
+        || item.starts_with("(utc")
+            && item.split_once(')').is_some_and(|(_, places)| {
+                places
+                    .match_indices([' ', '('])
+                    .any(|(at, _)| places[at + 1..].starts_with(wanted))
+            })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -259,7 +271,7 @@ impl View {
             self.focus = match self.focus {
                 Id::Apply => Id::Ok,
                 // The row after it, which is always there.
-                Id::WindowsNames => Id::StartFrom,
+                Id::WindowsNames | Id::SecondZone => Id::StartFrom,
                 _ => Id::Nav(self.page),
             };
         }

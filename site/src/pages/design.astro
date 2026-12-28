@@ -40,6 +40,7 @@ const presets = [
               <div class="tray"><span class="clock" id="preview-clock" aria-live="off"></span></div>
             </div>
           </div>
+          <p id="zone-note" hidden>{'The part between %{ and %} shows UTC here. In the app, it shows the time zone you choose.'}</p>
           <fieldset class="preview-taskbar" aria-describedby="preview-taskbar-help">
             <legend>Preview taskbar</legend>
             <label><input type="radio" name="preview-taskbar" value="light" /> Light</label>
@@ -125,6 +126,7 @@ const presets = [
                 <tr><td><code>%a</code> <code>%A</code></td><td>Weekday, short / full</td></tr>
                 <tr><td><code>%b</code> <code>%B</code></td><td>Month name, short / full</td></tr>
                 <tr><td><code>%%</code></td><td>A literal percent sign</td></tr>
+                <tr><td><code>{'%{'}</code> <code>{'%}'}</code></td><td>The part between them shows a second time zone</td></tr>
                 <tr><td><code>%-d</code> <code>%-H</code> …</td><td>No leading zero, for <code>%d</code> <code>%m</code> <code>%j</code> <code>%H</code> <code>%I</code> <code>%M</code> <code>%S</code> <code>%V</code></td></tr>
               </table>
             </details>

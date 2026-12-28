@@ -1309,6 +1309,8 @@ fn code(id: Id) -> u32 {
         Id::Tooltip => (87, 0),
         Id::TooltipFormat => (88, 0),
         Id::TooltipMessage => (89, 0),
+        Id::SecondZone => (90, 0),
+        Id::ZoneMessage => (91, 0),
     };
     kind << 16 | value
 }

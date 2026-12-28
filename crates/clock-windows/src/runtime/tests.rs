@@ -121,6 +121,14 @@ struct Fake {
     calendar: CalendarOutcome,
     /// Every click action announced for the help text.
     click_actions: Vec<ClickAction>,
+    /// The zones of this PC by key name: the offset in seconds before an
+    /// instant and the one from it on.
+    zones: BTreeMap<&'static str, (OffsetDateTime, i32, i32)>,
+    /// Every zone whose rules were asked for, and the one in use.
+    zone_loads: Vec<Option<String>>,
+    zone: Option<(OffsetDateTime, i32, i32)>,
+    /// How often a time in that zone was asked for.
+    zone_reads: u32,
     /// The tooltip formats handed to the platform.
     tooltips: Vec<Option<CompiledFormat>>,
     /// Opening or redrawing the calendar pop-up fails.
@@ -180,10 +188,34 @@ impl Fake {
             fit_styles: Vec::new(),
             tray_registered: true,
             tray_restore_succeeds: true,
+            zones: {
+                let never = OffsetDateTime::UNIX_EPOCH;
+                // New York changes to summer time on 8 March 2026.
+                let spring = wall("2026-03-08T07:00:00Z");
+                BTreeMap::from([
+                    ("India Standard Time", (never, 19_800, 19_800)),
+                    ("Nepal Standard Time", (never, 20_700, 20_700)),
+                    ("Eastern Standard Time", (spring, -18_000, -14_400)),
+                ])
+            },
+            zone_loads: Vec::new(),
+            zone: None,
+            zone_reads: 0,
         }
     }
 }
 impl Platform for Fake {
+    fn set_second_zone(&mut self, zone: Option<&str>) -> bool {
+        self.zone_loads.push(zone.map(str::to_owned));
+        self.zone = zone.and_then(|zone| self.zones.get(zone).copied());
+        self.zone.is_some()
+    }
+    fn second_time(&mut self, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.zone_reads += 1;
+        let (change, before, after) = self.zone?;
+        let offset = if at < change { before } else { after };
+        Some(at.to_offset(time::UtcOffset::from_whole_seconds(offset).unwrap()))
+    }
     fn monotonic(&mut self) -> Duration {
         self.mono
     }
@@ -1965,7 +1997,7 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(primary.len(), 1);
     assert!(primary[0].primary);
@@ -1988,7 +2020,7 @@ fn settings_fit_check_measures_only_selected_taskbars_with_a_known_clock_slot() 
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(
         all.iter().map(|p| p.primary).collect::<Vec<_>>(),
@@ -2043,7 +2075,7 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     location: ClockLocation::Taskbar,
                     y_offset_dip: 0,
                 },
-                now
+                now.into()
             )
             .is_empty()
     );
@@ -2066,7 +2098,7 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     location: ClockLocation::Taskbar,
                     y_offset_dip: 0,
                 },
-                now
+                now.into()
             )
             .is_empty()
     );
@@ -2091,7 +2123,7 @@ fn settings_fit_check_reports_nothing_when_it_fits_or_cannot_measure() {
                     location: ClockLocation::Taskbar,
                     y_offset_dip: 0,
                 },
-                now
+                now.into()
             )
             .is_empty()
     );
@@ -2127,7 +2159,7 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(runtime.platform.fit_styles, [bold]);
     runtime.check(
@@ -2146,7 +2178,7 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(runtime.platform.fit_styles.len(), 1);
     runtime.check(
@@ -2169,7 +2201,7 @@ fn settings_fit_check_remeasures_when_the_style_changes() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(runtime.platform.fit_styles.len(), 2);
 }
@@ -2211,7 +2243,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(first.len(), 2);
     assert_eq!(
@@ -2240,7 +2272,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
                     location: ClockLocation::Taskbar,
                     y_offset_dip: 0,
                 },
-                later
+                later.into()
             ),
             first
         );
@@ -2265,7 +2297,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(measured(&runtime), 3);
     // Only the second display's slot changes: both are measured again.
@@ -2286,7 +2318,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(measured(&runtime), 5);
     assert_eq!(
@@ -2313,7 +2345,7 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(measured(&runtime), 7);
     assert_eq!(WorstCase::builds(), builds + 2);
@@ -2346,7 +2378,7 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
                         location: ClockLocation::Taskbar,
                         y_offset_dip: 0,
                     },
-                    now
+                    now.into()
                 )
                 .is_empty()
         );
@@ -2371,7 +2403,7 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
                     location: ClockLocation::Taskbar,
                     y_offset_dip: 0,
                 },
-                now
+                now.into()
             )
             .len(),
         2
@@ -2393,7 +2425,7 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(measured(&runtime), 8, "the success is held");
 }
@@ -3258,7 +3290,7 @@ fn extra_width_lets_a_longer_format_fit_the_clock() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(tight.len(), 1);
     let wide = runtime.check(
@@ -3277,7 +3309,7 @@ fn extra_width_lets_a_longer_format_fit_the_clock() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert!(wide.is_empty());
 }
@@ -3363,7 +3395,7 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
     runtime.platform.fit_needs_width = Some(110);
     let format = CompiledFormat::parse("%H:%M").unwrap();
     let now = runtime.platform.now;
-    let check = |runtime: &mut Runtime<Fake>, font, time| {
+    let check = |runtime: &mut Runtime<Fake>, font, time: time::OffsetDateTime| {
         runtime.check(
             &format,
             font,
@@ -3380,7 +3412,7 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
                 location: ClockLocation::Taskbar,
                 y_offset_dip: 0,
             },
-            time,
+            time.into(),
         )
     };
     assert_eq!(check(&mut runtime, 9, now).len(), 1);
@@ -3419,7 +3451,7 @@ fn settings_fit_cache_reuses_measurements_and_invalidates_changed_inputs() {
             location: ClockLocation::Taskbar,
             y_offset_dip: 0,
         },
-        now,
+        now.into(),
     );
     assert_eq!(runtime.platform.fit_calls.len(), 7);
     // Unavailable measurements must not suppress a later successful check.
@@ -4588,4 +4620,126 @@ fn the_tooltip_is_handed_over_at_start_and_when_it_changes() {
     let before = runtime.platform.tooltips.len();
     region_changed(&mut runtime);
     assert_eq!(runtime.platform.tooltips.len(), before + 1);
+}
+
+fn zoned(format: &str, zone: Option<&str>) -> ValidatedPreferences {
+    Preferences {
+        format: format.into(),
+        second_zone: zone.map(Into::into),
+        tooltip: false,
+        ..Preferences::default()
+    }
+    .validate()
+    .unwrap()
+}
+fn zone_clock(now: &str, format: &str, zone: Option<&str>) -> Runtime<Fake> {
+    let mut platform = Fake::new();
+    platform.now = wall(now);
+    let mut runtime = Runtime::new(platform, zoned(format, zone));
+    runtime.start();
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    runtime
+}
+fn painted(calls: &[Call]) -> Vec<String> {
+    calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::Paint(_, lines) => Some(lines.join("\n")),
+            _ => None,
+        })
+        .collect()
+}
+const BOTH: &str = "%H:%M / %{%H:%M%}";
+
+#[test]
+fn the_second_zone_follows_its_own_daylight_saving_on_the_next_tick() {
+    let mut runtime = zone_clock(
+        "2026-03-08T07:59:00+01:00",
+        BOTH,
+        Some("Eastern Standard Time"),
+    );
+    assert_eq!(painted(&take(&mut runtime)), ["07:59 / 01:59"]);
+    runtime.platform.now = wall("2026-03-08T08:00:00+01:00");
+    runtime.handle(Input::Timer);
+    assert_eq!(painted(&take(&mut runtime)), ["08:00 / 03:00"]);
+    assert_eq!(
+        runtime.platform.zone_loads,
+        [Some("Eastern Standard Time".into())],
+        "the rules were read once, not on a tick"
+    );
+    assert_eq!(runtime.diagnostics().second_zone, SecondZone::Used);
+}
+
+#[test]
+fn the_clock_wakes_for_a_date_that_only_the_second_zone_reaches() {
+    let mut runtime = zone_clock(
+        "2026-12-31T19:14:30+01:00",
+        "%d / %{%d%}",
+        Some("Nepal Standard Time"),
+    );
+    let calls = take(&mut runtime);
+    assert_eq!(painted(&calls), ["31 / 31"]);
+    assert!(calls.contains(&Call::Timer(Duration::from_secs(30))));
+    runtime.platform.now = wall("2026-12-31T19:15:00+01:00");
+    runtime.handle(Input::Timer);
+    assert_eq!(painted(&take(&mut runtime)), ["31 / 01"]);
+}
+
+#[test]
+fn a_zone_is_only_read_while_something_shows_it() {
+    let mut runtime = zone_clock("2026-05-01T12:00:00Z", "%H:%M", Some("India Standard Time"));
+    runtime.handle(Input::Timer);
+    runtime.handle(Input::Signal(Signal::TimeChanged));
+    assert_eq!(runtime.platform.zone_loads, [None]);
+    assert_eq!(runtime.platform.zone_reads, 0);
+    assert_eq!(runtime.diagnostics().second_zone, SecondZone::Unused);
+    take(&mut runtime);
+
+    // The first paint of a new part already has its time.
+    runtime.handle(Input::Preferences(zoned(BOTH, Some("India Standard Time"))));
+    assert_eq!(painted(&take(&mut runtime)), ["12:00 / 17:30"]);
+    // Another zone is never shown with the old one's time.
+    runtime.handle(Input::Preferences(zoned(BOTH, Some("Nepal Standard Time"))));
+    assert_eq!(painted(&take(&mut runtime)), ["12:00 / 17:45"]);
+
+    // A change of the zone settings reads the rules again.
+    runtime
+        .platform
+        .zones
+        .insert("Nepal Standard Time", (OffsetDateTime::UNIX_EPOCH, 0, 0));
+    runtime.handle(Input::Timer);
+    assert!(painted(&take(&mut runtime)).is_empty(), "not on a tick");
+    runtime.handle(Input::Signal(Signal::TimeChanged));
+    assert_eq!(painted(&take(&mut runtime)), ["12:00 / 12:00"]);
+
+    // The tooltip alone needs the rules too.
+    let tooltip_only = Preferences {
+        second_zone: Some("India Standard Time".into()),
+        tooltip_format: "%{%H%}".into(),
+        ..Preferences::default()
+    }
+    .validate()
+    .unwrap();
+    runtime.handle(Input::Preferences(tooltip_only));
+    assert_eq!(
+        runtime.platform.zone_loads.last(),
+        Some(&Some("India Standard Time".into()))
+    );
+}
+
+#[test]
+fn a_zone_this_pc_lacks_and_none_at_all_show_no_time() {
+    for (zone, state) in [
+        (Some("No Such Standard Time"), SecondZone::Unknown),
+        (None, SecondZone::Missing),
+    ] {
+        let mut runtime = zone_clock("2026-05-01T12:00:00Z", BOTH, zone);
+        assert_eq!(painted(&take(&mut runtime)), ["12:00 / --:--"]);
+        assert_eq!(runtime.diagnostics().second_zone, state);
+        assert_eq!(
+            runtime.state().preferences().second_zone(),
+            zone,
+            "the choice is kept"
+        );
+    }
 }

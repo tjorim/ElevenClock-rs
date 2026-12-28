@@ -119,7 +119,7 @@ fn main() {
 mod app {
     use super::Options;
     use clock_core::{
-        CompiledFormat, Names, Preferences, TextStyle, ThemeFileName, ValidatedPreferences,
+        CompiledFormat, Names, Preferences, TextStyle, ThemeFileName, Times, ValidatedPreferences,
         template::ClockTemplate, theme::CustomTheme,
     };
     use clock_windows::{
@@ -142,6 +142,7 @@ mod app {
         support::{ClipboardError, Environment},
         template_protocol::Links,
         templates::SavedTemplate,
+        time_zone,
     };
     use std::{io::Write, path::PathBuf};
     use time::OffsetDateTime;
@@ -203,7 +204,7 @@ mod app {
             style: TextStyle,
             family: Option<&str>,
             query: FitQuery,
-            now: OffsetDateTime,
+            now: Times,
         ) -> Vec<FitProblem> {
             let Ok(current) = format.render(now) else {
                 return Vec::new();
@@ -232,6 +233,9 @@ mod app {
         fn has_font(&mut self, family: &str) -> bool {
             font_family_exists(family)
         }
+        fn second_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+            time_zone::time_in(zone, at)
+        }
         fn date_names(&mut self) -> Names {
             date_names::read(self.region.as_deref()).map_or_else(Names::default, Names::from)
         }
@@ -250,6 +254,9 @@ mod app {
     impl Host for Fake {
         fn now(&mut self) -> OffsetDateTime {
             clock_windows::clock_time::local_now()
+        }
+        fn time_zones(&mut self) -> Vec<time_zone::Zone> {
+            time_zone::list()
         }
         fn font_families(&mut self) -> Vec<String> {
             font_families()
@@ -317,6 +324,7 @@ mod app {
                 shell_running: true,
                 discovery_pending: false,
                 discovery_completed: 1,
+                second_zone: Default::default(),
             }
         }
         fn recent_log(&mut self) -> Vec<String> {
@@ -356,7 +364,7 @@ mod app {
             self.report.line(&format!(
                 "applied format={} size={} family={} bold={} italic={} align={:?} text={} background={} \
                  monitors={:?} left={} second={} cover={} notifications={} location={:?} pin={} \
-                 width={} offset={} vertical={} click={:?} view={:?} updates={} names={} tooltip={} \
+                 width={} offset={} vertical={} click={:?} view={:?} updates={} names={} zone={} tooltip={} \
                  tooltip_format={}",
                 p.format.replace('\n', "\\n"),
                 p.font_size_pt,
@@ -380,6 +388,7 @@ mod app {
                 p.calendar_options.view,
                 p.update_check_enabled,
                 p.windows_date_names,
+                p.second_zone.as_deref().unwrap_or("none"),
                 p.tooltip,
                 p.tooltip_format.replace('\n', "\\n"),
             ));

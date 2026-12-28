@@ -40,6 +40,7 @@ use crate::{
         worker::{DEADLINE, DiscoveryWorker, TEARDOWN_LIMIT, same_executable},
     },
     theme::{self, SystemAppearance, TaskbarColors},
+    time_zone,
     tray::{Tray, WM_TRAYICON, interaction_for_message},
     ui_guard, whats_new,
 };
@@ -195,6 +196,10 @@ pub struct NativePlatform {
     update_announced: bool,
     /// Reading Windows' names failed once, which the log already says.
     date_names_failed: bool,
+    /// The rules of the clock's second zone, while something shows it.
+    second_zone: Option<time_zone::native::Rules>,
+    /// The zone Settings last asked about, with its rules if the PC has it.
+    settings_zone: Option<(String, Option<time_zone::native::Rules>)>,
     /// The open pop-up's theme, so that its file is read once.
     popup_theme: OpeningTheme,
 }
@@ -636,6 +641,29 @@ impl Platform for NativePlatform {
     fn set_tooltip(&mut self, format: Option<&CompiledFormat>) {
         self.dismiss_tooltips();
         tooltip::set_format(format);
+    }
+    fn set_second_zone(&mut self, zone: Option<&str>) -> bool {
+        self.second_zone = zone.and_then(time_zone::native::rules);
+        // Settings may have read rules that have changed since.
+        self.settings_zone = None;
+        tooltip::set_zone(self.second_zone);
+        self.second_zone.is_some()
+    }
+    fn second_time(&mut self, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.second_zone?.at(at)
+    }
+    fn zone_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        if self
+            .settings_zone
+            .as_ref()
+            .is_none_or(|(key, _)| key != zone)
+        {
+            self.settings_zone = Some((zone.to_owned(), time_zone::native::rules(zone)));
+        }
+        self.settings_zone.as_ref()?.1?.at(at)
+    }
+    fn time_zones(&mut self) -> Vec<time_zone::Zone> {
+        time_zone::native::list()
     }
     fn font_family_exists(&mut self, family: &str) -> bool {
         crate::render::font_family_exists(family)
@@ -1377,6 +1405,8 @@ pub fn run<S: PreferencesStore>(
         popup: None,
         update_announced: false,
         date_names_failed: false,
+        second_zone: None,
+        settings_zone: None,
         popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };

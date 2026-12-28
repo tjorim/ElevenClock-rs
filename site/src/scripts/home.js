@@ -1,6 +1,6 @@
 // The home page: the clock in the hero, the small "Try a format" box, and the
 // way on to the design page.
-import { render, isoWeek, DAYS } from './format.js';
+import { render, usesSecondZone, isoWeek, DAYS } from './format.js';
 import { WEB_PREFIX, parseSharedLink, validateTemplate } from './template.js';
 import { FORMAT_HASH } from './share.js';
 
@@ -22,6 +22,7 @@ export function setupHome() {
   const preview = document.getElementById('preview-clock');
   const link = document.getElementById('design-link');
   const error = document.getElementById('try-error');
+  const zoneNote = document.getElementById('try-zone-note');
   const design = link.getAttribute('href');
   const forward = () => {
     if (!forwardTemplate(design)) error.textContent = 'This template link cannot be used. Ask for a new one, or design your clock here.';
@@ -43,6 +44,7 @@ export function setupHome() {
     }
     link.setAttribute('href', value ? `${design}${FORMAT_HASH}${encodeURIComponent(value.toWellFormed?.() ?? value)}` : design);
     preview.textContent = render(format, new Date());
+    zoneNote.hidden = !usesSecondZone(format);
   }
   input.addEventListener('input', read);
 

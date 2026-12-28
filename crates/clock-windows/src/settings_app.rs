@@ -31,14 +31,15 @@ use crate::{
     support::{self, ClipboardError, Environment},
     template_protocol::{self, Links},
     templates::{Library, SavedTemplate},
+    time_zone::Zone,
     update_check::{
         self, CheckResult, Failure, ResultKind, UpdateAccess, UpdateRuntime, native::Worker,
     },
     update_policy,
 };
 use clock_core::{
-    CompiledFormat, Names, TextStyle, ThemeFileName, ValidatedPreferences, design::SharedDesign,
-    template::ClockTemplate, theme::CustomTheme,
+    CompiledFormat, Names, TextStyle, ThemeFileName, Times, ValidatedPreferences,
+    design::SharedDesign, template::ClockTemplate, theme::CustomTheme,
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -128,7 +129,7 @@ impl<P: Platform> LayoutCheck for AppHost<'_, P> {
         style: TextStyle,
         family: Option<&str>,
         query: FitQuery,
-        now: OffsetDateTime,
+        now: Times,
     ) -> Vec<FitProblem> {
         self.runtime
             .check(format, font_pt, style, family, query, now)
@@ -138,6 +139,9 @@ impl<P: Platform> LayoutCheck for AppHost<'_, P> {
     }
     fn date_names(&mut self) -> Names {
         self.runtime.windows_date_names()
+    }
+    fn second_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.runtime.platform_mut().zone_time(zone, at)
     }
 }
 
@@ -168,6 +172,9 @@ fn startup_controller() -> Option<StartupController<RegistryRunKey>> {
 impl<P: Platform> Host for AppHost<'_, P> {
     fn now(&mut self) -> OffsetDateTime {
         self.runtime.platform_mut().local_now()
+    }
+    fn time_zones(&mut self) -> Vec<Zone> {
+        self.runtime.platform_mut().time_zones()
     }
     fn font_families(&mut self) -> Vec<String> {
         font_families()

@@ -423,6 +423,14 @@ pub unsafe fn EnumChildWindows(
     }
 }
 #[inline]
+pub unsafe fn EnumDynamicTimeZoneInformation(
+    dwindex: DWORD,
+    lptimezoneinformation: PDYNAMIC_TIME_ZONE_INFORMATION,
+) -> DWORD {
+    windows_core::link!("advapi32.dll" "system" fn EnumDynamicTimeZoneInformation(dwindex : DWORD, lptimezoneinformation : PDYNAMIC_TIME_ZONE_INFORMATION) -> DWORD);
+    unsafe { EnumDynamicTimeZoneInformation(dwindex, lptimezoneinformation as _) }
+}
+#[inline]
 pub unsafe fn EnumFontFamiliesExW(
     hdc: HDC,
     lplogfont: LPLOGFONTW,
@@ -1242,6 +1250,33 @@ where
     }
 }
 #[inline]
+pub unsafe fn RegLoadMUIStringW<P1, P6>(
+    hkey: HKEY,
+    pszvalue: P1,
+    pszoutbuf: Option<windows_core::PWSTR>,
+    cboutbuf: DWORD,
+    pcbdata: Option<LPDWORD>,
+    flags: DWORD,
+    pszdirectory: P6,
+) -> LSTATUS
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P6: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("advapi32.dll" "system" fn RegLoadMUIStringW(hkey : HKEY, pszvalue : windows_core::PCWSTR, pszoutbuf : windows_core::PWSTR, cboutbuf : DWORD, pcbdata : LPDWORD, flags : DWORD, pszdirectory : windows_core::PCWSTR) -> LSTATUS);
+    unsafe {
+        RegLoadMUIStringW(
+            hkey,
+            pszvalue.param().abi(),
+            pszoutbuf.unwrap_or(core::mem::zeroed()) as _,
+            cboutbuf,
+            pcbdata.unwrap_or(core::mem::zeroed()) as _,
+            flags,
+            pszdirectory.param().abi(),
+        )
+    }
+}
+#[inline]
 pub unsafe fn RegOpenKeyExW<P1>(
     hkey: HKEY,
     lpsubkey: P1,
@@ -1681,6 +1716,21 @@ pub unsafe fn SystemTimeToTzSpecificLocalTime(
     windows_core::link!("kernel32.dll" "system" fn SystemTimeToTzSpecificLocalTime(lptimezoneinformation : *const TIME_ZONE_INFORMATION, lpuniversaltime : *const SYSTEMTIME, lplocaltime : LPSYSTEMTIME) -> windows_core::BOOL);
     unsafe {
         SystemTimeToTzSpecificLocalTime(
+            lptimezoneinformation.unwrap_or(core::mem::zeroed()) as _,
+            lpuniversaltime,
+            lplocaltime as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn SystemTimeToTzSpecificLocalTimeEx(
+    lptimezoneinformation: Option<*const DYNAMIC_TIME_ZONE_INFORMATION>,
+    lpuniversaltime: *const SYSTEMTIME,
+    lplocaltime: LPSYSTEMTIME,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn SystemTimeToTzSpecificLocalTimeEx(lptimezoneinformation : *const DYNAMIC_TIME_ZONE_INFORMATION, lpuniversaltime : *const SYSTEMTIME, lplocaltime : LPSYSTEMTIME) -> windows_core::BOOL);
+    unsafe {
+        SystemTimeToTzSpecificLocalTimeEx(
             lptimezoneinformation.unwrap_or(core::mem::zeroed()) as _,
             lpuniversaltime,
             lplocaltime as _,
@@ -2361,6 +2411,24 @@ pub const DWRITE_WORD_WRAPPING_NO_WRAP: DWRITE_WORD_WRAPPING = 1;
 pub const DWRITE_WORD_WRAPPING_WRAP: DWRITE_WORD_WRAPPING = 0;
 pub type DXGI_FORMAT = i32;
 pub const DXGI_FORMAT_B8G8R8A8_UNORM: DXGI_FORMAT = 87;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DYNAMIC_TIME_ZONE_INFORMATION {
+    pub Bias: LONG,
+    pub StandardName: [WCHAR; 32],
+    pub StandardDate: SYSTEMTIME,
+    pub StandardBias: LONG,
+    pub DaylightName: [WCHAR; 32],
+    pub DaylightDate: SYSTEMTIME,
+    pub DaylightBias: LONG,
+    pub TimeZoneKeyName: [WCHAR; 128],
+    pub DynamicDaylightTimeDisabled: BOOLEAN,
+}
+impl Default for DYNAMIC_TIME_ZONE_INFORMATION {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 pub const EC_LEFTMARGIN: i32 = 1;
 pub const EC_RIGHTMARGIN: i32 = 2;
 pub const EM_LIMITTEXT: i32 = 197;
@@ -2374,6 +2442,7 @@ pub const ERROR_ALREADY_EXISTS: i32 = 183;
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 pub const ERROR_MORE_DATA: i32 = 234;
 pub const ERROR_PATH_NOT_FOUND: i32 = 3;
+pub const ERROR_SUCCESS: i32 = 0;
 pub const ES_AUTOHSCROLL: i32 = 128;
 pub const ES_AUTOVSCROLL: i32 = 64;
 pub const ES_MULTILINE: i32 = 4;
@@ -7102,6 +7171,7 @@ pub const PBT_APMRESUMESUSPEND: i32 = 7;
 pub const PBT_APMSUSPEND: i32 = 4;
 pub type PDWORD = *mut u32;
 pub type PDWORD_PTR = *mut ULONG_PTR;
+pub type PDYNAMIC_TIME_ZONE_INFORMATION = *mut DYNAMIC_TIME_ZONE_INFORMATION;
 pub type PHANDLE = *mut *mut core::ffi::c_void;
 pub type PHKEY = *mut *mut HKEY__;
 pub type PIO_STATUS_BLOCK = *mut IO_STATUS_BLOCK;

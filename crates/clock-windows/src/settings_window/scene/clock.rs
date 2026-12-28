@@ -16,6 +16,13 @@ use clock_core::TextAlignment;
 pub struct ClockData {
     /// The format editor's text, LF separated.
     pub format: String,
+    /// Something in the draft has a part for a second zone.
+    pub zone_applies: bool,
+    /// What the list of zones shows.
+    pub zone: String,
+    pub zone_message: String,
+    /// The message keeps the settings from being applied.
+    pub zone_error: bool,
     /// Day and month names follow the Windows regional format.
     pub windows_names: bool,
     /// Something in the draft writes day or month names.
@@ -99,6 +106,35 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     b.widgets[card].rect.bottom = y;
     debug_assert!(y > top);
     y += b.px(4);
+
+    // A zone's name is long, so its list has the card's width.
+    if data.zone_applies {
+        let card = open_card(b, x, &mut y, width);
+        y += b.label(
+            (x + pad_x, y, inner),
+            "Second time zone",
+            "For the part between %{ and %}.",
+            Some(('z', Id::SecondZone)),
+        );
+        y += b.px(8);
+        let widget = b.add(
+            Id::SecondZone,
+            Kind::DropDown,
+            ClientRect::new(x + pad_x, y, inner, b.px(32)),
+            &data.zone,
+        );
+        widget.name = "Second time zone".into();
+        widget.enabled = editable;
+        y += b.px(32);
+        message(
+            b,
+            Id::ZoneMessage,
+            (x + pad_x, &mut y, inner),
+            &data.zone_message,
+            data.zone_error,
+        );
+        close_card(b, card, &mut y);
+    }
 
     // Without anything that writes them, the choice is kept but not offered.
     if data.names_apply {

@@ -428,6 +428,11 @@ Windows.Win32.Shell_NotifyIconW
 Windows.Win32.ShowWindow
 Windows.Win32.SystemParametersInfoW
 Windows.Win32.SystemTimeToTzSpecificLocalTime
+Windows.Win32.SystemTimeToTzSpecificLocalTimeEx
+Windows.Win32.DYNAMIC_TIME_ZONE_INFORMATION
+Windows.Win32.EnumDynamicTimeZoneInformation
+Windows.Win32.ERROR_SUCCESS
+Windows.Win32.RegLoadMUIStringW
 Windows.Win32.TH32CS_SNAPTHREAD
 Windows.Win32.THREADENTRY32
 Windows.Win32.TME_LEAVE

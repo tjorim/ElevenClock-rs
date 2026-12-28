@@ -94,6 +94,24 @@ The rest of the app stays in English. The switch is there only when something sh
 names: your format or your tooltip format has a day or month name or AM/PM, or a click
 opens the ElevenClock calendar.
 
+## Show a second time zone
+
+Your clock can show the time somewhere else beside your own, such as `09:05 / NYC 03:05`.
+
+1. On the **Clock** page, put `%{` and `%}` around the part for the other place, for
+   example `%H:%M / NYC %{%H:%M%}`. **More…**, *Time in a second time zone*, adds such a
+   part for you.
+2. Choose the zone under **Second time zone**, which appears below the format. You can type
+   the name of a city in the list.
+3. Check the preview, then choose **Apply**.
+
+Write your own name for the place, such as `NYC`, outside the marks. Dates and names work
+inside them too. Daylight saving is applied for both places. The tooltip can have such a
+part as well, and shows the same zone.
+
+If Settings says that this PC does not have the saved time zone, the clock shows `--:--`
+for it until you choose another one.
+
 ## The tooltip
 
 Point at your clock and a tooltip shows the full date, such as *Tuesday 13 October 2026*.
