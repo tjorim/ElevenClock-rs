@@ -387,10 +387,13 @@ try {
         Clock-Share (0, 0, 0) 'regional-names-clock.png' | Out-Null
         Capture-Window $window 'regional-names.png'
     } finally {
-        reg.exe import $international 2>$null | Out-Null
+        # Through cmd: reg reports success on the error stream, which stops this script.
+        cmd.exe /c "reg.exe import ""$international"" >nul 2>&1"
+        $restored = $LASTEXITCODE -eq 0
         Remove-Item -LiteralPath $international -ErrorAction SilentlyContinue
         Send-RegionChange
     }
+    Assert $restored 'The regional format was not put back'
     Click $namesSwitch
     Set-EditText $window 'Format' $formatBefore
     Click 'Apply'
