@@ -4,6 +4,8 @@ For everyone who uses ElevenClock-rs. It shows your own date and time on the Win
 taskbar, on top of the Windows clock. The Windows clock is not changed, so it is back as
 soon as you exit.
 
+![The right end of the taskbar, with the clock showing the time above the ISO week date](design/images/taskbar/taskbar.png)
+
 ## What you need
 
 A PC with Windows 11 on an x64 processor. You do not need administrator rights.
@@ -40,8 +42,8 @@ If your browser or your organization blocks the installer, download
 
 ### Start with Windows
 
-The clock does not start by itself after a restart until you turn that on. In
-**Settings > Startup**, select **Start ElevenClock-rs when I sign in to Windows**.
+The clock does not start by itself after a restart until you turn that on. In Settings,
+open the **General** page and turn on **Start with Windows**.
 
 ## Open Settings
 
@@ -49,112 +51,148 @@ Right-click your clock and choose **Settings**. You can also open **ElevenClock-
 the Start menu again, or right-click its icon at the right of the taskbar (look behind the
 **^** arrow).
 
+![The Settings window on the Clock page: the page list on the left, a preview of the clock on a taskbar above the format and look settings](design/images/settings/clock.png)
+
+The list on the left has five pages: **Clock**, **Position**, **Calendar**, **General** and
+**Support**. Above the settings, a preview shows your clock as it will look.
+
 Choose **Apply** or **OK** to use your changes. **Cancel** discards them.
 **Reset to defaults** puts the standard settings back, and they too take effect when you
 choose **Apply** or **OK**. Closing the window leaves your clock running.
+**Exit ElevenClock-rs**, below the page list, stops it.
+
+### Use the keyboard
+
+- **Tab** and **Shift+Tab** move from one setting to the next.
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** change the page.
+- Press **Alt** with the underlined letter of a setting to go to it.
+- **Enter** presses the button or opens the list that you are on; elsewhere it is **OK**.
+  In the **Format** box it starts a second line.
+- **Esc** is **Cancel**.
 
 ## Set the format
 
-The format says what your clock shows.
+The format says what your clock shows. It is on the **Clock** page.
 
-1. On the **Date and time** page, choose a **Preset**, for example *ISO week date*, which
-   shows `2642.2` for Tuesday of week 42 in 2026.
+1. Under **Start from a preset**, pick one, for example *ISO week date*, which shows
+   `2642.2` for Tuesday of week 42 in 2026.
 2. Or type your own under **Format**. `%H:%M` is the hour and minute. Press **Enter** for a
-   second line. The **Tokens** box lists what you can use.
-3. Check the **Preview**, then choose **Apply**.
+   second line. The **Insert** buttons add a part for you; **More…** lists all of them.
+3. Check the preview, then choose **Apply**.
 
 A format that has a mistake, or that does not fit the taskbar, is explained below the
-field and is not used. [Format strings](../crates/clock-core/FORMAT.md) lists every token.
+box and is not used. [Format strings](../crates/clock-core/FORMAT.md) lists every part.
 
 On the website you can also
 [design your clock](https://tjorim.github.io/ElevenClock-rs/design/) with pieces that you
 drag into order, and try the calendar and its colors.
 
+## Change the look
+
+Below the format, under **Look**, you can set the **Font family** and the largest font size
+(6 to 24), **Bold**, **Italic** and the **Alignment**.
+
+The clock takes the color of your taskbar, with black or white text. For colors of your
+own, turn on **Custom text color** or **Custom background**, and pick the color. Windows
+high contrast themes ignore them.
+
+To keep a clock for later, type a name under **Save this clock as** and choose **Save**.
+It keeps the format and font size. To bring it back, pick its name under
+**Start from a preset**.
+
 ## Place the clock
 
-The **Position** page puts the clock:
+![The Position page, with a second clock at the other end of the taskbar in the preview](design/images/settings/position.png)
 
-- on the left of the taskbar, or a second clock there as well;
-- at the top or bottom of the screen, and if you like pinned to the desktop, behind your
-  windows;
-- a little to the left or right, up or down, or wider.
+On the **Position** page:
+
+- **Displays**: the primary display only, or all displays.
+- **Clock on the left**: the clock goes to the left of the taskbar.
+- **Second clock**: one clock at each end of the taskbar.
+- **Clock location**: on the taskbar, or at the top or bottom of the screen. With
+  **Pin to desktop**, a clock that is off the taskbar stays behind your windows.
+- **Extra width**, **Offset** and **Vertical offset**: move the clock a little, or make it
+  wider.
 
 When your clock is not where the Windows clock is, the Windows clock stays visible. Turn on
 **Cover the Windows clock** to hide it under a blank cover. **Cover the notification
 area** lets the clock also cover the icons next to it; a click there opens your
 notifications.
 
-To show the clock on every screen, choose **All displays** on the **Appearance** page.
-
-## Change the look
-
-On the **Appearance** page you can set the font, its largest size (6 to 24 pt), bold, italic and the
-alignment.
-
-The clock takes the color of your taskbar, with black or white text. For colors of your
-own, select **Custom color…** or **Custom background…**. Windows high contrast themes
-ignore them.
-
 ## Use the calendar
 
 A left click on the clock opens the Windows calendar and your notifications.
 
 ElevenClock-rs also has its own calendar, with ISO week numbers. To use it, go to the
-**Interaction** page and select
-**Open the ElevenClock calendar, with ISO week numbers**. A click then no longer opens
-your notifications. Press **Win+N** for those.
+**Calendar** page and set **When you click the clock** to **ElevenClock calendar**. A click
+then no longer opens your notifications. Press **Win+N** for those.
+
+![The ElevenClock calendar open above the clock on the taskbar](design/images/taskbar/calendar.png)
 
 In the calendar:
 
 - Select a day to see it in your own format. **Copy**, or **Ctrl+C**, copies it. Lines
   that show a time are left out; if nothing is left, you get the ISO week date.
-- Turn the mouse wheel, or use the arrow buttons, to change the month.
+- Turn the mouse wheel, use the arrow buttons or press **Page Up** and **Page Down** to
+  change the month. The arrow keys move to another day.
 - Press **Today**, or **T**, to go back to today. **Esc** closes the calendar.
 
-On the same page you can choose:
+![The Calendar page, with the ElevenClock calendar chosen and shown in the preview](design/images/settings/calendar.png)
+
+On the **Calendar** page you can also choose:
 
 - **View**: one month, continuous weeks, or three months stacked or side by side. If your
   screen has no room, you see one month.
 - **Spacing**: compact, comfortable or large. Large also has larger text.
+- **Theme**: follow Windows, a built-in theme, or [your own colors](calendar-themes.md).
+  **Open themes folder** is where those go.
 - Whether to show the week numbers, the **Today** button and the selected day with
   **Copy**. The keys keep working without them.
-- **Calendar theme**: follow Windows, a built-in theme, or
-  [your own colors](calendar-themes.md).
 
-The same page can make a click open a program or document instead.
+The list **When you click the clock** can also make a click open a program or document.
+
+## Start-up, links and What's new
+
+![The General page: Start with Windows, template links and updates](design/images/settings/general.png)
+
+The **General** page has **Start with Windows**, **Open template links** (see
+[Share your clock](#share-your-clock)), **What's new** and the
+[update check](#updates). **Start with Windows** and **Open template links** change at
+once, without **Apply**.
 
 ## Share your clock
 
-A share link holds your format and the largest font size. It does not hold anything else,
-but remember that any text of your own in the format goes with it. A link can hold a
-format of one or two lines.
+A share link holds your format and the largest font size. Any text of your own in the
+format goes with it. A link can hold a format of one or two lines.
 
-**To share:** on the **Templates** page, choose **Copy share link** and send the link.
-**Website editor** opens your format on the website.
+**To share:** on the **Clock** page, under **Share**, choose **Copy share link** and send
+the link. **Website editor** opens your format on the website.
+
+With **Include the calendar**, the link also holds the calendar's view, spacing, parts and
+colors. ElevenClock-rs 0.5.0 cannot open such a link.
 
 **To use a link:**
 
 1. Open the link, and on the web page choose **Open in ElevenClock-rs**. Or paste the link
-   into **Template link** on the **Templates** page.
-2. Choose **Review template**. Your clock does not change yet.
-3. Choose **Apply** when it looks right.
+   into **Template link** on the **Clock** page.
+2. Read the list of what the link changes, then choose **Review template**. Your clock does
+   not change yet.
+3. Check the **Clock** page, and the **Calendar** page if the link has a calendar. Then
+   choose **Apply**.
 
-If **Open in ElevenClock-rs** does nothing, choose **Enable template links** on the
-**Templates** page once. The portable version needs this, and again after you move its
-folder.
-
-To keep a format for later, type a name under **Preset name** on the same page and choose
-**Save current draft**. **Load** brings it back.
+If **Open in ElevenClock-rs** does nothing, turn on **Open template links** on the
+**General** page. The portable version needs this, and again after you move its folder.
 
 ## Updates
 
 After an update with something new, Settings and the clock's menu offer **What's new**.
-You can also read [What's new](whats-new.md) here.
+The **General** page has the same button, and you can also read
+[What's new](whats-new.md) here.
 
 ElevenClock-rs never installs an update by itself. The **Support** page shows your version.
-Choose **Check now** to look for a newer one, or select
-**Check for updates automatically** to be told about it. This is off at first. Your
-organization can turn these checks off; the page then says so.
+Choose **Check now** there to look for a newer one. To be told about one, turn on
+**Check for updates automatically** on the **General** page, then choose **Apply**. This is
+off at first. Your organization can turn these checks off; the pages then say so.
 
 - **Installer:** download the new setup file and run it. It asks before it closes the
   clock, and starts it again. Changes that you have not applied are lost.
@@ -171,12 +209,14 @@ Your settings are kept.
 Start on the **Support** page. **Status** says whether your clock is showing, and if not,
 why and what to do.
 
+![The Support page: the status of the clock and the diagnostics report](design/images/settings/support.png)
+
 | Problem | What to do |
 | --- | --- |
 | You see the Windows clock instead of yours | Read **Status**. Is it paused? Right-click the icon on the taskbar and choose **Resume clock replacement**. Otherwise choose **Refresh status**, or **Check taskbars again** in that menu |
 | The text does not fit | Use a shorter format or a smaller size |
-| Your clock is gone after a restart | Turn on [Start with Windows](#start-with-windows), also if the **Startup** page says that Windows has it turned off. If you moved the portable folder, choose **Repair startup entry** there |
-| No clock on your second screen | On the **Appearance** page, choose **All displays** |
+| Your clock is gone after a restart | Turn on [Start with Windows](#start-with-windows), also if the **General** page says that Windows has it turned off. If you moved the portable folder, choose **Repair** there |
+| No clock on your second screen | On the **Position** page, set **Displays** to **All displays** |
 | A click no longer shows notifications | You chose the ElevenClock calendar. Press **Win+N** |
 | **Couldn't check for updates.** | The check needs a direct internet connection, so it fails behind a proxy. Choose **GitHub Releases** to look in your browser |
 
@@ -201,8 +241,7 @@ To get the Windows clock back at once, right-click your clock and choose **Exit*
 
 **Portable:**
 
-1. On the **Startup** page, turn off startup. On the **Templates** page, choose
-   **Disable template links**, if it is shown.
+1. On the **General** page, turn off **Start with Windows** and **Open template links**.
 2. Choose **Exit ElevenClock-rs**, and delete the folder.
 
 **Provided by your organization:** ask your IT department to remove it.

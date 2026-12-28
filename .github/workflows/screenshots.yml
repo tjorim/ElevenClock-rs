@@ -1,0 +1,68 @@
+name: Documentation screenshots
+
+# Takes the pictures of the documentation and the website from the release app; see
+# docs/contributing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version the app shows, such as 0.6.0, before Cargo.toml is raised'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'scripts/capture-docs-screenshots.ps1'
+      - '.github/workflows/screenshots.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    # Real Windows 11.
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: screenshots-aarch64-pc-windows-msvc
+      - name: Set the version the app shows
+        if: ${{ inputs.version }}
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Not a version: $env:VERSION" }
+          $manifest = Get-Content Cargo.toml -Raw
+          Set-Content Cargo.toml ($manifest -replace '(?m)^version = "[^"]*"', "version = `"$env:VERSION`"") -NoNewline
+          cargo +stable update --workspace
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo.lock was not updated' }
+      - run: cargo +stable build -p clock-windows --example taskbar_probe --target aarch64-pc-windows-msvc --locked
+      - run: cargo +stable build -p clock-app --release --target aarch64-pc-windows-msvc --locked
+      - name: Keep the hosted image's WSL offer off the desktop
+        shell: pwsh
+        run: ./scripts/block-wsl-prompt.ps1
+      - name: Prepare the hosted desktop
+        shell: pwsh
+        run: ./scripts/test-rust-taskbar.ps1 -PrepareHostedDesktop -ProbeTarget aarch64-pc-windows-msvc -Executable target/aarch64-pc-windows-msvc/debug/examples/taskbar_probe.exe
+      - name: Take the pictures
+        shell: pwsh
+        run: ./scripts/capture-docs-screenshots.ps1
+      # The pictures that succeeded are kept when another failed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: documentation-screenshots
+          retention-days: 14
+          path: |
+            native-evidence/screenshots/
+            native-evidence/screenshot-failures/
+          if-no-files-found: warn

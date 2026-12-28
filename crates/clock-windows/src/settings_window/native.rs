@@ -919,7 +919,7 @@ impl Surface {
             .renderer
             .set_font_family(clock.family.as_deref());
         let background = clock.background_color.map(Rgb::from);
-        let (palette, edge) = clock_palette(self.taskbar.system, self.taskbar.colors, background);
+        let (palette, _) = clock_palette(self.taskbar.system, self.taskbar.colors, background);
         // A clock that is no longer the draft's is dimmed.
         let font_color = if self.data.preview.stale {
             let from = self.data.preview.text;
@@ -943,7 +943,8 @@ impl Surface {
             style: clock.style,
             font_color,
             palette,
-            edge,
+            // The drawn taskbar has no edge line to continue.
+            edge: None,
             text_area: None,
             divider: None,
             vertical: false,

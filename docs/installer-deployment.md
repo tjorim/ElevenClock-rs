@@ -218,7 +218,7 @@ the releases that change this.
   the Start menu, and Settings opens. After an upgrade, only a clock that was running is
   started again.
 - **Startup.** Starting at sign-in is off until the user turns it on in
-  **Settings > Startup**. There is deliberately no setup option or policy for it. Do not
+  **Settings > General > Start with Windows**. There is deliberately no setup option or policy for it. Do not
   write the `Run` value from your package. The rules are in [Startup](design/startup.md).
 
 Tell users both steps. Without the second one, the clock is gone after the next sign-in.

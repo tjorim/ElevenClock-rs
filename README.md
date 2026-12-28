@@ -16,7 +16,9 @@ disabled; it sits underneath, so exiting always brings it straight back.
   starts at sign-in only if you turn that on, and goes online only to check for updates
   when you ask it to or opt in.
 
-![The ElevenClock calendar, with ISO week numbers](docs/design/images/calendar/dark.png)
+![The ElevenClock calendar, with ISO week numbers, open above the clock on the taskbar](docs/design/images/taskbar/calendar.png)
+
+![The Settings window on the Clock page, with a preview of the clock above the format and look settings](docs/design/images/settings/clock.png)
 
 ## Download
 
@@ -75,8 +77,8 @@ repository's GitHub Actions workflow, and each release is approved by hand.
 - Approvers: [tjorim](https://github.com/tjorim)
 
 **Privacy policy:** The app makes no network requests except when you click
-**Check now** on the Support tab in Settings or enable **Check for updates
-automatically** (off by default). These checks contact GitHub Releases with your IP address and
+**Check now** on the Support page in Settings or turn on **Check for updates
+automatically** on the General page (off by default). These checks contact GitHub Releases with your IP address and
 app version ([details and GitHub retention](docs/adr/0003-update-checks.md)). The check
 connects directly and does not use a system proxy, so behind a proxy it reports
 “Couldn't check for updates.” (the **GitHub Releases** button still works in your browser).
