@@ -52,10 +52,16 @@ export class CalendarState {
     this.selected = this.today;
     // Side by side, the first month on screen; otherwise the current one.
     this.first = monthOf(this.today);
+    // The current month: the selected day's, or the one browsed to.
+    this.shown = this.first;
   }
 
-  // The month of the selected day.
-  get shown() { return monthOf(this.selected); }
+  // The day the keyboard is on: the selected one or, in another month, the same
+  // day of that month.
+  get cursor() {
+    if (monthOf(this.selected) === this.shown) return this.selected;
+    return monthStart(this.shown) + Math.min(dayParts(this.selected).day, daysInMonth(this.shown)) - 1;
+  }
   get span() { return this.view === 'side_by_side' ? 3 : 1; }
   get grids() { return this.view === 'stacked' || this.view === 'side_by_side' ? 3 : 1; }
 
@@ -130,16 +136,27 @@ export class CalendarState {
   select(date) {
     const target = clampDay(date);
     const month = monthOf(target);
-    const selected = this.selected, first = this.first;
+    const { selected, first, shown } = this;
     this.selected = target;
+    this.shown = month;
     if (month < this.first) this.first = month;
     else if (month > clampMonth(this.first + this.span - 1)) this.first = clampMonth(month + 1 - this.span);
-    return selected !== this.selected || first !== this.first;
+    return selected !== this.selected || first !== this.first || shown !== this.shown;
+  }
+
+  // Shows other months and leaves the selected day alone. Side by side, the
+  // current month is the one closest to that day.
+  browse(months) {
+    const { first, shown } = this;
+    this.first = this.firstClamped(clampMonth(first + months));
+    const last = clampMonth(this.first + this.span - 1);
+    this.shown = Math.min(Math.max(monthOf(this.selected), this.first), last);
+    return first !== this.first || shown !== this.shown;
   }
 
   shiftMonths(months) {
     const target = clampMonth(this.shown + months);
-    const { day } = dayParts(this.selected);
+    const { day } = dayParts(this.cursor);
     const first = this.first;
     this.first = this.firstClamped(clampMonth(first + months));
     const changed = this.select(monthStart(target) + Math.min(day, daysInMonth(target)) - 1);
@@ -148,12 +165,12 @@ export class CalendarState {
 
   apply(move) {
     switch (move) {
-      case 'prev-day': return this.select(this.selected - 1);
-      case 'next-day': return this.select(this.selected + 1);
-      case 'prev-week': return this.select(this.selected - 7);
-      case 'next-week': return this.select(this.selected + 7);
-      case 'start-of-week': return this.select(weekStart(this.selected));
-      case 'end-of-week': return this.select(weekStart(this.selected) + 6);
+      case 'prev-day': return this.select(this.cursor - 1);
+      case 'next-day': return this.select(this.cursor + 1);
+      case 'prev-week': return this.select(this.cursor - 7);
+      case 'next-week': return this.select(this.cursor + 7);
+      case 'start-of-week': return this.select(weekStart(this.cursor));
+      case 'end-of-week': return this.select(weekStart(this.cursor) + 6);
       case 'prev-month': return this.shiftMonths(-1);
       case 'next-month': return this.shiftMonths(1);
       case 'prev-year': return this.shiftMonths(-12);
@@ -168,10 +185,13 @@ export class CalendarState {
     }
   }
 
-  // Midnight: a selection still on the old today follows it.
+  // Midnight: a selection still on the old today follows it, without leaving a
+  // month that was browsed to.
   setToday(today) {
     const follow = this.selected === this.today;
+    const browsing = monthOf(this.selected) !== this.shown;
     this.today = clampDay(today);
-    if (follow) this.select(this.today);
+    if (follow && browsing) this.selected = this.today;
+    else if (follow) this.select(this.today);
   }
 }

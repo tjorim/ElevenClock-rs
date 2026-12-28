@@ -390,9 +390,9 @@ impl Element {
     }
 
     pub fn is_focusable(self, snapshot: &Snapshot) -> bool {
-        // The grid that takes the keyboard is the one with the selected day.
+        // The grid that takes the keyboard is the current month's.
         if let Self::Grid(_) = self {
-            return self == Self::grid_of(snapshot, snapshot.state.selected());
+            return self == Self::grid_of(snapshot, snapshot.state.cursor());
         }
         matches!(
             self,
@@ -466,12 +466,12 @@ impl Element {
     }
 
     /// The element that has, or would have, the keyboard. On the grid that is
-    /// the selected day.
+    /// the selected day or, after browsing, the same day of the current month.
     pub fn focus_target(snapshot: &Snapshot) -> Self {
         match snapshot.focus {
             Focus::PreviousMonth => Self::PreviousMonth,
             Focus::NextMonth => Self::NextMonth,
-            Focus::Grid => Self::Day(snapshot.state.selected()),
+            Focus::Grid => Self::Day(snapshot.state.cursor()),
             Focus::Today => Self::Today,
             Focus::Copy => Self::Copy,
         }
@@ -654,8 +654,7 @@ pub enum Notice {
     Focused(Element),
     Selected(Element),
     /// The months changed while the keyboard was not on the grid, so no day is
-    /// announced: this title, a polite live region, says the selected day's
-    /// month.
+    /// announced: this title, a polite live region, says the current month.
     MonthAnnounced(Element),
     /// A copy was tried: the status, a polite live region, says how it went.
     CopyAnnounced,
@@ -687,14 +686,16 @@ pub fn notices(old: &Snapshot, new: &Snapshot) -> Vec<Notice> {
     if new.active && old.active && focused != Element::focus_target(old) {
         notices.push(Notice::Focused(focused));
     }
-    if old.state.selected() != new.state.selected() {
-        if month && new.focus != Focus::Grid {
-            let side_by_side = new.state.view() == CalendarView::SideBySide;
-            let key = side_by_side.then_some(new.state.shown());
-            notices.push(Notice::MonthAnnounced(Element::Title(key)));
-        } else {
-            notices.push(Notice::Selected(Element::Day(new.state.selected())));
-        }
+    let selected = old.state.selected() != new.state.selected();
+    // On the grid, the newly focused day says the month; without the keyboard, no
+    // day is focused.
+    let on_grid = new.focus == Focus::Grid && (selected || new.active);
+    if month && old.state.view() == new.state.view() && !on_grid {
+        let side_by_side = new.state.view() == CalendarView::SideBySide;
+        let key = side_by_side.then_some(new.state.shown());
+        notices.push(Notice::MonthAnnounced(Element::Title(key)));
+    } else if selected {
+        notices.push(Notice::Selected(Element::Day(new.state.selected())));
     }
     if old.day.attempts() != new.day.attempts() {
         notices.push(Notice::CopyAnnounced);
@@ -1101,7 +1102,8 @@ mod tests {
         };
         assert_eq!(
             apply(Action::Invoke(Element::NextMonth)),
-            (d(2027, 1, 27), Focus::Grid)
+            (d(2026, 12, 27), Focus::Grid),
+            "months are only browsed"
         );
         assert_eq!(
             apply(Action::Invoke(Element::Today)),
@@ -1473,6 +1475,12 @@ mod tests {
         let mut next = on_button.clone();
         next.state.select(d(2027, 1, 27));
         assert_eq!(notices(&on_button, &next), [GRID, MONTH]);
+        // Also where browsing leaves the selected day alone.
+        let mut next = on_button.clone();
+        next.state.browse(1);
+        assert_eq!(notices(&on_button, &next), [GRID, MONTH]);
+        // With the wheel on the grid, the day the keyboard is on says it.
+        assert_eq!(changed(|s| _ = s.state.browse(1)), [GRID, Focused(day)]);
         // Tab moves only the focus.
         assert_eq!(
             changed(|s| s.focus = Focus::Today),
