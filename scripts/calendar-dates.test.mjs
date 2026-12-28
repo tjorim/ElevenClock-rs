@@ -32,6 +32,7 @@ function screen(state) {
     };
   });
   const result = { selected: dayText(state.selected), grids };
+  if (state.cursor !== state.selected) result.cursor = dayText(state.cursor);
   if (state.view === 'continuous') {
     result.spans = state.monthSpans().map(span => [monthText(span.month), span.row, span.rows]);
   }
@@ -56,8 +57,10 @@ test('the website’s calendar moves as the app’s does', () => {
   for (const walk of vectors.walks) {
     const state = open(walk);
     for (const [index, step] of walk.steps.entries()) {
-      const [kind, argument] = step.do.split(' ');
+      const [kind, argument, date] = step.do.split(' ');
       if (kind === 'select') state.select(day(argument));
+      else if (kind === 'browse') state.browse(Number(argument));
+      else if (kind === 'today' && date) state.setToday(day(date));
       else if (kind === 'view') state.setView(argument);
       else state.apply(kind);
       assert.deepEqual(screen(state), step.shows, `${walk.view} ${walk.today}, step ${index}: ${step.do}`);

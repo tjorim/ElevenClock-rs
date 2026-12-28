@@ -345,7 +345,7 @@ function Send-Click($Run, [int[]]$At, [string]$What, [switch]$Unfocused) {
     Start-Sleep -Milliseconds 250
 }
 # Turns the wheel over the month title. Ctrl+C after it, queued behind the turn, tells
-# which day it left selected.
+# that it left the selected day alone.
 function Send-Wheel($Run, [int]$Delta) {
     Assert-InFront $Run "the wheel"
     $rect = Get-WindowRectangle $Run.Window
@@ -361,6 +361,12 @@ function Assert-Selected($Run, [string]$Name, [string]$Expected) {
     Set-Clipboard -Value $untouched
     Send-Key $Run '^c'
     Assert-Clipboard $Name $Expected
+}
+
+# The month buttons and the wheel leave the selected day; the title tells the month.
+function Assert-Month($Run, [string]$Name, [string]$Expected) {
+    $title = Wait-Name (Find-Id $Run 'Month') $Expected
+    Assert-Check $Name ($title -eq $Expected) $title
 }
 
 # The process must end by itself with code 0 and report the expected day.
@@ -734,25 +740,31 @@ try {
             Send-Click $run $sideBySide.nextMonth 'Next month'
             Assert-Check 'Next month moves all three by one' ((Get-PartIds $run) -like 'Month-2026-11 *') (Get-PartIds $run)
             Send-Key $run '{ESC}'
-            Assert-Closed $run 'three months close with exit code 0' 'keys and clicks across months select the expected date' '2026-11-30'
+            Assert-Closed $run 'three months close with exit code 0' 'keys and clicks across months select the expected date' '2026-10-31'
         }
     }
-    # A notch is a month, away from the user the previous one; parts of a notch add up.
+    # A notch is a month, away from the user the previous one; so is a swipe on a touchpad.
     Invoke-Scenario 'wheel' {
         $run = Open-Calendar 'wheel' @('--no-dismiss')
         Start-Sleep -Milliseconds 500
         Send-Wheel $run -120
-        Assert-Selected $run 'a notch towards the user is the next month' '2704.3'
+        Assert-Month $run 'a notch towards the user is the next month' 'January 2027'
+        Assert-Selected $run 'the wheel leaves the selected day' '2652.7'
         Send-Wheel $run 120
         Send-Wheel $run 120
-        Assert-Selected $run 'two notches away are two months back' '2648.5'
-        Send-Wheel $run -60
-        Assert-Selected $run 'half a notch moves nothing' '2648.5'
-        Send-Wheel $run -60
-        Assert-Selected $run 'two halves are a notch' '2652.7'
+        Assert-Month $run 'two notches away are two months back' 'November 2026'
+        # Small parts, as a touchpad sends them, until a swipe is far enough.
+        Send-Wheel $run -30
+        Assert-Month $run 'a touch moves nothing' 'November 2026'
+        Send-Wheel $run -30
+        Assert-Month $run 'a swipe is a month' 'December 2026'
+        Start-Sleep -Milliseconds 300
         Send-Wheel $run -240
+        Assert-Month $run 'two notches in one message move two months' 'February 2027'
+        # From 27 February, the same day of the month on screen.
+        Send-Key $run '{RIGHT}'
         Send-Key $run '{ESC}'
-        Assert-Closed $run 'calendar closes after the wheel with exit code 0' 'two notches in one message move two months' '2027-02-27'
+        Assert-Closed $run 'calendar closes after the wheel with exit code 0' 'the keys go on from the month on screen' '2027-02-28'
     }
     # Each tall view where comfortable fits: its grids, clicks on a day of the current
     # month and of another, the buttons and the wheel.
@@ -790,14 +802,16 @@ try {
             $title = (Find-Id $run 'Month').Current.Name
             Assert-Check "${view}: its month becomes the current one" ($title -eq 'November 2026') $title
             Send-Click $run $tall.nextMonth 'Next month'
-            Assert-Selected $run "${view}: Next month" '2652.3'
+            Assert-Month $run "${view}: Next month" 'December 2026'
+            Assert-Selected $run "${view}: Next month leaves the selected day" '2648.1'
             Send-Click $run $tall.previousMonth 'Previous month'
-            Assert-Selected $run "${view}: Previous month" '2648.1'
+            Assert-Month $run "${view}: Previous month" 'November 2026'
             Send-Click $run $tall.todayButton 'Today'
             Assert-Selected $run "${view}: Today" '2652.7'
             Send-Wheel $run -120
+            Assert-Month $run "${view}: the wheel moves a month" 'January 2027'
             Send-Key $run '{ESC}'
-            Assert-Closed $run "$view calendar closes with exit code 0" "${view}: the wheel moves a month" '2027-01-27'
+            Assert-Closed $run "$view calendar closes with exit code 0" "${view}: the wheel leaves the selected day" '2026-12-27'
         }
     }
     foreach ($spacing in 'compact', 'large') {
@@ -812,8 +826,9 @@ try {
             Send-Click $run $parts.nextMonth 'Next month'
             Send-Click $run $parts.todayButton 'Today'
             Send-Click $run $parts.previousMonth 'Previous month'
+            Assert-Month $run "${spacing}: Previous month" 'November 2026'
             Send-Key $run '{ESC}'
-            Assert-Closed $run "$spacing calendar closes with exit code 0" "$spacing clicks select the expected date" '2026-11-27'
+            Assert-Closed $run "$spacing calendar closes with exit code 0" "$spacing clicks select the expected date" '2026-12-27'
         }
     }
     Invoke-Scenario 'large keys' {
@@ -873,8 +888,9 @@ try {
         Start-Sleep -Milliseconds 500
         Send-Click $run $layout.day9December '9 December'
         Send-Click $run $layout.nextMonth 'Next month'
+        Assert-Month $run 'a click on Next month shows it' 'January 2027'
         Send-Key $run '{ESC}'
-        Assert-Closed $run 'calendar closes after clicks with exit code 0' 'clicks on a day and Next month select the expected date' '2027-01-09'
+        Assert-Closed $run 'calendar closes after clicks with exit code 0' 'Next month leaves the clicked day selected' '2026-12-09'
     }
     Invoke-Scenario 'mouse: Today and previous month' {
         $run = Open-Calendar 'mouse-today' @('--no-dismiss')
@@ -882,8 +898,9 @@ try {
         Send-Click $run $layout.day9December '9 December'
         Send-Click $run $layout.todayButton 'Today'
         Send-Click $run $layout.previousMonth 'Previous month'
+        Assert-Month $run 'a click on Previous month shows it' 'November 2026'
         Send-Key $run '{ESC}'
-        Assert-Closed $run 'calendar closes after Today with exit code 0' 'clicks on Today and Previous month select the expected date' '2026-11-27'
+        Assert-Closed $run 'calendar closes after Today with exit code 0' 'Previous month leaves today selected' '2026-12-27'
     }
     # The example's format is the app's default, "%H:%M\n%g%V.%u": the time is left out.
     Invoke-Scenario 'copy by click and keys' {
@@ -1015,12 +1032,12 @@ try {
         $name = Wait-Name $grid 'January 2027'
         Assert-Check 'Invoke on Next month shows January' ($name -eq 'January 2027') $name
         $chosen = @(Get-SelectedNames $grid) -join ', '
-        Assert-Check 'the selection moved with the month' ($chosen -eq 'Wednesday 27 January 2027, week 4') $chosen
+        Assert-Check 'no day of the other month is selected' ($chosen -eq '') $chosen
         # The client does this: by default UI Automation calls SetFocus before Invoke
         # (IUIAutomation2::AutoSetFocus). The pop-up's own Invoke leaves the focus alone.
         Assert-Check 'the client focuses the button it invokes' ((Get-FocusedName) -eq 'Next month') (Get-FocusedName)
         $day = (Find-Id $run 'SelectedDay').Current.Name
-        Assert-Check 'the selected day is read in the clock format' ($day -eq '2704.3') $day
+        Assert-Check 'the selected day is read in the clock format' ($day -eq '2652.7') $day
         Assert-Check 'no copy status before a copy' ($null -eq (Find-Id $run 'CopyStatus')) 'it is listed'
         $copy = Get-Pattern (Find-Id $run 'Copy') ([Windows.Automation.InvokePattern])
         Set-Clipboard -Value $untouched
@@ -1043,7 +1060,7 @@ try {
         } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }
         Assert-Clipboard 'a busy clipboard is left as it was' $untouched
         Send-Key $run '{ESC}'
-        Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2027-01-27'
+        Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2026-12-27'
     }
     # Also a UI Automation client, so after the resource checks too.
     Invoke-Scenario 'UI Automation with hidden parts' {
@@ -1112,7 +1129,7 @@ try {
             Capture-Desktop 'copy-busy-no-week-numbers'
         } finally { [CalendarEvidence]::CloseClipboard() | Out-Null }
         Send-Key $run '{ESC}'
-        Assert-Closed $run 'calendar without week numbers closes with exit code 0' 'clicks without week numbers select the expected date' '2026-11-27'
+        Assert-Closed $run 'calendar without week numbers closes with exit code 0' 'clicks without week numbers select the expected date' '2026-12-27'
     }
     # A UI Automation client too: what it sees without week numbers, and what becomes of
     # a week header it holds while the choice is applied.

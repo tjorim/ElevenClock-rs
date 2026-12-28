@@ -5,16 +5,24 @@ import { createWheel } from '../site/src/scripts/calendar-view.js';
 import { templateLinks } from '../site/src/scripts/template.js';
 import { runInBrowser, siteScript } from './headless-browser.mjs';
 
-test('one notch of the wheel is one month, and a touchpad adds up to one', () => {
+test('one notch of the wheel is one month, and so is a swipe on a touchpad', () => {
   const turn = createWheel();
-  const pixels = deltaY => turn({ deltaY, deltaMode: 0 });
+  let now = 0;
+  const pixels = (deltaY, extra) => turn({ deltaY, deltaMode: 0, timeStamp: now, ...extra });
   // A mouse, whatever size the browser gives a notch.
-  assert.deepEqual([pixels(100), pixels(-100), pixels(53), pixels(150), pixels(400)], [1, -1, 1, 1, 4]);
-  assert.equal(turn({ deltaY: 3, deltaMode: 1 }), 1);
-  // A touchpad: small parts, and turning back drops what was left.
-  assert.deepEqual([40, 40, 19].map(pixels), [0, 0, 0]);
-  assert.equal(pixels(1), 1);
-  assert.deepEqual([40, -40, -40, -20].map(pixels), [0, 0, 0, -1]);
+  assert.deepEqual([100, -100, 53, 150, 400].map(delta => pixels(delta)), [1, -1, 1, 1, 4]);
+  assert.equal(turn({ deltaY: 3, deltaMode: 1, timeStamp: now }), 1);
+  // A touchpad: however far a swipe coasts, and again for the next one.
+  const swipe = (sign, first = 4) => [first, 18, 45, 90, 120, 110, 80, 60, 45, 33, 25, 18, 13, 9, 6, 4, 2, 1]
+    .reduce((months, part) => {
+      now += 16;
+      return months + pixels(sign * part, { wheelDeltaY: -3 * sign * part });
+    }, 0);
+  now = 1000;
+  assert.deepEqual([swipe(1), swipe(1), swipe(-1), swipe(-1, 70)], [1, 1, -1, -1]);
+  // A touch moves nothing.
+  now = 5000;
+  assert.deepEqual([5, 10, 5].map(delta => pixels(delta)), [0, 0, 0]);
 });
 
 // The result of checks that run in the page.
@@ -85,8 +93,20 @@ test('the calendar is used with keyboard, pointer and wheel, and names its days 
     one('[aria-label="Next month"]').click();
     check([titles()[0], document.activeElement.getAttribute('aria-label')], ['January 2027', 'Next month'], 'a button keeps the focus');
     check(all('[role=status]').map(status => status.textContent).includes('January 2027'), true, 'and says the month');
+    const chosen = () => all('.cal-selected, .cal-chosen').map(day => day.getAttribute('aria-label'));
+    check([chosen(), one('.cal-value').textContent], [[], '2652.7'], 'another month has no selected day');
     press('ArrowRight');
-    check(selected(), 'Wednesday 27 January 2027, week 4', 'arrows belong to the grid');
+    check([chosen().length, one('.cal-value').textContent], [0, '2652.7'], 'arrows belong to the grid');
+    one('[aria-label="Previous month"]').click();
+    one('[aria-label="Previous month"]').click();
+    check([titles()[0], chosen().length], ['November 2026', 0], 'nor has the month before');
+    one('[aria-label="Next month"]').click();
+    check(chosen(), ['Sunday 27 December 2026, week 52, today'], 'back in its month it is selected');
+    one('[aria-label="Next month"]').click();
+    one('button[tabindex="0"]').focus();
+    check(selected(), 'Wednesday 27 January 2027, week 4', 'the keyboard is on the same day');
+    press('ArrowRight');
+    check(chosen(), ['Thursday 28 January 2027, week 4'], 'and goes on from there');
     one('.cal-today-button').click();
     check(titles(), ['December 2026'], 'Today');
     all('button[data-day]').find(day => day.getAttribute('aria-label').startsWith('Friday 1 January')).click();

@@ -41,23 +41,44 @@ function button(className, text) {
   return element;
 }
 
-// A precision touchpad sends a notch in small parts; a mouse wheel sends each in
-// one event, of a size that depends on the browser and the system.
-const WHEEL = { pixels: 100, lines: 3, smallestNotch: 50, largestNotch: 200 };
+// Turns the wheel into months, as MonthWheel in the app does: each notch of a mouse
+// is one, and so is a whole swipe on a touchpad, which sends many small parts and
+// goes on after the fingers have left it. The size of a notch depends on the browser
+// and the system.
+const WHEEL = { pixels: 100, lines: 3, smallestNotch: 50, largestNotch: 200, swipe: 50, pause: 150 };
 
 export function createWheel() {
-  let part = 0;
+  let part = 0, last = -Infinity, moved = null, direction = 0;
   // Months to move for one event: negative for earlier ones.
   return event => {
     const delta = event.deltaMode === 0 ? event.deltaY : event.deltaY * WHEEL.pixels / (event.deltaMode === 1 ? WHEEL.lines : 1);
-    if (Math.sign(delta) === -Math.sign(part)) part = 0;
-    if (Math.abs(delta) >= WHEEL.smallestNotch && Math.abs(delta) < WHEEL.largestNotch) {
+    if (!delta) return 0;
+    const size = Math.abs(delta), sign = Math.sign(delta), now = event.timeStamp;
+    const swiping = now - last < WHEEL.pause;
+    // Where the browser tells, a notch is 120.
+    if (!swiping && size >= WHEEL.smallestNotch && (event.wheelDeltaY ?? 0) % 120 === 0) {
       part = 0;
-      return Math.sign(delta);
+      moved = null;
+      return size < WHEEL.largestNotch ? sign : Math.trunc(delta / WHEEL.pixels);
     }
-    const total = part + delta;
-    part = total % WHEEL.pixels;
-    return Math.trunc(total / WHEEL.pixels) || 0;
+    last = now;
+    if (sign !== direction) {
+      direction = sign;
+      part = 0;
+      moved = null;
+    }
+    // What coasts only gets slower: a clear rise is the next swipe. The fingers may
+    // still be gaining speed right after the month moved.
+    if (moved && swiping && (now - moved.at < WHEEL.pause || size < moved.least * 3 + 10)) {
+      moved.least = Math.min(moved.least, size);
+      return 0;
+    }
+    moved = null;
+    part += delta;
+    if (Math.abs(part) < WHEEL.swipe) return 0;
+    part = 0;
+    moved = { at: now, least: size };
+    return sign;
   };
 }
 
@@ -91,7 +112,8 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
   root.replaceChildren(...titles, previous, next, body, footerLine, todayButton, value, copy, status, announce);
 
   const gridHasFocus = () => body.contains(document.activeElement);
-  const selectedButton = () => body.querySelector('button[tabindex="0"]');
+  // Of the day the keyboard is on.
+  const cursorButton = () => body.querySelector('button[tabindex="0"]');
 
   function dayName(day) {
     const { year, month, day: date } = dayParts(day);
@@ -108,11 +130,13 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     const day = button('cal-day', String(dayParts(cell.date).day));
     const selected = cell.date === state.selected;
     day.dataset.day = cell.date;
-    day.tabIndex = selected ? 0 : -1;
+    day.tabIndex = cell.date === state.cursor ? 0 : -1;
     day.disabled = !cell.inRange;
     day.setAttribute('aria-label', dayName(cell.date));
     holder.setAttribute('aria-selected', String(selected));
-    day.classList.toggle('cal-selected', selected);
+    // Among another month's days it is only outlined.
+    day.classList.toggle('cal-selected', selected && !state.isDimmed(cell));
+    day.classList.toggle('cal-chosen', selected && state.isDimmed(cell));
     day.classList.toggle('cal-today', cell.date === state.today);
     day.classList.toggle('cal-muted', state.isDimmed(cell));
     holder.append(day);
@@ -314,9 +338,9 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     if (scrolls) stage.setAttribute('tabindex', '0');
     else stage.removeAttribute('tabindex');
   }
-  // Where the stage scrolls, the selected day stays in sight.
+  // Where the stage scrolls, the day the keyboard is on stays in sight.
   function reveal() {
-    const day = selectedButton();
+    const day = cursorButton();
     if (!stage || !day || stage.scrollWidth <= stage.clientWidth) return;
     const box = day.getBoundingClientRect(), view = stage.getBoundingClientRect();
     if (box.left < view.left || box.right > view.right) stage.scrollLeft += box.left - view.left - (view.width - box.width) / 2;
@@ -325,7 +349,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
   // Draw after a change of the state, keeping the keyboard where it was.
   function changed({ focusDay = gridHasFocus(), month = state.shown } = {}) {
     draw();
-    if (focusDay) selectedButton()?.focus({ preventScroll: true });
+    if (focusDay) cursorButton()?.focus({ preventScroll: true });
     // A move on the grid is the newly focused day; else the month is said.
     if (!focusDay && month !== state.shown) announce.textContent = monthTitle(state.shown);
     reveal();
@@ -335,6 +359,10 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     if (!state.apply(action)) return false;
     changed({ month, ...how });
     return true;
+  }
+  function browse(months, focusDay = false) {
+    const month = state.shown;
+    if (state.browse(months)) changed({ month, focusDay });
   }
 
   async function copyDay() {
@@ -349,8 +377,8 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     drawTitles();
   }
 
-  previous.addEventListener('click', () => move('prev-month', { focusDay: false }));
-  next.addEventListener('click', () => move('next-month', { focusDay: false }));
+  previous.addEventListener('click', () => browse(-1));
+  next.addEventListener('click', () => browse(1));
   todayButton.addEventListener('click', () => move('today', { focusDay: false }));
   copy.addEventListener('click', copyDay);
   body.addEventListener('click', event => {
@@ -384,7 +412,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     }
   });
 
-  // One notch over the calendar moves one month. A scroll of the page that only
+  // One notch or swipe over the calendar moves one month. A scroll of the page that only
   // passes over it stays with the page.
   const turn = createWheel();
   let pageScrolled = -Infinity;
@@ -397,10 +425,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || pageScrolled === event.timeStamp) return;
     event.preventDefault();
     const months = turn(event);
-    const month = state.shown, focusDay = gridHasFocus();
-    let moved = false;
-    for (let count = 0; count < Math.abs(months); count++) moved = state.apply(months < 0 ? 'prev-month' : 'next-month') || moved;
-    if (moved) changed({ focusDay, month });
+    if (months) browse(months, gridHasFocus());
   }, { passive: false });
 
   if (stage && window.ResizeObserver) {
