@@ -1421,11 +1421,14 @@ impl CalendarPopup {
             .any(|event| matches!(event, PopupEvent::CloseRequested));
         // SAFETY: plain query.
         let focused = unsafe { GetForegroundWindow() } == window.hwnd;
-        // Draw again now that the window is visible. A frame presented while hidden or
-        // straight after showing can be lost when another window appears at that
-        // moment, and EndDraw still succeeds: the pop-up then stays invisible until
-        // something else redraws it. After a compositor pass the frame arrives.
+        // Draw twice more now that the window is visible. The frame from while it was
+        // hidden is not shown. The first of these normally is, at once. It can be lost
+        // when another window appears at that moment, and EndDraw still succeeds: the
+        // pop-up would stay invisible until something else redraws it. The second, after
+        // a compositor pass, always arrives, but on its own takes three times as long.
         if open {
+            surface.mark_dirty();
+            surface.paint(renderer, &state, &day, &style, &layout, input)?;
             // SAFETY: takes no arguments. On failure there is nothing to wait for.
             let _ = unsafe { DwmFlush() };
             surface.mark_dirty();

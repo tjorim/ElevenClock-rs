@@ -142,7 +142,7 @@ separate process, which opens slower.
 
 | Limit | Evidence so far |
 | --- | --- |
-| Opens in under 50 ms from the click, on a real PC | 52 / 55 ms in the first run and 40 ms on ARM64 in the second, from process start on virtual machines. Not measured from a click, or on a PC |
+| Opens in under 50 ms from the click, on a real PC | 52 / 55 ms in the first run and 40 ms on ARM64 in the second, from process start on virtual machines. From a click in a release build on virtual machines: about 32 ms to the drawn calendar once it was opened before, about 50 to 130 ms the first time, and about 110 ms for the few openings whose first frame Windows drops. Not measured on a PC |
 | No CPU use while open and idle | 0% of one core in the proof of concept |
 | Adds nothing to the clock's memory until first opened | Not measured: the proof of concept is a separate program |
 | Memory does not keep growing over repeated opens | 4.1 to 4.2 MiB on ARM64 and 4.2 to 4.9 MiB on x64, from 2 to 22 opens. Too few opens to tell |
