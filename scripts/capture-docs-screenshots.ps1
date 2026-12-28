@@ -267,11 +267,12 @@ function Show-ReportStatus([IntPtr]$Window) {
 
 # ---- taskbar and calendar ------------------------------------------------------
 
-# A small window of an ordinary program. A click on it stands for normal use: a closed
+# A plain, shaded window over the desktop, down to the taskbar. It hides what Windows
+# writes on the desktop of such a machine. A click on it stands for normal use: a closed
 # shell panel can otherwise keep the foreground, and Windows then refuses the calendar it.
 $otherTitle = 'Screenshots: another program'
 function Start-Other {
-    $code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = '$otherTitle'; `$f.ShowInTaskbar = `$false; `$f.StartPosition = 'Manual'; `$f.Location = '40,40'; `$f.Size = '300,160'; `$f.TopMost = `$true; [Windows.Forms.Application]::Run(`$f)"
+    $code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = '$otherTitle'; `$f.ShowInTaskbar = `$false; `$f.StartPosition = 'Manual'; `$f.FormBorderStyle = 'None'; `$f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea; `$f.add_Paint({ param(`$s, `$e) `$b = New-Object Drawing.Drawing2D.LinearGradientBrush(`$s.ClientRectangle, [Drawing.Color]::FromArgb(59, 110, 168), [Drawing.Color]::FromArgb(122, 166, 201), 0.0); `$e.Graphics.FillRectangle(`$b, `$s.ClientRectangle) }); [Windows.Forms.Application]::Run(`$f)"
     $script:other = Start-Process pwsh -NoNewWindow -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru
     Wait-Ui { [SettingsUi]::FindWindowW([NullString]::Value, $otherTitle) -ne [IntPtr]::Zero } 'the other program' 30
     Start-Sleep -Milliseconds 500
