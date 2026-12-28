@@ -13,7 +13,8 @@ export function setupEditor(onChange) {
   // Oversized input is left to validateTemplate to reject; it is never split into chips.
   const piecesOf = text => [...text].length > MAX_FORMAT_CHARS ? [] : splitFormat(text);
   let pieces = piecesOf(input.value), selected = -1;
-  const describe = piece => piece === '\n' ? 'New line' : piece.startsWith('%') ? `${TOKENS[piece.slice(1)] ?? 'Token'} ${piece}` : `Text: ${piece}`;
+  const MARKS = { '%{': 'Second time zone starts %{', '%}': 'Second time zone ends %}' };
+  const describe = piece => piece === '\n' ? 'New line' : MARKS[piece] ?? piece.startsWith('%') ? `${TOKENS[piece.slice(1)] ?? 'Token'} ${piece}` : `Text: ${piece}`;
   function draw() {
     parts.replaceChildren();
     pieces.forEach((piece, index) => {
@@ -74,6 +75,14 @@ export function setupEditor(onChange) {
     button.addEventListener('dragstart', event => event.dataTransfer.setData('application/x-elevenclock-piece', JSON.stringify({ token })));
     (token.startsWith('-') ? shortPalette : palette).append(button);
   }
+  const zone = document.createElement('button');
+  zone.type = 'button'; zone.textContent = 'Second time zone %{%H:%M%}';
+  zone.addEventListener('click', () => {
+    const index = selected < 0 ? pieces.length : selected + 1;
+    const part = splitFormat('%{%H:%M%}');
+    pieces.splice(index, 0, ...part); selected = index + part.length - 1; refresh();
+  });
+  palette.append(zone);
   parts.addEventListener('dragover', event => event.preventDefault());
   parts.addEventListener('drop', event => drop(event, pieces.length));
   for (const [id, direction] of [['piece-left', -1], ['piece-right', 1]]) {

@@ -24,12 +24,34 @@ export function validateTemplate(value) {
   if ([...format].length > MAX_FORMAT_CHARS) throw Error(`Use at most ${MAX_FORMAT_CHARS} characters.`);
   if (/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/u.test(format)) throw Error('Control characters are not supported.');
   let maximum = 0;
+  // Whether the open `%{` has anything in it yet; `undefined` outside a part.
+  let filled, empty = true;
   for (const piece of splitFormat(format)) {
+    if (piece === '%{') {
+      if (filled !== undefined) throw Error('Close the part with %} before you start another with %{.');
+      filled = false;
+      continue;
+    }
+    if (piece === '%}') {
+      if (filled === undefined) throw Error('There is no %{ before this %}.');
+      if (!filled) throw Error('Put something between %{ and %}.');
+      filled = undefined;
+      continue;
+    }
+    if (piece === '\n') {
+      if (empty) throw Error('Each line needs some content.');
+      empty = true;
+    } else {
+      empty = false;
+      if (filled !== undefined) filled = true;
+    }
     if (piece.startsWith('%')) {
       if (!(piece.slice(1) in TOKENS)) throw Error(`Unsupported token: ${piece}`);
       maximum += ({ A: 9, B: 9, a: 3, b: 3, j: 3, Y: 4, G: 4, '%': 1, u: 1 })[piece.at(-1)] ?? 2;
     } else maximum += [...piece].length;
   }
+  if (filled !== undefined) throw Error('A part that starts with %{ needs a %} where it ends.');
+  if (empty) throw Error('Each line needs some content.');
   if (maximum > 512) throw Error('The rendered clock would be too long.');
   const font = Number(value.font);
   if (!Number.isInteger(font) || font < 6 || font > 24) throw Error('Choose a size from 6 to 24 pt.');
