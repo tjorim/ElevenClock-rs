@@ -11,10 +11,10 @@ another zone's. It does no OS queries, shell, HTML or time arithmetic, and a fix
 offset never implies a time zone rule. Callers supply every snapshot, for previews too.
 Each directive is rendered by this crate, not by a library formatter
 ([why](../decisions.md#date-and-time-values)): the `time` library does the calendar
-arithmetic, the project owns the text. A year outside 0 to 9999 has a sign and at least four
-digits, and `%y` and `%g` take the Euclidean remainder. Every snapshot has valid calendar
-fields, so the only render error is a text that is too long. Settings keeps the last valid format when
-parsing or rendering fails.
+arithmetic, the project owns the text. A year outside 0 to 9999 has a sign and at least
+four digits, and `%y` and `%g` take the Euclidean remainder. Every snapshot has valid
+calendar fields, so the only render error is a text that is too long. Settings keeps the
+last valid format when parsing or rendering fails.
 
 Error spans are half-open indices in **Unicode scalars of the original input**, not bytes
 and not the normalized string: CRLF counts as two.

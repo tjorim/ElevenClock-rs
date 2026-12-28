@@ -50,7 +50,7 @@ second source of updates.
 - Silent checks at startup, checks that are on by default, or a first-run question: the
   user has to ask for network traffic.
 - Following the system proxy (`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`, with authentication
-  still off). Changing this needs a new decision.
+  still off): the request could then send traffic to a proxy that nobody chose for the app.
 - A separate build for managed copies: one executable is simpler, and tests show that the
   network is out of reach in managed mode.
 - An HTTP or version crate, or an async runtime.

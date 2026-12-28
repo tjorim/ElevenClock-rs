@@ -198,9 +198,9 @@ mounted volume or other reparse point (some cloud-synced folders are reparse poi
 The check reads only the drive type and file attributes. It does not use the network and
 never opens or runs the registered program.
 
-Startup stays the user's choice. `/REPLACEOTHER` removes the record with the launcher's
-other files. Managed uninstall removes a template handler only when its command still belongs to the
-local app, and forgets the launcher's record, so that a later deployment starts afresh.
+`/REPLACEOTHER` removes the record with the launcher's other files. Managed uninstall
+removes a template handler only when its command still belongs to the local app, and
+forgets the launcher's record, so that a later deployment starts afresh.
 
 ## Named local presets
 

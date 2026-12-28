@@ -175,8 +175,9 @@ Markdown does not pass through the transform, so keep its URLs absolute.
 ## Repository prefix
 
 `site/lib/paths.mjs` defines the origin, the `/ElevenClock-rs/` base and the GitHub
-repository once; the layouts, landing page and Markdown transform all use them. The versioned build sets another base with the `SITE_BASE` environment variable.
-Astro prefixes its own generated assets. Do not add a second prefix by hand.
+repository once; the layouts, landing page and Markdown transform all use them. The
+versioned build sets another base with the `SITE_BASE` environment variable. Astro
+prefixes its own generated assets. Do not add a second prefix by hand.
 
 ## CI and deployment
 

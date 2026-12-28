@@ -72,17 +72,20 @@ Crates (dependency direction app → windows → core, app → core):
   any host) plus a `native.rs` (Windows-only). `runtime::Runtime` is generic over a
   `Platform` trait and tested on Linux with a scripted platform; `runtime::native` is the
   real message loop, host window, timers and overlay windows. Other areas: `taskbar`
-  (discovery), `render` (DirectWrite/Direct2D), `calendar` (the month pop-up), `settings_window` (the self-drawn
-  Settings window; rules in `settings_model`), `settings_app` (its app side), `accessibility` (UIA provider), `startup` (HKCU Run value),
-  `support`/`logging` (diagnostics), `instance` (single instance and process roles).
+  (discovery), `render` (DirectWrite/Direct2D), `calendar` (the month pop-up),
+  `settings_window` (the self-drawn Settings window; rules in `settings_model`),
+  `settings_app` (its app side), `accessibility` (UIA provider), `startup` (HKCU Run
+  value), `support`/`logging` (diagnostics), `instance` (single instance and process
+  roles).
 - **`clock-app`**: thin `#![forbid(unsafe_code)]` entry point and the linked resources
-  (icon, version information, DPI-v2 manifest). `instance::Role` decides whether the process is the
-  app or the taskbar discovery helper.
-- **`clock-launcher`**: the managed launcher, shipped in the company `-managed.zip` only. It copies the centrally deployed app to
-  `%LOCALAPPDATA%\Programs\ElevenClock-rs`, starts that copy and exits. Portable logic
-  (arguments, source rules, PE/version validation, SHA-256, the launch and uninstall
-  flows over a `Host` trait) is tested on any host; `native.rs` is the Windows `Host`.
-  It builds on `clock-windows` (instance names, log writer, Run key, atomic replace).
+  (icon, version information, DPI-v2 manifest). `instance::Role` decides whether the
+  process is the app or the taskbar discovery helper.
+- **`clock-launcher`**: the managed launcher, shipped in the company `-managed.zip` only.
+  It copies the centrally deployed app to `%LOCALAPPDATA%\Programs\ElevenClock-rs`, starts
+  that copy and exits. Portable logic (arguments, source rules, PE/version validation,
+  SHA-256, the launch and uninstall flows over a `Host` trait) is tested on any host;
+  `native.rs` is the Windows `Host`. It builds on `clock-windows` (instance names, log
+  writer, Run key, atomic replace).
 - **`clock-bindgen`**: development-only generator for the Win32 bindings.
 
 Cross-cutting rules (details in `docs/contributing.md` and the design pages):
@@ -104,11 +107,12 @@ Cross-cutting rules (details in `docs/contributing.md` and the design pages):
 
 ## Docs and dependencies
 
-Documentation is organised by reader (`docs/README.md`): `docs/user-guide.md` and the other
-pages for users, then those for administrators (`docs/privacy.md`, network use and machine
-policies, is for both), then developer pages (`docs/developers.md`), which are read on GitHub
-only: `docs/design/` says how each part works, `docs/decisions.md` why. Each page says which reader it is for; write why and not what,
-and don't describe what the code or a test already says.
+Documentation is organised by reader (`docs/README.md`): `docs/user-guide.md` and the
+other pages for users, then those for administrators (`docs/privacy.md`, network use and
+machine policies, is for both), then developer pages (`docs/developers.md`), which are
+read on GitHub only: `docs/design/` says how each part works, `docs/decisions.md` why.
+Each page says which reader it is for; write why and not what, and don't describe what the
+code or a test already says.
 
 The website is an Astro build (`site/`, Node 26.15.1, pnpm 12.30.1) that renders the user and
 administrator pages, `FORMAT.md` and `README.md` as the single source. Check website or
