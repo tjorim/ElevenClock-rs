@@ -82,6 +82,8 @@ off, in **Settings > Clock**; the preview there shows it while you edit it.
 - **Custom background**: give the clock its own color in **Settings > Clock**.
 - **Formats**: `%-d`, `%-H` and others leave out the leading zero, so 09:05 becomes 9:05.
   `%j` is the day of the year. See [format strings](../crates/clock-core/FORMAT.md).
+- **Longer formats**: a share link and the website editor now take a format of more than two
+  lines. Version 0.5.0 cannot open such a link.
 - **Template links**: **Open in ElevenClock-rs** on the website now works by default in the
   managed version too. The portable version offers to turn it on.
 - **Updates**: after an update that is worth knowing about, the app says so and links to
@@ -96,4 +98,6 @@ off, in **Settings > Clock**; the preview there shows it while you edit it.
 - **After an update**: users get one Windows notification that links to this page. The policy
   `DisableWhatsNewNotification` turns it off; see
   [what users see after an update](installer-deployment.md#what-users-see-after-an-update).
-- **Shared templates**: 0.5.0 refuses a template that uses one of the new format tokens.
+- **Shared templates**: 0.5.0 refuses a template that uses one of the new format tokens or
+  has more than two lines. If one of your saved clocks holds such a format, 0.5.0 shows none of
+  your saved clocks; the file is kept.

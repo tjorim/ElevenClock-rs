@@ -20,7 +20,6 @@ export function splitFormat(format) {
 export function validateTemplate(value) {
   const format = value.format.replace(/\r\n/g, '\n');
   if (!format || format.split('\n').some(line => !line)) throw Error('Each line needs some content.');
-  if (format.split('\n').length > 2) throw Error('Use at most two lines.');
   if ([...format].length > MAX_FORMAT_CHARS) throw Error(`Use at most ${MAX_FORMAT_CHARS} characters.`);
   if (/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/u.test(format)) throw Error('Control characters are not supported.');
   let maximum = 0;

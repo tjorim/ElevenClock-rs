@@ -235,7 +235,8 @@ main section > * { max-width: 1000px; margin-left: auto; margin-right: auto; }
 }
 .playground textarea:focus { outline: 2px solid var(--mint); outline-offset: 2px; }
 .preview { border-radius: 10px; overflow: hidden; }
-.taskbar.small { height: 5.2rem; justify-content: flex-end; }
+.taskbar.small { height: auto; min-height: 5.2rem; justify-content: flex-end; }
+.taskbar.small .tray { position: static; padding: 4px 12px; }
 .taskbar.small .clock { font-size: 1.1rem; }
 .tokens { margin-top: 1.5rem; }
 .tokens summary { cursor: pointer; font-weight: 600; }

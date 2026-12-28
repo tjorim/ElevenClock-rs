@@ -25,7 +25,7 @@ test('links reject unsupported data, extra fields, duplicate fields and malforme
   for (const link of [valid.replace('v=1','v=2'),valid+'&startup=true',valid+'&font=10',
     valid.replaceAll('%25H','%FF'),valid.replaceAll('%25H','%00'),valid.replaceAll('%25H','%2'),
     valid.replace('font=9','font=25'),valid+'#extra']) assert.throws(() => parseTemplateLink(link));
-  for (const format of ['', '%Q', '%', '%H\n\n%M', '%H\n%M\n%S', '%B'.repeat(128), 'x'.repeat(257), '%H\t%M']) assert.throws(() => validateTemplate({format,font:9}));
+  for (const format of ['', '%Q', '%', '%H\n\n%M', '%B'.repeat(128), 'x'.repeat(257), '%H\t%M']) assert.throws(() => validateTemplate({format,font:9}));
 });
 test('malformed UTF-8 rejects repeated and mixed encodings without recursive decoding', () => {
   const link = format => `elevenclock://template?v=1&format=${format}&font=9&theme=dark`;
