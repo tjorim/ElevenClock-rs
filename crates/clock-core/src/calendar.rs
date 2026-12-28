@@ -267,7 +267,7 @@ fn week(month: YearMonth, rule: WeekRule, start: Date, row: usize) -> CalendarWe
 /// One grid on screen: the rows of weeks of the view's grid in one place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarGrid {
-    /// The month it is of; in the continuous view that of the selected day.
+    /// The month it is of; in the continuous view the current one.
     pub month: YearMonth,
     all: [CalendarWeek; TALL_WEEKS],
     rows: usize,
@@ -326,13 +326,15 @@ pub enum CalendarMove {
 /// State of an open calendar: the view, the selected day and the
 /// caller-supplied "today".
 ///
-/// The current month is always the selected day's. Side by side, [`MAX_MONTHS`]
-/// consecutive months are on screen and the selected day is in one of them; the
-/// other views move with the selected day's month.
+/// Selecting a day makes its month the current one. [`CalendarState::browse`]
+/// shows other months and leaves the selected day where it is, so that it can be
+/// off the screen. Side by side, [`MAX_MONTHS`] consecutive months are on screen
+/// and the current one is among them; the other views move with the current month.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalendarState {
     /// Side by side, the first month on screen; otherwise the current one.
     first: YearMonth,
+    month: YearMonth,
     view: CalendarView,
     selected: Date,
     today: Date,
@@ -344,6 +346,7 @@ impl CalendarState {
         let today = clamp_date(today);
         Self {
             first: YearMonth::from_date(today),
+            month: YearMonth::from_date(today),
             view: CalendarView::Month,
             selected: today,
             today,
@@ -351,9 +354,19 @@ impl CalendarState {
         }
     }
 
-    /// The month of the selected day.
-    pub fn shown(&self) -> YearMonth {
-        YearMonth::from_date(self.selected)
+    /// The current month: the selected day's, or the one browsed to.
+    pub const fn shown(&self) -> YearMonth {
+        self.month
+    }
+
+    /// The day the keyboard is on and moves from: the selected one or, in another
+    /// month, the same day of that month.
+    pub fn cursor(&self) -> Date {
+        if YearMonth::from_date(self.selected) == self.month {
+            self.selected
+        } else {
+            self.month.clamp_day(self.selected.day())
+        }
     }
 
     pub const fn view(&self) -> CalendarView {
@@ -413,8 +426,8 @@ impl CalendarState {
         }
     }
 
-    /// Change the view. Side by side starts with the selected day's month in
-    /// the middle. The same view again changes nothing.
+    /// Change the view. Side by side starts with the current month in the
+    /// middle. The same view again changes nothing.
     pub fn set_view(&mut self, view: CalendarView) {
         if view != self.view {
             self.view = view;
@@ -444,7 +457,7 @@ impl CalendarState {
         self.rule
     }
 
-    /// Build the six-week grid for the selected day's month.
+    /// Build the six-week grid for the current month.
     pub fn grid(&self) -> MonthGrid {
         MonthGrid::for_month(self.shown(), self.rule)
     }
@@ -501,24 +514,52 @@ impl CalendarState {
         self.today = clamp_date(today);
     }
 
+    /// Midnight or a clock change: a selection still on the old today follows it,
+    /// without leaving a month that was browsed to.
+    pub fn follow_today(&mut self, today: Date) {
+        let (follows, browsing) = (
+            self.selected == self.today,
+            YearMonth::from_date(self.selected) != self.month,
+        );
+        self.set_today(today);
+        if follows && browsing {
+            self.selected = self.today;
+        } else if follows {
+            self.select(self.today);
+        }
+    }
+
+    /// Show the month `months` further, or as many months side by side, and leave
+    /// the selected day alone. Side by side, the current month is the one closest
+    /// to that day. Returns whether anything changed.
+    pub fn browse(&mut self, months: i32) -> bool {
+        let before = (self.month, self.first);
+        self.first = self.first_clamped(self.first.shift_months(months));
+        let last = self.first.shift_months(i32::from(self.span()) - 1);
+        self.month = YearMonth::from_date(self.selected).clamp(self.first, last);
+        before != (self.month, self.first)
+    }
+
     /// Select `date` (clamped into range). The months on screen side by side
     /// stay while its month is one of them, and move just far enough to show it otherwise.
     /// Returns whether the selection or the months changed.
     pub fn select(&mut self, date: Date) -> bool {
         let target = clamp_date(date);
         let month = YearMonth::from_date(target);
-        let before = (self.selected, self.first);
+        let before = (self.selected, self.month, self.first);
         self.selected = target;
+        self.month = month;
         let last = self.first.shift_months(i32::from(self.span()) - 1);
         if month < self.first {
             self.first = month;
         } else if month > last {
             self.first = month.shift_months(1 - i32::from(self.span()));
         }
-        before != (self.selected, self.first)
+        before != (self.selected, self.month, self.first)
     }
 
-    /// Apply a navigation move. Moves stop at the ends of `[min_date(), max_date()]`
+    /// Apply a navigation move, which selects the day it leads to and starts from
+    /// [`Self::cursor`]. Moves stop at the ends of `[min_date(), max_date()]`
     /// and month/year moves clamp the day of the month. In the views of one
     /// current month, that month follows the selected day. Side by side, month
     /// and year moves take the months along with the selection; day and week
@@ -532,8 +573,8 @@ impl CalendarState {
             CalendarMove::NextDay => self.shift_days(1),
             CalendarMove::PrevWeek => self.shift_days(-(DAYS_PER_WEEK as i64)),
             CalendarMove::NextWeek => self.shift_days(DAYS_PER_WEEK as i64),
-            CalendarMove::StartOfWeek => self.select(self.rule.week_start(self.selected)),
-            CalendarMove::EndOfWeek => self.select(self.rule.week_end(self.selected)),
+            CalendarMove::StartOfWeek => self.select(self.rule.week_start(self.cursor())),
+            CalendarMove::EndOfWeek => self.select(self.rule.week_end(self.cursor())),
             CalendarMove::PrevMonth => self.shift_months(-1),
             CalendarMove::NextMonth => self.shift_months(1),
             CalendarMove::PrevYear => self.shift_months(-12),
@@ -551,7 +592,7 @@ impl CalendarState {
     }
 
     fn shift_days(&mut self, days: i64) -> bool {
-        let target = self.selected.checked_add(Duration::days(days)).map_or_else(
+        let target = self.cursor().checked_add(Duration::days(days)).map_or_else(
             || if days < 0 { min_date() } else { max_date() },
             clamp_date,
         );
@@ -562,7 +603,7 @@ impl CalendarState {
         let target = self
             .shown()
             .shift_months(months)
-            .clamp_day(self.selected.day());
+            .clamp_day(self.cursor().day());
         let first = self.first;
         self.first = self.first_clamped(first.shift_months(months));
         self.select(target) || self.first != first

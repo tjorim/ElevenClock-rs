@@ -264,11 +264,12 @@ impl ElementProvider {
         Ok((snapshot, place))
     }
 
-    /// The selected day, if this grid holds it.
+    /// The selected day, if this grid holds it. After browsing, none may.
     fn selection(&self) -> Result<Option<time::Date>> {
         let (snapshot, _) = self.grid()?;
         let selected = snapshot.state.selected();
-        let here = Element::grid_of(&snapshot, selected) == self.element;
+        let here = Element::grid_of(&snapshot, selected) == self.element
+            && Element::Day(selected).exists(&snapshot);
         Ok(here.then_some(selected))
     }
 }
@@ -911,6 +912,23 @@ mod tests {
         wide.state.set_view(clock_core::CalendarView::Month);
         accessible.set(wide);
         assert_eq!(name(december).err().map(|error| error.code()), Some(gone));
+    }
+
+    #[test]
+    fn a_month_without_the_selected_day_has_no_selection() {
+        let mut browsed = snapshot(d(2026, 12, 27));
+        browsed.state.browse(1);
+        let accessible = accessible(std::ptr::null_mut());
+        accessible.set(browsed);
+        let grid: ISelectionProvider = children(&root(&accessible))
+            .iter()
+            .find_map(|child| pattern(child, UIA_SelectionPatternId).ok())
+            .unwrap();
+        // SAFETY: an in-process provider.
+        unsafe {
+            assert!(names(grid.GetSelection().unwrap()).is_empty());
+            assert!(!grid.IsSelectionRequired().unwrap().as_bool());
+        }
     }
 
     #[test]

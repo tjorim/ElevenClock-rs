@@ -14,6 +14,7 @@ use crate::{
     render::{BASE_DPI, PixelSize, scale_dip},
     support::{Clipboard, ClipboardError, ClipboardFault},
     theme::{Rgb, SystemAppearance},
+    ui::Wheel,
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, DateNames, Names, PhysicalRect,
@@ -21,7 +22,11 @@ use clock_core::{
         CalendarMove, CalendarState, DAYS_PER_WEEK, GRID_WEEKS, MAX_MONTHS, TALL_WEEKS, YearMonth,
     },
 };
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use time::Date;
 
 /// Default gap between the pop-up window and its anchor rectangle, in 96-DPI DIPs.
@@ -709,6 +714,65 @@ pub fn span_labels(names: &DateNames, month: YearMonth) -> [String; 2] {
     ]
 }
 
+/// Turns the wheel into months. Each notch of a mouse is one. A precision
+/// touchpad sends many small parts and goes on after the fingers have left it, so
+/// there a whole swipe is one month, however far it runs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MonthWheel {
+    /// What is scrolled of a swipe that has not moved a month yet.
+    part: i32,
+    /// When the last part of a swipe came.
+    last: Option<Instant>,
+    /// When the swipe moved its month, and its smallest part since.
+    moved: Option<(Instant, i32)>,
+    direction: i32,
+}
+impl MonthWheel {
+    /// Scrolled this far, a swipe moves its month.
+    const SWIPE: i32 = Wheel::NOTCH / 2;
+    /// Without parts for this long, a swipe is over.
+    const PAUSE: Duration = Duration::from_millis(150);
+
+    /// Take one message's `delta`, positive away from the user, and return the
+    /// months to move: negative for earlier ones, as turning away is.
+    pub fn turn(&mut self, delta: i32, now: Instant) -> i32 {
+        if delta == 0 {
+            return 0;
+        }
+        let since = |then| now.saturating_duration_since(then);
+        let swiping = self.last.is_some_and(|last| since(last) < Self::PAUSE);
+        if delta % Wheel::NOTCH == 0 && !swiping {
+            *self = Self::default();
+            return -(delta / Wheel::NOTCH);
+        }
+        self.last = Some(now);
+        if delta.signum() != self.direction {
+            self.direction = delta.signum();
+            self.part = 0;
+            self.moved = None;
+        }
+        if let Some((at, least)) = self.moved
+            && swiping
+        {
+            // What coasts only gets slower: a clear rise is the next swipe. The
+            // fingers may still be gaining speed right after the month moved.
+            let next = since(at) >= Self::PAUSE && delta.abs() >= least * 3 + 12;
+            if !next {
+                self.moved = Some((at, least.min(delta.abs())));
+                return 0;
+            }
+        }
+        self.moved = None;
+        self.part += delta;
+        if self.part.abs() < Self::SWIPE {
+            return 0;
+        }
+        self.part = 0;
+        self.moved = Some((now, delta.abs()));
+        -delta.signum()
+    }
+}
+
 /// Move `months` months, as that many presses of a month button do.
 pub fn handle_wheel(state: &mut CalendarState, months: i32) -> PopupOutcome {
     let target = if months < 0 {
@@ -959,8 +1023,9 @@ pub enum PopupOutcome {
 /// Apply a key press.
 ///
 /// As in the ARIA date-grid pattern, the keys that move through dates (arrows,
-/// Home, End, Page Up and Page Down) act only while the grid has the keyboard,
-/// and Enter and Space press the focused button. Escape, T and Ctrl+C act
+/// Home, End, Page Up and Page Down) act only while the grid has the keyboard.
+/// Enter and Space press the focused button, or select the day the keyboard is on
+/// after browsing to another month. Escape, T and Ctrl+C act
 /// everywhere: they belong to the window, not to a control. T and Ctrl+C work
 /// even when `options` hides the Today button or the selected day.
 pub fn handle_key(
@@ -978,9 +1043,11 @@ pub fn handle_key(
             return PopupOutcome::Repaint;
         }
         Key::Enter | Key::Space => {
-            return focus
-                .button()
-                .map_or(PopupOutcome::Ignored, |target| handle_click(state, target));
+            return match focus.button() {
+                Some(target) => handle_click(state, target),
+                None if state.select(state.cursor()) => PopupOutcome::Repaint,
+                None => PopupOutcome::Ignored,
+            };
         }
         Key::Today => CalendarMove::Today,
         _ if *focus != Focus::Grid => return PopupOutcome::Ignored,
@@ -1005,8 +1072,8 @@ pub fn handle_key(
 /// Map a completed click on `target` onto `CalendarState`.
 pub fn handle_click(state: &mut CalendarState, target: HitTarget) -> PopupOutcome {
     let changed = match target {
-        HitTarget::PrevMonth => state.apply(CalendarMove::PrevMonth),
-        HitTarget::NextMonth => state.apply(CalendarMove::NextMonth),
+        HitTarget::PrevMonth => state.browse(-1),
+        HitTarget::NextMonth => state.browse(1),
         HitTarget::Today => state.apply(CalendarMove::Today),
         HitTarget::Copy => return PopupOutcome::Copy,
         HitTarget::Day { month, row, col } => state
@@ -2138,9 +2205,12 @@ mod tests {
             assert_eq!(press(Focus::Grid, key).0, PopupOutcome::Ignored);
             assert_eq!(
                 press(Focus::PreviousMonth, key),
-                (PopupOutcome::Repaint, d(2026, 11, 9), Focus::PreviousMonth)
+                (
+                    PopupOutcome::Repaint,
+                    start.selected(),
+                    Focus::PreviousMonth
+                )
             );
-            assert_eq!(press(Focus::NextMonth, key).1, d(2027, 1, 9));
             // Already on today.
             let mut state = CalendarState::new(d(2026, 12, 27));
             let mut focus = Focus::Today;
@@ -2615,25 +2685,71 @@ mod tests {
         assert_eq!(fitted(Stacked, Large, 96, 460), (Month, Comfortable));
     }
 
+    /// The months moved by `parts`, sent `gap` milliseconds apart from `from` on.
+    fn swipe(wheel: &mut MonthWheel, from: Instant, gap: u64, parts: &[i32]) -> i32 {
+        let at = |i| from + Duration::from_millis(gap * i as u64);
+        let months = parts.iter().enumerate();
+        months.map(|(i, part)| wheel.turn(*part, at(i))).sum()
+    }
+
     #[test]
-    fn a_wheel_notch_is_a_month_and_parts_of_one_add_up() {
-        let mut wheel = crate::ui::Wheel::default();
+    fn each_notch_of_a_mouse_wheel_is_a_month() {
+        let (mut wheel, now) = (MonthWheel::default(), Instant::now());
         // Turned away: the previous month.
-        assert_eq!(wheel.turn(120), -1);
-        assert_eq!(wheel.turn(-120), 1);
-        assert_eq!(wheel.turn(-360), 3);
-        // A touchpad's parts, to the next notch.
-        assert_eq!([50, 50, 19, 1].map(|d| wheel.turn(d)), [0, 0, 0, -1]);
-        assert_eq!(wheel.turn(100), 0);
-        assert_eq!(wheel.turn(150), -2);
-        assert_eq!(wheel.turn(0), 0);
-        // The other way starts anew.
-        assert_eq!(wheel.turn(100), 0);
-        assert_eq!(wheel.turn(-30), 0);
-        assert_eq!(wheel.turn(-89), 0);
-        assert_eq!(wheel.turn(-1), 1);
-        // The largest a message can hold.
-        assert_eq!(wheel.turn(i32::from(i16::MIN)), 273);
+        assert_eq!(wheel.turn(120, now), -1);
+        assert_eq!(wheel.turn(-120, now), 1);
+        assert_eq!(wheel.turn(-360, now), 3);
+        assert_eq!(wheel.turn(0, now), 0);
+        assert_eq!(swipe(&mut wheel, now, 5, &[-120; 6]), 6);
+        // A finer wheel, turned slowly: parts add up.
+        assert_eq!(swipe(&mut wheel, now, 400, &[-30, -30, -30, -30]), 2);
+        // The most a message can hold.
+        let mut wheel = MonthWheel::default();
+        assert_eq!(wheel.turn(i32::from(i16::MIN), now), 1);
+    }
+
+    #[test]
+    fn a_swipe_on_a_touchpad_is_one_month_however_far_it_coasts() {
+        const SWIPE: [i32; 18] = [
+            -4, -18, -45, -90, -120, -110, -80, -60, -45, -33, -25, -18, -13, -9, -6, -4, -2, -1,
+        ];
+        let (mut wheel, now) = (MonthWheel::default(), Instant::now());
+        let later = |ms| now + Duration::from_millis(ms);
+        assert_eq!(swipe(&mut wheel, now, 16, &SWIPE), 1);
+        // The next one right after it, while the first still coasts, and back.
+        assert_eq!(swipe(&mut wheel, later(300), 16, &SWIPE), 1);
+        assert_eq!(swipe(&mut wheel, later(600), 16, &SWIPE.map(|d| -d)), -1);
+        // A touch moves nothing; a short swipe is a month too.
+        assert_eq!(swipe(&mut wheel, later(2000), 16, &[-5, -10, -5]), 0);
+        assert_eq!(swipe(&mut wheel, later(3000), 16, &[-10, -25, -20, -8]), 1);
+    }
+
+    #[test]
+    fn browsing_selects_nothing_until_a_key_or_a_click() {
+        let options = CalendarOptions::default();
+        let january = YearMonth::from_date(d(2027, 1, 1));
+        for target in [HitTarget::NextMonth, HitTarget::PrevMonth] {
+            let mut state = CalendarState::new(d(2026, 12, 27));
+            assert_eq!(handle_click(&mut state, target), PopupOutcome::Repaint);
+            assert_eq!(state.selected(), d(2026, 12, 27));
+            assert_ne!(state.shown(), YearMonth::from_date(state.selected()));
+        }
+        let mut browsed = CalendarState::new(d(2026, 12, 27));
+        handle_click(&mut browsed, HitTarget::NextMonth);
+        assert_eq!(browsed.shown(), january);
+        for (key, day) in [
+            (Key::Enter, d(2027, 1, 27)),
+            (Key::Space, d(2027, 1, 27)),
+            (Key::Right, d(2027, 1, 28)),
+            (Key::PageDown, d(2027, 2, 27)),
+            (Key::Today, d(2026, 12, 27)),
+        ] {
+            let (mut state, mut focus) = (browsed, Focus::Grid);
+            let outcome = handle_key(&mut state, &mut focus, key, false, options);
+            assert_eq!(outcome, PopupOutcome::Repaint, "{key:?}");
+            assert_eq!(state.selected(), day, "{key:?}");
+            assert_eq!(state.shown(), YearMonth::from_date(day), "{key:?}");
+        }
     }
 
     #[test]
@@ -2642,9 +2758,19 @@ mod tests {
             let mut state = CalendarState::new(d(2026, 12, 27));
             state.set_view(view);
             assert_eq!(handle_wheel(&mut state, 3), PopupOutcome::Repaint);
-            assert_eq!(state.selected(), d(2027, 3, 27), "{view:?}");
+            let side_by_side = view == CalendarView::SideBySide;
+            // Side by side, the month closest to the selected day.
+            let current = d(2027, if side_by_side { 2 } else { 3 }, 27);
+            assert_eq!(state.cursor(), current, "{view:?}");
+            assert_eq!(state.selected(), d(2026, 12, 27), "{view:?}");
             assert_eq!(handle_wheel(&mut state, -4), PopupOutcome::Repaint);
-            assert_eq!(state.selected(), d(2026, 11, 27), "{view:?}");
+            // Side by side, December with the selected day is on screen again.
+            let current = if side_by_side {
+                d(2026, 12, 27)
+            } else {
+                d(2026, 11, 27)
+            };
+            assert_eq!(state.cursor(), current, "{view:?}");
             assert_eq!(handle_wheel(&mut state, 0), PopupOutcome::Ignored);
         }
         let mut state = CalendarState::new(max_date());
