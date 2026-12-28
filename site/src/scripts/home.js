@@ -1,7 +1,7 @@
 // The home page: the clock in the hero, the small "Try a format" box, and the
 // way on to the design page.
 import { render, isoWeek, DAYS } from './format.js';
-import { WEB_PREFIX, parseTemplateLink, validateTemplate } from './template.js';
+import { WEB_PREFIX, parseSharedLink, validateTemplate } from './template.js';
 import { FORMAT_HASH } from './share.js';
 
 // Template links name the home page: the app makes them and they were shared.
@@ -9,7 +9,7 @@ import { FORMAT_HASH } from './share.js';
 // would lead back here.
 export function forwardTemplate(design, go = url => location.replace(url)) {
   if (!location.hash.startsWith('#template=')) return true;
-  try { parseTemplateLink(WEB_PREFIX + location.hash.slice(1)); }
+  try { parseSharedLink(WEB_PREFIX + location.hash.slice(1)); }
   catch { return false; }
   go(design + location.hash);
   return true;

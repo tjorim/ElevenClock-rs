@@ -1,18 +1,18 @@
 // The links of the design page: making them and opening them. This is the one
-// place that says what the page's link carries: the clock only, as version 1.
-// template.js also has the version with the calendar (sharedLinks and
-// parseSharedLink), which the page does not offer until the app opens it.
-import { WEB_PREFIX, MAX_FORMAT_CHARS, templateLinks, createTemplateLoader } from './template.js';
+// place that says what the page's link carries: the clock, and the calendar
+// only when `design.calendar` is given, which makes it a version 2 link.
+import { WEB_PREFIX, MAX_FORMAT_CHARS, sharedLinks, createTemplateLoader } from './template.js';
 
-export const designLinks = design => templateLinks(design.clock);
+export const designLinks = ({ clock, calendar }) => sharedLinks({ ...clock, calendar });
 
 // A link to the design page that only fills in the format field. It is for the
 // home page, also while the format is not one a template can hold.
 export const FORMAT_HASH = '#format=';
 
 // `editor` is the clock format editor of editor.js. `onLoad` runs when the
-// address has filled in the page.
-export function setupShare(editor, onLoad = () => {}) {
+// address has filled in the page. `calendar` is the page's calendar settings:
+// `state()` to see whether they were edited, `write(calendar)` to fill them in.
+export function setupShare(editor, onLoad = () => {}, calendar) {
   const status = document.getElementById('template-status');
   const shared = document.getElementById('template-share');
   const open = document.getElementById('template-open');
@@ -21,9 +21,12 @@ export function setupShare(editor, onLoad = () => {}) {
   let links;
 
   const load = createTemplateLoader(
-    editor.read,
-    template => editor.write(template),
-    () => window.confirm('Replace your current format and size edits with this shared template?'),
+    () => ({ ...editor.read(), calendar: calendar?.state() }),
+    template => {
+      editor.write(template);
+      if (template.calendar) calendar?.write(template.calendar);
+    },
+    () => window.confirm('Replace your current edits with this shared template?'),
   );
   function loadHash() {
     if (location.hash.startsWith(FORMAT_HASH)) {
@@ -50,7 +53,9 @@ export function setupShare(editor, onLoad = () => {}) {
     if (!links) return;
     try {
       await navigator.clipboard.writeText(links.web);
-      status.textContent = 'Template link copied. It includes your format text and font size.';
+      status.textContent = links.web.includes('#template=2&')
+        ? 'Template link copied. It includes your format text, font size and calendar. ElevenClock-rs 0.5.0 cannot open it.'
+        : 'Template link copied. It includes your format text and font size.';
     } catch {
       status.textContent = 'Clipboard unavailable. Select the text and copy it manually.';
       shared.focus();
@@ -63,15 +68,18 @@ export function setupShare(editor, onLoad = () => {}) {
   });
 
   return {
-    // `design` is { clock }, or `undefined` while the clock cannot be shared.
-    update(design) {
-      links = design && designLinks(design);
+    // `design` is { clock, calendar? }, or `undefined` while it cannot be
+    // shared; `why` then says what to correct.
+    update(design, why = 'No link yet: correct the format or size on the Clock tab.') {
+      let failure = why;
+      try { links = design && designLinks(design); }
+      catch (error) { links = undefined; failure = error.message; }
       shared.value = links?.web ?? '';
       if (links) open.href = links.app;
       else open.removeAttribute('href');
       open.setAttribute('aria-disabled', String(!links));
       copy.disabled = !links;
-      unavailable.textContent = links ? '' : 'No link yet: correct the format or size on the Clock tab.';
+      unavailable.textContent = links ? '' : failure;
     },
     loadHash,
   };

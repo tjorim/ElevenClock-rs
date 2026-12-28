@@ -11,14 +11,14 @@
 //! the clock* nothing here reads anything.
 use super::CalendarColors;
 use crate::theme::{Rgb, SystemAppearance, contrast_ratio};
+use clock_core::theme::{COLOR_FIELDS, CustomTheme, ThemeRule};
 pub use clock_core::theme::{CORNER_RADIUS_MAX, FONT_MAX, NAME_MAX};
-use clock_core::theme::{CustomTheme, ThemeRule};
 use clock_core::{BuiltInTheme, CalendarTheme, FontColor, ThemeFileName};
 use serde::{Deserialize, Deserializer};
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Write as _},
     path::Path,
     sync::Arc,
 };
@@ -398,6 +398,150 @@ pub fn load(folder: &Path, name: &ThemeFileName) -> Result<ThemeDocument, ThemeE
     check_folder(folder)?;
     // A `ThemeFileName` is one component, so this stays inside the folder.
     read_file(&folder.join(name.as_str()))
+}
+
+/// The most characters of a theme's name that go into a file name.
+const STEM_MAX: usize = 40;
+/// How many numbered names are tried before giving up.
+const NAME_TRIES: u32 = 99;
+
+/// A file name for a theme called `name`, without `.json`. The name may come
+/// from a share link, so only its letters and digits are kept; everything else
+/// becomes one hyphen. No separator, dot, trailing space or device name is left.
+fn file_stem(name: &str) -> String {
+    let mut stem = String::new();
+    for c in name.to_lowercase().chars() {
+        if stem.chars().count() >= STEM_MAX {
+            break;
+        }
+        if c.is_alphanumeric() {
+            stem.push(c);
+        } else if !stem.is_empty() && !stem.ends_with('-') {
+            stem.push('-');
+        }
+    }
+    let stem = stem.trim_end_matches('-');
+    if stem.is_empty() {
+        "theme".to_owned()
+    } else if ThemeFileName::new(&format!("{stem}.json")).is_none() {
+        format!("{stem}-theme")
+    } else {
+        stem.to_owned()
+    }
+}
+
+/// The theme file of colors of your own, as the website writes it.
+fn file_text(theme: &CustomTheme) -> String {
+    let quoted = |value: &str| serde_json::Value::from(value).to_string();
+    let mut fields = vec![
+        format!("\"version\": {FORMAT_VERSION}"),
+        format!("\"name\": {}", quoted(theme.name())),
+    ];
+    for (field, FontColor { r, g, b }) in COLOR_FIELDS.into_iter().zip(theme.colors()) {
+        fields.push(format!("\"{field}\": \"#{r:02X}{g:02X}{b:02X}\""));
+    }
+    if let Some(font) = theme.font() {
+        fields.push(format!("\"font\": {}", quoted(font)));
+    }
+    if let Some(radius) = theme.corner_radius() {
+        fields.push(format!("\"corner_radius\": {radius}"));
+    }
+    format!("{{\n  {}\n}}\n", fields.join(",\n  "))
+}
+
+/// The colors of a theme file, as a share link carries them. `None` if the
+/// values no longer follow the rules, which a parsed file always does.
+pub fn custom_theme(theme: &ThemeDocument) -> Option<CustomTheme> {
+    let c = theme.colors;
+    let colors = [
+        c.background,
+        c.text,
+        c.muted_text,
+        c.week_numbers,
+        c.today,
+        c.selected,
+        c.border,
+    ]
+    .map(|Rgb { r, g, b }| format!("#{r:02X}{g:02X}{b:02X}"));
+    CustomTheme::new(
+        theme.name.clone(),
+        colors.each_ref().map(String::as_str),
+        theme.font.clone(),
+        theme.corner_radius.map(u64::from),
+    )
+    .ok()
+}
+
+/// The file that holds a theme after [`save`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SavedTheme {
+    pub file: ThemeFileName,
+    /// False for a file that already said the same.
+    pub created: bool,
+}
+
+/// Put `theme` in `folder`. A file that already says the same is reused, and no
+/// file is ever overwritten: a taken name gets a number.
+pub fn save(folder: &Path, theme: &CustomTheme) -> Result<SavedTheme, ThemeError> {
+    fs::create_dir_all(folder).map_err(|error| io_reason(&error))?;
+    check_folder(folder)?;
+    let wanted = ThemeDocument::from(theme.clone());
+    if let Some((file, _)) = scan(folder).themes.into_iter().find(|(_, t)| *t == wanted) {
+        return Ok(SavedTheme {
+            file,
+            created: false,
+        });
+    }
+    let stem = file_stem(theme.name());
+    let text = file_text(theme);
+    for number in 1..=NAME_TRIES {
+        let name = if number == 1 {
+            format!("{stem}.json")
+        } else {
+            format!("{stem}-{number}.json")
+        };
+        let file = ThemeFileName::new(&name).ok_or(ThemeError::FileName)?;
+        let path = folder.join(file.as_str());
+        let mut new = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(new) => new,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists || path.is_dir() => {
+                // Settings lists only so many files: this one may not be among them.
+                if read_file(&path).is_ok_and(|theirs| theirs == wanted) {
+                    return Ok(SavedTheme {
+                        file,
+                        created: false,
+                    });
+                }
+                continue;
+            }
+            Err(error) => return Err(io_reason(&error)),
+        };
+        if let Err(error) = new.write_all(text.as_bytes()).and_then(|()| new.sync_all()) {
+            drop(new);
+            let _ = fs::remove_file(&path);
+            return Err(io_reason(&error));
+        }
+        return Ok(SavedTheme {
+            file,
+            created: true,
+        });
+    }
+    Err(ThemeError::Unreadable(io::ErrorKind::AlreadyExists))
+}
+
+/// Why [`save`] failed, in words for Settings: no file name or path.
+pub fn save_message(error: ThemeError) -> String {
+    let why = match error {
+        ThemeError::NotAFile => "the themes folder is a link or not a folder".to_owned(),
+        ThemeError::Unreadable(io::ErrorKind::PermissionDenied) => "access was denied".to_owned(),
+        ThemeError::Unreadable(io::ErrorKind::StorageFull) => "the disk is full".to_owned(),
+        ThemeError::Unreadable(io::ErrorKind::AlreadyExists) => {
+            "too many files have this name".to_owned()
+        }
+        ThemeError::Unreadable(kind) => format!("Windows reported {kind:?}"),
+        other => other.to_string(),
+    };
+    format!("The theme file could not be written ({why}). Nothing was changed.")
 }
 
 /// The `themes` folder beside the preferences.

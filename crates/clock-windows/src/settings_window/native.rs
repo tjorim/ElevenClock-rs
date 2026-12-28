@@ -44,7 +44,7 @@ use crate::{
 };
 use clock_core::{
     ClockText, CompiledFormat, FontColor, PhysicalRect, TextAlignment, TextStyle,
-    template::ClockTemplate,
+    design::SharedDesign,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -1302,6 +1302,8 @@ fn code(id: Id) -> u32 {
         Id::CheckNow => (81, 0),
         Id::Releases => (82, 0),
         Id::SupportMessage => (83, 0),
+        Id::IncludeCalendar => (84, 0),
+        Id::LinkChanges => (85, 0),
     };
     kind << 16 | value
 }
@@ -1520,13 +1522,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// A template from outside (`--template`, a second instance): put it where
     /// it is reviewed, and bring the window forward.
-    pub fn receive_template(&mut self, host: &mut dyn Host, template: &ClockTemplate) {
+    pub fn receive_template(&mut self, host: &mut dyn Host, design: &SharedDesign) {
         self.pull_edits(host);
         with_surface(|surface| {
             surface.view.close_popup();
             surface.sync_list();
         });
-        let effects = self.session.receive_template(host, template);
+        let effects = self.session.receive_template(host, design);
         self.focus();
         self.apply(host, effects);
     }

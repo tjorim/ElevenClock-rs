@@ -1113,11 +1113,9 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
                         );
                         std::str::from_utf8(bytes)
                             .ok()
-                            .and_then(|link| {
-                                clock_core::template::ClockTemplate::from_link(link).ok()
-                            })
-                            .is_some_and(|template| {
-                                if !crate::templates::try_receive(template) {
+                            .and_then(|link| clock_core::design::SharedDesign::from_link(link).ok())
+                            .is_some_and(|design| {
+                                if !crate::templates::try_receive(design) {
                                     return false;
                                 }
                                 SHOW_SETTINGS.set(true);
@@ -1350,8 +1348,8 @@ pub fn run<S: PreferencesStore>(
     if launch == LaunchMode::Interactive {
         settings.show_or_focus(&mut runtime);
     }
-    if let Some(template) = crate::templates::take_incoming() {
-        settings.receive_template(&mut runtime, &template);
+    if let Some(design) = crate::templates::take_incoming() {
+        settings.receive_template(&mut runtime, &design);
     }
 
     let mut message = MSG::default();
@@ -1480,8 +1478,8 @@ fn pump<S: PreferencesStore>(
     runtime.platform_mut().repaint_invalidated();
     runtime.sync_overlay_failures();
     if SHOW_SETTINGS.take() {
-        if let Some(template) = crate::templates::take_incoming() {
-            settings.receive_template(runtime, &template);
+        if let Some(design) = crate::templates::take_incoming() {
+            settings.receive_template(runtime, &design);
         } else {
             settings.show_or_focus(runtime);
         }
