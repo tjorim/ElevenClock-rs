@@ -31,6 +31,25 @@ What a click, the menu and keys do is pinned by `interaction.rs`, `runtime/tests
 
 There is deliberately no synthetic mouse relay or shell injection.
 
+## Tooltip
+
+Each clock window, the second clock too, has the plain Windows tooltip control
+(`tooltips_class32`). It does the hover delay, leaving and clicks itself, so nothing runs
+while the pointer is elsewhere, and it needs no drawing code of the app's own. It follows
+the light or dark mode of the taskbar and high contrast.
+
+- The text is written when the control asks for it. A timer runs only while the tooltip is
+  on screen, at the pace of the tooltip format: once a minute, or every second with seconds.
+- It is above the clock, or beside it where there is no room, placed like the calendar.
+- A click, the menu and the calendar make it go away, and it stays away while the calendar
+  is open. A hidden or paused clock has none.
+- The cover over the Windows clock has none, and neither does the covered notification
+  area.
+- The tooltip is not an owned window of the clock: that would put it between the stacked
+  clock windows.
+- Its text is not part of the clock's UI Automation name or help text, so that a screen
+  reader does not read it twice.
+
 ## ElevenClock calendar
 
 The app's own month pop-up (`clock-windows::calendar`) is a click action, not the default

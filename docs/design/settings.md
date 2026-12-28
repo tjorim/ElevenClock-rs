@@ -12,7 +12,7 @@ a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |
 | --- | --- |
-| Clock | Format editor with buttons that insert its parts and a list of every token; a switch for the [day and month names of Windows](#day-and-month-names); a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
+| Clock | Format editor with buttons that insert its parts and a list of every token; a switch for the [day and month names of Windows](#day-and-month-names); a list to start from a preset or a saved clock; a switch for the [tooltip](interaction.md#tooltip) and its format; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
 | Calendar | What a left click opens: the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) or a program or document. With the ElevenClock calendar, its [layout](interaction.md#layout), [view](interaction.md#views) and [theme](../calendar-themes.md), and a picture of it in the preview |
 | General | Login startup ([details](startup.md)), template links, [What's new](#whats-new-after-an-update) and the [automatic update check](#version-and-update-checks) |
@@ -177,6 +177,7 @@ to.
 | `%Q` | "“%Q” is not a supported token. The list under More… shows what you can use." | Under the format editor; the token is selected on Apply |
 | `%-A` | "“%-A” is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V." | same |
 | trailing `%` | "A % must be followed by a token. Use %% to show a percent sign." | same |
+| the same mistakes in the tooltip format | the same sentences | Under the tooltip format; only while the tooltip is on. It is not measured against the taskbar |
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
 | three lines, control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |
 | font `30`, `5`, empty, `abc` | "Font size must be between 6 and 24 pt." | Under the font size |
