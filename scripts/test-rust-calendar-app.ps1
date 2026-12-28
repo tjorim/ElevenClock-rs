@@ -9,6 +9,8 @@ param(
     # Timing: from the click to a visible calendar, recorded and not judged. HighContrast,
     # Explorer (a restart while the calendar is open) and AutoHide are checks. Clock
     # checks the calendar at the display scale that the caller has set.
+    # AutoHide goes first: after the timing and high contrast, the taskbar of these
+    # desktops stayed on the screen although Windows reported auto-hide as on.
     [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock')]
     [string[]]$Part = @('AutoHide', 'Timing', 'HighContrast', 'Explorer'),
     [int]$Percent = 100,
@@ -74,8 +76,7 @@ public static class CalendarApp {
         var data = new Appbar { Size = (uint)Marshal.SizeOf(typeof(Appbar)) };
         return SHAppBarMessage(4, ref data).ToUInt32();
     }
-    // Only the auto-hide bit: with the old always-on-top bit beside it, Windows reports
-    // auto-hide as on and the taskbar stays.
+    // Only the auto-hide bit, the one Windows still uses.
     public static void TaskbarState(uint state) {
         var data = new Appbar { Size = (uint)Marshal.SizeOf(typeof(Appbar)), Window = FindWindowW("Shell_TrayWnd", null), Param = new IntPtr(state & 1) };
         SHAppBarMessage(10, ref data);
