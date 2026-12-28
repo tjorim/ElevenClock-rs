@@ -36,12 +36,16 @@ tokens above is an error, which Settings points out.
 The preset **Time + ISO week date** shows `%H:%M` on the first line and `%g%V.%u` on the
 second.
 
+The [tooltip](../../docs/user-guide.md#the-tooltip) has a format of its own, written the
+same way and with the same names as the clock.
+
 ## Day and month names
 
 `%a`, `%A`, `%b`, `%B` and `%p` are English. With **Use day and month names from Windows**
 on the **Clock** page, they are written as your Windows regional format writes them. The
 regional format is the one for dates and times, which can differ from the language of
-Windows. A region without AM/PM text shows nothing for `%p`.
+Windows. Where Windows has no AM/PM text, as for Dutch, German and French, `%p` stays
+English.
 
 Some languages, such as Polish and Czech, write a month differently beside a day number:
 *grudzień* alone, but *28 grudnia*. A `%b` or `%B` takes that form (the genitive) when the

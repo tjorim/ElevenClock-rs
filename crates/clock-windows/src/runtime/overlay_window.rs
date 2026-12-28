@@ -11,8 +11,10 @@ use crate::bindings::*;
 use crate::{
     accessibility::{ClockAccessible, is_root_object, return_object},
     interaction::{Interaction, PressTracker, ScreenPoint, post_interaction},
-    overlay::{BandAction, band_action},
+    overlay::{BandAction, band_action, tooltip_area},
     render::{ClockSurface, PaintOutcome, PaintRequest, RenderError, Renderer},
+    runtime::tooltip::{self, Tooltip},
+    theme::SystemAppearance,
 };
 use clock_core::PhysicalRect;
 use std::{
@@ -68,6 +70,15 @@ fn set_cover_strip(hwnd: HWND, strip: Option<Strip>) {
     });
 }
 
+fn set_tooltip_area(tooltip: Option<&Tooltip>, bounds: PhysicalRect, strip: Option<Strip>) {
+    if let Some(tooltip) = tooltip {
+        let from = strip.map(|strip| strip.from);
+        let vertical = strip.is_some_and(|strip| strip.vertical);
+        let (width, height) = tooltip_area(bounds, from, vertical);
+        tooltip.set_area(width, height);
+    }
+}
+
 /// Registers the window class for the life of the runtime.
 pub struct OverlayClass(crate::bindings::HINSTANCE);
 impl OverlayClass {
@@ -106,6 +117,8 @@ pub struct Overlay {
     bounds: PhysicalRect,
     pub last_text: Option<clock_core::ClockText>,
     accessible: Option<ClockAccessible>,
+    /// Clocks have one, the cover has none.
+    tooltip: Option<Tooltip>,
     shown: bool,
     /// When the overlay was last exposed, until its confirming redraw.
     exposed_at: Option<Instant>,
@@ -120,6 +133,7 @@ impl Drop for Overlay {
             tracker.cancel();
             press.set(tracker);
         });
+        self.tooltip = None;
         // Detach from UI Automation first, so a client that still holds the
         // element gets "not available" rather than a dangling window.
         if let Some(accessible) = &self.accessible {
@@ -316,6 +330,9 @@ impl Overlay {
             )
             .ok()?
         };
+        let tooltip = accessible
+            .then(|| Tooltip::create(hwnd, bounds.left(), bounds.top()))
+            .flatten();
         let accessible = accessible.then(|| {
             let accessible = ClockAccessible::new(hwnd);
             PROVIDERS.with(|providers| {
@@ -326,6 +343,7 @@ impl Overlay {
             accessible
         });
         set_cover_strip(hwnd, strip);
+        set_tooltip_area(tooltip.as_ref(), bounds, strip);
         Ok(Self {
             surface: renderer.create_surface(hwnd),
             hwnd,
@@ -334,6 +352,7 @@ impl Overlay {
             bounds,
             last_text: None,
             accessible,
+            tooltip,
             shown: false,
             exposed_at: None,
         })
@@ -379,8 +398,13 @@ impl Overlay {
             )
             .ok()?;
         }
+        if self.bounds != bounds {
+            // It would stay where the clock was.
+            self.dismiss_tooltip();
+        }
         self.bounds = bounds;
         set_cover_strip(self.hwnd, strip);
+        set_tooltip_area(self.tooltip.as_ref(), bounds, strip);
         Ok(())
     }
 
@@ -445,7 +469,21 @@ impl Overlay {
         self.shown
     }
 
+    pub fn dismiss_tooltip(&self) {
+        if let Some(tooltip) = &self.tooltip {
+            tooltip.dismiss();
+        }
+    }
+
+    /// Match the tooltip to the taskbar's appearance.
+    pub fn dress_tooltip(&mut self, appearance: SystemAppearance) {
+        if let Some(tooltip) = &mut self.tooltip {
+            tooltip.dress(appearance);
+        }
+    }
+
     pub fn hide(&mut self) {
+        self.dismiss_tooltip();
         // SAFETY: hiding our own window. It keeps its band: a hidden window
         // covers nothing, and a demoted one may not be allowed back (#23).
         unsafe {
@@ -664,6 +702,13 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
                 let y = i32::from((lp >> 16) as u16 as i16);
                 let anchor = (lp as i32 != -1).then_some(ScreenPoint { x, y });
                 post_interaction(Interaction::Menu { anchor });
+                0
+            }
+            WM_NOTIFY => {
+                tooltip::notify(hwnd, lp).unwrap_or_else(|| DefWindowProcW(hwnd, message, wp, lp))
+            }
+            WM_TIMER => {
+                tooltip::timer(hwnd, wp);
                 0
             }
             WM_PAINT | WM_DPICHANGED | WM_DISPLAYCHANGE => {

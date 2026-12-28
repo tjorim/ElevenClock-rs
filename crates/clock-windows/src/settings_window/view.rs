@@ -258,6 +258,8 @@ impl View {
             // Next to what went: the step before it, else the page list.
             self.focus = match self.focus {
                 Id::Apply => Id::Ok,
+                // The row after it, which is always there.
+                Id::WindowsNames => Id::StartFrom,
                 _ => Id::Nav(self.page),
             };
         }

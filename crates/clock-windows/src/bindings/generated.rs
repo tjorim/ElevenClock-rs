@@ -868,6 +868,11 @@ pub unsafe fn GlobalUnlock(hmem: HGLOBAL) -> windows_core::BOOL {
     unsafe { GlobalUnlock(hmem) }
 }
 #[inline]
+pub unsafe fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> windows_core::BOOL {
+    windows_core::link!("comctl32.dll" "system" fn InitCommonControlsEx(picce : *const INITCOMMONCONTROLSEX) -> windows_core::BOOL);
+    unsafe { InitCommonControlsEx(picce) }
+}
+#[inline]
 pub unsafe fn InvalidateRect(
     hwnd: Option<HWND>,
     lprect: Option<*const RECT>,
@@ -2557,6 +2562,7 @@ pub const HWND_TOPMOST: HWND = -1 as _;
 pub struct HWND__ {
     pub unused: i32,
 }
+pub const ICC_WIN95_CLASSES: i32 = 255;
 windows_core::imp::define_interface!(
     ID2D1Brush,
     ID2D1Brush_Vtbl,
@@ -4535,6 +4541,12 @@ impl IInvokeProvider_Vtbl {
 }
 impl windows_core::RuntimeName for IInvokeProvider {}
 pub const IMAGE_ICON: i32 = 1;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct INITCOMMONCONTROLSEX {
+    pub dwSize: DWORD,
+    pub dwICC: DWORD,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct INPUT {
@@ -6807,6 +6819,33 @@ pub const NIN_POPUPCLOSE: i32 = 1031;
 pub const NIN_POPUPOPEN: i32 = 1030;
 pub const NIN_SELECT: i32 = 1024;
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NMHDR {
+    pub hwndFrom: HWND,
+    pub idFrom: UINT_PTR,
+    pub code: UINT,
+}
+impl Default for NMHDR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NMTTDISPINFOW {
+    pub hdr: NMHDR,
+    pub lpszText: windows_core::PWSTR,
+    pub szText: [WCHAR; 80],
+    pub hinst: HINSTANCE,
+    pub uFlags: UINT,
+    pub lParam: LPARAM,
+}
+impl Default for NMTTDISPINFOW {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NONCLIENTMETRICSW {
     pub cbSize: UINT,
@@ -7325,6 +7364,7 @@ pub const TOKEN_QUERY: i32 = 8;
 pub struct TOKEN_USER {
     pub User: SID_AND_ATTRIBUTES,
 }
+pub const TOOLTIPS_CLASSW: windows_core::PCWSTR = windows_core::w!("tooltips_class32");
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TPMPARAMS {
@@ -7343,6 +7383,35 @@ pub struct TRACKMOUSEEVENT {
     pub dwHoverTime: DWORD,
 }
 impl Default for TRACKMOUSEEVENT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const TTF_SUBCLASS: i32 = 16;
+pub const TTM_ADDTOOLW: i32 = 1074;
+pub const TTM_NEWTOOLRECTW: i32 = 1076;
+pub const TTM_POP: i32 = 1052;
+pub const TTM_SETMAXTIPWIDTH: i32 = 1048;
+pub const TTM_UPDATE: i32 = 1053;
+pub const TTN_GETDISPINFOW: u32 = 4294966766;
+pub const TTN_POP: u32 = 4294966774;
+pub const TTN_SHOW: u32 = 4294966775;
+pub const TTS_ALWAYSTIP: i32 = 1;
+pub const TTS_NOPREFIX: i32 = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TTTOOLINFOW {
+    pub cbSize: UINT,
+    pub uFlags: UINT,
+    pub hwnd: HWND,
+    pub uId: UINT_PTR,
+    pub rect: RECT,
+    pub hinst: HINSTANCE,
+    pub lpszText: windows_core::PWSTR,
+    pub lParam: LPARAM,
+    pub lpReserved: *mut core::ffi::c_void,
+}
+impl Default for TTTOOLINFOW {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
@@ -7502,6 +7571,7 @@ pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_MOUSEWHEEL: i32 = 522;
 pub const WM_MOVE: i32 = 3;
 pub const WM_NCLBUTTONDOWN: i32 = 161;
+pub const WM_NOTIFY: i32 = 78;
 pub const WM_NULL: i32 = 0;
 pub const WM_PAINT: i32 = 15;
 pub const WM_POWERBROADCAST: i32 = 536;

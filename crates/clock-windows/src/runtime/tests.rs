@@ -121,6 +121,8 @@ struct Fake {
     calendar: CalendarOutcome,
     /// Every click action announced for the help text.
     click_actions: Vec<ClickAction>,
+    /// The tooltip formats handed to the platform.
+    tooltips: Vec<Option<CompiledFormat>>,
     /// Opening or redrawing the calendar pop-up fails.
     popup_fails: bool,
     /// Whether the next launch request is accepted by the shell.
@@ -168,6 +170,7 @@ impl Fake {
             overlay_failures: Vec::new(),
             calendar: CalendarOutcome::Sent,
             click_actions: Vec::new(),
+            tooltips: Vec::new(),
             popup_fails: false,
             launch_ok: false,
             menu_choice: None,
@@ -200,6 +203,9 @@ impl Platform for Fake {
     fn set_font_family(&mut self, family: Option<&str>) -> bool {
         self.families.push(family.map(str::to_owned));
         true
+    }
+    fn set_tooltip(&mut self, format: Option<&CompiledFormat>) {
+        self.tooltips.push(format.cloned());
     }
     fn set_click_action(&mut self, action: &ClickAction) {
         self.click_actions.push(action.clone());
@@ -4547,4 +4553,39 @@ fn an_open_popup_follows_the_names() {
         panic!("{calls:?}");
     };
     assert_eq!(*look.format.names(), Names::default());
+}
+
+// ---- Tooltip -------------------------------------------------------------
+
+#[test]
+fn the_tooltip_is_handed_over_at_start_and_when_it_changes() {
+    let full_date = CompiledFormat::parse(clock_core::TOOLTIP_FORMAT).unwrap();
+    let mut runtime = shown(Monitors::All);
+    assert_eq!(runtime.platform.tooltips, [Some(full_date.clone())]);
+    // Another setting leaves it alone.
+    apply(&mut runtime, all_monitors());
+    apply(
+        &mut runtime,
+        Preferences {
+            format: "%M".into(),
+            ..all_monitors()
+        },
+    );
+    assert_eq!(runtime.platform.tooltips.len(), 1);
+
+    let off = Preferences {
+        tooltip: false,
+        ..all_monitors()
+    };
+    apply(&mut runtime, off);
+    assert_eq!(runtime.platform.tooltips.last(), Some(&None));
+
+    apply(&mut runtime, named(true));
+    let dutch = full_date.with_names(crate::test_names::dutch());
+    assert_eq!(runtime.platform.tooltips.last(), Some(&Some(dutch)));
+
+    runtime.platform.date_names = Names::default();
+    let before = runtime.platform.tooltips.len();
+    region_changed(&mut runtime);
+    assert_eq!(runtime.platform.tooltips.len(), before + 1);
 }

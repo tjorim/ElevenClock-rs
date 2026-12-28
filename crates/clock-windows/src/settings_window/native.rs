@@ -1306,6 +1306,9 @@ fn code(id: Id) -> u32 {
         Id::IncludeCalendar => (84, 0),
         Id::LinkChanges => (85, 0),
         Id::WindowsNames => (86, 0),
+        Id::Tooltip => (87, 0),
+        Id::TooltipFormat => (88, 0),
+        Id::TooltipMessage => (89, 0),
     };
     kind << 16 | value
 }

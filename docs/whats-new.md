@@ -64,6 +64,11 @@ Turn on **Use day and month names from Windows** in **Settings > Clock**, and th
 the ElevenClock calendar show the days and months of your regional format. The switch is
 off until you turn it on, and the app itself stays in English.
 
+### A tooltip with the full date
+
+Point at the clock to see the full date. You can change what the tooltip says, or turn it
+off, in **Settings > Clock**.
+
 ### Also new
 
 - **Custom background**: give the clock its own color in **Settings > Clock**.

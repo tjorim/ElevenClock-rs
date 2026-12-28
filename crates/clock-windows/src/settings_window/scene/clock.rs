@@ -18,6 +18,12 @@ pub struct ClockData {
     pub format: String,
     /// Day and month names follow the Windows regional format.
     pub windows_names: bool,
+    /// Something in the draft writes day or month names.
+    pub names_apply: bool,
+    pub tooltip: bool,
+    /// The tooltip format editor's text, LF separated.
+    pub tooltip_format: String,
+    pub tooltip_message: String,
     pub size: String,
     /// What "Start from" shows.
     pub start: String,
@@ -69,14 +75,14 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     );
     y += b.px(8);
     let tall = b.measure.line(Font::Mono) * 2 + b.px(16);
-    let edit = b.add(
+    let editor = b.add(
         Id::Format,
         Kind::Edit { multiline: true },
         ClientRect::new(x + pad_x, y, inner, tall),
         &data.format,
     );
-    edit.name = "Format".into();
-    edit.enabled = editable;
+    editor.name = "Format".into();
+    editor.enabled = editable;
     y += tall;
     if !data.format_message.is_empty() {
         y += b.px(6);
@@ -94,17 +100,20 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     debug_assert!(y > top);
     y += b.px(4);
 
-    switch_row(
-        b,
-        (x, &mut y, width),
-        Id::WindowsNames,
-        (
-            "Use day and month names from Windows",
-            "Those of your regional format. Off: English.",
-            'm',
-        ),
-        (data.windows_names, editable),
-    );
+    // Without anything that writes them, the choice is kept but not offered.
+    if data.names_apply {
+        switch_row(
+            b,
+            (x, &mut y, width),
+            Id::WindowsNames,
+            (
+                "Use day and month names from Windows",
+                "In the clock, its tooltip and the calendar. Off: English.",
+                'm',
+            ),
+            (data.windows_names, editable),
+        );
+    }
 
     let drop_width = b.px(230).min(inner);
     let button = b.px(32);
@@ -176,6 +185,40 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     y += chip + pad_y;
     b.widgets[card].rect.bottom = y;
     y += b.px(4);
+
+    switch_row(
+        b,
+        (x, &mut y, width),
+        Id::Tooltip,
+        ("Show a tooltip", "When you point at the clock.", 'o'),
+        (data.tooltip, editable),
+    );
+    if data.tooltip {
+        let card = open_card(b, x, &mut y, width);
+        y += b.label(
+            (x + pad_x, y, inner),
+            "Tooltip format",
+            "Written like the format above.",
+            None,
+        );
+        y += b.px(8);
+        y += edit(
+            b,
+            Id::TooltipFormat,
+            (x + pad_x, y, inner),
+            2,
+            &data.tooltip_format,
+            editable,
+        );
+        message(
+            b,
+            Id::TooltipMessage,
+            (x + pad_x, &mut y, inner),
+            &data.tooltip_message,
+            true,
+        );
+        close_card(b, card, &mut y);
+    }
 
     heading(b, 0, x, &mut y, width, "Look");
 
