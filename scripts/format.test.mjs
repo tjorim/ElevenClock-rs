@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { render, renderDay, usesSecondZone } from '../site/src/scripts/format.js';
-import { TOKENS, splitFormat, validateTemplate } from '../site/src/scripts/template.js';
+import { TOKENS, describePiece, splitFormat, validateTemplate } from '../site/src/scripts/template.js';
 
 const vectors = JSON.parse(await readFile(new URL('../crates/clock-core/tests/fixtures/format-vectors.json', import.meta.url), 'utf8'));
 const validate = format => validateTemplate({ format, font: 9 });
@@ -46,4 +46,8 @@ test('the picked day leaves out the lines with a time, also without leading zero
   const day = new Date('2026-05-04T12:00:00');
   assert.deepEqual(renderDay('%-H:%M\n%-d %B, %j', day), ['4 May, 124']);
   assert.deepEqual(renderDay('%-H:%-M', day), ['2619.1']);
+});
+test('the editor names each piece of a format', () => {
+  assert.deepEqual(splitFormat('%H / %{%M%}\n').map(describePiece),
+    [`${TOKENS.H} %H`, 'Text:  / ', 'Second time zone starts %{', `${TOKENS.M} %M`, 'Second time zone ends %}', 'New line']);
 });

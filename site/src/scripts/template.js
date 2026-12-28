@@ -223,3 +223,11 @@ export function createTemplateLoader(read, apply, confirm) {
     return true;
   };
 }
+
+const MARKS = { '%{': 'Second time zone starts %{', '%}': 'Second time zone ends %}' };
+// What the editor writes on the chip of one piece.
+export function describePiece(piece) {
+  if (piece === '\n') return 'New line';
+  if (MARKS[piece]) return MARKS[piece];
+  return piece.startsWith('%') ? `${TOKENS[piece.slice(1)] ?? 'Token'} ${piece}` : `Text: ${piece}`;
+}

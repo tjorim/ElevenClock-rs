@@ -140,12 +140,12 @@ thread_local! {
     static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Every distinct line the format can produce over a window of dates and times
-/// that includes month/day/year boundaries, a leap day and ISO week 53. Fit is
-/// decided against all of them so a format that is fine today cannot spill over
 /// What one line can say: by local time, and by the second zone's.
 type Candidates = [BTreeSet<String>; 2];
 
+/// Every distinct line the format can produce over a window of dates and times
+/// that includes month/day/year boundaries, a leap day and ISO week 53. Fit is
+/// decided against all of them so a format that is fine today cannot spill over
 /// the notification area in September, on a leap day or at New Year.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorstCase {
