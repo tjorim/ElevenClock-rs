@@ -25,6 +25,7 @@ so choose your format again in its Settings window.
 | --- | --- |
 | Custom date/time format | Re-enter it in **Settings > Clock**, or pick a preset. Plain date/time tokens are supported; the list under **More…** beside the editor shows which |
 | Clock on every display | **Settings > Position > Displays**: **All displays** or **Primary display only** |
+| Date tooltip on the clock | On by default. **Settings > Clock**: **Show a tooltip** and **Tooltip format** |
 | Font size, light/dark clock | **Settings > Clock**: font size 6–24 pt. The clock takes the color of the taskbar; for another one, turn on **Custom background** |
 | Font and custom colors | **Settings > Clock**: **Font family**, **Bold**, **Italic**, **Custom text color** and **Custom background** |
 | Background tint | **Settings > Clock > Custom background**. The color is opaque |

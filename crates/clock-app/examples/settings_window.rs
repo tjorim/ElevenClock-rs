@@ -356,7 +356,8 @@ mod app {
             self.report.line(&format!(
                 "applied format={} size={} family={} bold={} italic={} align={:?} text={} background={} \
                  monitors={:?} left={} second={} cover={} notifications={} location={:?} pin={} \
-                 width={} offset={} vertical={} click={:?} view={:?} updates={} names={}",
+                 width={} offset={} vertical={} click={:?} view={:?} updates={} names={} tooltip={} \
+                 tooltip_format={}",
                 p.format.replace('\n', "\\n"),
                 p.font_size_pt,
                 p.font_family.as_deref().unwrap_or("system"),
@@ -379,6 +380,8 @@ mod app {
                 p.calendar_options.view,
                 p.update_check_enabled,
                 p.windows_date_names,
+                p.tooltip,
+                p.tooltip_format.replace('\n', "\\n"),
             ));
         }
         fn announcement_ended(&mut self) {

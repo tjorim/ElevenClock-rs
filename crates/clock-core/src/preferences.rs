@@ -328,7 +328,15 @@ pub struct Preferences {
     /// Write day, month and AM/PM names as the Windows regional format does.
     /// Off, they are English.
     pub windows_date_names: bool,
+    /// Show a tooltip while the pointer is over the clock.
+    pub tooltip: bool,
+    /// What the tooltip says, in the clock's format language. Kept while the
+    /// tooltip is off.
+    pub tooltip_format: String,
 }
+
+/// The tooltip's format unless the user chose another: the full date.
+pub const TOOLTIP_FORMAT: &str = "%A %-d %B %Y";
 
 /// Inclusive bounds for extra clock width, in 96-DPI pixels.
 pub const EXTRA_WIDTH_MAX: u16 = 200;
@@ -360,6 +368,8 @@ impl Default for Preferences {
             y_offset_dip: 0,
             pin_to_desktop: false,
             windows_date_names: false,
+            tooltip: true,
+            tooltip_format: TOOLTIP_FORMAT.into(),
         }
     }
 }
@@ -367,6 +377,7 @@ impl Default for Preferences {
 pub enum PreferencesError {
     FontSizeOutOfRange(i64),
     Format(FormatError),
+    TooltipFormat(FormatError),
     InvalidMonitors(String),
     InvalidTheme(String),
     InvalidAlignment(String),
@@ -382,6 +393,7 @@ impl fmt::Display for PreferencesError {
         match self {
             Self::FontSizeOutOfRange(_) => f.write_str("Font size must be between 6 and 24 pt."),
             Self::Format(e) => write!(f, "Invalid clock format: {e}"),
+            Self::TooltipFormat(e) => write!(f, "Invalid tooltip format: {e}"),
             Self::InvalidMonitors(_) => f.write_str("Unrecognized display selection."),
             Self::InvalidTheme(_) => f.write_str("Unrecognized theme."),
             Self::InvalidAlignment(_) => f.write_str("Unrecognized text alignment."),
@@ -406,6 +418,8 @@ impl std::error::Error for PreferencesError {}
 pub struct ValidatedPreferences {
     draft: Preferences,
     compiled: CompiledFormat,
+    /// Boxed to keep the reducer's events small.
+    tooltip: Box<CompiledFormat>,
 }
 /// A launch path as typed or pasted: trimmed, and without the quotes that
 /// Explorer's "Copy as path" puts around it.
@@ -439,6 +453,11 @@ impl Preferences {
         }
         let compiled = CompiledFormat::parse(&self.format).map_err(PreferencesError::Format)?;
         self.format = self.format.replace("\r\n", "\n");
+        // Checked while off too, so that turning it on cannot fail.
+        let tooltip = CompiledFormat::parse(&self.tooltip_format)
+            .map_err(PreferencesError::TooltipFormat)?
+            .into();
+        self.tooltip_format = self.tooltip_format.replace("\r\n", "\n");
         // Structural check only: existence on the machine is the settings layer's job.
         if let Some(family) = self.font_family.take() {
             let family = family.trim().to_owned();
@@ -467,6 +486,7 @@ impl Preferences {
         Ok(ValidatedPreferences {
             draft: self,
             compiled,
+            tooltip,
         })
     }
 }
@@ -481,11 +501,19 @@ impl ValidatedPreferences {
     /// value: whoever runs the clock adds them, when
     /// [`Self::windows_date_names`] asks for them.
     pub fn with_names(mut self, names: Names) -> Self {
-        self.compiled = self.compiled.with_names(names);
+        self.compiled = self.compiled.with_names(names.clone());
+        *self.tooltip = self.tooltip.as_ref().clone().with_names(names);
         self
     }
     pub fn windows_date_names(&self) -> bool {
         self.draft.windows_date_names
+    }
+    /// What the tooltip shows, with the clock's names; `None` while it is off.
+    pub fn tooltip(&self) -> Option<&CompiledFormat> {
+        self.draft.tooltip.then_some(&*self.tooltip)
+    }
+    pub fn tooltip_format_source(&self) -> &str {
+        &self.draft.tooltip_format
     }
     pub fn format_source(&self) -> &str {
         &self.draft.format

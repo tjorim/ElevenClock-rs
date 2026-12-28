@@ -265,6 +265,8 @@ pub use shell::{Observation, Placement};
 pub mod native;
 #[cfg(windows)]
 pub(crate) mod overlay_window;
+#[cfg(windows)]
+pub(crate) mod tooltip;
 
 /// Trailing-edge settle window: display changes arrive as several messages, and
 /// each discovery costs a helper process, so one refresh serves the whole burst.
@@ -401,6 +403,9 @@ pub trait Platform {
     }
     /// Tell the clock what a click does, for its screen-reader help text.
     fn set_click_action(&mut self, _action: &ClickAction) {}
+    /// What hovering over a clock shows, with the clock's names; `None` for no
+    /// tooltip.
+    fn set_tooltip(&mut self, _format: Option<&CompiledFormat>) {}
     /// What the discovery helpers did so far, for diagnostics.
     fn discovery_health(&self) -> Health {
         Health::default()
@@ -789,6 +794,7 @@ impl<P: Platform> Runtime<P> {
             Some(names) => preferences.with_names(names.clone()),
             None => preferences,
         };
+        platform.set_tooltip(preferences.tooltip());
         Self {
             windows_names,
             region_revision: 0,
@@ -943,6 +949,9 @@ impl<P: Platform> Runtime<P> {
         }
         if self.state().preferences().click_action() != preferences.click_action() {
             self.platform.set_click_action(preferences.click_action());
+        }
+        if self.state().preferences().tooltip() != preferences.tooltip() {
+            self.platform.set_tooltip(preferences.tooltip());
         }
         self.dispatch(Event::PreferencesApplied(preferences));
         self.reconcile_placement();
@@ -1261,6 +1270,9 @@ impl<P: Platform> Runtime<P> {
             Signal::TopologyChanged => {
                 self.announce_backdrop();
                 // Its position and scale may no longer be right.
+                if self.popup.is_some() {
+                    logging::log("calendar pop-up closed: the display layout changed");
+                }
                 self.close_popup();
                 self.unverified_retry.reset();
                 self.topology_changed();
@@ -1974,6 +1986,7 @@ impl<P: Platform> Runtime<P> {
         // The click that took the focus away may be the one on the clock that is
         // still on its way: it must not reopen what it just closed.
         if cause == CloseCause::FocusLost {
+            logging::log("calendar pop-up closed: it lost the focus");
             let now = self.platform.monotonic();
             self.activation.record(now);
         }
@@ -1993,11 +2006,15 @@ impl<P: Platform> Runtime<P> {
             self.state().overlay_state(popup.key),
             OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
         );
+        let moved = self.anchor(popup.key, popup.slot) != Some(popup.anchor);
         if !shown
             || *self.state().preferences().click_action() != ClickAction::AppCalendar
             || self.faults.contains_key(&popup.key)
-            || self.anchor(popup.key, popup.slot) != Some(popup.anchor)
+            || moved
         {
+            if moved {
+                logging::log("calendar pop-up closed: its clock moved");
+            }
             self.close_popup();
             return;
         }

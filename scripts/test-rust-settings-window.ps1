@@ -183,7 +183,7 @@ function Test-Keyboard {
         $before = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
         $order = @(Get-TabOrder)
         $context.observed.tabOrder = $order
-        foreach ($expected in 'Format', 'Use day and month names from Windows', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
+        foreach ($expected in 'Format', 'Use day and month names from Windows', 'Start from a preset', 'Insert hour', 'Show a tooltip', 'Tooltip format', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
             Assert-Check "Tab reaches $expected" ($order -contains $expected) ($order -join ' > ')
         }
         Assert-ExitLast $window $order 'Clock'
@@ -469,7 +469,21 @@ function Test-Names {
         Assert-Check 'the preview shows the names of Windows' $true (@(Find-Text $window 'Preview: *') -join ' | ')
         Capture $window 'regional-names' | Out-Null
         $applied = Invoke-Apply $window
-        Assert-Check 'the switch is applied' ($applied -like '* names=true') $applied
+        Assert-Check 'the switch is applied' ($applied -like '* names=true *') $applied
+        Assert-Check 'the tooltip is on with the full date' ($applied -clike '* tooltip=true tooltip_format=%A %-d %B %Y') $applied
+        Set-EditText $window 'Tooltip format' '%d %B'
+        $applied = Invoke-Apply $window
+        Assert-Check 'the tooltip format is applied' ($applied -clike '* tooltip=true tooltip_format=%d %B') $applied
+        Click-Element $window 'Show a tooltip'
+        Assert-Check 'an off tooltip has no format field' (![SettingsUi]::IsWindowVisible((Get-Edit $window 'Tooltip format')))
+        $applied = Invoke-Apply $window
+        Assert-Check 'turning the tooltip off is applied' ($applied -like '* tooltip=false *') $applied
+        Set-EditText $window 'Format' '%H:%M'
+        Wait-Ui { !(Find-Element $window $names) } 'the names switch to go when nothing writes names'
+        $applied = Invoke-Apply $window
+        Assert-Check 'a hidden names switch keeps its choice' ($applied -like '* names=true *') $applied
+        Set-EditText $window 'Format' '%A'
+        Wait-Ui { Find-Element $window $names } 'the names switch to come back'
         Press 'Escape'
         Assert-Closed $window 'Escape with Windows names'
     } finally { Stop-Settings $window }

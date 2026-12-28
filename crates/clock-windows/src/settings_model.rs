@@ -24,8 +24,8 @@ use crate::{
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
     FontColor, FormatError, FormatErrorKind, Monitors, Names, Preferences, PreferencesError,
-    TextAlignment, TextStyle, ThemeFileName, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX,
-    design::SharedDesign, format::PRESETS, theme::CustomTheme,
+    TOOLTIP_FORMAT, TextAlignment, TextStyle, ThemeFileName, ValidatedPreferences, X_OFFSET_MAX,
+    Y_OFFSET_MAX, design::SharedDesign, format::PRESETS, theme::CustomTheme,
 };
 use std::ops::Range;
 use time::OffsetDateTime;
@@ -158,6 +158,10 @@ pub struct Draft {
     pub pin_to_desktop: bool,
     /// Write day and month names as the Windows regional format does.
     pub windows_date_names: bool,
+    /// Show a tooltip on the clock.
+    pub tooltip: bool,
+    /// What it says; LF-separated like `format`.
+    pub tooltip_format: String,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -192,6 +196,8 @@ impl Draft {
             y_offset: preferences.y_offset_dip.to_string(),
             pin_to_desktop: preferences.pin_to_desktop,
             windows_date_names: preferences.windows_date_names,
+            tooltip: preferences.tooltip,
+            tooltip_format: preferences.tooltip_format.replace("\r\n", "\n"),
         }
     }
     /// Whether these choices can leave the Windows clock's place without a clock,
@@ -253,6 +259,14 @@ impl Draft {
             y_offset_dip: self.y_offset().ok()?,
             pin_to_desktop: self.pin_to_desktop,
             windows_date_names: self.windows_date_names,
+            tooltip: self.tooltip,
+            // Its field is not shown while off, so a mistake left in it must not
+            // hold up Apply.
+            tooltip_format: if self.tooltip || CompiledFormat::parse(&self.tooltip_format).is_ok() {
+                self.tooltip_format.clone()
+            } else {
+                TOOLTIP_FORMAT.into()
+            },
         })
     }
     /// The format as the clock would run it, with the names it would write.
@@ -301,6 +315,8 @@ impl Draft {
             }
             && self.pin_to_desktop == other.pin_to_desktop
             && self.windows_date_names == other.windows_date_names
+            && self.tooltip == other.tooltip
+            && self.tooltip_format == other.tooltip_format
     }
 }
 
@@ -381,6 +397,7 @@ pub struct FormatProblem {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Field {
     Format,
+    TooltipFormat,
     FontSize,
     FontFamily,
     ClickPath,
@@ -391,6 +408,8 @@ pub enum Field {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Problems {
     pub format: Option<FormatProblem>,
+    /// Only while the tooltip is on.
+    pub tooltip_format: Option<FormatProblem>,
     pub font: Option<String>,
     /// The typed family is not installed on this machine.
     pub font_family: Option<String>,
@@ -405,6 +424,7 @@ pub struct Problems {
 impl Problems {
     pub fn is_empty(&self) -> bool {
         self.format.is_none()
+            && self.tooltip_format.is_none()
             && self.font.is_none()
             && self.font_family.is_none()
             && self.click_path.is_none()
@@ -421,6 +441,8 @@ impl Problems {
             Some(Field::FontSize)
         } else if self.font_family.is_some() {
             Some(Field::FontFamily)
+        } else if self.tooltip_format.is_some() {
+            Some(Field::TooltipFormat)
         } else if self.click_path.is_some() {
             Some(Field::ClickPath)
         } else if self.extra_width.is_some() {
@@ -514,6 +536,12 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_windows_date_names(&mut self, enabled: bool) {
         self.draft.windows_date_names = enabled;
+    }
+    pub fn set_tooltip(&mut self, enabled: bool) {
+        self.draft.tooltip = enabled;
+    }
+    pub fn set_tooltip_format(&mut self, text: &str) {
+        self.draft.tooltip_format = text.replace("\r\n", "\n");
     }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
@@ -720,6 +748,11 @@ impl<S: PreferencesStore> SettingsController<S> {
         let compiled = self.draft.compile(layout);
         if let Err(error) = &compiled {
             problems.format = Some(format_problem(&self.draft.format, error));
+        }
+        if self.draft.tooltip
+            && let Err(error) = CompiledFormat::parse(&self.draft.tooltip_format)
+        {
+            problems.tooltip_format = Some(format_problem(&self.draft.tooltip_format, &error));
         }
         if let (Ok(format), Ok(font_pt), Ok(extra_width), Ok(x_offset), Ok(y_offset)) =
             (&compiled, &font, &extra_width, &x_offset, &y_offset)
@@ -1957,5 +1990,40 @@ mod tests {
         assert!(!c.draft().windows_date_names);
         c.discard();
         assert!(c.draft().windows_date_names);
+    }
+
+    #[test]
+    fn a_tooltip_format_is_checked_only_while_the_tooltip_is_on() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        c.set_tooltip_format("%A\r\n%Q");
+        assert!(c.is_dirty());
+        let problems = c.evaluate(&mut layout, now());
+        assert_eq!(problems.first(), Some(Field::TooltipFormat));
+        let selection = problems.tooltip_format.unwrap().selection.unwrap();
+        assert_eq!(selection, 4..6, "in the edit control's CRLF text");
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Invalid
+        ));
+
+        // Its field is hidden while off, so it must not hold up Apply.
+        c.set_tooltip(false);
+        assert!(c.evaluate(&mut layout, now()).is_empty());
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert!(applied.tooltip().is_none());
+        assert_eq!(applied.tooltip_format_source(), TOOLTIP_FORMAT);
+
+        c.set_tooltip(true);
+        c.set_tooltip_format("%Y-%m-%d");
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("not applied");
+        };
+        assert_eq!(applied.tooltip_format_source(), "%Y-%m-%d");
+        c.reset_to_defaults();
+        assert!(c.draft().tooltip);
+        assert_eq!(c.draft().tooltip_format, TOOLTIP_FORMAT);
     }
 }

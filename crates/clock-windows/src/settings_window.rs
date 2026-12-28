@@ -82,6 +82,9 @@ pub enum Id {
     FormatMessage,
     /// Day and month names follow the Windows regional format.
     WindowsNames,
+    Tooltip,
+    TooltipFormat,
+    TooltipMessage,
     StartFrom,
     /// One of `FORMAT_PARTS`.
     Insert(u8),

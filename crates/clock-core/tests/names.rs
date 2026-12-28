@@ -105,13 +105,18 @@ fn a_picked_day_uses_the_same_names_and_rule() {
 }
 
 #[test]
-fn a_region_without_am_and_pm_shows_nothing_for_them() {
-    let names = names(|which| match which {
-        DateName::Am | DateName::Pm => Some(String::new()),
-        other => tagged(other),
-    });
-    assert_eq!(lines("%H:%M %p", &names), ["14:05 "]);
-    assert_eq!(lines("%p", &names), [""]);
+fn a_region_without_am_and_pm_shows_the_english_ones() {
+    let names_with = |pm: &'static str| {
+        names(move |which| match which {
+            DateName::Am => Some(String::new()),
+            DateName::Pm => Some(pm.into()),
+            other => tagged(other),
+        })
+    };
+    assert_eq!(lines("%I:%M %p", &names_with("")), ["02:05 PM"]);
+    // One of the two still tells them apart, so it is taken as it is.
+    let one = names_with("em");
+    assert_eq!((one.am_pm(0), one.am_pm(12)), ("", "em"));
 }
 
 #[test]
@@ -175,4 +180,46 @@ fn other_names_make_another_format_and_other_preferences() {
     let named = preferences.clone().with_names(names(tagged));
     assert_ne!(preferences, named);
     assert_eq!(preferences.draft(), named.draft(), "names are not saved");
+}
+
+#[test]
+fn the_tooltip_writes_the_clocks_names_and_can_be_turned_off() {
+    let preferences = Preferences::default().validate().unwrap();
+    let text = |preferences: &clock_core::ValidatedPreferences| {
+        preferences
+            .tooltip()
+            .map(|format| format.render(monday()).unwrap().lines)
+    };
+    let english = text(&preferences).unwrap();
+    assert!(english[0].starts_with("Monday "), "{english:?}");
+    let named = preferences.with_names(names(tagged));
+    assert_eq!(*named.tooltip().unwrap().names(), names(tagged));
+    assert_ne!(text(&named).unwrap(), english);
+
+    let off = Preferences {
+        tooltip: false,
+        ..Preferences::default()
+    };
+    assert_eq!(text(&off.validate().unwrap()), None);
+    // Checked while off too, so that turning it on cannot fail.
+    let broken = Preferences {
+        tooltip: false,
+        tooltip_format: "%Q".into(),
+        ..Preferences::default()
+    };
+    assert!(matches!(
+        broken.validate(),
+        Err(clock_core::PreferencesError::TooltipFormat(_))
+    ));
+}
+
+#[test]
+fn a_format_says_whether_it_writes_names() {
+    let writes = |format: &str| CompiledFormat::parse(format).unwrap().writes_names();
+    for format in ["%a", "%A", "%b", "%B", "%p", "%H:%M\n%-d %b"] {
+        assert!(writes(format), "{format}");
+    }
+    for format in ["%H:%M", "%d/%m/%Y", "%%a %%B", "Week %V.%u"] {
+        assert!(!writes(format), "{format}");
+    }
 }

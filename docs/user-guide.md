@@ -88,9 +88,19 @@ On the website you can also
 drag into order, and try the calendar and its colors.
 
 Day and month names are in English. For those of your Windows regional format, turn on
-**Use day and month names from Windows**, below the format. The clock, the preview and the
-ElevenClock calendar then use them, also in what you copy from the calendar. The rest of
-the app stays in English.
+**Use day and month names from Windows**, below the format. The clock, the preview, the
+tooltip and the ElevenClock calendar then use them, also in what you copy from the calendar.
+The rest of the app stays in English. The switch is there only when something shows such
+names: your format or your tooltip format has a day or month name or AM/PM, or a click
+opens the ElevenClock calendar.
+
+## The tooltip
+
+Point at your clock and a tooltip shows the full date, such as *Tuesday 13 October 2026*.
+
+In Settings, on the **Clock** page, you can change what it says under **Tooltip format**.
+Write it like the format above; press **Enter** for a second line. To have no tooltip, turn
+off **Show a tooltip**. A share link does not change the tooltip.
 
 ## Change the look
 

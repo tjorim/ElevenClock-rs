@@ -14,6 +14,7 @@ use super::{
     content_layout,
     overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH, Strip},
     shell::{covers_monitor, is_click_through},
+    tooltip,
 };
 use crate::bindings::*;
 use crate::{
@@ -43,8 +44,8 @@ use crate::{
     ui_guard, whats_new,
 };
 use clock_core::{
-    ClickAction, ClockText, Names, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot,
-    TextStyle, ValidatedPreferences,
+    ClickAction, ClockText, CompiledFormat, Names, PhysicalRect, ShellGeneration, TaskbarKey,
+    TaskbarSnapshot, TextStyle, ValidatedPreferences,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -266,6 +267,14 @@ impl NativePlatform {
         };
         (valid && is_taskbar_class(hwnd) && self.shell.is_some_and(|s| s.pid == pid))
             .then_some(hwnd)
+    }
+
+    /// Before a menu or calendar opens, however it was asked for.
+    fn dismiss_tooltips(&self) {
+        self.overlays
+            .values()
+            .flat_map(OverlayGroup::windows)
+            .for_each(Overlay::dismiss_tooltip);
     }
 
     /// The overlay a click or UIA Invoke named, if it still exists. Window ids are
@@ -624,6 +633,10 @@ impl Platform for NativePlatform {
     fn set_click_action(&mut self, action: &ClickAction) {
         crate::accessibility::set_help_text(click_help(action));
     }
+    fn set_tooltip(&mut self, format: Option<&CompiledFormat>) {
+        self.dismiss_tooltips();
+        tooltip::set_format(format);
+    }
     fn font_family_exists(&mut self, family: &str) -> bool {
         crate::render::font_family_exists(family)
     }
@@ -740,6 +753,11 @@ impl Platform for NativePlatform {
                     .for_each(|(_, clock)| clock.remember_text(text));
             }
             rebuilt.colors = group.colors;
+            if let Some(state) = &self.paint_state {
+                rebuilt
+                    .windows_mut()
+                    .for_each(|overlay| overlay.dress_tooltip(state.appearance));
+            }
             *group = rebuilt;
             return Ok(());
         }
@@ -763,6 +781,9 @@ impl Platform for NativePlatform {
                 .map_err(error)?;
                 if let Some(text) = &group.clock.last_text {
                     second.remember_text(text);
+                }
+                if let Some(state) = &self.paint_state {
+                    second.dress_tooltip(state.appearance);
                 }
                 group.second = Some(second);
             }
@@ -808,6 +829,9 @@ impl Platform for NativePlatform {
             return PaintResult::Failed(format!("restore: {error}"));
         }
         group.colors = context.colors;
+        group
+            .windows_mut()
+            .for_each(|overlay| overlay.dress_tooltip(context.appearance));
         let (palette, edge) = theme::taskbar_palette(context.appearance, context.colors);
         if let Some(cover) = &mut group.cover {
             match cover.fill(&self.renderer, palette, edge.filter(|_| !vertical)) {
@@ -890,9 +914,11 @@ impl Platform for NativePlatform {
     }
     fn open_calendar(&mut self, _key: TaskbarKey) -> CalendarOutcome {
         // One keystroke batch on the UI thread, no COM, no retry (hosted-desktop evidence).
+        self.dismiss_tooltips();
         interaction::send_win_n()
     }
     fn open_popup(&mut self, anchor: PhysicalRect, look: &PopupLook) -> Result<(), String> {
+        self.dismiss_tooltips();
         // Its window class is registered per pop-up, so the old one goes first.
         self.popup = None;
         self.popup_theme = OpeningTheme::default();
@@ -913,6 +939,7 @@ impl Platform for NativePlatform {
             logging::log("calendar pop-up opened without the keyboard: Windows refused the focus");
         }
         self.popup = Some(popup);
+        tooltip::set_suppressed(true);
         Ok(())
     }
     fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
@@ -935,6 +962,7 @@ impl Platform for NativePlatform {
     }
     fn close_popup(&mut self) {
         self.popup = None;
+        tooltip::set_suppressed(false);
     }
     fn launch_program(&mut self, path: &str) -> bool {
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
@@ -961,6 +989,7 @@ impl Platform for NativePlatform {
         let news = self
             .update_announced
             .then(|| format!("What's new in {}", whats_new::NOTES_VERSION));
+        self.dismiss_tooltips();
         interaction::show_menu(self.host, anchor, paused, news.as_deref())
     }
     fn open_settings(&mut self) {
