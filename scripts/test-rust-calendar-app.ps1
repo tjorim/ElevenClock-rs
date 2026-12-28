@@ -192,6 +192,8 @@ function Start-App([string]$Theme = '') {
         version = 14; format = "%H:%M`n%g%V.%u"; monitors = 'primary'; font_size_pt = 9; theme = 'system'
         first_run_completed = $true; update_check_enabled = $false; bold = $false; italic = $false
         cover_notifications = $false; cover_windows_clock = $false; app_calendar = $true
+        # No banner or notification of an update, which would appear where the calendar does.
+        last_seen_version = '999.0.0'; last_notified_notes_version = '999.0.0'
     }
     if ($Theme) { $document.calendar_theme = $Theme }
     [IO.File]::WriteAllText($preferences, ($document | ConvertTo-Json -Compress))

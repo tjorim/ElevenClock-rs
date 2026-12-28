@@ -586,17 +586,18 @@ try {
     foreach ($case in @(@('month', 'comfortable'), @('month', 'large'), @('side-by-side', 'comfortable'),
             @('continuous', 'comfortable'), @('stacked', 'comfortable'))) {
         $view, $spacing = $case
-        $name = "$Percent-$view-$spacing"
-        Invoke-Scenario "scale $name" {
+        # Not $name: Invoke-Scenario has a parameter of that name.
+        $id = "$Percent-$view-$spacing"
+        Invoke-Scenario "scale $id" {
             $scale = $Percent / 100
             $parts = Get-Expected $view $spacing $false $scale
-            $run = Open-Calendar "scale-$name" @('--no-dismiss', '--view', $view, '--spacing', $spacing)
+            $run = Open-Calendar "scale-$id" @('--no-dismiss', '--view', $view, '--spacing', $spacing)
             $dpi = [CalendarEvidence]::GetDpiForWindow($run.Window)
-            Assert-Check "$name has the DPI of $Percent%" ($dpi -eq $Percent * 96 / 100) "$dpi"
-            Assert-Placed $run $parts $name
-            Assert-Painted $run 'dark' '' $parts "scale-$name"
+            Assert-Check "$id has the DPI of $Percent%" ($dpi -eq $Percent * 96 / 100) "$dpi"
+            Assert-Placed $run $parts $id
+            Assert-Painted $run 'dark' '' $parts "scale-$id"
             $rect = Get-WindowRectangle $run.Window
-            $context.results[$name] = [ordered]@{ window = "$($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom)"; expected = "$($parts.width)x$($parts.height) at $scale" }
+            $context.results[$id] = [ordered]@{ window = "$($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom)"; expected = "$($parts.width)x$($parts.height) at $scale" }
         }
     }
 
