@@ -10,7 +10,7 @@ param(
     # Explorer (a restart while the calendar is open) and AutoHide are checks. Clock
     # checks the calendar at the display scale that the caller has set.
     [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock')]
-    [string[]]$Part = @('Timing', 'HighContrast', 'AutoHide', 'Explorer'),
+    [string[]]$Part = @('AutoHide', 'Timing', 'HighContrast', 'Explorer'),
     [int]$Percent = 100,
     [string]$OutputDirectory = 'native-evidence/calendar-app',
     # Starts of the app for the timing, and openings of each after the first.
@@ -74,8 +74,10 @@ public static class CalendarApp {
         var data = new Appbar { Size = (uint)Marshal.SizeOf(typeof(Appbar)) };
         return SHAppBarMessage(4, ref data).ToUInt32();
     }
+    // Only the auto-hide bit: with the old always-on-top bit beside it, Windows reports
+    // auto-hide as on and the taskbar stays.
     public static void TaskbarState(uint state) {
-        var data = new Appbar { Size = (uint)Marshal.SizeOf(typeof(Appbar)), Window = FindWindowW("Shell_TrayWnd", null), Param = new IntPtr(state) };
+        var data = new Appbar { Size = (uint)Marshal.SizeOf(typeof(Appbar)), Window = FindWindowW("Shell_TrayWnd", null), Param = new IntPtr(state & 1) };
         SHAppBarMessage(10, ref data);
     }
     public static HighContrast ReadContrast() {
@@ -400,6 +402,7 @@ function Test-AutoHide {
         $x, $y = Find-Clock $app
         [CalendarApp]::TaskbarState($original -bor 1)
         if (([CalendarApp]::TaskbarState() -band 1) -eq 0) { throw 'Auto-hide did not turn on' }
+        Write-Host "Taskbar state $original, now $([CalendarApp]::TaskbarState())"
         Start-Sleep -Seconds 3
         function Show-Taskbar {
             [CalendarApp]::Move($x, $screen.Bottom - 1)
@@ -446,7 +449,7 @@ function Test-AutoHide {
     } finally {
         [CalendarApp]::TaskbarState($original)
         [CalendarApp]::Move([int]($screen.Width / 2), [int]($screen.Height / 3))
-        Assert-Check 'the auto-hide setting is restored' ([CalendarApp]::TaskbarState() -eq $original) "$([CalendarApp]::TaskbarState())"
+        Assert-Check 'the auto-hide setting is restored' (([CalendarApp]::TaskbarState() -band 1) -eq ($original -band 1)) "$([CalendarApp]::TaskbarState())"
     }
 }
 
@@ -467,8 +470,9 @@ function Get-PlainWindowTimes {
         $null = $form.Handle
         $before = [CalendarApp]::Pixel(506, 470)
         $watch = [Diagnostics.Stopwatch]::StartNew()
-        $form.Show(); $form.Update()
-        [math]::Round([CalendarApp]::WaitForChange(506, 470, $before, $watch, 2000), 1)
+        $form.Show(); [Windows.Forms.Application]::DoEvents()
+        $shown = [CalendarApp]::WaitForChange(506, 470, $before, $watch, 1000)
+        if ($shown -lt 0) { Capture-Desktop "plain-window-$repeat" } else { [math]::Round($shown, 1) }
         $form.Dispose()
         Start-Sleep -Milliseconds 400
     }
@@ -515,7 +519,7 @@ function Test-Timing {
         $table += "| $($row[0]) | $(Get-Summary $first $row[1]) | $(Get-Summary $again $row[1]) |"
     }
     $sorted = @($plain | Sort-Object)
-    $table += '', "For comparison, a plain window filled with one color is on the screen after $($sorted[3]) ms ($($sorted[0]) to $($sorted[-1])) on this machine. Reading the screen can add up to one refresh to both."
+    if ($sorted.Count) { $table += '', "For comparison, a plain window filled with one color is on the screen after $($sorted[[int][Math]::Floor($sorted.Count / 2)]) ms ($($sorted[0]) to $($sorted[-1])) on this machine. Reading the screen can add up to one refresh to both." }
     $table | Set-Content -Encoding utf8 (Join-Path $output 'timing.md')
     if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content $env:GITHUB_STEP_SUMMARY }
     $table | Write-Host
