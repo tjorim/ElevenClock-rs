@@ -169,8 +169,8 @@ In the calendar:
 
 - Select a day to see it in your own format. **Copy**, or **Ctrl+C**, copies it. Lines
   that show a time are left out; if nothing is left, you get the ISO week date.
-- Turn the mouse wheel or use the arrow buttons to look at another month. The day you
-  selected stays selected.
+- Turn the mouse wheel, swipe on the touchpad or use the arrow buttons to look at another
+  month. The day you selected stays selected.
 - The arrow keys move to another day, **Page Up** and **Page Down** to another month.
 - Press **Today**, or **T**, to go back to today. **Esc** closes the calendar.
 

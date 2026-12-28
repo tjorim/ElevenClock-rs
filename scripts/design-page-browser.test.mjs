@@ -5,16 +5,24 @@ import { createWheel } from '../site/src/scripts/calendar-view.js';
 import { templateLinks } from '../site/src/scripts/template.js';
 import { runInBrowser, siteScript } from './headless-browser.mjs';
 
-test('one notch of the wheel is one month, and a touchpad adds up to one', () => {
+test('one notch of the wheel is one month, and so is a swipe on a touchpad', () => {
   const turn = createWheel();
-  const pixels = deltaY => turn({ deltaY, deltaMode: 0 });
+  let now = 0;
+  const pixels = (deltaY, extra) => turn({ deltaY, deltaMode: 0, timeStamp: now, ...extra });
   // A mouse, whatever size the browser gives a notch.
-  assert.deepEqual([pixels(100), pixels(-100), pixels(53), pixels(150), pixels(400)], [1, -1, 1, 1, 4]);
-  assert.equal(turn({ deltaY: 3, deltaMode: 1 }), 1);
-  // A touchpad: small parts, and turning back drops what was left.
-  assert.deepEqual([40, 40, 19].map(pixels), [0, 0, 0]);
-  assert.equal(pixels(1), 1);
-  assert.deepEqual([40, -40, -40, -20].map(pixels), [0, 0, 0, -1]);
+  assert.deepEqual([100, -100, 53, 150, 400].map(delta => pixels(delta)), [1, -1, 1, 1, 4]);
+  assert.equal(turn({ deltaY: 3, deltaMode: 1, timeStamp: now }), 1);
+  // A touchpad: however far a swipe coasts, and again for the next one.
+  const swipe = (sign, first = 4) => [first, 18, 45, 90, 120, 110, 80, 60, 45, 33, 25, 18, 13, 9, 6, 4, 2, 1]
+    .reduce((months, part) => {
+      now += 16;
+      return months + pixels(sign * part, { wheelDeltaY: -3 * sign * part });
+    }, 0);
+  now = 1000;
+  assert.deepEqual([swipe(1), swipe(1), swipe(-1), swipe(-1, 70)], [1, 1, -1, -1]);
+  // A touch moves nothing.
+  now = 5000;
+  assert.deepEqual([5, 10, 5].map(delta => pixels(delta)), [0, 0, 0]);
 });
 
 // The result of checks that run in the page.

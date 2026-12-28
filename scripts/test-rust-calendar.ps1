@@ -743,7 +743,7 @@ try {
             Assert-Closed $run 'three months close with exit code 0' 'keys and clicks across months select the expected date' '2026-10-31'
         }
     }
-    # A notch is a month, away from the user the previous one; parts of a notch add up.
+    # A notch is a month, away from the user the previous one; so is a swipe on a touchpad.
     Invoke-Scenario 'wheel' {
         $run = Open-Calendar 'wheel' @('--no-dismiss')
         Start-Sleep -Milliseconds 500
@@ -753,10 +753,12 @@ try {
         Send-Wheel $run 120
         Send-Wheel $run 120
         Assert-Month $run 'two notches away are two months back' 'November 2026'
-        Send-Wheel $run -60
-        Assert-Month $run 'half a notch moves nothing' 'November 2026'
-        Send-Wheel $run -60
-        Assert-Month $run 'two halves are a notch' 'December 2026'
+        # Small parts, as a touchpad sends them, until a swipe is far enough.
+        Send-Wheel $run -30
+        Assert-Month $run 'a touch moves nothing' 'November 2026'
+        Send-Wheel $run -30
+        Assert-Month $run 'a swipe is a month' 'December 2026'
+        Start-Sleep -Milliseconds 300
         Send-Wheel $run -240
         Assert-Month $run 'two notches in one message move two months' 'February 2027'
         # From 27 February, the same day of the month on screen.
