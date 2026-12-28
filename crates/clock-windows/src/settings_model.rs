@@ -255,7 +255,6 @@ impl Draft {
             windows_date_names: self.windows_date_names,
         })
     }
-    /// Same effective values; "09" and "9" are the same font size.
     /// The format as the clock would run it, with the names it would write.
     fn compile(&self, layout: &mut dyn LayoutCheck) -> Result<CompiledFormat, FormatError> {
         let format = CompiledFormat::parse(&self.format)?;
@@ -265,6 +264,7 @@ impl Draft {
             format
         })
     }
+    /// Same effective values; "09" and "9" are the same font size.
     fn same_as(&self, other: &Draft) -> bool {
         self.update_check_enabled == other.update_check_enabled
             && self.format == other.format
@@ -943,7 +943,7 @@ mod tests {
         themes_saved: Vec<String>,
         themes_removed: Vec<String>,
         theme_error: Option<ThemeError>,
-        /// The previews rendered with Windows' names, as measured.
+        /// How often Windows' names were asked for.
         name_reads: u32,
     }
     impl LayoutCheck for FakeLayout {
