@@ -77,6 +77,17 @@ must keep forwarding (`site/lib/moved.mjs`). Write links the way GitHub resolves
 Check with `pnpm install --frozen-lockfile && pnpm test && pnpm run build && pnpm run
 check:site`; the rest is in [website development](../site/README.md).
 
+### Screenshots
+
+The pictures in `docs/design/images` come from the release app on Windows 11. To take them
+again, run the **Documentation screenshots** workflow by hand
+([`screenshots.yml`](../.github/workflows/screenshots.yml)); for a release, give the version
+that the app should show. Download the `documentation-screenshots` artifact, look at every
+picture and copy the folders in `screenshots/` over `docs/design/images/`. The script
+([`capture-docs-screenshots.ps1`](../scripts/capture-docs-screenshots.ps1)) fixes the sizes;
+when one changes, change it on the website's landing page too. The pictures show the date
+of the run.
+
 ## Boundaries and ownership
 
 Dependencies go app → windows → core and app → core; the launcher
