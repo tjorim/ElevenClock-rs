@@ -41,23 +41,44 @@ function button(className, text) {
   return element;
 }
 
-// A precision touchpad sends a notch in small parts; a mouse wheel sends each in
-// one event, of a size that depends on the browser and the system.
-const WHEEL = { pixels: 100, lines: 3, smallestNotch: 50, largestNotch: 200 };
+// Turns the wheel into months, as MonthWheel in the app does: each notch of a mouse
+// is one, and so is a whole swipe on a touchpad, which sends many small parts and
+// goes on after the fingers have left it. The size of a notch depends on the browser
+// and the system.
+const WHEEL = { pixels: 100, lines: 3, smallestNotch: 50, largestNotch: 200, swipe: 50, pause: 150 };
 
 export function createWheel() {
-  let part = 0;
+  let part = 0, last = -Infinity, moved = null, direction = 0;
   // Months to move for one event: negative for earlier ones.
   return event => {
     const delta = event.deltaMode === 0 ? event.deltaY : event.deltaY * WHEEL.pixels / (event.deltaMode === 1 ? WHEEL.lines : 1);
-    if (Math.sign(delta) === -Math.sign(part)) part = 0;
-    if (Math.abs(delta) >= WHEEL.smallestNotch && Math.abs(delta) < WHEEL.largestNotch) {
+    if (!delta) return 0;
+    const size = Math.abs(delta), sign = Math.sign(delta), now = event.timeStamp;
+    const swiping = now - last < WHEEL.pause;
+    // Where the browser tells, a notch is 120.
+    if (!swiping && size >= WHEEL.smallestNotch && (event.wheelDeltaY ?? 0) % 120 === 0) {
       part = 0;
-      return Math.sign(delta);
+      moved = null;
+      return size < WHEEL.largestNotch ? sign : Math.trunc(delta / WHEEL.pixels);
     }
-    const total = part + delta;
-    part = total % WHEEL.pixels;
-    return Math.trunc(total / WHEEL.pixels) || 0;
+    last = now;
+    if (sign !== direction) {
+      direction = sign;
+      part = 0;
+      moved = null;
+    }
+    // What coasts only gets slower: a clear rise is the next swipe. The fingers may
+    // still be gaining speed right after the month moved.
+    if (moved && swiping && (now - moved.at < WHEEL.pause || size < moved.least * 3 + 10)) {
+      moved.least = Math.min(moved.least, size);
+      return 0;
+    }
+    moved = null;
+    part += delta;
+    if (Math.abs(part) < WHEEL.swipe) return 0;
+    part = 0;
+    moved = { at: now, least: size };
+    return sign;
   };
 }
 
@@ -391,7 +412,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     }
   });
 
-  // One notch over the calendar moves one month. A scroll of the page that only
+  // One notch or swipe over the calendar moves one month. A scroll of the page that only
   // passes over it stays with the page.
   const turn = createWheel();
   let pageScrolled = -Infinity;

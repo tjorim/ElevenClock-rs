@@ -7,8 +7,8 @@
 //! acts on them outside the callback, and a panic never unwinds across FFI.
 use super::{
     CalendarColors, CalendarLayout, ClientRect, CloseCause, DayLine, Focus, HitTarget, Key,
-    POPUP_GAP_DIP, PopupOutcome, calendar_fonts, handle_click, handle_key, handle_wheel,
-    header_title, place_popup,
+    MonthWheel, POPUP_GAP_DIP, PopupOutcome, calendar_fonts, handle_click, handle_key,
+    handle_wheel, header_title, place_popup,
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
     span_labels,
     themes::CalendarStyle,
@@ -25,10 +25,7 @@ use crate::{
     },
     support::WindowsClipboard,
     theme::Rgb,
-    ui::{
-        Wheel,
-        native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
-    },
+    ui::native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, Names, PhysicalRect,
@@ -42,6 +39,7 @@ use std::{
     marker::PhantomData,
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 use time::Date;
 use windows_core::{PCWSTR, w};
@@ -65,7 +63,7 @@ enum PopupEvent {
     MouseUp { x: i32, y: i32 },
     CancelPress,
     KeyDown { key: Key, shift_or_ctrl: bool },
-    Wheel { delta: i32 },
+    Wheel { delta: i32, at: Instant },
     Automation(Action),
     FocusGained,
     Deactivated,
@@ -1286,8 +1284,7 @@ pub struct CalendarPopup {
     keys: bool,
     /// Where the pointer is, while it is over the window.
     pointer: Option<(i32, i32)>,
-    /// What is left of a wheel notch.
-    wheel: Wheel,
+    wheel: MonthWheel,
     focused: bool,
     /// Whether the window has the keyboard now.
     active: bool,
@@ -1490,7 +1487,7 @@ impl CalendarPopup {
             focus: input.focus,
             keys: input.keys,
             pointer: None,
-            wheel: Wheel::default(),
+            wheel: MonthWheel::default(),
             focused,
             active,
             dismiss_on_focus_loss,
@@ -1701,9 +1698,9 @@ impl CalendarPopup {
                         PopupOutcome::Ignored => {}
                     }
                 }
-                PopupEvent::Wheel { delta } => {
+                PopupEvent::Wheel { delta, at } => {
                     need_paint |= std::mem::take(&mut self.keys);
-                    let months = self.wheel.turn(delta);
+                    let months = self.wheel.turn(delta, at);
                     if handle_wheel(&mut self.state, months) == PopupOutcome::Repaint {
                         // A button held down is no longer on the day it was.
                         self.pressed = None;
@@ -1939,7 +1936,10 @@ unsafe fn window_proc_body(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> 
             // may give screen coordinates; only the turn is used.
             WM_MOUSEWHEEL => {
                 let delta = i32::from((wp >> 16) as u16 as i16);
-                push_event(PopupEvent::Wheel { delta });
+                push_event(PopupEvent::Wheel {
+                    delta,
+                    at: Instant::now(),
+                });
                 wake(hwnd);
                 0
             }
@@ -2148,7 +2148,7 @@ mod tests {
             );
             assert_eq!(popup.state().view(), fits.options.view);
             assert_eq!(popup.bounds().height(), fits.size.height);
-            // Half a notch towards the user twice: one month on.
+            // A swipe in two parts, scrolling on: one month.
             let month = popup.state().shown();
             for _ in 0..2 {
                 // SAFETY: a message to our own window on its thread.

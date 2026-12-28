@@ -80,7 +80,7 @@ The script cannot see timer-wake or discovery rates.
   and checks that one month is shown beside an anchor that leaves no room on any display.
   Where a view fits, it reads its grids and uses clicks across months, keys side by side
   and buttons and the wheel in the tall views. It turns the wheel over one month, in whole
-  and half notches. The time to open each view is recorded. A second job opens each view at
+  notches and in small parts. The time to open each view is recorded. A second job opens each view at
   150% and 200% display scaling, and with the real release app opens the calendar from
   the clock at those scales, in Windows high contrast (checking its system colors), with
   an auto-hide taskbar and again after an Explorer restart closed it; it records the time
