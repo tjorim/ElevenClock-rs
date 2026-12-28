@@ -21,6 +21,7 @@ use crate::{
     template_protocol::{Links, should_offer},
     templates::SavedTemplate,
     theme::{Rgb, SystemAppearance, TaskbarColors, clock_palette},
+    time_zone::Zone,
     update_check::UpdateAccess,
     whats_new,
 };
@@ -67,6 +68,8 @@ pub enum Open {
 pub trait Host: ApplyHost {
     /// The local time now.
     fn now(&mut self) -> OffsetDateTime;
+    /// The zones Windows knows, in its order.
+    fn time_zones(&mut self) -> Vec<Zone>;
     /// The installed font families, for the font list.
     fn font_families(&mut self) -> Vec<String>;
     /// The colors and clock size of the taskbar by the window; see
@@ -187,6 +190,11 @@ pub struct Session<S> {
     /// not come and go while a token is typed.
     format_writes_names: bool,
     tooltip_writes_names: bool,
+    /// The same for a part of the second zone.
+    format_uses_zone: bool,
+    tooltip_uses_zone: bool,
+    /// The zones of this PC, read when a format first asks for one.
+    zones: Option<Vec<Zone>>,
     welcome: bool,
     environment: Environment,
     families: Vec<String>,
@@ -214,6 +222,7 @@ pub struct Session<S> {
     refresh: Option<(RefreshWatch, Instant)>,
 }
 
+const CHOOSE_ZONE: &str = "Choose a time zone";
 const SYSTEM_FONT: &str = "System font";
 const CUSTOM_FORMAT: &str = "Custom format";
 const NO_SAVED: &str = "None saved yet";
@@ -249,6 +258,9 @@ impl<S: PreferencesStore> Session<S> {
             shown: None,
             format_writes_names: false,
             tooltip_writes_names: false,
+            format_uses_zone: false,
+            tooltip_uses_zone: false,
+            zones: None,
             environment: Environment::unknown(),
             families: Vec::new(),
             typed: TypeAhead::default(),
@@ -405,13 +417,25 @@ impl<S: PreferencesStore> Session<S> {
     /// Look at the draft again. Nothing else measures or renders it.
     pub fn evaluate(&mut self, host: &mut dyn Host) {
         let draft = self.controller.draft();
-        for (format, writes) in [
-            (&draft.format, &mut self.format_writes_names),
-            (&draft.tooltip_format, &mut self.tooltip_writes_names),
+        for (format, writes, zone) in [
+            (
+                &draft.format,
+                &mut self.format_writes_names,
+                &mut self.format_uses_zone,
+            ),
+            (
+                &draft.tooltip_format,
+                &mut self.tooltip_writes_names,
+                &mut self.tooltip_uses_zone,
+            ),
         ] {
             if let Ok(format) = CompiledFormat::parse(format) {
                 *writes = format.writes_names();
+                *zone = format.uses_second_zone();
             }
+        }
+        if self.zone_applies() && self.zones.is_none() {
+            self.zones = Some(host.time_zones());
         }
         let now = host.now();
         self.problems = self.controller.evaluate(host, now);
@@ -502,6 +526,38 @@ impl<S: PreferencesStore> Session<S> {
         )
     }
 
+    /// Whether the picker of the second zone is shown.
+    fn zone_applies(&self) -> bool {
+        self.format_uses_zone || self.controller.draft().tooltip && self.tooltip_uses_zone
+    }
+
+    fn zone_choices(&self) -> (Vec<String>, Option<usize>) {
+        let zones = self.zones.as_deref().unwrap_or_default();
+        let chosen = self.controller.draft().second_zone.as_deref();
+        (
+            zones.iter().map(|zone| zone.name.clone()).collect(),
+            zones
+                .iter()
+                .position(|zone| Some(zone.key.as_str()) == chosen),
+        )
+    }
+
+    /// What the list of zones shows, what is said below it and whether that
+    /// holds up Apply.
+    fn zone_view(&self) -> (String, String, bool) {
+        let (mut names, selected) = self.zone_choices();
+        let problem = self.problems.second_zone.clone().unwrap_or_default();
+        match (&self.controller.draft().second_zone, selected) {
+            (Some(_), Some(at)) => (names.swap_remove(at), problem, true),
+            (Some(key), None) => (
+                format!("{key} (not on this PC)"),
+                UNKNOWN_ZONE_MESSAGE.into(),
+                false,
+            ),
+            (None, _) => (CHOOSE_ZONE.into(), problem, true),
+        }
+    }
+
     fn fonts(&self) -> (Vec<String>, Option<usize>) {
         let family = self.controller.draft().font_family.trim().to_owned();
         let mut items = vec![SYSTEM_FONT.to_owned()];
@@ -575,6 +631,7 @@ impl<S: PreferencesStore> Session<S> {
         Some(match owner {
             Id::StartFrom => self.start(),
             Id::Font => self.fonts(),
+            Id::SecondZone => self.zone_choices(),
             Id::More => (self.tokens(), None),
             Id::SavedList => self.saved_choices(),
             Id::Displays => (names(&DISPLAYS), at(&DISPLAYS, &draft.monitors)),
@@ -645,6 +702,13 @@ impl<S: PreferencesStore> Session<S> {
                     _ => items.get(index).map_or("", String::as_str),
                 };
                 self.controller.set_font_family(family);
+            }
+            Id::SecondZone => {
+                let zone = self.zones.as_deref().and_then(|zones| zones.get(index));
+                match zone {
+                    Some(zone) => self.controller.set_second_zone(&zone.key),
+                    None => return Vec::new(),
+                }
             }
             // Only which one Delete takes.
             Id::SavedList => {
@@ -1220,6 +1284,7 @@ impl<S: PreferencesStore> Session<S> {
         let (page, id) = match self.problems.first() {
             Some(Field::Format) => (Page::Clock, Id::Format),
             Some(Field::TooltipFormat) => (Page::Clock, Id::TooltipFormat),
+            Some(Field::SecondZone) => (Page::Clock, Id::SecondZone),
             Some(Field::FontSize) => (Page::Clock, Id::Size),
             Some(Field::FontFamily) => (Page::Clock, Id::Font),
             Some(Field::ClickPath) => (Page::Calendar, Id::Path),
@@ -1288,8 +1353,13 @@ impl<S: PreferencesStore> Session<S> {
             None if self.saved.is_some() => NO_SAVED.into(),
             None => UNREADABLE_SAVED.into(),
         };
+        let (zone, zone_message, zone_error) = self.zone_view();
         ClockData {
             format: draft.format.clone(),
+            zone_applies: self.zone_applies(),
+            zone,
+            zone_message,
+            zone_error,
             windows_names: draft.windows_date_names,
             names_apply: self.format_writes_names
                 || draft.tooltip && self.tooltip_writes_names

@@ -4,7 +4,7 @@ import { setupShare } from './share.js';
 import { setupThemeEditor } from './theme-editor.js';
 import { createCalendar, todayNumber } from './calendar-view.js';
 import { BUILT_INS, WINDOWS_COLORS, derivedColors, cssFontFamily } from './theme.js';
-import { render } from './format.js';
+import { render, usesSecondZone } from './format.js';
 
 const TABS = ['clock', 'calendar', 'colors'];
 
@@ -49,6 +49,7 @@ export function setupDesign() {
   const clockText = byId('preview-clock');
   function drawClock(now = new Date()) {
     clockText.textContent = render(clock.format, now);
+    byId('zone-note').hidden = !usesSecondZone(clock.format);
     clockText.style.fontSize = `${clock.font}pt`;
   }
 

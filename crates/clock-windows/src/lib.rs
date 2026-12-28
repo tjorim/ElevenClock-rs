@@ -47,6 +47,7 @@ pub mod whats_new;
 
 pub mod render;
 pub mod theme;
+pub mod time_zone;
 #[cfg(any(windows, test))]
 pub(crate) mod ui_guard;
 

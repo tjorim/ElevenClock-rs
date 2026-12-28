@@ -1,8 +1,9 @@
 //! Validated, owned datetime formats. A compiled format carries the day and
 //! month names it writes, English unless others are given; offsets are
-//! snapshots, not timezone rules. No clock access or expression evaluation is
+//! snapshots, not timezone rules. A part between `%{` and `%}` is written from
+//! the second zone's snapshot. No clock access or expression evaluation is
 //! performed.
-use crate::{Cadence, ClockText, Names};
+use crate::{Cadence, ClockText, Names, Times};
 use std::{fmt, fmt::Write as _, ops::Range};
 use time::{Date, OffsetDateTime};
 
@@ -12,6 +13,8 @@ pub const MAX_RENDERED_SCALARS: usize = 512;
 pub const DIRECTIVES: &str = "YyGgmdjHIMSpVuaAbB%";
 /// The directives that also accept `-`, which drops the leading zeros (`%-d`).
 pub const UNPADDED_DIRECTIVES: &str = "mdjHIMSV";
+/// What a token of the second zone writes while there is no time for that zone.
+pub const NO_TIME: &str = "--";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FormatErrorKind {
@@ -21,6 +24,13 @@ pub enum FormatErrorKind {
     IncompleteDirective,
     UnsupportedDirective,
     OutputTooLong,
+    /// A `%{` without its `%}`.
+    UnclosedPart,
+    /// A `%}` without a `%{`.
+    UnopenedPart,
+    NestedPart,
+    /// Nothing but line breaks between `%{` and `%}`.
+    EmptyPart,
 }
 
 /// Half-open Unicode scalar indices in the ORIGINAL input (not UTF-8 bytes).
@@ -118,7 +128,9 @@ impl Directive {
         self,
         out: &mut dyn fmt::Write,
         at: &OffsetDateTime,
-        Style { unpadded, genitive }: Style,
+        Style {
+            unpadded, genitive, ..
+        }: Style,
         names: &Names,
     ) -> fmt::Result {
         let padded = |out: &mut dyn fmt::Write, value: u16, digits: usize| {
@@ -171,6 +183,8 @@ struct Style {
     unpadded: bool,
     /// A month name on a line that also has `%d`.
     genitive: bool,
+    /// Inside `%{` and `%}`: written from the second zone's time.
+    second: bool,
 }
 
 /// Month names beside a day number take their genitive form.
@@ -217,6 +231,7 @@ pub struct CompiledFormat {
     cadence: Cadence,
     input_len: usize,
     names: Names,
+    uses_second_zone: bool,
 }
 impl CompiledFormat {
     pub fn parse(input: &str) -> Result<Self, FormatError> {
@@ -231,6 +246,9 @@ impl CompiledFormat {
         let mut i = 0;
         let mut line_start = 0;
         let mut has_content = false;
+        // Where the open `%{` is, and whether anything came after it.
+        let mut part: Option<(usize, bool)> = None;
+        let mut uses_second_zone = false;
         while i < chars.len() {
             let c = chars[i];
             let crlf = c == '\r' && chars.get(i + 1) == Some(&'\n');
@@ -262,6 +280,22 @@ impl CompiledFormat {
                 else {
                     return Err(fail(FormatErrorKind::IncompleteDirective, i..end));
                 };
+                if modifiers.is_empty() && matches!(directive, '{' | '}') {
+                    let token = i..end + 1;
+                    match (directive, part) {
+                        ('{', None) => part = Some((i, false)),
+                        ('{', Some(_)) => return Err(fail(FormatErrorKind::NestedPart, token)),
+                        (_, None) => return Err(fail(FormatErrorKind::UnopenedPart, token)),
+                        (_, Some((start, false))) => {
+                            return Err(fail(FormatErrorKind::EmptyPart, start..end + 1));
+                        }
+                        (_, Some(_)) => part = None,
+                    }
+                    uses_second_zone = true;
+                    // The marks themselves write nothing, so a line needs more.
+                    i = end + 1;
+                    continue;
+                }
                 let unpadded = modifiers == ['-'];
                 match Directive::from_char(directive) {
                     Some(directive)
@@ -275,6 +309,7 @@ impl CompiledFormat {
                             style: Style {
                                 unpadded,
                                 genitive: false,
+                                second: part.is_some(),
                             },
                         });
                     }
@@ -290,6 +325,12 @@ impl CompiledFormat {
                 i += 1;
             }
             has_content = true;
+            if let Some((_, filled)) = &mut part {
+                *filled = true;
+            }
+        }
+        if let Some((start, _)) = part {
+            return Err(fail(FormatErrorKind::UnclosedPart, start..start + 2));
         }
         if !has_content {
             return Err(fail(FormatErrorKind::EmptyLine, line_start..chars.len()));
@@ -300,11 +341,17 @@ impl CompiledFormat {
             cadence,
             input_len: chars.len(),
             names: Names::default(),
+            uses_second_zone,
         })
     }
 
     pub const fn cadence(&self) -> Cadence {
         self.cadence
+    }
+
+    /// Whether it has a part for the second zone.
+    pub const fn uses_second_zone(&self) -> bool {
+        self.uses_second_zone
     }
 
     /// Whether it writes a day or month name, or AM and PM: what [`Names`] holds.
@@ -336,32 +383,83 @@ impl CompiledFormat {
         &self.names
     }
 
-    /// All lines use exactly this supplied snapshot. Output bounds include the
+    /// All lines use exactly these supplied snapshots. Without one for the
+    /// second zone, its tokens write [`NO_TIME`]. Output bounds include the
     /// normalized newline. Failure returns no partial/truncated clock text.
-    pub fn render(&self, snapshot: OffsetDateTime) -> Result<ClockText, FormatError> {
+    pub fn render(&self, now: impl Into<Times>) -> Result<ClockText, FormatError> {
+        let now = now.into();
         let mut output = BoundedOutput::default();
         // The snapshot's civil fields are always valid, so the only failure is
         // exceeding the output bound.
         for piece in &self.pieces {
-            match piece {
-                Piece::Literal(text) => output.write_str(text),
-                Piece::Directive { directive, style } => {
-                    directive.write(&mut output, &snapshot, *style, &self.names)
-                }
-            }
-            .map_err(|_| FormatError {
-                kind: FormatErrorKind::OutputTooLong,
-                span: 0..self.input_len,
-            })?;
+            self.write_piece(&mut output, piece, &now)
+                .map_err(|_| self.too_long())?;
         }
         Ok(ClockText {
             lines: output.text.split('\n').map(str::to_owned).collect(),
         })
     }
 
+    /// Each line's text of local time (with the text between the tokens) and,
+    /// apart from it, of the second zone. The two zones can show any pair of
+    /// values, so a worst case has to take the widest of each.
+    pub fn render_by_zone(&self, at: OffsetDateTime) -> Result<Vec<[String; 2]>, FormatError> {
+        let now = Times {
+            local: at,
+            second: Some(at),
+        };
+        let mut lines = vec![<[BoundedOutput; 2]>::default()];
+        for piece in &self.pieces {
+            let written = match piece {
+                Piece::Literal(text) => {
+                    text.split('\n').enumerate().try_for_each(|(index, text)| {
+                        if index > 0 {
+                            lines.push(Default::default());
+                        }
+                        lines
+                            .last_mut()
+                            .map_or(Ok(()), |line| line[0].write_str(text))
+                    })
+                }
+                Piece::Directive { style, .. } => lines.last_mut().map_or(Ok(()), |line| {
+                    self.write_piece(&mut line[usize::from(style.second)], piece, &now)
+                }),
+            };
+            written.map_err(|_| self.too_long())?;
+        }
+        Ok(lines
+            .into_iter()
+            .map(|line| line.map(|part| part.text))
+            .collect())
+    }
+
+    fn write_piece(&self, out: &mut dyn fmt::Write, piece: &Piece, now: &Times) -> fmt::Result {
+        match piece {
+            Piece::Literal(text) => out.write_str(text),
+            Piece::Directive { directive, style } => {
+                match if style.second {
+                    now.second
+                } else {
+                    Some(now.local)
+                } {
+                    Some(at) => directive.write(out, &at, *style, &self.names),
+                    None => out.write_str(NO_TIME),
+                }
+            }
+        }
+    }
+
+    fn too_long(&self) -> FormatError {
+        FormatError {
+            kind: FormatErrorKind::OutputTooLong,
+            span: 0..self.input_len,
+        }
+    }
+
     /// The lines for a whole day, such as one picked in a calendar: those
     /// without a time token, because a time says nothing about another day.
-    /// If none of them has a date, the ISO week date (the first preset).
+    /// If none of them has a date, the ISO week date (the first preset). A day
+    /// without a time is the same day in the second zone.
     ///
     /// The clock's output bound does not apply: it is there for the taskbar, and
     /// the input bound already limits the result.

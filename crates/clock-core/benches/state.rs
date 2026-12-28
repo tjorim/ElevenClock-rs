@@ -55,7 +55,7 @@ fn discovery() -> Event {
 fn ready(format: &str) -> State {
     let (state, _) = reduce(
         State::new(preferences(format)),
-        Event::Tick(wall("2026-10-14T12:00:00+00:00")),
+        Event::Tick(wall("2026-10-14T12:00:00+00:00").into()),
     );
     reduce(state, discovery()).0
 }
@@ -63,7 +63,7 @@ fn ready(format: &str) -> State {
 fn benchmark(c: &mut Criterion) {
     let minute = ready("%H:%M");
     c.bench_function("state/tick_unchanged_text_4_displays", |b| {
-        let event = Event::Tick(wall("2026-10-14T12:00:30+00:00"));
+        let event = Event::Tick(wall("2026-10-14T12:00:30+00:00").into());
         b.iter_batched(
             || (minute.clone(), event.clone()),
             |(state, event)| reduce(black_box(state), black_box(event)),
@@ -71,7 +71,7 @@ fn benchmark(c: &mut Criterion) {
         )
     });
     c.bench_function("state/tick_new_minute_4_displays", |b| {
-        let event = Event::Tick(wall("2026-10-14T12:01:00+00:00"));
+        let event = Event::Tick(wall("2026-10-14T12:01:00+00:00").into());
         b.iter_batched(
             || (minute.clone(), event.clone()),
             |(state, event)| reduce(black_box(state), black_box(event)),
@@ -87,7 +87,7 @@ fn benchmark(c: &mut Criterion) {
         )
     });
     c.bench_function("state/preferences_unchanged_4_displays", |b| {
-        let event = Event::PreferencesApplied(preferences("%H:%M"));
+        let event = Event::PreferencesApplied(preferences("%H:%M"), None);
         b.iter_batched(
             || (minute.clone(), event.clone()),
             |(state, event)| reduce(black_box(state), black_box(event)),
@@ -95,7 +95,7 @@ fn benchmark(c: &mut Criterion) {
         )
     });
     c.bench_function("state/preferences_new_format_4_displays", |b| {
-        let event = Event::PreferencesApplied(preferences("%H:%M:%S"));
+        let event = Event::PreferencesApplied(preferences("%H:%M:%S"), None);
         b.iter_batched(
             || (minute.clone(), event.clone()),
             |(state, event)| reduce(black_box(state), black_box(event)),

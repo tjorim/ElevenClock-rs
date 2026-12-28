@@ -460,6 +460,10 @@ struct Document {
     // Also version 14: stored only when it is not the full date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tooltip_format: Option<String>,
+    // Also version 14: the Windows key name of the second time zone. Stored
+    // only when one was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    second_time_zone: Option<String>,
     // Also version 14: the user declined template links. Stored only when so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template_links_declined: Option<bool>,
@@ -580,6 +584,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             windows_date_names: doc.windows_date_names.unwrap_or(false),
             tooltip: doc.tooltip.unwrap_or(true),
             tooltip_format: doc.tooltip_format.unwrap_or_else(|| TOOLTIP_FORMAT.into()),
+            second_zone: doc.second_time_zone,
         }
         .validate()
     })()
@@ -650,6 +655,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         tooltip: p.tooltip().is_none().then_some(false),
         tooltip_format: (p.tooltip_format_source() != TOOLTIP_FORMAT)
             .then(|| p.tooltip_format_source().to_owned()),
+        second_time_zone: p.second_zone().map(Into::into),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
         calendar_theme: p.calendar_theme().stored().map(Into::into),
         calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),
@@ -2320,6 +2326,33 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
+            as_written(bytes)
+        );
+    }
+
+    #[test]
+    fn the_second_zone_is_stored_by_key_name_only_when_chosen() {
+        let plain = include_bytes!("../tests/fixtures/preferences/v14-defaults.json");
+        let defaults = decode(plain).unwrap();
+        assert_eq!(defaults.preferences.second_zone(), None);
+        let written = String::from_utf8(encode(&defaults).unwrap()).unwrap();
+        assert!(!written.contains("second_time_zone"), "{written}");
+
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-second-zone.json");
+        let stored = decode(bytes).unwrap();
+        assert_eq!(
+            stored.preferences.draft(),
+            Preferences {
+                format: "%H:%M / NYC %{%H:%M%}".into(),
+                // A zone this PC does not have loads and is written back as it is.
+                second_zone: Some("No Such Standard Time".into()),
+                cover_windows_clock: false,
+                cover_notifications: false,
+                ..Preferences::default()
+            }
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
             as_written(bytes)
         );
     }

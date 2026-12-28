@@ -40,6 +40,7 @@ the light or dark mode of the taskbar and high contrast.
 
 - The text is written when the control asks for it. A timer runs only while the tooltip is
   on screen, at the pace of the tooltip format: once a minute, or every second with seconds.
+  A `%{` part shows the [second time zone](settings.md#second-time-zone) of the clock.
 - It is above the clock, or beside it where there is no room, placed like the calendar.
 - A click, the menu and the calendar make it go away, and it stays away while the calendar
   is open. A hidden or paused clock has none.

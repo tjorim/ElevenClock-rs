@@ -9,7 +9,25 @@ has no window; a *hidden* one keeps the window it has. When several reasons to h
 diagnostics show the first of: session locked, paused by the user, display not selected,
 taskbar hidden, full screen.
 
+## A second time zone
+
+The reducer holds no zone rules. Each time event carries `Times`: local time and, while the
+clock or its tooltip shows a part of the second zone, that zone's time at the same instant.
+`ArmTimer` waits for the first second or minute boundary of either. Windows zones are whole
+minutes apart, so those coincide, and a daylight-saving change in only one zone is picked
+up by the next wake, which even a format with only a date has each minute.
+
+`PreferencesApplied` carries a new reading when another zone comes into use, so that the
+first paint has the right time. Without one, the old zone's time is dropped.
+
 ## What the runtime must do
+
+- **Second zone.** The runtime has Windows' rules for the zone read only while something
+  shows it: at start, when the choice comes into use and when Windows reports a time or
+  zone change (`WM_TIMECHANGE`, also after sleep and unlock), never on a tick. A tick only
+  converts the instant (`SystemTimeToTzSpecificLocalTimeEx`, which applies the rules of
+  that year). The zone is saved by its registry key name, which is the same in every
+  display language. A zone this PC does not have gives no second time.
 
 - **Discovery.** `ShellGeneration` is an Explorer identity, not a request sequence, so two
   responses of one generation cannot be ordered. Keep one request outstanding, ask again
