@@ -1,5 +1,5 @@
-//! The standard Windows dialogs and shell calls of both Settings windows (UI
-//! thread only, outside any window callback).
+//! The standard Windows dialogs and shell calls of Settings (UI thread only,
+//! outside any window callback).
 use crate::{apartment::Apartment, bindings::*};
 use clock_core::FontColor;
 use std::{os::windows::ffi::OsStrExt, path::Path};

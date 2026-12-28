@@ -1,8 +1,7 @@
 # ADR 0007: the Settings window is drawn by the app
 
 Date: 2026-12-27. Status: **Accepted**. Decision for
-[#254](https://github.com/tjorim/ElevenClock-rs/issues/254). The app keeps its
-dialog-based window until every page exists in the new one.
+[#254](https://github.com/tjorim/ElevenClock-rs/issues/254).
 
 | Decision | |
 | --- | --- |
@@ -14,7 +13,7 @@ dialog-based window until every page exists in the new one.
 
 ## Context
 
-The dialog-based window looks dated. [#249](https://github.com/tjorim/ElevenClock-rs/issues/249)
+The earlier dialog-based window looked dated. [#249](https://github.com/tjorim/ElevenClock-rs/issues/249)
 built one Settings page three ways and CI ran them on Windows 11 ARM64 and Server 2025
 x64. Pairs below are ARM64 / x64, medians on shared virtual machines, so they only compare
 the versions with each other.
@@ -26,15 +25,15 @@ the versions with each other.
 | GPUI Kit 1.1.0 | 127 / 120 ms | 12.7 / 13.0 MiB |
 
 The Win32 page was a small one with standard controls, not the window described here.
-The new window is measured against the current one by
-`scripts/test-rust-settings-window.ps1`.
+`scripts/test-rust-settings-window.ps1` measures the window in the real app, and beside an
+older build where one is given.
 
 ## Rejected
 
 * **`windows-reactor` (WinUI)**: slowest and heaviest, and needs the Windows App Runtime
   or a 24.8 MB download.
 * **GPUI**: about 370 more packages, and it ignores high contrast.
-* **Restyling the standard controls**: the dialog's controls cannot follow dark mode and
+* **Restyling the standard controls**: a dialog's controls cannot follow dark mode and
   the Windows 11 look without owner-drawing most of them.
 * **Text fields of our own**: accents, Asian input, selection, undo and the clipboard are
   a lot to rebuild.

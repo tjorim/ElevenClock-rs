@@ -7,10 +7,8 @@ param(
     [string]$NewsExecutable = ''
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-Add-Type -AssemblyName Accessibility
-Add-Type -ReferencedAssemblies @('System.dll', [Accessibility.IAccessible].Assembly.Location) @'
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
+Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class UiEnvironment {
@@ -92,16 +90,7 @@ public static class UiEnvironment {
     [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", CharSet=CharSet.Unicode, SetLastError=true)]
     public static extern bool Parameters(uint action, uint param, ref HighContrast value, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
-    [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
-    public static Accessibility.IAccessible Accessible(IntPtr window) {
-        Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-        Accessibility.IAccessible accessible;
-        Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(window, 0xfffffffc, ref iid, out accessible));
-        if (accessible == null) throw new InvalidOperationException("Native accessibility object unavailable");
-        return accessible;
-    }
     [DllImport("user32.dll")] public static extern uint GetSysColor(int index);
     public static HighContrast Read() {
         var value = new HighContrast {Size = (uint)Marshal.SizeOf(typeof(HighContrast))};
@@ -277,24 +266,18 @@ try {
     if (!$opened -or [UiEnvironment]::Settings($opened.Id) -eq [IntPtr]::Zero) { throw 'Explorer double-click did not open native Settings' }
     # Retain a process handle for exit-code queries on an Explorer-started process.
     $null = $opened.Handle
-    if (!$opened.WaitForInputIdle(5000)) { throw 'Prototype did not reach its input loop after double-click' }
-    # Classic controls expose their default IAccessible objects through Oleacc.
-    # Query those directly: the legacy .NET UIA client omits the classic-control
-    # proxies on this runner, while native Settings/Explorer providers still work.
-    $settings = [UiEnvironment]::Settings($opened.Id)
-    $page = [UiEnvironment]::GetDlgItem($settings, 111) # Date and time page
-    $combo = [UiEnvironment]::Accessible([UiEnvironment]::GetDlgItem($page, 1202)) # format editor
-    $button = [UiEnvironment]::Accessible([UiEnvironment]::GetDlgItem($settings, 2))
-    $name = $combo.accName(0)
-    $closeName = $button.accName(0)
-    $focusable = (([int]$combo.accState(0)) -band 0x100000) -ne 0
-    $results.accessibleLabels = [ordered]@{provider='Native IAccessible (Oleacc standard-control proxy)'; format=$name; formatFocusable=$focusable; cancel=$closeName; role=$combo.accRole(0)}
-    if ($name -notlike "Format*" -or !$focusable) { throw "Native Format label/focus failed: name='$name', focusable=$focusable" }
-    if ($closeName -ne "Cancel") { throw "Native Cancel label failed: '$closeName'" }
+    if (!$opened.WaitForInputIdle(5000)) { throw 'The app did not reach its input loop after double-click' }
+    $settings = Wait-Settings $opened
+    # The names a screen reader is given: the text field's by its label, through oleacc,
+    # and the drawn controls' through UI Automation.
+    $format = Get-Edit $settings 'Format'
+    $cancel = Get-Element $settings 'Cancel'
+    $exit = Get-Element $settings 'Exit ElevenClock-rs'
+    if (!$cancel.Current.IsKeyboardFocusable -or !$exit.Current.IsKeyboardFocusable) { throw 'Cancel and Exit must be keyboard focusable' }
+    Click-Edit $settings 'Format'
+    if ((Get-Focused) -ne 'Format') { throw "The format editor did not take the keyboard: $(Get-Focused)" }
+    $results.accessibleLabels = [ordered]@{provider='UI Automation and oleacc'; format=[SettingsUi]::Name($format); cancel=$cancel.Current.Name; exit=$exit.Current.Name}
     $results.explorerDoubleClick = 'Real queued left-button double-click opened the native executable'
-    $exitName = ([UiEnvironment]::Accessible([UiEnvironment]::GetDlgItem($settings, 1003))).accName(0)
-    if ($exitName -notlike 'Exit*') { throw "Native Exit label failed: '$exitName'" }
-    $results.accessibleLabels.exit = $exitName
     # Closing Settings keeps the clock running; a second launch reopens it.
     $exe = $opened.MainModule.FileName
     [UiEnvironment]::SendMessageW($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # WM_CLOSE
@@ -305,11 +288,9 @@ try {
     $results.explorerCloseToBackground = 'Settings closed; the double-clicked process kept running'
     $again = Start-Process $exe -PassThru
     if (!$again.WaitForExit(15000)) { $again.Kill(); throw 'Second launch did not exit' }
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    do { Start-Sleep -Milliseconds 100 } while ([UiEnvironment]::Settings($opened.Id) -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
-    if ([UiEnvironment]::Settings($opened.Id) -eq [IntPtr]::Zero) { throw 'Second launch did not focus the existing Settings window' }
+    $settings = Wait-Settings $opened
     $results.explorerSecondLaunch = 'Second launch exited and the existing process reopened Settings'
-    [UiEnvironment]::SendMessageW([UiEnvironment]::GetDlgItem([UiEnvironment]::Settings($opened.Id), 1003), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Click-Element $settings 'Exit ElevenClock-rs'
     if (!$opened.WaitForExit(10000)) { throw 'Exit did not stop the double-clicked app' }
     if ($opened.ExitCode -ne 0) { throw "Double-clicked app exit code: '$($opened.ExitCode)'" }
     $results.explorerExitCode = $opened.ExitCode

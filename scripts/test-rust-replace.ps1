@@ -48,8 +48,6 @@ public static class ReplaceWindow {
   [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint msg, int w, StringBuilder text);
-  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
   static IntPtr Host() { return FindWindow("ElevenClock-rs.Runtime.Host", null); }
@@ -69,14 +67,9 @@ public static class ReplaceWindow {
     }, IntPtr.Zero);
     return result;
   }
-  // The diagnostics text on the Support page (settings.rc).
-  public static string Report(int process) {
-    var text = new StringBuilder(16384);
-    SendMessage(GetDlgItem(GetDlgItem(Settings(process), 114), 1503), 0x0D, 16384, text); // WM_GETTEXT
-    return text.ToString().Replace("\r\n", "\n");
-  }
 }
 '@
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 function Wait-Until([scriptblock]$condition, [string]$message, [int]$seconds = 20) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     while (!(& $condition)) {
@@ -163,7 +156,9 @@ function Assert-Diagnostics([string]$startup) {
     Start-Process -FilePath $exe
     Wait-Until { [ReplaceWindow]::ClockProcess() -ne 0 -and [ReplaceWindow]::Settings([ReplaceWindow]::ClockProcess()) -ne [IntPtr]::Zero } 'Settings did not open'
     $clock = Wait-Clock $exe
-    Wait-Until { $script:report = [ReplaceWindow]::Report($clock.Id); $report.Contains('Managed: no') -and $report.Contains("Startup: $startup") } "Diagnostics lack 'Managed: no' or 'Startup: $startup'"
+    $window = Wait-Settings $clock
+    Show-Page $window 'Support'
+    Wait-Until { $script:report = Get-Field $window 'Report text'; $report.Contains('Managed: no') -and $report.Contains("Startup: $startup") } "Diagnostics lack 'Managed: no' or 'Startup: $startup'"
 }
 function Assert-NoLauncherFiles {
     $left = @(Get-ChildItem -LiteralPath $install -Force | Where-Object { $_.Name -match 'launcher|staged-[0-9a-f]{64}|\.tmp-|^(source|template-links)\.txt$' })

@@ -219,17 +219,25 @@ fn names<T>(list: &[(T, &str)]) -> Vec<String> {
 
 impl<S: PreferencesStore> Session<S> {
     /// A window opens on what is live, at the Clock page.
-    pub fn new(mut controller: SettingsController<S>, host: &mut dyn Host) -> Self {
+    pub fn new(controller: SettingsController<S>, host: &mut dyn Host) -> Self {
+        let mut session = Self::idle(controller);
+        session.read(host);
+        session
+    }
+
+    /// A session that has not asked the host for anything yet, so that whoever
+    /// opens a window can take the controller back if opening fails.
+    pub(crate) fn idle(mut controller: SettingsController<S>) -> Self {
         controller.open();
-        let mut session = Self {
+        Self {
             welcome: controller.first_run(),
             controller,
             page: Page::Clock,
             status: String::new(),
             problems: Problems::default(),
             shown: None,
-            environment: host.environment(),
-            families: host.font_families(),
+            environment: Environment::unknown(),
+            families: Vec::new(),
             typed: TypeAhead::default(),
             saved: None,
             save_name: String::new(),
@@ -243,10 +251,22 @@ impl<S: PreferencesStore> Session<S> {
             support: None,
             support_feedback: String::new(),
             refresh: None,
-        };
-        session.enter(host, Page::Clock);
-        session.evaluate(host);
-        session
+        }
+    }
+
+    /// Read what the first page shows.
+    pub(crate) fn read(&mut self, host: &mut dyn Host) {
+        self.environment = host.environment();
+        self.families = host.font_families();
+        self.enter(host, Page::Clock);
+        self.evaluate(host);
+    }
+
+    /// Whether the page waits for an answer that may never come, so that it has
+    /// to be asked again although nothing changed.
+    #[cfg(any(windows, test))]
+    pub(crate) fn waiting(&self) -> bool {
+        self.page == Page::Support && self.refresh.is_some()
     }
 
     pub const fn page(&self) -> Page {
@@ -362,7 +382,7 @@ impl<S: PreferencesStore> Session<S> {
     /// Look at the draft again. Nothing else measures or renders it.
     pub fn evaluate(&mut self, host: &mut dyn Host) {
         let now = host.now();
-        self.problems = self.controller.evaluate(host, now).problems;
+        self.problems = self.controller.evaluate(host, now);
         match self.controller.preview_clock(now) {
             Some(clock) => {
                 self.shown = Some(Shown {
@@ -1135,11 +1155,7 @@ impl<S: PreferencesStore> Session<S> {
             alignment: draft.text_style.alignment,
             text_color: draft.font_color.map(Rgb::from),
             background: draft.background_color.map(Rgb::from),
-            // The tokens are in another place in this window.
-            format_message: self.problems.format_message().replace(
-                TOKEN_LIST_BELOW,
-                "The list under More\u{2026} shows what you can use.",
-            ),
+            format_message: self.problems.format_message().to_owned(),
             font_message: self.problems.font_message().to_owned(),
             color_warning: self.controller.color_warning().unwrap_or_default().into(),
             save_name: self.save_name.clone(),
@@ -1202,7 +1218,7 @@ impl<S: PreferencesStore> Session<S> {
 
     fn general_data(&self) -> GeneralData {
         GeneralData {
-            startup: self.startup_shown(),
+            startup: self.startup.clone().unwrap_or_default(),
             startup_feedback: self.startup_feedback.clone(),
             links: link_sentence(self.links).to_owned(),
             links_on: self.links == Some(Links::On),
@@ -1210,17 +1226,6 @@ impl<S: PreferencesStore> Session<S> {
             updates: self.environment.update_access(),
             check_automatically: self.controller.draft().update_check_enabled,
         }
-    }
-
-    /// What Windows holds, naming this window's switch and button.
-    fn startup_shown(&self) -> StartupView {
-        let mut view = self.startup.clone().unwrap_or_default();
-        view.text = view
-            .text
-            .replace("Select the checkbox", "Turn the switch on")
-            .replace("clear the checkbox", "turn the switch off")
-            .replace("Choose Repair startup entry", "Choose Repair");
-        view
     }
 
     fn support_data(&self, host: &mut dyn Host) -> SupportData {

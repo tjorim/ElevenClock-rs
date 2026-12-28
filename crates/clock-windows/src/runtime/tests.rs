@@ -4425,3 +4425,27 @@ fn a_replaced_explorer_takes_its_taskbar_colors_with_it() {
     discover(&mut runtime, 1, vec![bar(1, 1, true)]);
     assert_eq!(reads(&mut runtime), [(1, true)], "a first read again");
 }
+
+#[test]
+fn settings_reads_each_monitors_taskbar_from_what_the_clock_measured() {
+    let mut runtime = matched();
+    reads(&mut runtime);
+    let first = bar(0, 1, true);
+    let clock = first.clock_rect.unwrap();
+    let dips = |px: i32| px * 96 / first.dpi as i32;
+    let reading = runtime.taskbar_reading(first.monitor_rect, SystemAppearance::Dark);
+    assert_eq!(reading.colors.map(|colors| colors.background.r), Some(30));
+    assert_eq!(
+        reading.clock,
+        Some((dips(clock.width()), dips(clock.height())))
+    );
+    // Colors read for another appearance are not this one's.
+    let other = runtime.taskbar_reading(first.monitor_rect, SystemAppearance::Light);
+    assert_eq!(other.colors, None);
+    assert_eq!(other.clock, reading.clock);
+    assert_eq!(
+        runtime.taskbar_reading(rect(-800, 0, 800, 600), SystemAppearance::Dark),
+        TaskbarReading::default()
+    );
+    assert_eq!(reads(&mut runtime), [], "nothing is read for it");
+}

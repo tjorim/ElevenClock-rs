@@ -1,19 +1,33 @@
-# Native Settings and the preference flow
+# Settings and the preference flow
+
+The window is drawn by the app ([ADR 0007](../adr/0007-settings-window.md)). The pictures on
+this page are of an earlier window and await new captures.
 
 ## What the user gets
 
-One window, seven pages (a tab strip; `Ctrl+Tab`, `Ctrl+Shift+Tab` and
-`Ctrl+PageUp/PageDown` also switch pages):
+One window with a page list on the left (`Ctrl+Tab`, `Ctrl+Shift+Tab` and
+`Ctrl+PageUp/PageDown` also switch pages) and, above each page, a preview of the clock on
+a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |
 | --- | --- |
-| Date and time | Preset list (from `clock_core::format::PRESETS`, plus *Custom format*), multi-line format editor, live preview, token help |
-| Appearance | Primary display only / All displays, font size 6–24 pt with spin buttons, font family pulldown listing the installed families (typeable; blank uses the system font; a family that is not installed is reported and blocks Apply), Bold / Italic checkboxes, text alignment Left / Center / Right (within the clock's own area), custom text colour and custom [background colour](#custom-background-colour), each a checkbox and a button for the standard Windows colour dialog (both ignored under a high-contrast theme) |
-| Interaction | The left-click action: open the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) (the page notes that a left click then no longer opens Windows notifications, and Win+N does) or a program/document at a path (text field + Browse; an empty or structurally invalid path blocks Apply). With the ElevenClock calendar, a [theme](../calendar-themes.md) list, **Open themes folder**, a line naming a problem or contrast warning, which does not block Apply, and the [layout](interaction.md#layout): a spacing list (Compact, Comfortable, Large), a [view](interaction.md#views) list (One month, Continuous weeks, Months stacked, Months side by side) and checkboxes to show the week numbers, the Today button and the selected day and Copy |
-| Startup | The opt-in login-startup checkbox ([details](startup.md)); it is the Windows registration itself, not a stored preference, so nothing can drift from the OS-owned state. |
-| Support | Status, Refresh status and Copy diagnostics ([details](diagnostics.md)), then the app version, [What's new](#whats-new-after-an-update) and the [update controls](#version-and-update-checks) |
-| Templates | Review a shared link, share the current presentation, save/load/delete named local presets, open the website editor and enable/disable per-user template links ([details](templates.md)) |
+| Clock | Format editor with buttons that insert its parts and a list of every token; a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
+| Calendar | What a left click opens: the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) or a program or document. With the ElevenClock calendar, its [layout](interaction.md#layout), [view](interaction.md#views) and [theme](../calendar-themes.md), and a picture of it in the preview |
+| General | Login startup ([details](startup.md)), template links, [What's new](#whats-new-after-an-update) and the [automatic update check](#version-and-update-checks) |
+| Support | Status, the report and Copy diagnostics ([details](diagnostics.md)), the app version and the [update check](#version-and-update-checks) |
+
+Below every page are the status line and the buttons for the whole window: **Reset to
+defaults**, **OK**, **Cancel** and **Apply**. **Exit ElevenClock-rs** is below the page list.
+
+Colours follow the Windows mode for apps, the accent colour and high contrast. Text fields
+are standard Windows edit controls; everything drawn has its own UI Automation element, and
+messages and the status line are live regions.
+
+Nothing of Settings exists while it is closed: no window, window class, renderer, timer, or
+list of fonts, themes or saved clocks. A page reads what only it needs when it is shown.
+
+![First launch](images/settings/first-run.png)
 
 ### Custom background colour
 
@@ -48,16 +62,6 @@ custom background. The taskbar is then read only where such a cover needs it.
 A clock never covers Show Desktop, and a clock moved off the taskbar stays on its own
 display.
 
-Below every page are the status line and the buttons that apply to the whole window:
-**Exit ElevenClock-rs**, **Reset to defaults**, **OK**, **Cancel** and **Apply**.
-
-The window uses the Windows 11 text font (Segoe UI Variable) and the Mica material
-behind its title bar, through the documented `DWMWA_SYSTEMBACKDROP_TYPE`. The client
-area keeps standard themed controls, so it follows high contrast and screen readers
-unchanged; Windows builds without Mica simply show the plain title bar.
-
-![First launch](images/settings/first-run.png)
-
 ### Flow
 
 | Action | Result |
@@ -68,17 +72,19 @@ unchanged; Windows builds without Mica simply show the plain title bar.
 | **Cancel**, Esc, the close button, `Alt+C` | Discard the draft and close. The clock keeps running |
 | **Reset to defaults** | Stage the defaults in the controls. Nothing is saved until Apply; Cancel drops them |
 | Save fails | "Settings were not saved. … Your previous settings are preserved." The live clock is unchanged, the draft stays editable, the window stays open and Apply can simply be retried ([capture](images/settings/save-failed.png)) |
-| Invalid draft | Apply refuses, says so, moves the keyboard to the first problem and selects the offending token ([capture](images/settings/invalid-format.png)) |
+| Invalid draft | Apply refuses, says so, moves the keyboard to the first problem, on whichever page it is, and selects the offending token ([capture](images/settings/invalid-format.png)) |
 | Damaged saved data | A notice at the bottom; defaults are shown. Apply asks for confirmation, keeps a copy of the damaged data, then saves ([notice](images/settings/damaged-notice.png), [confirmation](images/settings/recover-damaged.png)). Declining changes nothing |
 | Saved data from a newer version | Everything is disabled and the notice says saving is turned off; the data is never overwritten |
 | First launch | Welcome text; first-run completion is stored internally when the window is dismissed. Later launches show the normal text. A login-style start never opens Settings |
 | Launch while running / tray or clock menu **Settings** | The running instance shows or focuses the one window. An already-open window keeps its unsaved edits |
-| **Exit** | Explicit: removes the overlay, tray icon and helper. Closing never exits |
+| A [template link](templates.md) is opened | It opens or focuses the window and waits in the link field for **Review template** |
+| **Exit ElevenClock-rs** | Explicit: removes the overlay, tray icon and helper. Closing never exits |
+| The window fails or cannot be opened | It is logged and closed; the clock keeps running |
 
 ## Version and update checks
 
-At the bottom of the Support page, Settings shows the running app version, taken from the same
-Cargo workspace version as the executable's file properties. **GitHub Releases** opens
+The Support page shows the running app version, taken from the same Cargo workspace
+version as the executable's file properties. **GitHub Releases** opens
 [GitHub Releases](https://github.com/tjorim/ElevenClock-rs/releases/latest) in your
 default browser. **Check now** makes one bounded GitHub request on a worker, only
 when clicked. The disabled button shows “Checking…” while Settings remains usable.
@@ -97,22 +103,21 @@ notification per newer version says “ElevenClock-rs X.Y.Z is available”; cli
 opens the validated release page. Windows may suppress notifications (for example,
 Do Not Disturb); they are not retried.
 
-Both buttons support Tab then Enter or Space; status changes are announced to screen
-readers. A release-opening failure appears in the Settings status. Closing Settings
-cancels a manual check; automatic checks continue without the dialog. Turning the
+A release-opening failure appears in the Settings status. Closing Settings
+cancels a manual check; automatic checks continue without the window. Turning the
 option off, locking, suspending or pausing cancels automatic work and removes its
 wakeup; late results cannot notify. Exit never waits for the network.
 Requests time out after ten seconds overall, accept at most 64 KiB, never overlap,
 and respect server rate-limit backoff, persisted across restarts.
-Managed copies show “managed by your organization” beside the version, hide both
-buttons and the automatic checkbox and reject request dispatch, because their launcher handles updates.
+Managed copies show “managed by your organization” beside the version, have neither
+button nor the automatic checkbox and reject request dispatch, because their launcher handles updates.
 See [ADR 0003](../adr/0003-update-checks.md) for data sent and GitHub retention.
 
 The [machine policy](../adr/0003-update-checks.md#machine-policy) `DisableUpdateChecks`
-hides the same three controls, takes them out of the tab order and shows “Update checks
-are turned off by your organization.” in their place. Nothing else in Settings changes.
-An open window follows a policy change. The saved automatic choice stays as it was on
-Apply, OK and Reset to defaults, and returns with the checkbox when the policy is removed.
+removes the same controls and shows “Update checks are turned off by your organization.”
+in their place. Nothing else in Settings changes. An open window follows a policy change.
+The saved automatic choice stays as it was on Apply, OK and Reset to defaults, and returns
+with the checkbox when the policy is removed.
 
 ## What's new after an update
 
@@ -133,48 +138,37 @@ and writes nothing. Damaged, unsupported or unreadable preferences announce noth
 network request is made, and the update check, its consent, history and policy play no
 part.
 
-**Banner.** While a version is announced, a filled and outlined strip takes the place of
-the introduction line above the tabs, so it is beside every page and nothing else moves:
-“ElevenClock-rs was updated to X.Y.Z.”, **What's new** and **Dismiss**. It uses the
-system's info colours, so high contrast themes apply. The window still starts at the page
-tabs; the two buttons come before them in the tab order. They have no access keys, because
-no letter of their names is free on every page. The text is announced when Settings opens.
-The welcome text of a first run comes first; the banner is there the next time.
+**Banner.** While a version is announced, a card above the pages says “ElevenClock-rs was
+updated to X.Y.Z.”, with **What's new** and **Dismiss**. The welcome text of a first run
+takes its place first; the banner is there the next time.
 
-**Support page.** A **What's new** button beside the version is there in every mode,
-also where the update controls are hidden.
+**General page.** A **What's new** button is there in every mode, also where the update
+controls are absent.
 
-The banner's **What's new**, the Support button, the menu item and a click on the
+The banner's **What's new**, the General button, the menu item and a click on the
 notification open `https://tjorim.github.io/ElevenClock-rs/docs/whats-new/` in the default
 browser, at the entry of `NOTES_VERSION` (`#version-060` for `## Version 0.6.0`; without an
 anchor in a build older than it). Opening counts as seen, as does **Dismiss**: the banner
 and the menu item go, also from an open window. If the page cannot be opened, they stay
 and Settings says so.
 
-## Preview and year-boundary semantics
+## Preview
 
-The preview always shows the current time and the documented examples, with the ISO
-week-year each belongs to, so the difference between `%g` (ISO week-year) and `%y`
-(calendar year) is visible instead of implied:
-
-| Sample (12:34:56) | `%g%V.%u` (ISO week date) | `%y%V.%u` (Calendar year + ISO week) |
-| --- | --- | --- |
-| Tue 13 Oct 2026 (ISO week-year 2026, week 42): **the fixture** | 2642.2 | 2642.2 |
-| Mon 29 Dec 2025 (ISO week-year 2026, week 1) | 2601.1 | 2501.1 |
-| Fri 1 Jan 2027 (ISO week-year 2026, week 53) | 2653.5 | 2753.5 |
-| Mon 4 Jan 2027 (ISO week-year 2027, week 1) | 2701.1 | 2701.1 |
+The preview draws the draft on a taskbar in the colours of the taskbar under the window,
+with the clock space the running clock measured there. It shows the current time. While the
+draft is invalid it keeps the last valid clock, dimmed.
 
 ![Calendar-year preset](images/settings/calendar-year-preset.png)
 
-The token help beside the editor lists every directive the core accepts (a test
-compares it with `format::DIRECTIVES`) and explains that `%G`/`%g` are the year the
-ISO week belongs to. Two-line formats show `line 1 ↵ line 2`.
+The list of tokens beside the editor has every directive the core accepts (a test compares
+it with `format::DIRECTIVES`) and explains that `%G`/`%g` are the year the ISO week belongs
+to.
 
 ## Messages (always beside the control)
 
 | Input | Message | Where |
 | --- | --- | --- |
-| `%Q` | "“%Q” is not a supported token. The token list below shows what you can use." | Under the format editor; the token is selected on Apply |
+| `%Q` | "“%Q” is not a supported token. The list under More… shows what you can use." | Under the format editor; the token is selected on Apply |
 | `%-A` | "“%-A” is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V." | same |
 | trailing `%` | "A % must be followed by a token. Use %% to show a percent sign." | same |
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
@@ -183,7 +177,7 @@ ISO week belongs to. Two-line formats show `line 1 ↵ line 2`.
 | extra width `201`, empty, `abc` | "Extra width must be between 0 and 200 px." | Under the Position width and offset fields |
 | offset `201`, `-201`, empty, `abc` | "Horizontal offset must be between -200 and 200 px." | same |
 | vertical offset `201`, `-201`, empty, `abc` | "Vertical offset must be between -200 and 200 px." | same |
-| does not fit | "This does not fit the clock space on the primary taskbar (needs 94 × 40 px, 70 × 48 px available) and a secondary taskbar (…). Use a shorter format or a smaller font size." | Under the format **and** under the font size |
+| does not fit | "This does not fit the clock space on the primary taskbar (needs 94 × 40 px, 70 × 48 px available) even at 6 pt. Use a shorter format or fewer lines." | Under the format and the font size |
 
 ![Fit message](images/settings/font-does-not-fit.png)
 
@@ -194,23 +188,24 @@ same worst-case lines (leap day, ISO week 53, AM/PM). Extra width and a horizont
 offset enlarge the measured text area, so a longer format can fit a wider clock. If a
 taskbar has no proven clock slot, or nothing was discovered yet,
 there is nothing to measure and Apply is not blocked; the paint path still reports a
-later overflow, and Settings shows that as a notice when it is open.
+later overflow, and Settings shows that in its status line when it is open.
 
 ## Implementation notes
 
 * All rules live in the portable `clock_windows::settings_model` (`Draft`,
-  `SettingsController`, `Evaluation`, `Problems`, `ApplyOutcome`, `LayoutCheck`) and are
-  unit-tested on any OS with a fake store and a fake layout.
-* `SettingsWindow` owns the `PreferenceSession` and is serviced from the one message loop.
-  Window procedures only queue values; nothing re-enters the runtime from a callback.
+  `SettingsController`, `Problems`, `ApplyOutcome`, `LayoutCheck`) and are unit-tested on any
+  OS with a fake store and a fake layout.
+* `settings_window` is split the same way: layout, focus, keys, drawing commands and the
+  page logic (`session`) are portable; the window and UI Automation are Windows code.
+* The app side is `settings_app`. It owns the `PreferenceSession` while no window is open,
+  the update checks and their notification, and lends the open window a `session::Host`
+  for each call. Nothing is kept from it between calls.
+* One message loop serves the clock and the window. Window procedures only queue values.
+  What the window asks of the runtime (applied preferences, an update check) is noted and
+  done after its call has returned, outside the boundary that catches the window's panics.
 * `preferences_store::UnavailableStore` is used when the per-user data folder cannot be
   resolved: the clock runs on defaults, and every save fails visibly instead of being
   lost at the next start.
-* Multi-line edit controls send no `EN_CHANGE` when their text is set from outside the
-  process (automation, some assistive technology), so the controls, not the
-  notifications, are read at the start of every command. Input that arrives as a *sent*
-  message never wakes `GetMessageW`, so each queued event also posts a wake message to
-  the dialog.
 
 ## Fit-check caching
 
@@ -232,10 +227,10 @@ needed for current behavior.
 | --- | --- | --- |
 | Clock right click; tray mouse, keyboard and context-key activation | Queue `Interaction::Menu`; native pump routes to `UserAction::ShowMenu`; `interaction::menu_items` and `Runtime::command` share Settings, Pause/Resume and Exit | `tray` decoder tests; `runtime/tests.rs` menu dispatch and tray coalescing tests |
 | Clock click; screen-reader Invoke | Queue activation; runtime checks the current overlay and activation gate before the chosen click action | `interaction` press/gate/queue tests and runtime activation tests; hosted overlay harness for native input/UIA |
-| Menu Settings; second-instance launch | Native show request converges on `SettingsWindow::show_or_focus`; an existing draft is retained | Settings desktop harness for window/focus behavior |
+| Menu Settings; second-instance launch | Native show request converges on `settings_app::Settings::show`; an existing draft is retained | Settings desktop harness for window/focus behavior |
 | Menu Exit; Settings Exit; host close/session end | Menu calls runtime quit; Settings/host queue Exit, pumped as `Input::Quit`; runtime owns teardown | Runtime menu-exit, quit and end-session tests; lifecycle harness for native teardown |
 | Apply/OK; Reset; Cancel/close | Settings controller owns validation/save/recovery; OK closes only after success, Reset stages a draft, Cancel discards it | `settings_model` and `preferences_store` portable tests; Settings desktop harness |
-| GitHub Releases / Check now | Settings queues owned commands; managed mode and the machine policy guard both UI and native request dispatch. GitHub Releases opens the validated release URL; Check now starts one cancellable worker and posts a result wakeup | Portable response, version, backoff and cancellation-policy tests; Windows-only WinHTTP loopback tests for response decoding, redirects, rate limits, streamed overflow, deadlines, cancellation and callback cleanup; desktop harness checks accessible names and tab order; `scripts/test-rust-update-policy.ps1` checks the machine policy. Live GitHub/offline behavior and screen-reader announcements require Windows desktop verification |
+| GitHub Releases / Check now | Settings queues owned commands; managed mode and the machine policy guard both UI and native request dispatch. GitHub Releases opens the validated release URL; Check now starts one cancellable worker and posts a result wakeup | Portable response, version, backoff and cancellation-policy tests; Windows-only WinHTTP loopback tests for response decoding, redirects, rate limits, streamed overflow, deadlines, cancellation and callback cleanup; `scripts/test-rust-update-policy.ps1` checks the machine policy. Live GitHub/offline behavior and screen-reader announcements require Windows desktop verification |
 | Startup checkbox; Support Refresh/Copy | Separate typed startup/support policies, serviced outside callbacks; startup changes require explicit user action | Startup/support portable tests and native registry/clipboard tests |
 
 Pause/Resume is available through the shared menu; Settings does not duplicate it.

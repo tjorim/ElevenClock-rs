@@ -73,9 +73,8 @@ template. A one-slot mailbox keeps the newest pending request, and the ordinary
 message pump opens/focuses Settings. No pointer survives the callback, no worker
 owns a native handle, and no new timer or polling loop is introduced.
 
-The **Templates** page displays the received link without replacing existing edits.
-**Review template** explicitly stages format and font size, then shows the
-Date and time page. The clock changes only after the normal validation, fit check,
+The received link is put in the **Template link** field of the Clock page without replacing
+existing edits. **Review template** explicitly stages format and font size. The clock changes only after the normal validation, fit check,
 save and **Apply** path. Cancel discards the imported draft. Unsupported saved
 preference versions continue to block Apply, including template imports.
 
@@ -152,9 +151,8 @@ again. Settings does not ask in a managed copy, when another copy or program own
 links, or when the registration cannot be read. This also applies to an installed copy
 whose links the user has turned off.
 
-On the **Templates** page, **Enable template links** turns links on and the same button
-turns them off. It acts immediately, independently of Apply/Cancel and login startup.
-The status line says which is the case when the page is opened: on, off, owned by
+On the **General** page, the **Open template links** switch turns links on and off. It acts immediately, independently of Apply/Cancel and login startup.
+The page says which is the case: on, off, owned by
 another copy or program, or left by a copy that is gone. The association points to the
 local app, including in managed mode; opening a template does not refresh the
 organization deployment.
@@ -162,7 +160,7 @@ organization deployment.
 ### Another copy's registration
 
 Turning links on or off never replaces another copy's or program's registration, with one
-exception that repairs a moved folder. **Enable template links** takes an entry over when
+exception that repairs a moved folder. Turning the switch on takes an entry over when
 all of this is true:
 
 - It has exactly this app's form: the command `"<path>.exe" --template "%1"`, this app's
@@ -181,11 +179,11 @@ local app, and forgets the launcher's record, so that a later deployment starts 
 
 ## Named local presets
 
-The Templates page can save the current draft under a name, load a saved template
+The Clock page can save the current draft under a name, load a saved template
 for review, or delete a saved preset. Saving a preset does not apply it to the
 clock. Names contain 1–48 characters and are matched by their lowercased names;
 saving an existing name replaces that preset, as the label explains. At most 50
-presets are stored. Built-in format presets remain on Date and time.
+presets are stored. Built-in format presets share the list the clock can be started from.
 
 The separate `%LOCALAPPDATA%\ElevenClock-rs\templates.json` library has a version-1
 envelope containing names and validated share links. Active preferences keep their
@@ -210,4 +208,4 @@ replacement, reopening, deletion, unknown-version preservation and failed commit
 Portable tests cover the registration states, the takeover rule and when Settings asks.
 Launcher tests cover the one-time registration. Native registry tests use throwaway HKCU
 keys to check exact ownership, takeover and cleanup.
-The Settings harness checks controls, keyboard access and the native template flow.
+The Settings harness checks the controls and the native template flow.

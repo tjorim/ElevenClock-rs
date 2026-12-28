@@ -10,6 +10,7 @@ on:
       - 'scripts/block-wsl-prompt.ps1'
       - 'scripts/test-rust-calendar.ps1'
       - 'scripts/test-rust-lifecycle.ps1'
+      - 'scripts/rust-settings-ui.ps1'
       - 'scripts/test-rust-taskbar.ps1'
       - 'scripts/test-rust-taskbar-match.ps1'
       - 'scripts/test-rust-overlay*.ps1'
