@@ -91,7 +91,8 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
   root.replaceChildren(...titles, previous, next, body, footerLine, todayButton, value, copy, status, announce);
 
   const gridHasFocus = () => body.contains(document.activeElement);
-  const selectedButton = () => body.querySelector('button[tabindex="0"]');
+  // Of the day the keyboard is on.
+  const cursorButton = () => body.querySelector('button[tabindex="0"]');
 
   function dayName(day) {
     const { year, month, day: date } = dayParts(day);
@@ -108,11 +109,13 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     const day = button('cal-day', String(dayParts(cell.date).day));
     const selected = cell.date === state.selected;
     day.dataset.day = cell.date;
-    day.tabIndex = selected ? 0 : -1;
+    day.tabIndex = cell.date === state.cursor ? 0 : -1;
     day.disabled = !cell.inRange;
     day.setAttribute('aria-label', dayName(cell.date));
     holder.setAttribute('aria-selected', String(selected));
-    day.classList.toggle('cal-selected', selected);
+    // Among another month's days it is only outlined.
+    day.classList.toggle('cal-selected', selected && !state.isDimmed(cell));
+    day.classList.toggle('cal-chosen', selected && state.isDimmed(cell));
     day.classList.toggle('cal-today', cell.date === state.today);
     day.classList.toggle('cal-muted', state.isDimmed(cell));
     holder.append(day);
@@ -314,9 +317,9 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     if (scrolls) stage.setAttribute('tabindex', '0');
     else stage.removeAttribute('tabindex');
   }
-  // Where the stage scrolls, the selected day stays in sight.
+  // Where the stage scrolls, the day the keyboard is on stays in sight.
   function reveal() {
-    const day = selectedButton();
+    const day = cursorButton();
     if (!stage || !day || stage.scrollWidth <= stage.clientWidth) return;
     const box = day.getBoundingClientRect(), view = stage.getBoundingClientRect();
     if (box.left < view.left || box.right > view.right) stage.scrollLeft += box.left - view.left - (view.width - box.width) / 2;
@@ -325,7 +328,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
   // Draw after a change of the state, keeping the keyboard where it was.
   function changed({ focusDay = gridHasFocus(), month = state.shown } = {}) {
     draw();
-    if (focusDay) selectedButton()?.focus({ preventScroll: true });
+    if (focusDay) cursorButton()?.focus({ preventScroll: true });
     // A move on the grid is the newly focused day; else the month is said.
     if (!focusDay && month !== state.shown) announce.textContent = monthTitle(state.shown);
     reveal();
@@ -335,6 +338,10 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     if (!state.apply(action)) return false;
     changed({ month, ...how });
     return true;
+  }
+  function browse(months, focusDay = false) {
+    const month = state.shown;
+    if (state.browse(months)) changed({ month, focusDay });
   }
 
   async function copyDay() {
@@ -349,8 +356,8 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     drawTitles();
   }
 
-  previous.addEventListener('click', () => move('prev-month', { focusDay: false }));
-  next.addEventListener('click', () => move('next-month', { focusDay: false }));
+  previous.addEventListener('click', () => browse(-1));
+  next.addEventListener('click', () => browse(1));
   todayButton.addEventListener('click', () => move('today', { focusDay: false }));
   copy.addEventListener('click', copyDay);
   body.addEventListener('click', event => {
@@ -397,10 +404,7 @@ export function createCalendar(root, { stage, today = todayNumber(), format, opt
     if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || pageScrolled === event.timeStamp) return;
     event.preventDefault();
     const months = turn(event);
-    const month = state.shown, focusDay = gridHasFocus();
-    let moved = false;
-    for (let count = 0; count < Math.abs(months); count++) moved = state.apply(months < 0 ? 'prev-month' : 'next-month') || moved;
-    if (moved) changed({ focusDay, month });
+    if (months) browse(months, gridHasFocus());
   }, { passive: false });
 
   if (stage && window.ResizeObserver) {

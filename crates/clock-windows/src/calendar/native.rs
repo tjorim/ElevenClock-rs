@@ -243,6 +243,7 @@ struct PaintKey {
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     focus: Focus,
+    keys: bool,
     font_generation: u64,
     device_generation: u64,
 }
@@ -290,6 +291,9 @@ struct InputState {
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     focus: Focus,
+    /// The last input was a key: the day the keyboard is on is framed also
+    /// where it is not selected.
+    keys: bool,
 }
 
 /// Direct2D drawing surface of one pop-up window, using the app's [`Renderer`]
@@ -376,6 +380,7 @@ impl CalendarSurface {
             hover: input.hover,
             pressed: input.pressed,
             focus: input.focus,
+            keys: input.keys,
             font_generation: renderer.font_generation(),
             device_generation: self.target.device_generation(),
         };
@@ -421,6 +426,7 @@ impl CalendarSurface {
             hover,
             pressed,
             focus,
+            keys,
         } = input;
         let (target, brush) = self.ensure_target(renderer, layout.size)?;
         let names = day_line.names();
@@ -892,7 +898,10 @@ impl CalendarSurface {
             // and marker bar in addition to color.
             for (cell, day, rect, text_layout) in &day_layouts {
                 let is_today = day.date == state.today();
-                let is_selected = day.date == state.selected();
+                let chosen = day.date == state.selected();
+                // Among another month's days it is only outlined, as today is:
+                // a fill would look as if it were of the month that is shown.
+                let is_selected = chosen && !state.is_dimmed(day);
                 let is_hovered = day.in_range && (hover == Some(*cell) || pressed == Some(*cell));
 
                 let today_bar = |r: ClientRect, rgb: Rgb| {
@@ -912,7 +921,10 @@ impl CalendarSurface {
 
                 // The grid's focused day is the selected one: a thick frame at the
                 // cell's edge, with the selection's fill pulled in to leave a gap.
-                let has_focus = is_selected && focus == Focus::Grid;
+                let has_focus = focus == Focus::Grid
+                    && day.date == state.cursor()
+                    && state.shows(day)
+                    && (is_selected || keys);
                 let focused_fill = rect.inset(layout.focus_px + layout.border_px * 2);
 
                 match (is_today, is_selected) {
@@ -973,6 +985,11 @@ impl CalendarSurface {
                                 set_brush(colors.border);
                                 target.DrawRoundedRectangle(&rr, &brush, border_w, None);
                             }
+                        }
+                        if chosen {
+                            let rr = to_rounded_rect(rect.inset(layout.border_px), radius);
+                            set_brush(colors.muted_text);
+                            target.DrawRoundedRectangle(&rr, &brush, border_w, None);
                         }
                         let fg = if state.is_dimmed(day) {
                             colors.muted_text
@@ -1265,6 +1282,8 @@ pub struct CalendarPopup {
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     focus: Focus,
+    /// The last input was a key.
+    keys: bool,
     /// Where the pointer is, while it is over the window.
     pointer: Option<(i32, i32)>,
     /// What is left of a wheel notch.
@@ -1469,6 +1488,7 @@ impl CalendarPopup {
             hover: None,
             pressed: None,
             focus: input.focus,
+            keys: input.keys,
             pointer: None,
             wheel: Wheel::default(),
             focused,
@@ -1489,11 +1509,7 @@ impl CalendarPopup {
         options: CalendarOptions,
         format: &CompiledFormat,
     ) -> Result<(), RenderError> {
-        let follow = self.state.selected() == self.state.today();
-        self.state.set_today(today);
-        if follow {
-            self.state.select(today);
-        }
+        self.state.follow_today(today);
         let work_area = monitor_work_area(self.anchor)?;
         let layout = CalendarLayout::fitting(self.layout.dpi, options, self.anchor, work_area)
             .with_corners(style.corner_radius);
@@ -1506,8 +1522,8 @@ impl CalendarPopup {
         if layout.size != self.layout.size {
             self.place(layout.size, work_area)?;
         }
-        // In another view, the selected day's month is current, side by side in
-        // the middle. Otherwise the months stay where they are.
+        // In another view, the current month stays that, side by side in the
+        // middle. Otherwise the months stay where they are.
         self.state.set_view(layout.options.view);
         self.layout = layout;
         self.style = style;
@@ -1570,6 +1586,7 @@ impl CalendarPopup {
                 hover: self.hover,
                 pressed: self.pressed,
                 focus: self.focus,
+                keys: self.keys,
             },
         )?;
         Ok(())
@@ -1634,6 +1651,7 @@ impl CalendarPopup {
                     }
                 }
                 PopupEvent::MouseDown { x, y } => {
+                    need_paint |= std::mem::take(&mut self.keys);
                     let target = self.layout.target_at(&self.state, x, y);
                     if target != self.pressed {
                         self.pressed = target;
@@ -1668,6 +1686,7 @@ impl CalendarPopup {
                     }
                 }
                 PopupEvent::KeyDown { key, shift_or_ctrl } => {
+                    need_paint |= !std::mem::replace(&mut self.keys, true);
                     let options = self.layout.options;
                     match handle_key(
                         &mut self.state,
@@ -1683,6 +1702,7 @@ impl CalendarPopup {
                     }
                 }
                 PopupEvent::Wheel { delta } => {
+                    need_paint |= std::mem::take(&mut self.keys);
                     let months = self.wheel.turn(delta);
                     if handle_wheel(&mut self.state, months) == PopupOutcome::Repaint {
                         // A button held down is no longer on the day it was.

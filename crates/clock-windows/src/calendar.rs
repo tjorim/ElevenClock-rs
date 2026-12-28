@@ -959,8 +959,9 @@ pub enum PopupOutcome {
 /// Apply a key press.
 ///
 /// As in the ARIA date-grid pattern, the keys that move through dates (arrows,
-/// Home, End, Page Up and Page Down) act only while the grid has the keyboard,
-/// and Enter and Space press the focused button. Escape, T and Ctrl+C act
+/// Home, End, Page Up and Page Down) act only while the grid has the keyboard.
+/// Enter and Space press the focused button, or select the day the keyboard is on
+/// after browsing to another month. Escape, T and Ctrl+C act
 /// everywhere: they belong to the window, not to a control. T and Ctrl+C work
 /// even when `options` hides the Today button or the selected day.
 pub fn handle_key(
@@ -978,9 +979,11 @@ pub fn handle_key(
             return PopupOutcome::Repaint;
         }
         Key::Enter | Key::Space => {
-            return focus
-                .button()
-                .map_or(PopupOutcome::Ignored, |target| handle_click(state, target));
+            return match focus.button() {
+                Some(target) => handle_click(state, target),
+                None if state.select(state.cursor()) => PopupOutcome::Repaint,
+                None => PopupOutcome::Ignored,
+            };
         }
         Key::Today => CalendarMove::Today,
         _ if *focus != Focus::Grid => return PopupOutcome::Ignored,
@@ -1005,8 +1008,8 @@ pub fn handle_key(
 /// Map a completed click on `target` onto `CalendarState`.
 pub fn handle_click(state: &mut CalendarState, target: HitTarget) -> PopupOutcome {
     let changed = match target {
-        HitTarget::PrevMonth => state.apply(CalendarMove::PrevMonth),
-        HitTarget::NextMonth => state.apply(CalendarMove::NextMonth),
+        HitTarget::PrevMonth => state.browse(-1),
+        HitTarget::NextMonth => state.browse(1),
         HitTarget::Today => state.apply(CalendarMove::Today),
         HitTarget::Copy => return PopupOutcome::Copy,
         HitTarget::Day { month, row, col } => state
@@ -2138,9 +2141,12 @@ mod tests {
             assert_eq!(press(Focus::Grid, key).0, PopupOutcome::Ignored);
             assert_eq!(
                 press(Focus::PreviousMonth, key),
-                (PopupOutcome::Repaint, d(2026, 11, 9), Focus::PreviousMonth)
+                (
+                    PopupOutcome::Repaint,
+                    start.selected(),
+                    Focus::PreviousMonth
+                )
             );
-            assert_eq!(press(Focus::NextMonth, key).1, d(2027, 1, 9));
             // Already on today.
             let mut state = CalendarState::new(d(2026, 12, 27));
             let mut focus = Focus::Today;
@@ -2637,14 +2643,52 @@ mod tests {
     }
 
     #[test]
+    fn browsing_selects_nothing_until_a_key_or_a_click() {
+        let options = CalendarOptions::default();
+        let january = YearMonth::from_date(d(2027, 1, 1));
+        for target in [HitTarget::NextMonth, HitTarget::PrevMonth] {
+            let mut state = CalendarState::new(d(2026, 12, 27));
+            assert_eq!(handle_click(&mut state, target), PopupOutcome::Repaint);
+            assert_eq!(state.selected(), d(2026, 12, 27));
+            assert_ne!(state.shown(), YearMonth::from_date(state.selected()));
+        }
+        let mut browsed = CalendarState::new(d(2026, 12, 27));
+        handle_click(&mut browsed, HitTarget::NextMonth);
+        assert_eq!(browsed.shown(), january);
+        for (key, day) in [
+            (Key::Enter, d(2027, 1, 27)),
+            (Key::Space, d(2027, 1, 27)),
+            (Key::Right, d(2027, 1, 28)),
+            (Key::PageDown, d(2027, 2, 27)),
+            (Key::Today, d(2026, 12, 27)),
+        ] {
+            let (mut state, mut focus) = (browsed, Focus::Grid);
+            let outcome = handle_key(&mut state, &mut focus, key, false, options);
+            assert_eq!(outcome, PopupOutcome::Repaint, "{key:?}");
+            assert_eq!(state.selected(), day, "{key:?}");
+            assert_eq!(state.shown(), YearMonth::from_date(day), "{key:?}");
+        }
+    }
+
+    #[test]
     fn the_wheel_moves_months_and_leaves_the_keyboard() {
         for view in CalendarView::ALL {
             let mut state = CalendarState::new(d(2026, 12, 27));
             state.set_view(view);
             assert_eq!(handle_wheel(&mut state, 3), PopupOutcome::Repaint);
-            assert_eq!(state.selected(), d(2027, 3, 27), "{view:?}");
+            let side_by_side = view == CalendarView::SideBySide;
+            // Side by side, the month closest to the selected day.
+            let current = d(2027, if side_by_side { 2 } else { 3 }, 27);
+            assert_eq!(state.cursor(), current, "{view:?}");
+            assert_eq!(state.selected(), d(2026, 12, 27), "{view:?}");
             assert_eq!(handle_wheel(&mut state, -4), PopupOutcome::Repaint);
-            assert_eq!(state.selected(), d(2026, 11, 27), "{view:?}");
+            // Side by side, December with the selected day is on screen again.
+            let current = if side_by_side {
+                d(2026, 12, 27)
+            } else {
+                d(2026, 11, 27)
+            };
+            assert_eq!(state.cursor(), current, "{view:?}");
             assert_eq!(handle_wheel(&mut state, 0), PopupOutcome::Ignored);
         }
         let mut state = CalendarState::new(max_date());

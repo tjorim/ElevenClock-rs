@@ -113,6 +113,10 @@ The date keys act only while the grid has the keyboard, as in the
 [ARIA date-grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/);
 T, Ctrl+C and Escape belong to the window. Holding Ctrl+C copies once.
 
+The month buttons and the wheel only browse: the selected day stays where it is, also off
+the screen, so that no day of another month looks like today. The date keys select the day
+they lead to, and start from the same day of the month on screen.
+
 Only **Copy** and Ctrl+C copy; selecting a day never does. The copy shares the clipboard
 code of [Copy diagnostics](diagnostics.md#copy-diagnostics-and-the-clipboard).
 

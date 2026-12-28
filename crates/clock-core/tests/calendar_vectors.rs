@@ -52,7 +52,7 @@ const DAYS: [&str; 11] = [
 ];
 
 /// Sequences of steps: a view, the day it starts on and what is done there.
-const WALKS: [(&str, &str, &[&str]); 7] = [
+const WALKS: [(&str, &str, &[&str]); 12] = [
     // Side by side, the months move only as far as the selection needs.
     (
         "side_by_side",
@@ -100,6 +100,66 @@ const WALKS: [(&str, &str, &[&str]); 7] = [
             "prev-day",
             "today",
         ],
+    ),
+    // Browsing leaves the selected day, and keys go on from the month on screen.
+    (
+        "month",
+        "2026-12-31",
+        &[
+            "browse 1",
+            "browse 1",
+            "next-day",
+            "browse -2",
+            "today is 2027-01-01",
+            "next-week",
+            "browse 1",
+            "today",
+            "browse 3",
+            "view side_by_side",
+            "view month",
+            "select 2027-01-01",
+            "browse -1",
+            "today is 2027-01-02",
+            "prev-month",
+        ],
+    ),
+    (
+        "side_by_side",
+        "2026-12-27",
+        &[
+            "browse 1",
+            "browse 1",
+            "prev-day",
+            "browse -1",
+            "browse -4",
+            "end-of-week",
+            "browse 2",
+            "view stacked",
+            "browse 1",
+            "today",
+        ],
+    ),
+    (
+        "continuous",
+        "2026-12-27",
+        &[
+            "browse 1",
+            "browse -1",
+            "browse -1",
+            "start-of-week",
+            "browse 2",
+            "next-year",
+        ],
+    ),
+    (
+        "month",
+        "1900-01-15",
+        &["browse -1", "browse 2", "browse -5"],
+    ),
+    (
+        "side_by_side",
+        "9998-12-31",
+        &["browse 1", "browse -3", "browse 9"],
     ),
     // Nothing moves past the ends of the range.
     (
@@ -156,6 +216,14 @@ fn step(state: &mut CalendarState, step: &str) {
         state.set_view(view(name));
         return;
     }
+    if let Some(months) = step.strip_prefix("browse ") {
+        state.browse(months.parse().unwrap());
+        return;
+    }
+    if let Some(day) = step.strip_prefix("today is ") {
+        state.follow_today(date(day));
+        return;
+    }
     state.apply(match step {
         "prev-day" => CalendarMove::PrevDay,
         "next-day" => CalendarMove::NextDay,
@@ -202,6 +270,10 @@ fn screen(state: &CalendarState) -> Value {
         })
         .collect();
     let mut screen = json!({ "selected": state.selected().to_string(), "grids": grids });
+    // The keyboard is on another day after browsing.
+    if state.cursor() != state.selected() {
+        screen["cursor"] = json!(state.cursor().to_string());
+    }
     // The months named in the continuous view's strip: month, first row, rows.
     if state.view() == CalendarView::Continuous {
         screen["spans"] = state
