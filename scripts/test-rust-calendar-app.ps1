@@ -9,7 +9,7 @@ param(
     # Timing: from the click to a visible calendar, recorded and not judged. HighContrast,
     # Explorer (a restart while the calendar is open) and AutoHide are checks. Clock
     # checks the calendar at the display scale that the caller has set. Tooltip checks what
-# hovering over the clock shows, which needs the same pointer and calendar.
+    # hovering over the clock shows, which needs the same pointer and calendar.
     # AutoHide goes first: after the timing and high contrast, the taskbar of these
     # desktops stayed on the screen although Windows reported auto-hide as on.
     [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock', 'Tooltip')]

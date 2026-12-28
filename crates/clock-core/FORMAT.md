@@ -36,10 +36,10 @@ tokens above is an error, which Settings points out.
 The preset **Time + ISO week date** shows `%H:%M` on the first line and `%g%V.%u` on the
 second.
 
-## Day and month names
-
 The [tooltip](../../docs/user-guide.md#the-tooltip) has a format of its own, written the
 same way and with the same names as the clock.
+
+## Day and month names
 
 `%a`, `%A`, `%b`, `%B` and `%p` are English. With **Use day and month names from Windows**
 on the **Clock** page, they are written as your Windows regional format writes them. The
