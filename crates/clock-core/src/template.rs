@@ -13,16 +13,10 @@ pub struct ClockTemplate {
     font_size_pt: u8,
 }
 
-/// Maximum number of nonempty lines in a template. This is a template rule: the
-/// format language itself has no line cap (see `FORMAT.md`).
-pub const MAX_LINES: usize = 2;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TemplateError {
     /// A link or a format/font size that cannot be a template, or an unsupported version.
     Invalid,
-    /// More than [`MAX_LINES`] lines.
-    TooManyLines,
     /// The estimated expanded text exceeds the rendered-text limit.
     TooLong,
     /// A [design](crate::design) whose link would exceed [`MAX_LINK_BYTES`].
@@ -32,7 +26,6 @@ impl fmt::Display for TemplateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Invalid => "This template is invalid or uses an unsupported version.",
-            Self::TooManyLines => "Templates support at most two lines.",
             Self::TooLong => "This format expands to too much text for a template.",
             Self::LinkTooLong => "This design is too long for a share link.",
         })
@@ -50,9 +43,6 @@ impl ClockTemplate {
         .validate()
         .map_err(|_| TemplateError::Invalid)?;
         let source = validated.format_source();
-        if source.split('\n').count() > MAX_LINES {
-            return Err(TemplateError::TooManyLines);
-        }
         // Match the website's bounded English presentation expansion estimate.
         // Actual taskbar fit is still measured by the app before Apply.
         let mut chars = source.chars();
@@ -243,14 +233,6 @@ mod tests {
     fn rejections_say_why() {
         let valid = "elevenclock://template?v=1&format=%25H&font=9&theme=dark";
         assert_eq!(
-            ClockTemplate::from_link(&valid.replace("%25H", "%25H%0A%25M%0A%25S")),
-            Err(TemplateError::TooManyLines)
-        );
-        assert_eq!(
-            ClockTemplate::new("%H\n%M\n%S", 12),
-            Err(TemplateError::TooManyLines)
-        );
-        assert_eq!(
             ClockTemplate::from_link(&valid.replace("%25H", &"%25B".repeat(128))),
             Err(TemplateError::TooLong)
         );
@@ -265,10 +247,6 @@ mod tests {
             );
         }
         assert_eq!(ClockTemplate::new("%Q", 12), Err(TemplateError::Invalid));
-        assert_eq!(
-            TemplateError::TooManyLines.to_string(),
-            "Templates support at most two lines."
-        );
     }
 }
 

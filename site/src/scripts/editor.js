@@ -34,6 +34,7 @@ export function setupEditor(onChange) {
     if (fromInput) { pieces = piecesOf(input.value); selected = -1; }
     else input.value = pieces.join('');
     draw(); error.textContent = '';
+    input.rows = Math.min(Math.max(input.value.split('\n').length, 2), 8);
     // The last option, which cannot be chosen, stands for any other format.
     preset.value = [...preset.options].some(option => option.value === input.value) ? input.value : '';
     let value;

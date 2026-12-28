@@ -6,14 +6,14 @@
     { "link": "elevenclock://template?v=1&format=%25H%0A%25M&font=6&theme=light", "written": "elevenclock://template?v=1&format=%25H%0A%25M&font=6&theme=taskbar", "format": "%H\n%M", "font": 6 },
     { "link": "elevenclock://template?v=1&format=%25A%20%25d%20%25B&font=12&theme=system", "written": "elevenclock://template?v=1&format=%25A%20%25d%20%25B&font=12&theme=taskbar", "format": "%A %d %B", "font": 12 },
     { "link": "elevenclock://template?v=1&format=%25H%3A%25M&font=9&theme=taskbar", "format": "%H:%M", "font": 9 },
-    { "link": "elevenclock://template?v=1&format=%25-I%3A%25M%20%25j&font=9&theme=system", "written": "elevenclock://template?v=1&format=%25-I%3A%25M%20%25j&font=9&theme=taskbar", "format": "%-I:%M %j", "font": 9 }
+    { "link": "elevenclock://template?v=1&format=%25-I%3A%25M%20%25j&font=9&theme=system", "written": "elevenclock://template?v=1&format=%25-I%3A%25M%20%25j&font=9&theme=taskbar", "format": "%-I:%M %j", "font": 9 },
+    { "link": "elevenclock://template?v=1&format=%25H%3A%25M%0A%25a%0A%25d%20%25b&font=9&theme=taskbar", "format": "%H:%M\n%a\n%d %b", "font": 9 }
   ],
   "reject": [
     "elevenclock://template?v=1&format=%25H&font=5&theme=dark",
     "elevenclock://template?v=1&format=%25H&font=25&theme=dark",
     "elevenclock://template?v=1&format=%25H&font=9&theme=blue",
     "elevenclock://template?v=1&format=%25Q&font=9&theme=dark",
-    "elevenclock://template?v=1&format=%25H%0A%25M%0A%25S&font=9&theme=dark",
     "elevenclock://template?v=1&format=&font=9&theme=dark",
     "elevenclock://template?v=1&format=%25&font=9&theme=dark",
     "elevenclock://template?v=2&format=%25H&font=9&theme=dark"

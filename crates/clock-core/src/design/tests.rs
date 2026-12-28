@@ -79,7 +79,6 @@ fn rust_and_website_agree_on_version_2_links() {
         let about = text(&case["about"]);
         let expected = match case["error"].as_str() {
             None => TemplateError::Invalid,
-            Some("too-many-lines") => TemplateError::TooManyLines,
             Some("too-long") => TemplateError::TooLong,
             Some("link-too-long") => TemplateError::LinkTooLong,
             Some(other) => panic!("unknown error {other}"),
