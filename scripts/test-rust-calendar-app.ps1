@@ -10,7 +10,7 @@ param(
     # Explorer (a restart while the calendar is open) and AutoHide are checks. Clock
     # checks the calendar at the display scale that the caller has set.
     [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock')]
-    [string[]]$Part = @('Timing', 'HighContrast', 'Explorer', 'AutoHide'),
+    [string[]]$Part = @('Timing', 'HighContrast', 'AutoHide', 'Explorer'),
     [int]$Percent = 100,
     [string]$OutputDirectory = 'native-evidence/calendar-app',
     # Starts of the app for the timing, and openings of each after the first.
@@ -94,13 +94,32 @@ public static class CalendarApp {
         IntPtr screen = GetDC(IntPtr.Zero);
         try { return GetPixel(screen, x, y); } finally { ReleaseDC(IntPtr.Zero, screen); }
     }
+    // Waits for the screen to differ from `before` at a point. Reading the screen waits for
+    // the compositor, about one refresh, so a time from this is at most that much too long.
+    static double WaitForChange(int x, int y, uint before, Stopwatch watch, int timeoutMs, out uint seen) {
+        IntPtr screen = GetDC(IntPtr.Zero);
+        try {
+            do {
+                seen = GetPixel(screen, x, y);
+                if (seen != before) return watch.Elapsed.TotalMilliseconds;
+            } while (watch.Elapsed.TotalMilliseconds < timeoutMs);
+            return -1;
+        } finally { ReleaseDC(IntPtr.Zero, screen); }
+    }
+    public static double WaitForChange(int x, int y, uint before, Stopwatch watch, int timeoutMs) {
+        uint seen; return WaitForChange(x, y, before, watch, timeoutMs, out seen);
+    }
     // Clicks where the pointer is and watches the process' calendar, without sleeping
     // between looks. All times are in milliseconds from just before the button is
     // released, which is when the app acts; -1 means not seen. Returns: window created,
     // visible, in front, a pixel of its left margin changed on the screen, and that
-    // pixel's x, y and color.
+    // pixel's x, y and color. The screen is read on a thread of its own, because each read
+    // takes long enough to delay the other times.
     public static double[] TimedClick(int process, int holdMs, int timeoutMs) {
-        double created = -1, visible = -1, front = -1, drawn = -1, atX = 0, atY = 0, color = 0;
+        double created = -1, visible = -1, front = -1, drawn = -1;
+        int atX = 0, atY = 0;
+        uint color = 0;
+        Thread reader = null;
         IntPtr screen = GetDC(IntPtr.Zero);
         int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
         IntPtr memory = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, width, height);
@@ -121,17 +140,17 @@ public static class CalendarApp {
                     if (visible < 0 && IsWindowVisible(window)) visible = now;
                     if (visible >= 0 && front < 0 && GetForegroundWindow() == window) front = now;
                     Rect rect;
-                    if (visible >= 0 && drawn < 0 && GetWindowRect(window, out rect)) {
-                        int x = rect.Left + 6, y = (rect.Top + rect.Bottom) / 2;
-                        uint seen = GetPixel(screen, x, y);
-                        if (seen != GetPixel(memory, x, y)) {
-                            drawn = watch.Elapsed.TotalMilliseconds; atX = x; atY = y; color = seen;
-                        }
+                    if (visible >= 0 && reader == null && GetWindowRect(window, out rect)) {
+                        atX = rect.Left + 6; atY = (rect.Top + rect.Bottom) / 2;
+                        uint before = GetPixel(memory, atX, atY);
+                        reader = new Thread(() => { drawn = WaitForChange(atX, atY, before, watch, timeoutMs, out color); });
+                        reader.Start();
                     }
-                    if (drawn >= 0 && (front >= 0 || watch.Elapsed.TotalMilliseconds > drawn + 250)) break;
+                    if (reader != null && (front >= 0 || now > visible + 500)) break;
                 }
                 Thread.Sleep(0);
             }
+            if (reader != null) reader.Join();
         } finally {
             SelectObject(memory, old); DeleteObject(bitmap); DeleteDC(memory); ReleaseDC(IntPtr.Zero, screen);
         }
@@ -223,17 +242,26 @@ function Find-Clock($App) {
     }
     throw "Another window covers the clock at $x,$y; foreground process: '$(Get-ForegroundName)'"
 }
-# Click an empty spot of the desktop, as in normal use. A closed shell panel on a hosted
-# desktop can otherwise keep the foreground, and Windows then refuses the calendar it.
-function Click-Desktop {
-    $y = [int]([Windows.Forms.Screen]::PrimaryScreen.Bounds.Height * 0.8)
+# A small window of an ordinary program, in front of the runner's own console, which moves
+# about and can cover any part of the desktop. A click on it stands for normal use: a closed
+# shell panel can otherwise keep the foreground, and Windows then refuses the calendar it.
+$otherTitle = 'Calendar test: another program'
+function Start-Other {
+    $code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = '$otherTitle'; `$f.StartPosition = 'Manual'; `$f.Location = '40,40'; `$f.Size = '300,160'; `$f.TopMost = `$true; [Windows.Forms.Application]::Run(`$f)"
+    $script:other = Start-Process pwsh -NoNewWindow -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru
+    Wait-Ui { [SettingsUi]::FindWindowW([NullString]::Value, $otherTitle) -ne [IntPtr]::Zero } 'the other program' 30
+    Start-Sleep -Milliseconds 500
+}
+function Click-Other {
+    $window = [SettingsUi]::FindWindowW([NullString]::Value, $otherTitle)
     foreach ($attempt in 1..10) {
-        [SettingsUi]::SetCursorPos(3, $y) | Out-Null
+        $r = Get-Rect $window
+        [CalendarApp]::Move([int](($r.Left + $r.Right) / 2), [int](($r.Top + $r.Bottom) / 2))
         [CalendarApp]::Press()
         Start-Sleep -Milliseconds 500
-        if ((Get-ForegroundName) -eq 'explorer') { return }
+        if ([SettingsUi]::GetForegroundWindow() -eq $window) { return }
     }
-    throw "A click on the desktop did not activate it; foreground process: '$(Get-ForegroundName)'"
+    throw "A click on the other program did not activate it; foreground process: '$(Get-ForegroundName)'"
 }
 function Click-Clock($App) {
     $x, $y = Find-Clock $App
@@ -268,7 +296,7 @@ function Assert-Placed([IntPtr]$Calendar, [IntPtr]$Clock, [string]$Name, $Area) 
 
 function Test-Clock {
     $app = Start-App
-    Click-Desktop
+    Click-Other
     $calendar = Open-FromClock $app
     $dpi = [SettingsUi]::GetDpiForWindow($calendar)
     Assert-Check "the calendar from the clock has the DPI of $Percent%" ($dpi -eq $Percent * 96 / 100) "$dpi"
@@ -289,7 +317,7 @@ function Test-HighContrast {
         Start-Sleep -Seconds 4
         Assert-Check 'Windows enabled high contrast' (([CalendarApp]::ReadContrast().Flags -band 1) -ne 0)
         Wait-Ui { (Get-Clock $app) -ne [IntPtr]::Zero } 'the clock in high contrast' 30
-        Click-Desktop
+        Click-Other
         $calendar = Open-FromClock $app
         [SettingsUi]::SetCursorPos(0, 0) | Out-Null
         Start-Sleep -Milliseconds 800
@@ -332,7 +360,7 @@ function Test-HighContrast {
 
 function Test-Explorer {
     $app = Start-App
-    Click-Desktop
+    Click-Other
     $calendar = Open-FromClock $app
     $oldClock = Get-Clock $app
     try {
@@ -353,7 +381,7 @@ function Test-Explorer {
     $app.Refresh()
     Assert-Check 'the app survives the restart' (!$app.HasExited)
     Assert-Check 'the calendar does not come back by itself' ((Get-Calendar $app) -eq [IntPtr]::Zero) 'it is open'
-    Click-Desktop
+    Click-Other
     $calendar = Open-FromClock $app
     Assert-Placed $calendar (Get-Clock $app) 'after the restart' ([CalendarApp]::WorkArea())
     Capture-Desktop 'desktop-after-explorer-restart'
@@ -382,7 +410,7 @@ function Test-AutoHide {
             [CalendarApp]::Move([int]($screen.Width / 2), [int]($screen.Height / 3))
             Wait-Parked $app $true 'the taskbar and its clock to slide away' 20
         }
-        Click-Desktop
+        Click-Other
         Hide-Taskbar
         Capture-Desktop 'desktop-autohide-parked'
         Show-Taskbar
@@ -411,6 +439,10 @@ function Test-AutoHide {
         Open-FromClock $app | Out-Null
         Close-ByClock $app 'auto-hide'
         $context.results.autoHide = 'opened from the revealed clock, stayed while the taskbar slid away, closed by Escape and by the clock'
+    } catch {
+        # Before auto-hide is put back, to show what the taskbar did.
+        Capture-Desktop 'autohide-stopped'
+        throw
     } finally {
         [CalendarApp]::TaskbarState($original)
         [CalendarApp]::Move([int]($screen.Width / 2), [int]($screen.Height / 3))
@@ -425,11 +457,29 @@ function Get-Summary($Samples, [string]$Key) {
     if ($seen.Count -lt $Samples.Count) { $text += ", not seen $($Samples.Count - $seen.Count) of $($Samples.Count)" }
     $text
 }
+# The time in which this machine shows the simplest window: one that is ready and only has
+# to be filled with a color. What the calendar takes beyond it is the app's.
+function Get-PlainWindowTimes {
+    foreach ($repeat in 1..6) {
+        $form = New-Object Windows.Forms.Form
+        $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.TopMost = $true; $form.ShowInTaskbar = $false
+        $form.Location = '500,300'; $form.Size = '302,344'; $form.BackColor = [Drawing.Color]::Magenta
+        $null = $form.Handle
+        $before = [CalendarApp]::Pixel(506, 470)
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $form.Show(); $form.Update()
+        [math]::Round([CalendarApp]::WaitForChange(506, 470, $before, $watch, 2000), 1)
+        $form.Dispose()
+        Start-Sleep -Milliseconds 400
+    }
+}
 function Test-Timing {
+    $plain = @(Get-PlainWindowTimes)
+    $context.results.plainWindowMs = $plain
     $samples = @()
     foreach ($start in 1..$Starts) {
         $app = Start-App
-        Click-Desktop
+        Click-Other
         foreach ($opening in 0..$Repeats) {
             Start-Sleep -Milliseconds 600
             $x, $y = Find-Clock $app
@@ -464,6 +514,8 @@ function Test-Timing {
     foreach ($row in @(@('Window created', 'createdMs'), @('Window visible', 'visibleMs'), @('Window in front', 'frontMs'), @('Drawn on the screen', 'drawnMs'))) {
         $table += "| $($row[0]) | $(Get-Summary $first $row[1]) | $(Get-Summary $again $row[1]) |"
     }
+    $sorted = @($plain | Sort-Object)
+    $table += '', "For comparison, a plain window filled with one color is on the screen after $($sorted[3]) ms ($($sorted[0]) to $($sorted[-1])) on this machine. Reading the screen can add up to one refresh to both."
     $table | Set-Content -Encoding utf8 (Join-Path $output 'timing.md')
     if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content $env:GITHUB_STEP_SUMMARY }
     $table | Write-Host
@@ -471,7 +523,9 @@ function Test-Timing {
 
 $script:started = $null
 $saved = if (Test-Path $preferences) { [IO.File]::ReadAllBytes($preferences) }
+$script:other = $null
 try {
+    Start-Other
     foreach ($name in $Part) {
         Write-Host "== $name"
         try { & "Test-$name" }
@@ -483,6 +537,7 @@ try {
     }
 } finally {
     Stop-App
+    if ($script:other -and !$script:other.HasExited) { $script:other.Kill() }
     if ($null -ne $saved) { [IO.File]::WriteAllBytes($preferences, $saved) } else { Remove-Item $preferences -ErrorAction SilentlyContinue }
     Save-Context
 }
