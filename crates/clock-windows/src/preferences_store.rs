@@ -2277,6 +2277,41 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(session.active().draft(), Preferences::default());
     }
+
+    #[test]
+    fn the_names_switch_round_trips_and_a_file_without_it_has_it_off() {
+        let plain = include_bytes!("../tests/fixtures/preferences/v14-defaults.json");
+        assert!(!decode(plain).unwrap().preferences.windows_date_names());
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-windows-names.json");
+        let stored = decode(bytes).unwrap();
+        assert_eq!(
+            stored.preferences.draft(),
+            Preferences {
+                windows_date_names: true,
+                cover_windows_clock: false,
+                cover_notifications: false,
+                ..Preferences::default()
+            }
+        );
+        // The names themselves are never written, only the choice.
+        let named = StoredPreferences {
+            preferences: stored
+                .preferences
+                .clone()
+                .with_names(crate::test_names::dutch()),
+            ..stored
+        };
+        let encoded = encode(&named).unwrap();
+        assert!(
+            !String::from_utf8(encoded.clone())
+                .unwrap()
+                .contains("maandag")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
+            as_written(bytes)
+        );
+    }
 }
 
 #[cfg(test)]

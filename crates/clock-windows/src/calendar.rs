@@ -2652,4 +2652,26 @@ mod tests {
         let mut state = CalendarState::new(clock_core::calendar::min_date());
         assert_eq!(handle_wheel(&mut state, -1), PopupOutcome::Ignored);
     }
+
+    #[test]
+    fn headings_and_the_day_line_use_the_names_of_the_format() {
+        let names = crate::test_names::dutch();
+        let month = |year, month| YearMonth::of(d(year, month, 1));
+        assert_eq!(
+            span_labels(&names, month(2027, 1)),
+            ["januari 2027", "jan 2027"]
+        );
+        assert_eq!(header_title(&names, month(2026, 12)), "december 2026");
+        assert_eq!(
+            title_labels(&names, month(2026, 12)),
+            ["december 2026", "dec 2026"]
+        );
+
+        let plain = clock_core::CompiledFormat::parse("%A %d %B").unwrap();
+        let mut day = DayLine::new(&plain, d(2026, 10, 13));
+        assert_eq!(*day.names(), clock_core::Names::default());
+        day.reformat(&plain.with_names(names.clone()));
+        assert_eq!(*day.names(), names);
+        assert_eq!(&*day.text, "dinsdag 13 oktober");
+    }
 }

@@ -27,6 +27,7 @@ use crate::{
     theme::{Rgb, SystemAppearance},
     ui::ClientRect,
 };
+use clock_core::Names;
 use clock_core::{
     BuiltInTheme, CalendarOptions, CalendarTheme, CalendarView, CompiledFormat, FontColor,
     ShellGeneration, TextStyle, ThemeFileName, ValidatedPreferences,
@@ -115,6 +116,8 @@ struct FakeHost {
     themes: Option<tempfile::TempDir>,
     /// Stands for a themes folder that cannot be written to.
     theme_error: bool,
+    /// Windows' names.
+    date_names: Names,
 }
 impl FakeHost {
     fn theme_folder(&mut self) -> &std::path::Path {
@@ -181,10 +184,14 @@ impl Default for FakeHost {
             refuse: false,
             themes: None,
             theme_error: false,
+            date_names: crate::test_names::dutch(),
         }
     }
 }
 impl LayoutCheck for FakeHost {
+    fn date_names(&mut self) -> Names {
+        self.date_names.clone()
+    }
     fn check(
         &mut self,
         _: &CompiledFormat,
@@ -1816,4 +1823,28 @@ fn the_startup_status_names_the_controls_this_window_has() {
         assert!(!text.contains("checkbox"), "{text}");
         assert!(!text.contains("startup entry to "), "{text}");
     }
+}
+
+#[test]
+fn the_names_switch_shows_in_the_preview_and_the_token_list() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%A");
+    assert_eq!(w.data().preview.lines, ["Sunday"]);
+    w.click(Id::WindowsNames);
+    assert!(w.clock().windows_names);
+    assert_eq!(w.data().preview.lines, ["zondag"]);
+    w.click(Id::More);
+    let popup = format!("{:?}", w.view.popup.as_ref().unwrap());
+    assert!(popup.contains("maandag"), "{popup}");
+    w.key(Key::Escape);
+
+    // The regional format changes while the window is open.
+    w.host.date_names = Names::default();
+    w.session.runtime_changed(&mut w.host);
+    assert_eq!(w.data().preview.lines, ["Sunday"]);
+
+    w.click(Id::Apply);
+    assert!(w.host.applied.last().unwrap().windows_date_names());
+    w.click(Id::Reset);
+    assert!(!w.clock().windows_names);
 }

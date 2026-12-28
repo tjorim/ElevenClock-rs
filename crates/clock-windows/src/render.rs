@@ -327,6 +327,17 @@ mod tests {
         .unwrap();
         WorstCase::for_format(prefs.format())
     }
+    #[test]
+    fn the_worst_case_is_built_from_the_names_of_the_format() {
+        let format = clock_core::CompiledFormat::parse("%A %d %B")
+            .unwrap()
+            .with_names(crate::test_names::dutch());
+        let lines = WorstCase::for_format(&format).lines.remove(0);
+        assert!(lines.contains("donderdag 17 september"));
+        assert!(lines.iter().any(|line| line.starts_with("woensdag ")));
+        assert!(lines.iter().all(|line| !line.contains("day ")));
+    }
+
     fn fit(current: &[&str], worst: &WorstCase, width: i32, height: i32) -> Fit {
         plan_fit(
             &mut Fixed,

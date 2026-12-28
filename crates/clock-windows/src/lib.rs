@@ -17,6 +17,8 @@ pub mod sampler;
 #[cfg(windows)]
 mod settings_app;
 pub mod taskbar;
+#[cfg(test)]
+mod test_names;
 #[cfg(windows)]
 pub use platform_error::PlatformError;
 

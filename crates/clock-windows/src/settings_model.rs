@@ -943,8 +943,14 @@ mod tests {
         themes_saved: Vec<String>,
         themes_removed: Vec<String>,
         theme_error: Option<ThemeError>,
+        /// The previews rendered with Windows' names, as measured.
+        name_reads: u32,
     }
     impl LayoutCheck for FakeLayout {
+        fn date_names(&mut self) -> Names {
+            self.name_reads += 1;
+            crate::test_names::dutch()
+        }
         fn check(
             &mut self,
             format: &CompiledFormat,
@@ -1921,5 +1927,35 @@ mod tests {
             ApplyOutcome::NotSaved(_)
         ));
         assert_eq!(layout.themes_removed, ["shared.json"]);
+    }
+
+    #[test]
+    fn the_names_switch_reaches_the_preview_the_fit_check_and_the_file() {
+        let (mut c, _) = fresh();
+        let mut layout = FakeLayout::default();
+        c.set_format("%A %d %b");
+        assert_eq!(
+            c.preview_clock(&mut layout, now()).unwrap().lines,
+            ["Tuesday 13 Oct"]
+        );
+        assert_eq!(layout.name_reads, 0, "off reads nothing");
+        c.set_windows_date_names(true);
+        assert!(c.is_dirty());
+        assert_eq!(
+            c.preview_clock(&mut layout, now()).unwrap().lines,
+            ["dinsdag 13 okt"]
+        );
+        assert!(c.evaluate(&mut layout, now()).is_empty());
+        assert_eq!(layout.calls.last().unwrap().0, "dinsdag 13 okt");
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::Applied(applied) if applied.windows_date_names()
+        ));
+        assert!(!c.is_dirty());
+
+        c.reset_to_defaults();
+        assert!(!c.draft().windows_date_names);
+        c.discard();
+        assert!(c.draft().windows_date_names);
     }
 }

@@ -1674,4 +1674,18 @@ mod tests {
         assert_eq!(notices(&stacked, &continuous), [PartsChanged]);
         assert_eq!(notices(&stacked, &stacked), []);
     }
+
+    #[test]
+    fn days_are_named_with_the_names_of_windows() {
+        let state = CalendarState::new(d(2026, 12, 27));
+        assert_eq!(
+            day_name(
+                &state,
+                d(2026, 10, 13),
+                CalendarOptions::default(),
+                &crate::test_names::dutch()
+            ),
+            "dinsdag 13 oktober 2026, week 42"
+        );
+    }
 }
