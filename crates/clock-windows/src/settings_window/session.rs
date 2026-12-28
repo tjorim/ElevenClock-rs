@@ -5,7 +5,7 @@ use super::{
     Id, Page,
     scene::{
         Banner, CalendarData, CalendarPicture, ClockData, Content, GeneralData, PageData,
-        PositionData, PreviewData, SupportData,
+        PositionData, PreviewData, SupportData, TooltipPicture,
     },
     view::{Act, TypeAhead, View},
 };
@@ -185,6 +185,8 @@ pub struct Session<S> {
     status: String,
     problems: Problems,
     shown: Option<Shown>,
+    /// The tooltip as it last was with a valid format.
+    tooltip: Option<TooltipPicture>,
     /// Whether the clock format and the tooltip format write day or month
     /// names, as of when each was last valid, so that the switch for them does
     /// not come and go while a token is typed.
@@ -256,6 +258,7 @@ impl<S: PreferencesStore> Session<S> {
             status: String::new(),
             problems: Problems::default(),
             shown: None,
+            tooltip: None,
             format_writes_names: false,
             tooltip_writes_names: false,
             format_uses_zone: false,
@@ -449,6 +452,16 @@ impl<S: PreferencesStore> Session<S> {
             None => {
                 if let Some(shown) = &mut self.shown {
                     shown.stale = true;
+                }
+            }
+        }
+        if self.controller.draft().tooltip {
+            match self.controller.preview_tooltip(host, now) {
+                Some(text) => self.tooltip = Some(TooltipPicture { text, stale: false }),
+                None => {
+                    if let Some(tooltip) = &mut self.tooltip {
+                        tooltip.stale = true;
+                    }
                 }
             }
         }
@@ -1527,6 +1540,11 @@ impl<S: PreferencesStore> Session<S> {
                 ),
             ],
             stale: shown.is_some_and(|s| s.stale),
+            tooltip: self.tooltip.clone().filter(|tooltip| {
+                self.page == Page::Clock
+                    && self.controller.draft().tooltip
+                    && !tooltip.text.trim().is_empty()
+            }),
             calendar: self.picture(host, taskbar.system),
         }
     }
