@@ -5,6 +5,14 @@ The changes in each version that you may notice. For versions before 0.6.0, see 
 
 ## Version 0.6.0
 
+### A new Settings window
+
+Settings has one page each for **Clock**, **Position**, **Calendar**, **General** and
+**Support**, with a preview of your clock above them. It follows the light or dark mode of
+Windows.
+
+![The new Settings window on the Clock page, with a preview of the clock above the format and look settings](design/images/settings/clock.png)
+
 ### The clock matches your taskbar
 
 The clock now always takes the color of the taskbar it is on, on every monitor, and follows
@@ -12,7 +20,7 @@ when your wallpaper changes. The text is black or white, so that you can read it
 
 There is no clock theme to choose any more. **If you had chosen Light or Dark, your clock
 looks different now.** For a color of your own, set a **Background color** in
-**Settings > Appearance**.
+**Settings > Clock**.
 
 ### A calendar with ISO week numbers
 
@@ -21,8 +29,8 @@ Pick a day to see it in your own clock format, and copy it.
 
 ![Calendar with ten continuous weeks and the month names beside them](design/images/calendar/continuous.png)
 
-The Windows calendar stays the default. To switch, choose **Open the ElevenClock calendar**
-in **Settings > Interaction**. There you can also set:
+The Windows calendar stays the default. To switch, go to **Settings > Calendar** and set
+**When you click the clock** to **ElevenClock calendar**. There you can also set:
 
 - **View**: one month, continuous weeks, or three months stacked or side by side.
 - **Spacing**: compact, comfortable or large, with larger text.
@@ -52,7 +60,7 @@ A clock on the left of the taskbar no longer covers the Windows clock, unless yo
 
 ### Also new
 
-- **Background color**: give the clock its own in **Settings > Appearance**.
+- **Background color**: give the clock its own in **Settings > Clock**.
 - **Formats**: `%-d`, `%-H` and others leave out the leading zero, so 09:05 becomes 9:05.
   `%j` is the day of the year. See [format strings](../crates/clock-core/FORMAT.md).
 - **Template links**: **Open in ElevenClock-rs** on the website now works by default in the

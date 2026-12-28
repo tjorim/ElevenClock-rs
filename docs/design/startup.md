@@ -30,9 +30,9 @@ launcher's update step.
 
 ## On the General page
 
-![Startup page](images/startup/startup-page.png)
+![The General page with Start with Windows turned on](images/settings/general.png)
 
-(The picture is of an earlier window and awaits a new capture.) The **Start with Windows**
+The **Start with Windows**
 switch is the registration itself, not a draft: it acts immediately, and Apply,
 Cancel and Reset to defaults do not touch it. The page is rewritten from the registry after
 every action and each time it is opened, because Task Manager and Windows Settings can

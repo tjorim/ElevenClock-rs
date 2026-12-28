@@ -24,16 +24,16 @@ so choose your format again in its Settings window.
 | Original ElevenClock | ElevenClock-rs |
 | --- | --- |
 | Custom date/time format | Re-enter it in **Settings > Clock**, or pick a preset. Plain date/time tokens are supported; the list under **More…** beside the editor shows which |
-| Clock on every display | **Settings > Appearance > All displays** (or primary display only) |
-| Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt. The clock takes the color of the taskbar; for another one, set a custom background color |
-| Font and custom colors | **Settings > Appearance**: font family, bold, italic, a custom text color and a custom background color |
-| Background tint | **Settings > Appearance > Custom background color**. The color is opaque |
-| Clock width and horizontal position | **Settings > Position**: extra width 0–200 px, offset −200–200 px and **Show the clock on the left of the taskbar** |
-| Second clock on the other end of the taskbar | **Settings > Position > Show a second clock at the other end of the taskbar** |
+| Clock on every display | **Settings > Position > Displays**: **All displays** or **Primary display only** |
+| Font size, light/dark clock | **Settings > Clock**: font size 6–24 pt. The clock takes the color of the taskbar; for another one, turn on **Custom background** |
+| Font and custom colors | **Settings > Clock**: **Font family**, **Bold**, **Italic**, **Custom text color** and **Custom background** |
+| Background tint | **Settings > Clock > Custom background**. The color is opaque |
+| Clock width and horizontal position | **Settings > Position**: extra width 0–200 px, offset −200–200 px and **Clock on the left** |
+| Second clock on the other end of the taskbar | **Settings > Position > Second clock** |
 | Force the clock to the top or bottom of the screen, vertical offset | **Settings > Position**: **Clock location** and **Vertical offset** (−200–200 px) |
-| Pin the clock to the desktop | **Settings > Position > Pin the clock to the desktop when it is off the taskbar** |
+| Pin the clock to the desktop | **Settings > Position > Pin to desktop** |
 | Covering the Windows clock | In the normal position the clock always covers the Windows one. When the custom clock is elsewhere, the Windows clock stays visible unless you turn on **Settings > Position > Cover the Windows clock** |
-| Start at sign-in | Off by default. Turn it on in **Settings > Startup** |
+| Start at sign-in | Off by default. Turn it on in **Settings > General > Start with Windows** |
 | Click the clock for the calendar | Same: left-click opens the Windows calendar and notifications, or the ElevenClock calendar if you choose it |
 | Right-click menu | Settings, Pause / Resume clock replacement, Exit |
 

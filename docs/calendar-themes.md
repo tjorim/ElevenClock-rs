@@ -4,8 +4,8 @@ For anyone who wants their own colors for the calendar. A theme sets the colors 
 [ElevenClock calendar](user-guide.md#use-the-calendar), and optionally its font and corners. It does not change the clock on the taskbar or the
 Windows calendar.
 
-Choose one in **Settings > Interaction > Calendar theme**, after choosing
-*Open the ElevenClock calendar*, and click **Apply**. **Follow Windows**, the default,
+Choose one in **Settings > Calendar > Theme**, after setting
+**When you click the clock** to **ElevenClock calendar**, and choose **Apply**. **Follow Windows**, the default,
 gives light or dark colors with the Windows mode, like the taskbar's own flyouts. The
 built-in themes are
 **Harbor**, **Paper**, **Forest** and **Plum**.

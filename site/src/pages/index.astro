@@ -91,14 +91,24 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
     <section class="shot">
       <div>
         <h2>Settings that explain themselves</h2>
-        <p>Every change is previewed against tricky dates, like the week that spans New
-          Year. A format that is invalid or does not fit the taskbar is explained and
-          never applied. Apply, Cancel and Reset work the way you expect.</p>
+        <p>Every change is previewed on a taskbar before it takes effect. A format that is
+          invalid or does not fit is explained and never applied. Apply, Cancel and Reset
+          work the way you expect.</p>
         <p>Start at sign-in is off until you turn it on, and diagnostics are only ever
           copied to your clipboard, never sent anywhere.</p>
       </div>
-      <img src={siteUrl('docs/design/images/settings/first-run.png')} width="611" height="624" loading="lazy"
-           alt="The ElevenClock-rs Settings window with the Time + ISO week date preset, a live preview and the token list">
+      <div class="shot-pair">
+        {[
+          ['clock', 'Light', 'light colors'],
+          ['clock-dark', 'Dark', 'dark colors'],
+        ].map(([file, name, colors]) => (
+          <figure>
+            <img src={siteUrl(`docs/design/images/settings/${file}.png`)} width="762" height="832" loading="lazy"
+                 alt={`The ElevenClock-rs Settings window in ${colors}: the pages Clock, Position, Calendar, General and Support, a preview of the clock, and the format and look settings`}>
+            <figcaption>{name}</figcaption>
+          </figure>
+        ))}
+      </div>
     </section>
 
     <section id="calendar" class="calendar">
@@ -111,7 +121,12 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         Follow Windows light or dark, choose a built-in theme or
         <a href={siteUrl('design/?tab=colors&theme=custom')}>make your own</a>, also
         <a href={siteUrl('docs/calendar-themes/')}>by hand</a>. The Windows calendar
-        stays the default: switch in <strong>Settings &gt; Interaction</strong>.</p>
+        stays the default: switch in <strong>Settings &gt; Calendar</strong>.</p>
+      <figure class="on-taskbar">
+        <img src={siteUrl('docs/design/images/taskbar/calendar.png')} width="480" height="416" loading="lazy"
+             alt="The clock at the right end of the Windows 11 taskbar, showing the time above the ISO week date, with the ElevenClock calendar open above it">
+        <figcaption>The clock on the taskbar, with its calendar open</figcaption>
+      </figure>
       <div class="calendars">
         {[
           ['dark', 'Follow Windows', 'dark colors'],
@@ -120,7 +135,7 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         ].map(([file, name, colors]) => (
           <figure>
             <img src={siteUrl(`docs/design/images/calendar/${file}.png`)} width="302" height="344" loading="lazy"
-                 alt={`The ElevenClock calendar for December 2026 in ${colors}, with ISO weeks 49 to 53 and 1, and 27 December selected`}>
+                 alt={`The ElevenClock calendar in ${colors}: one month with the ISO week number before each week, and the selected day as an ISO week date below`}>
             <figcaption>{name}</figcaption>
           </figure>
         ))}
@@ -132,9 +147,9 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
         Where a view does not fit your display, you see one month.</p>
       <div class="calendars views">
         {[
-          ['continuous', 'Continuous weeks', 326, 464, 'Ten weeks in one list, with the names of November, December and January beside them and a line where each month starts'],
-          ['stacked', 'Months, stacked', 302, 542, 'December 2026 below the last weeks of November and above the first weeks of January, each under its own heading'],
-          ['side-by-side', 'Months, side by side', 906, 344, 'November 2026, December 2026 and January 2027 beside each other'],
+          ['continuous', 'Continuous weeks', 326, 464, 'Ten weeks in one list, with the month names beside them and a line where each month starts'],
+          ['stacked', 'Months, stacked', 302, 542, 'One month below the end of the month before and above the start of the next, each under its own heading'],
+          ['side-by-side', 'Months, side by side', 906, 344, 'Three months beside each other, with ISO week numbers'],
         ].map(([file, name, width, height, alt]) => (
           <figure>
             <img src={siteUrl(`docs/design/images/calendar/${file}.png`)} width={width} height={height} loading="lazy" alt={alt}>
@@ -214,8 +229,8 @@ import { repository, siteUrl } from '../../lib/paths.mjs';
       </details>
       <details>
         <summary>Can a click open a calendar with week numbers?</summary>
-        <p>Yes. In <strong>Settings &gt; Interaction</strong>, choose <strong>Open the
-          ElevenClock calendar, with ISO week numbers</strong>. A left click then no longer
+        <p>Yes. In <strong>Settings &gt; Calendar</strong>, set <strong>When you click the
+          clock</strong> to <strong>ElevenClock calendar</strong>. A left click then no longer
           opens Windows notifications; press <strong>Win+N</strong> for those.</p>
       </details>
       <details>

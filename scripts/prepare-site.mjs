@@ -14,7 +14,7 @@ await cp(new URL('docs/design/images/', root), new URL('docs/design/images/', pu
 // Open Graph image of links already shared) working.
 await cp(new URL('assets/icon.svg', root), new URL('icon.svg', publicDir));
 await cp(new URL('assets/icon.png', root), new URL('icon.png', publicDir));
-await cp(new URL('docs/design/images/settings/first-run.png', root), new URL('settings.png', publicDir));
+await cp(new URL('docs/design/images/settings/clock.png', root), new URL('settings.png', publicDir));
 await writeFile(new URL('.nojekyll', publicDir), '');
 for (const forward of forwards()) {
   const folder = new URL(forward.route, publicDir);

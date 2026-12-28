@@ -1,9 +1,10 @@
 # Settings and the preference flow
 
-The window is drawn by the app ([ADR 0007](../adr/0007-settings-window.md)). The pictures on
-this page are of an earlier window and await new captures.
+The window is drawn by the app ([ADR 0007](../adr/0007-settings-window.md)).
 
 ## What the user gets
+
+![The Settings window on the Clock page](images/settings/clock.png)
 
 One window with a page list on the left (`Ctrl+Tab`, `Ctrl+Shift+Tab` and
 `Ctrl+PageUp/PageDown` also switch pages) and, above each page, a preview of the clock on
@@ -27,8 +28,6 @@ messages and the status line are live regions.
 Nothing of Settings exists while it is closed: no window, window class, renderer, timer, or
 list of fonts, themes or saved clocks. A page reads what only it needs when it is shown.
 
-![First launch](images/settings/first-run.png)
-
 ### Custom background colour
 
 Off by default. Without it, the clock has the color of [its taskbar](rendering.md#matching-the-taskbar),
@@ -50,14 +49,14 @@ custom background. The taskbar is then read only where such a cover needs it.
 
 | Setting | Effect |
 | --- | --- |
-| Show the clock on the left of the taskbar | Places the visible clock at the left edge (the top end of a side taskbar). Disabled while a second clock is on, which already uses both ends |
-| Show a second clock at the other end of the taskbar | One clock stays in the Windows clock's place and another appears at the far end. It is left out when the taskbar has no room for it |
+| Clock on the left | Places the visible clock at the left edge (the top end of a side taskbar). Disabled while a second clock is on, which already uses both ends |
+| Second clock | One clock stays in the Windows clock's place and another appears at the far end. It is left out when the taskbar has no room for it |
 | Cover the Windows clock | Off by default. Applies, and is enabled, only when the custom clock is not in the Windows clock's place: on the left, at the other edge of the screen or moved by a vertical offset. The original clock stays visible unless it is turned on. If a left placement cannot sit off the Windows clock while covering is off, covering stays off and the custom clock uses the remaining taskbar space |
 | Cover the notification area | Grows the overlay across the tray buttons; a click in the covered strip opens the notification center, and Show Desktop stays visible and clickable |
 | Extra width, Offset | Extra width 0–200 px (96-DPI units, scaled by the taskbar DPI) widens the visible clock; the offset −200–200 px shifts it sideways, or along a side taskbar. Invalid values block Apply |
 | Clock location | On the taskbar (default), top of the screen or bottom of the screen. Choosing the edge that already holds the taskbar is the same as the taskbar |
 | Vertical offset | −200–200 px, scaled like the offset. On a horizontal taskbar a non-zero value moves the clock off the taskbar's row; with a side taskbar it moves the clock along the bar. An invalid value blocks Apply |
-| Pin the clock to the desktop when it is off the taskbar | Keeps a clock that does not overlap the taskbar behind other windows. It has no effect on a clock that is on the taskbar |
+| Pin to desktop | Keeps a clock that does not overlap the taskbar behind other windows. It has no effect on a clock that is on the taskbar |
 
 A clock never covers Show Desktop, and a clock moved off the taskbar stays on its own
 display.
@@ -71,9 +70,9 @@ display.
 | **OK** | Apply, then close. With no changes it simply closes |
 | **Cancel**, Esc, the close button, `Alt+C` | Discard the draft and close. The clock keeps running |
 | **Reset to defaults** | Stage the defaults in the controls. Nothing is saved until Apply; Cancel drops them |
-| Save fails | "Settings were not saved. … Your previous settings are preserved." The live clock is unchanged, the draft stays editable, the window stays open and Apply can simply be retried ([capture](images/settings/save-failed.png)) |
-| Invalid draft | Apply refuses, says so, moves the keyboard to the first problem, on whichever page it is, and selects the offending token ([capture](images/settings/invalid-format.png)) |
-| Damaged saved data | A notice at the bottom; defaults are shown. Apply asks for confirmation, keeps a copy of the damaged data, then saves ([notice](images/settings/damaged-notice.png), [confirmation](images/settings/recover-damaged.png)). Declining changes nothing |
+| Save fails | "Settings were not saved. … Your previous settings are preserved." The live clock is unchanged, the draft stays editable, the window stays open and Apply can simply be retried |
+| Invalid draft | Apply refuses, says so, moves the keyboard to the first problem, on whichever page it is, and selects the offending token |
+| Damaged saved data | A notice at the bottom; defaults are shown. Apply asks for confirmation, keeps a copy of the damaged data, then saves. Declining changes nothing |
 | Saved data from a newer version | Everything is disabled and the notice says saving is turned off; the data is never overwritten |
 | First launch | Welcome text; first-run completion is stored internally when the window is dismissed. Later launches show the normal text. A login-style start never opens Settings |
 | Launch while running / tray or clock menu **Settings** | The running instance shows or focuses the one window. An already-open window keeps its unsaved edits |
@@ -110,14 +109,14 @@ wakeup; late results cannot notify. Exit never waits for the network.
 Requests time out after ten seconds overall, accept at most 64 KiB, never overlap,
 and respect server rate-limit backoff, persisted across restarts.
 Managed copies show “managed by your organization” beside the version, have neither
-button nor the automatic checkbox and reject request dispatch, because their launcher handles updates.
+button nor the automatic switch and reject request dispatch, because their launcher handles updates.
 See [ADR 0003](../adr/0003-update-checks.md) for data sent and GitHub retention.
 
 The [machine policy](../adr/0003-update-checks.md#machine-policy) `DisableUpdateChecks`
 removes the same controls and shows “Update checks are turned off by your organization.”
 in their place. Nothing else in Settings changes. An open window follows a policy change.
 The saved automatic choice stays as it was on Apply, OK and Reset to defaults, and returns
-with the checkbox when the policy is removed.
+with the switch when the policy is removed.
 
 ## What's new after an update
 
@@ -158,8 +157,6 @@ The preview draws the draft on a taskbar in the colours of the taskbar under the
 with the clock space the running clock measured there. It shows the current time. While the
 draft is invalid it keeps the last valid clock, dimmed.
 
-![Calendar-year preset](images/settings/calendar-year-preset.png)
-
 The list of tokens beside the editor has every directive the core accepts (a test compares
 it with `format::DIRECTIVES`) and explains that `%G`/`%g` are the year the ISO week belongs
 to.
@@ -178,8 +175,6 @@ to.
 | offset `201`, `-201`, empty, `abc` | "Horizontal offset must be between -200 and 200 px." | same |
 | vertical offset `201`, `-201`, empty, `abc` | "Vertical offset must be between -200 and 200 px." | same |
 | does not fit | "This does not fit the clock space on the primary taskbar (needs 94 × 40 px, 70 × 48 px available) even at 6 pt. Use a shorter format or fewer lines." | Under the format and the font size |
-
-![Fit message](images/settings/font-does-not-fit.png)
 
 **Fit** is measured, not guessed: `Runtime` hands the draft to the same DirectWrite
 measurement the overlay surface uses (`Renderer::plan_fit`), against the clock slot
@@ -234,7 +229,7 @@ needed for current behavior.
 | Menu Exit; Settings Exit; host close/session end | Menu calls runtime quit; Settings/host queue Exit, pumped as `Input::Quit`; runtime owns teardown | Runtime menu-exit, quit and end-session tests; lifecycle harness for native teardown |
 | Apply/OK; Reset; Cancel/close | Settings controller owns validation/save/recovery; OK closes only after success, Reset stages a draft, Cancel discards it | `settings_model` and `preferences_store` portable tests; Settings desktop harness |
 | GitHub Releases / Check now | Settings queues owned commands; managed mode and the machine policy guard both UI and native request dispatch. GitHub Releases opens the validated release URL; Check now starts one cancellable worker and posts a result wakeup | Portable response, version, backoff and cancellation-policy tests; Windows-only WinHTTP loopback tests for response decoding, redirects, rate limits, streamed overflow, deadlines, cancellation and callback cleanup; `scripts/test-rust-update-policy.ps1` checks the machine policy. Live GitHub/offline behavior and screen-reader announcements require Windows desktop verification |
-| Startup checkbox; Support Refresh/Copy | Separate typed startup/support policies, serviced outside callbacks; startup changes require explicit user action | Startup/support portable tests and native registry/clipboard tests |
+| Startup switch; Support Refresh/Copy | Separate typed startup/support policies, serviced outside callbacks; startup changes require explicit user action | Startup/support portable tests and native registry/clipboard tests |
 
 Pause/Resume is available through the shared menu; Settings does not duplicate it.
 Settings opening and Exit are unconditional requests, so their small native adapters

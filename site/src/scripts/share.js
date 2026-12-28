@@ -64,7 +64,7 @@ export function setupShare(editor, onLoad = () => {}, calendar) {
   });
   // The browser does not say whether anything opened, so always say what to do if not.
   open.addEventListener('click', () => {
-    if (links) status.textContent = 'If the app did not open, choose Enable template links in its Settings → Templates, then try again.';
+    if (links) status.textContent = 'If the app did not open, turn on Open template links on the General page of its Settings, then try again.';
   });
 
   return {
