@@ -200,7 +200,7 @@ once, without **Apply**.
 ## Share your clock
 
 A share link holds your format and the largest font size. Any text of your own in the
-format goes with it. A link can hold a format of one or two lines.
+format goes with it. ElevenClock-rs 0.5.0 cannot open a link with more than two lines.
 
 **To share:** on the **Clock** page, under **Share**, choose **Copy share link** and send
 the link. **Website editor** opens your format on the website.

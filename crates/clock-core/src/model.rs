@@ -104,7 +104,7 @@ pub struct TaskbarSnapshot {
 }
 
 /// Owned rendered lines. The format language caps rendered text at 512 scalars and
-/// has no line cap (`FORMAT.md`); only templates limit themselves to two lines.
+/// has no line cap (`FORMAT.md`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClockText {
     pub lines: Vec<String>,

@@ -33,6 +33,7 @@ export function setupHome() {
   let format = '';
   function read() {
     const value = input.value;
+    input.rows = Math.min(Math.max(value.split('\n').length, 2), 8);
     try {
       validateTemplate({ format: value, font: 9 });
       format = value;

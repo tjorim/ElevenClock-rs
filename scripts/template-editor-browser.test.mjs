@@ -77,7 +77,7 @@ test('editor loads initial template hashes and handles real hashchange events wi
           // The home page's link fills in the format, also one no template holds.
           await navigate('#format=%25a%0A%25b%0A%25d');
           if (document.getElementById('format').value !== '%a\\n%b\\n%d') throw Error('format from the home page: ' + document.getElementById('format').value);
-          if (document.getElementById('template-error').textContent !== 'Use at most two lines.') throw Error('three lines are not explained');
+          if (document.getElementById('template-error').textContent || !shared()) throw Error('three lines have no link');
           result.dataset.status = 'passed';
         } catch (error) { result.dataset.status = 'failed'; result.textContent = error.stack; }
       </script>  `, { hash: new URL(templateLinks(first).web).hash });
