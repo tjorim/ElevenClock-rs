@@ -19,7 +19,7 @@ The clock now always takes the color of the taskbar it is on, on every monitor, 
 when your wallpaper changes. The text is black or white, so that you can read it.
 
 There is no clock theme to choose any more. **If you had chosen Light or Dark, your clock
-looks different now.** For a color of your own, set a **Background color** in
+looks different now.** For a color of your own, turn on **Custom background** in
 **Settings > Clock**.
 
 ### A calendar with ISO week numbers
@@ -60,7 +60,7 @@ A clock on the left of the taskbar no longer covers the Windows clock, unless yo
 
 ### Also new
 
-- **Background color**: give the clock its own in **Settings > Clock**.
+- **Custom background**: give the clock its own color in **Settings > Clock**.
 - **Formats**: `%-d`, `%-H` and others leave out the leading zero, so 09:05 becomes 9:05.
   `%j` is the day of the year. See [format strings](../crates/clock-core/FORMAT.md).
 - **Template links**: **Open in ElevenClock-rs** on the website now works by default in the

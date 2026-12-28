@@ -35,10 +35,10 @@ jobs:
         with:
           shared-key: screenshots-aarch64-pc-windows-msvc
       - name: Set the version the app shows
-        if: ${{ inputs.version }}
+        if: ${{ inputs.version || github.event_name == 'pull_request' }}
         shell: pwsh
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '0.6.0' }}
         run: |
           if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Not a version: $env:VERSION" }
           $manifest = Get-Content Cargo.toml -Raw

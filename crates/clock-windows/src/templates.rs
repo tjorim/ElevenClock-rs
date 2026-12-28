@@ -49,9 +49,7 @@ pub struct Library {
     entries: Vec<SavedTemplate>,
 }
 fn invalid() -> io::Error {
-    io::Error::other(
-        "Saved templates could not be read or saved. Existing templates were preserved.",
-    )
+    io::Error::other("Saved clocks could not be read or saved. The existing ones were preserved.")
 }
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty()
@@ -118,7 +116,7 @@ impl Library {
             };
         } else {
             if entries.len() >= MAX_PRESETS {
-                return Err(io::Error::other("You can save up to 50 local presets."));
+                return Err(io::Error::other("You can save up to 50 clocks."));
             }
             entries.push(SavedTemplate {
                 name: name.into(),

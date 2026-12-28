@@ -47,7 +47,7 @@ impl Links {
                 "Another copy or program owns template links. Its registration is left alone."
             }
             Self::Abandoned => {
-                "Template links point to a copy that is gone. Enable them to use this copy."
+                "Template links point to a copy that is gone. Turn them on to use this copy."
             }
         }
     }

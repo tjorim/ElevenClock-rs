@@ -774,7 +774,7 @@ fn saving_replaces_by_name_says_so_and_deleting_asks_first() {
     let mut w = Window::new();
     w.set(Id::SaveName, "Home");
     w.click(Id::Save);
-    assert!(w.data().status.starts_with("Local preset saved."));
+    assert!(w.data().status.starts_with("Clock saved."));
     assert_eq!(w.clock().saved, "Home");
     w.click(Id::Save);
     assert!(w.data().status.starts_with("Saved clock replaced."));

@@ -221,16 +221,16 @@ pub const DESIGN_STAGED: &str =
     "Template staged, with its calendar. Check the Clock and Calendar pages, then Apply.";
 pub const TEMPLATE_BLOCKED: &str =
     "Templates cannot be applied while saved settings are from a newer version.";
-pub const LIBRARY_BACK: &str = "Saved templates are available again.";
-pub const LIBRARY_UNREADABLE: &str = "Saved templates could not be read. Existing data was \
+pub const LIBRARY_BACK: &str = "Saved clocks are available again.";
+pub const LIBRARY_UNREADABLE: &str = "Saved clocks could not be read. Existing data was \
     preserved; sharing and reviewing links are still available.";
-pub const SAVED_CLOCK: &str = "Local preset saved. The running clock is unchanged until Apply.";
+pub const SAVED_CLOCK: &str = "Clock saved. The running clock is unchanged until Apply.";
 pub const REPLACED_CLOCK: &str =
     "Saved clock replaced. The running clock is unchanged until Apply.";
-pub const SAVE_NEEDS_VALID: &str = "Fix the format and font size before saving a preset. Saved \
-    templates must also be readable.";
-pub const DELETED_CLOCK: &str = "Local preset deleted. Your current clock and draft are unchanged.";
-pub const CHOOSE_SAVED: &str = "Choose a saved local preset first.";
+pub const SAVE_NEEDS_VALID: &str = "Fix the format and font size before saving the clock. Saved \
+    clocks must also be readable.";
+pub const DELETED_CLOCK: &str = "Saved clock deleted. Your current clock and draft are unchanged.";
+pub const CHOOSE_SAVED: &str = "Choose a saved clock first.";
 pub const LINK_COPIED: &str = "Template link copied. It includes your format text and font size.";
 pub const DESIGN_COPIED: &str = "Template link copied. It includes your format text, font size \
     and calendar. ElevenClock-rs 0.5.0 cannot open it.";
@@ -258,7 +258,7 @@ pub fn website_status(opened: bool, links_failed: bool) -> String {
 }
 
 pub fn delete_question(name: &str) -> String {
-    format!("Delete the local preset \"{name}\"? This cannot be undone.")
+    format!("Delete the saved clock \"{name}\"? This cannot be undone.")
 }
 
 // ---- support and updates -------------------------------------------------------
