@@ -53,18 +53,43 @@ the light or dark mode of the taskbar and high contrast.
 
 ## ElevenClock calendar
 
-The app's own month pop-up (`clock-windows::calendar`) is a click action, not the default
-([ADR 0006](../adr/0006-calendar-popup.md)). With it, a left click no longer opens Windows
-notifications: Win+N does, as does a click on the covered notification area.
+The app's own month pop-up (`clock-windows::calendar`), with ISO week numbers and weeks
+that start on Monday, is a click action, not the default.
+With it, a left click no longer opens Windows notifications: Win+N does, as does a click on
+the covered notification area. It is drawn by the app
+([why](../decisions.md#drawing-without-a-ui-library)).
 
-Whatever hides or moves the clock closes the pop-up; an auto-hidden taskbar sliding away
-does not. If it cannot be created or drawn, the Windows calendar opens instead and the
-overlays stay. When it closes while it has the focus, the focus returns to the window that
-had it before; after a click elsewhere it stays there. If Windows refuses it the focus, it
-stays open without the keyboard until it is clicked.
+### Focus, failure and lifetime
 
-The window, its class and its Direct2D surface exist only while it is open, and it has no
-timer: it is redrawn by the existing clock and signal wake-ups.
+[Why](../decisions.md#the-calendars-focus-failure-and-lifetime) it behaves like this:
+
+- It asks for the focus when it opens, and the keyboard starts on today. It closes on
+  Escape, a click elsewhere or a second click on the clock. The clock does not take the
+  focus, so that second click is handled by itself and must not close and reopen it.
+- Closing with Escape or the clock gives the focus back to the window that had it. After a
+  click elsewhere it stays where the user put it.
+- If Windows refuses it the focus, it stays open without the keyboard. The mouse works, and
+  a click on it gives it the keyboard. Until then it is never deactivated, so a click
+  elsewhere does not close it. Windows gives the focus to the process with the last input,
+  so a click on the clock works, but a screen reader's Invoke, which comes from another
+  process, may be refused.
+- Whatever hides or moves the clock closes the pop-up; an auto-hidden taskbar sliding away
+  does not.
+- If it cannot be created or drawn when it opens, it logs one line, keeps the clock and
+  opens the Windows calendar. If it stops drawing later, it logs that and closes.
+- The window, its class and its Direct2D surface exist only while it is open, and it has no
+  timer or thread: it is redrawn by the wake-ups of the clock that exist anyway.
+
+### Performance limits
+
+A change to the calendar is compared against these, with the
+[measured evidence](../contributing.md#performance-and-resource-guards) procedure. CI
+records the opening time but does not judge it: hosted runners are too noisy.
+
+- It opens in under 50 ms from the click, on a real PC. Not yet measured on one.
+- It uses no CPU while it is open and idle.
+- It adds nothing to the clock's memory until it is first opened.
+- Memory does not keep growing over repeated openings. Some stays in use after the first.
 
 ### Layout
 
@@ -102,9 +127,10 @@ preview taskbar, and the wheel is left to the page when a scroll only passes ove
 
 ### Screen reader
 
-The pop-up has its own UI Automation provider: `calendar/tree.rs` says what there is and
-when it is announced, `calendar/provider.rs` serves it. Nobody has listened to it with
-Narrator yet.
+The pop-up has its own UI Automation provider, apart from the clock's: a grid with rows,
+columns, headers and one selected day, each day named by its full date and ISO week.
+`calendar/tree.rs` says what there is and when it is announced, `calendar/provider.rs`
+serves it. Nobody has listened to it with Narrator yet.
 
 - Day and month names are those of the clock: English, or those of the Windows regional
   format ([format strings](../../crates/clock-core/FORMAT.md#day-and-month-names)). The
@@ -162,12 +188,8 @@ is locked, a screen saver runs or another user is active
 started). Nothing is scheduled for it. Without a visible clock or icon in a run there is no
 notification; the menu item and banner remain. Once shown it is not repeated.
 
-The machine policy `DisableWhatsNewNotification` under
-`HKLM\Software\Policies\ElevenClock-rs` turns it off, with the
-[value rules](../adr/0003-update-checks.md#machine-policy) of `DisableUpdateChecks`: a
-missing value or a `REG_DWORD` of 0 allows it, anything else or an unreadable value turns
-it off. Only the notification is affected and nothing is recorded, so removing the policy
-lets it appear. `DisableUpdateChecks` has no effect on it.
+The [machine policy](../privacy.md#machine-policy) `DisableWhatsNewNotification` turns it
+off. Nothing is recorded then, so removing the policy lets it appear.
 
 ## Known limits of placement
 

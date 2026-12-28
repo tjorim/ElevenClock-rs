@@ -35,7 +35,7 @@ edits there; a version 1 link never touches them. In the website's code,
 `site/src/scripts/share.js` is the one place that knows what a link carries.
 
 The home page has a small **Try a format** box. Its button opens the design page with the
-typed format (`design/#format=…`). `/theme-editor/` forwards to the **Colors** tab.
+typed format (`design/#format=…`).
 
 ## Links and import behavior
 
@@ -156,14 +156,17 @@ Registration changes notify the shell through
 The managed copy also has links on by default. The launcher registers them for the
 local copy at the first start that finds no record of having done so, after the app has
 started. That covers a first deployment and a copy that was deployed earlier. It records
-the decision in `template-links.txt` beside the app. It does this once:
+the decision in `template-links.txt` beside the app, before it writes the registry, so that
+an interruption leaves links off instead of turning them on again later. The record is the
+launcher's own: it writes no preferences. It does this once
+([why](../decisions.md#managed-deployment-through-a-launcher)):
 
 - Links that the user turns off later stay off, also after updates.
 - Links that are already on, or that belong to another copy or program, are left as they
   are and recorded too, so the launcher never changes them later. This includes an entry
   left by a copy that is gone: the user takes it over in Settings.
-- A failed registry write is logged, does not affect the start, and is tried again at the
-  next one.
+- A failed registry write is logged, does not affect the start and removes the record, so
+  that the next start tries again.
 
 The portable copy asks first. When the user selects **Website editor** and links are off
 and can be turned on, Settings asks once whether to turn them on. The website opens
@@ -195,7 +198,8 @@ mounted volume or other reparse point (some cloud-synced folders are reparse poi
 The check reads only the drive type and file attributes. It does not use the network and
 never opens or runs the registered program.
 
-Managed uninstall removes a template handler only when its command still belongs to the
+Startup stays the user's choice. `/REPLACEOTHER` removes the record with the launcher's
+other files. Managed uninstall removes a template handler only when its command still belongs to the
 local app, and forgets the launcher's record, so that a later deployment starts afresh.
 
 ## Named local presets

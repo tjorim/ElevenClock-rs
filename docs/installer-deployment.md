@@ -291,9 +291,8 @@ Its settings are not imported, so users choose their format again. The
 
 Setup makes no network requests. The app makes none either, unless the user selects
 **Check now** or turns on automatic checks, which are off by default. A check sends one
-HTTPS request to `api.github.com`, which sees the IP address and the app version. It does
-not use the system proxy. The app only shows that a newer version exists. It never
-downloads or installs one.
+HTTPS request to `api.github.com` and does not use the system proxy. The app only shows that
+a newer version exists. It never downloads or installs one.
 
 To turn the checks off for every user of a PC, set this machine policy as an administrator
 or SYSTEM:
@@ -305,7 +304,8 @@ reg add "HKLM\Software\Policies\ElevenClock-rs" /v DisableUpdateChecks /t REG_DW
 The app then hides the update controls and says "Update checks are turned off by your
 organization." It needs no restart. Setup neither creates nor removes the value, so deploy
 it separately. All values and their effect are in
-[Machine policy](adr/0003-update-checks.md#machine-policy).
+[Machine policy](privacy.md#machine-policy), and what the app sends is in
+[Update checks](privacy.md#update-checks).
 
 ## What users see after an update
 
@@ -326,8 +326,8 @@ reg add "HKLM\Software\Policies\ElevenClock-rs" /v DisableWhatsNewNotification /
 ```
 
 It takes the same values as `DisableUpdateChecks`, which does not affect it. The banner,
-the menu item and the **What's new** button stay. The rules are in
-[Notification after an update](design/interaction.md#notification-after-an-update).
+the menu item and the **What's new** button stay. See
+[Machine policy](privacy.md#machine-policy).
 
 ## Trust and AppLocker
 

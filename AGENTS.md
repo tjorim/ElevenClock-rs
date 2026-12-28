@@ -5,7 +5,8 @@ This file provides guidance to coding agents (including Claude Code) when workin
 ElevenClock-rs is a Rust rewrite of ElevenClock: a Windows 11 app that draws a custom
 date/time overlay on top of the taskbar clock (never modifying or hiding the native
 clock). `docs/contributing.md` is the authoritative contributor guide; `docs/developers.md`
-maps the design records and ADRs.
+lists the design pages (how each part works), and `docs/decisions.md` says why the larger
+choices were made.
 
 ## Commands
 
@@ -71,32 +72,30 @@ Crates (dependency direction app → windows → core, app → core):
   any host) plus a `native.rs` (Windows-only). `runtime::Runtime` is generic over a
   `Platform` trait and tested on Linux with a scripted platform; `runtime::native` is the
   real message loop, host window, timers and overlay windows. Other areas: `taskbar`
-  (discovery), `render` (DirectWrite/Direct2D), `calendar` (the month pop-up, not yet
-  offered in Settings), `settings_window` (the self-drawn
-  Settings window, ADR 0007; rules in `settings_model`), `settings_app` (its app side), `accessibility` (UIA provider), `startup` (HKCU Run value),
+  (discovery), `render` (DirectWrite/Direct2D), `calendar` (the month pop-up), `settings_window` (the self-drawn
+  Settings window; rules in `settings_model`), `settings_app` (its app side), `accessibility` (UIA provider), `startup` (HKCU Run value),
   `support`/`logging` (diagnostics), `instance` (single instance and process roles).
 - **`clock-app`**: thin `#![forbid(unsafe_code)]` entry point and the linked resources
   (icon, version information, DPI-v2 manifest). `instance::Role` decides whether the process is the
   app or the taskbar discovery helper.
-- **`clock-launcher`**: the managed launcher of ADR 0004, shipped in the company
-  `-managed.zip` only. It copies the centrally deployed app to
+- **`clock-launcher`**: the managed launcher, shipped in the company `-managed.zip` only. It copies the centrally deployed app to
   `%LOCALAPPDATA%\Programs\ElevenClock-rs`, starts that copy and exits. Portable logic
   (arguments, source rules, PE/version validation, SHA-256, the launch and uninstall
   flows over a `Host` trait) is tested on any host; `native.rs` is the Windows `Host`.
   It builds on `clock-windows` (instance names, log writer, Run key, atomic replace).
 - **`clock-bindgen`**: development-only generator for the Win32 bindings.
 
-Cross-cutting rules (details in `docs/contributing.md` and the ADRs):
+Cross-cutting rules (details in `docs/contributing.md` and the design pages):
 
 - Taskbar discovery (UI Automation probing) is blocking work done in a separate helper
-  process: the same executable started with a private marker (ADR 0001, ADR 0002). It
+  process: the same executable started with a private marker (`docs/design/discovery.md`). It
   never runs in application callbacks. Responses carry a `ShellGeneration` (an Explorer
   identity); stale generations are discarded and Explorer restarts destroy old overlays.
 - Native handles and COM pointers never cross worker channels; window callbacks
   store no borrowed state and never unwind across FFI.
 - Monitor/taskbar IDs are process-local values, never raw handles or persisted IDs.
 - Only `clock-app`'s release executable ships, plus `clock-launcher`'s in the managed
-  ZIP only (ADR 0004). Examples (`taskbar_probe`, `overlay_evidence`), tests and scripts
+  ZIP only. Examples (`taskbar_probe`, `overlay_evidence`), tests and scripts
   are development artifacts.
 - The diagnostics report must stay free of user names, paths and window titles
   (golden text and redaction cases in `support/tests.rs`).
@@ -106,8 +105,9 @@ Cross-cutting rules (details in `docs/contributing.md` and the ADRs):
 ## Docs and dependencies
 
 Documentation is organised by reader (`docs/README.md`): `docs/user-guide.md` and the other
-pages for users, then those for administrators, then developer pages (`docs/developers.md`),
-which are read on GitHub only. Each page says which reader it is for; write why and not what,
+pages for users, then those for administrators (`docs/privacy.md`, network use and machine
+policies, is for both), then developer pages (`docs/developers.md`), which are read on GitHub
+only: `docs/design/` says how each part works, `docs/decisions.md` why. Each page says which reader it is for; write why and not what,
 and don't describe what the code or a test already says.
 
 The website is an Astro build (`site/`, Node 26.15.1, pnpm 12.30.1) that renders the user and
