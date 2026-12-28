@@ -44,7 +44,8 @@ same way and with the same names as the clock.
 `%a`, `%A`, `%b`, `%B` and `%p` are English. With **Use day and month names from Windows**
 on the **Clock** page, they are written as your Windows regional format writes them. The
 regional format is the one for dates and times, which can differ from the language of
-Windows. A region without AM/PM text shows nothing for `%p`.
+Windows. Where Windows has no AM/PM text, as for Dutch, German and French, `%p` stays
+English.
 
 Some languages, such as Polish and Czech, write a month differently beside a day number:
 *grudzień* alone, but *28 grudnia*. A `%b` or `%B` takes that form (the genitive) when the

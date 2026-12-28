@@ -91,7 +91,8 @@ impl DateNames {
     /// Names from outside, which are not trusted: control, line-break and
     /// text-direction override characters are dropped. `None` if a name is
     /// missing or longer than [`MAX_NAME_SCALARS`], or if a day or month name
-    /// is empty. AM and PM may be empty: some regions have no such text.
+    /// is empty. Many regions have neither AM nor PM; those are then English, as
+    /// a 12-hour clock says nothing without them.
     pub fn from_source(mut source: impl FnMut(DateName) -> Option<String>) -> Option<Self> {
         let mut read = |which: DateName| {
             let raw = source(which)?;
@@ -117,8 +118,10 @@ impl DateNames {
             names.months_short_genitive[index] = read(DateName::MonthShortGenitive(month))?;
             month = month.next();
         }
-        names.am = read(DateName::Am)?;
-        names.pm = read(DateName::Pm)?;
+        let (am, pm) = (read(DateName::Am)?, read(DateName::Pm)?);
+        if !(am.is_empty() && pm.is_empty()) {
+            (names.am, names.pm) = (am, pm);
+        }
         Some(names)
     }
 

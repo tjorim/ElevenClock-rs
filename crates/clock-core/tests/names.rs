@@ -105,13 +105,18 @@ fn a_picked_day_uses_the_same_names_and_rule() {
 }
 
 #[test]
-fn a_region_without_am_and_pm_shows_nothing_for_them() {
-    let names = names(|which| match which {
-        DateName::Am | DateName::Pm => Some(String::new()),
-        other => tagged(other),
-    });
-    assert_eq!(lines("%H:%M %p", &names), ["14:05 "]);
-    assert_eq!(lines("%p", &names), [""]);
+fn a_region_without_am_and_pm_shows_the_english_ones() {
+    let names_with = |pm: &'static str| {
+        names(move |which| match which {
+            DateName::Am => Some(String::new()),
+            DateName::Pm => Some(pm.into()),
+            other => tagged(other),
+        })
+    };
+    assert_eq!(lines("%I:%M %p", &names_with("")), ["02:05 PM"]);
+    // One of the two still tells them apart, so it is taken as it is.
+    let one = names_with("em");
+    assert_eq!((one.am_pm(0), one.am_pm(12)), ("", "em"));
 }
 
 #[test]
