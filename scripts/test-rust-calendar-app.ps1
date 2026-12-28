@@ -8,11 +8,12 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     # Timing: from the click to a visible calendar, recorded and not judged. HighContrast,
     # Explorer (a restart while the calendar is open) and AutoHide are checks. Clock
-    # checks the calendar at the display scale that the caller has set.
+    # checks the calendar at the display scale that the caller has set. Tooltip checks what
+# hovering over the clock shows, which needs the same pointer and calendar.
     # AutoHide goes first: after the timing and high contrast, the taskbar of these
     # desktops stayed on the screen although Windows reported auto-hide as on.
-    [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock')]
-    [string[]]$Part = @('AutoHide', 'Timing', 'HighContrast', 'Explorer'),
+    [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock', 'Tooltip')]
+    [string[]]$Part = @('AutoHide', 'Tooltip', 'Timing', 'HighContrast', 'Explorer'),
     [int]$Percent = 100,
     [string]$OutputDirectory = 'native-evidence/calendar-app',
     # Starts of the app for the timing, and openings of each after the first.
@@ -177,6 +178,23 @@ function Assert-Check([string]$Name, [bool]$Passed, [string]$Observed = '') {
     if ($Passed) { Write-Host "passed: $Name"; return }
     $script:context.failed += "$Name ($Observed)"
     Write-Host "::error::Calendar check failed: $Name ($Observed)"
+    Save-Log
+}
+# The app's log says why a calendar closed by itself; it goes with the evidence.
+function Save-Log {
+    Get-ChildItem -LiteralPath $data -Filter '*.log' -ErrorAction SilentlyContinue |
+        Copy-Item -Destination $output -Force
+}
+# Where the clock is and which window has the focus, without any title.
+function Get-Scene($App) {
+    $clock = Get-Clock $App
+    $front = [SettingsUi]::GetForegroundWindow()
+    $calendar = Get-Calendar $App
+    [ordered]@{
+        clock = if ($clock -eq [IntPtr]::Zero) { 'not on the screen' } else { Format-Rect (Get-Rect $clock) }
+        front = "$(Get-ForegroundName), window $front"
+        calendar = "$calendar"
+    }
 }
 function Capture-Desktop([string]$Name) {
     $b = [Windows.Forms.SystemInformation]::VirtualScreen
@@ -207,7 +225,7 @@ function Get-Clock($App) { [SettingsUi]::Clock($App.Id) }
 
 # A quiet start with the ElevenClock calendar as the click action. Returns once the
 # clock is up and the start has settled.
-function Start-App([string]$Theme = '') {
+function Start-App([string]$Theme = '', [hashtable]$More = @{}) {
     Stop-App
     New-Item -ItemType Directory -Force $data | Out-Null
     $document = [ordered]@{
@@ -218,6 +236,7 @@ function Start-App([string]$Theme = '') {
         last_seen_version = '999.0.0'; last_notified_notes_version = '999.0.0'
     }
     if ($Theme) { $document.calendar_theme = $Theme }
+    foreach ($name in $More.Keys) { $document[$name] = $More[$name] }
     [IO.File]::WriteAllText($preferences, ($document | ConvertTo-Json -Compress))
     $app = Start-Process $exe -ArgumentList '--startup' -PassThru
     $null = $app.Handle
@@ -274,9 +293,19 @@ function Click-Clock($App) {
 function Open-FromClock($App) {
     # The app ignores a second click within 400 ms.
     Start-Sleep -Milliseconds 600
+    $before = Get-Scene $App
     Click-Clock $App
-    Wait-Ui { (Get-Calendar $App) -ne [IntPtr]::Zero } 'a click on the clock to open the calendar' 5
-    Start-Sleep -Milliseconds 700
+    $opened = $null
+    try {
+        Wait-Ui { (Get-Calendar $App) -ne [IntPtr]::Zero } 'a click on the clock to open the calendar' 5
+        $opened = Get-Scene $App
+        Start-Sleep -Milliseconds 700
+    } finally {
+        $after = Get-Scene $App
+        $opening = [ordered]@{ before = $before; opened = $opened; after = $after }
+        $context.results.openings = @($context.results.openings) + @($opening) | Where-Object { $_ }
+        if ($after.calendar -eq '0') { Assert-Check 'the calendar is still open after opening' $false ($opening | ConvertTo-Json -Compress) }
+    }
     Get-Calendar $App
 }
 function Close-ByClock($App, [string]$Name) {
@@ -390,6 +419,82 @@ function Test-Explorer {
     Capture-Desktop 'desktop-after-explorer-restart'
     Close-ByClock $app 'after the restart'
     $context.results.explorer = [ordered]@{ closedMs = $closedMs; reopened = $true }
+}
+
+function Get-Tooltip($App) { [SettingsUi]::WindowOfClass($App.Id, 'tooltips_class32') }
+# What a screen reader is given for it.
+function Get-TooltipText($App) {
+    $tooltip = Get-Tooltip $App
+    if ($tooltip -ne [IntPtr]::Zero) { [Windows.Automation.AutomationElement]::FromHandle($tooltip).Current.Name }
+}
+# Onto the clock from elsewhere, as a hover starts.
+function Enter-Clock($App) {
+    $x, $y = Find-Clock $App
+    [CalendarApp]::Move($x, [int]($y / 2))
+    Start-Sleep -Milliseconds 300
+    [CalendarApp]::Move($x - 2, $y)
+    [CalendarApp]::Move($x, $y)
+}
+function Leave-Clock($App) {
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    [CalendarApp]::Move([int]($screen.Width / 2), [int]($screen.Height / 3))
+    Wait-Ui { (Get-Tooltip $App) -eq [IntPtr]::Zero } 'the tooltip to go when the pointer leaves' 5
+}
+function Test-NoTooltip($App, [string]$Name) {
+    $seen = $false
+    foreach ($look in 1..20) {
+        if ((Get-Tooltip $App) -ne [IntPtr]::Zero) { $seen = $true }
+        Start-Sleep -Milliseconds 100
+    }
+    Assert-Check $Name (!$seen) "it shows '$(Get-TooltipText $App)'"
+}
+function Get-FullDate { (Get-Date).ToString('dddd d MMMM yyyy', [Globalization.CultureInfo]::InvariantCulture) }
+
+function Test-Tooltip {
+    # Nothing about the tooltip in the preferences: it is on, with the full date.
+    $app = Start-App
+    Click-Other
+    $expected = @(Get-FullDate)
+    Enter-Clock $app
+    Wait-Ui { (Get-Tooltip $app) -ne [IntPtr]::Zero } 'hovering over the clock to show the tooltip' 10
+    Start-Sleep -Milliseconds 300
+    $text = Get-TooltipText $app
+    $expected += Get-FullDate
+    Assert-Check 'the tooltip shows the full date' ($text -cin $expected) "'$text', expected '$($expected[0])'"
+    $tooltip = Get-Rect (Get-Tooltip $app); $clock = Get-Rect (Get-Clock $app)
+    Assert-Check 'the tooltip is above the clock' ($tooltip.Bottom -le $clock.Top -and $tooltip.Left -lt $clock.Right -and $tooltip.Right -gt $clock.Left) "tooltip $(Format-Rect $tooltip), clock $(Format-Rect $clock)"
+    Assert-Check 'the tooltip does not take the focus' ([SettingsUi]::GetForegroundWindow() -ne (Get-Tooltip $app)) (Get-ForegroundName)
+    Capture-Desktop 'desktop-tooltip'
+    Leave-Clock $app
+
+    Enter-Clock $app
+    Wait-Ui { (Get-Tooltip $app) -ne [IntPtr]::Zero } 'the tooltip before a click' 10
+    [CalendarApp]::Press()
+    Wait-Ui { (Get-Calendar $app) -ne [IntPtr]::Zero } 'a click to open the calendar under the tooltip' 5
+    Start-Sleep -Milliseconds 500
+    Assert-Check 'a click takes the tooltip away' ((Get-Tooltip $app) -eq [IntPtr]::Zero) 'it is still there'
+    Capture-Desktop 'desktop-tooltip-clicked'
+    Leave-Clock $app
+    Enter-Clock $app
+    Test-NoTooltip $app 'no tooltip while the calendar is open'
+    Close-ByClock $app 'tooltip'
+    Leave-Clock $app
+
+    # A format with seconds changes while the tooltip is open.
+    $app = Start-App -More @{ tooltip_format = "%A`n%H:%M:%S" }
+    Enter-Clock $app
+    Wait-Ui { (Get-Tooltip $app) -ne [IntPtr]::Zero } 'the tooltip with seconds' 10
+    $first = Get-TooltipText $app
+    Start-Sleep -Milliseconds 1500
+    $second = Get-TooltipText $app
+    Assert-Check 'an open tooltip stays right' ($first -cmatch '\d\d:\d\d:\d\d$' -and $second -cmatch '\d\d:\d\d:\d\d$' -and $first -cne $second) "'$first', then '$second'"
+    Capture-Desktop 'desktop-tooltip-seconds'
+    Leave-Clock $app
+
+    $app = Start-App -More @{ tooltip = $false }
+    Enter-Clock $app
+    Test-NoTooltip $app 'no tooltip when it is turned off'
+    $context.results.tooltip = [ordered]@{ fullDate = $text; seconds = "$first, then $second" }
 }
 
 function Wait-Parked($App, [bool]$Hidden, [string]$What, [int]$Seconds) {
