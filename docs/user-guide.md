@@ -116,6 +116,8 @@ for it until you choose another one.
 
 Point at your clock and a tooltip shows the full date, such as *Tuesday 13 October 2026*.
 
+![The tooltip with the full date above the clock at the right end of the taskbar](design/images/taskbar/tooltip.png)
+
 In Settings, on the **Clock** page, you can change what it says under **Tooltip format**.
 Write it like the format above; press **Enter** for a second line. To have no tooltip, turn
 off **Show a tooltip**. A share link does not change the tooltip.

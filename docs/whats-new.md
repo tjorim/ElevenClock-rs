@@ -73,7 +73,9 @@ Put `%{` and `%}` around that part of your format and choose the zone in
 ### A tooltip with the full date
 
 Point at the clock to see the full date. You can change what the tooltip says, or turn it
-off, in **Settings > Clock**.
+off, in **Settings > Clock**; the preview there shows it while you edit it.
+
+![The tooltip with the full date above the clock at the right end of the taskbar](design/images/taskbar/tooltip.png)
 
 ### Also new
 
