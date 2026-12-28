@@ -52,8 +52,8 @@ change. Version 0.5.0 cannot open a link with a calendar.
 ### More places for the clock
 
 The new **Settings > Position** page can put the clock at the top or bottom of the screen,
-pin it to the desktop, or add a second clock at the other end of the taskbar. The clock also
-works on a taskbar at the top or side of the screen.
+pin it to the desktop, or add a second clock at the other end of the taskbar. The clock can
+also go on a taskbar at the top or side of the screen, but that has not been tested yet.
 
 A clock on the left of the taskbar no longer covers the Windows clock, unless you turn on
 **Cover the Windows clock**. If you already had it on the left, nothing changes.
@@ -74,4 +74,7 @@ A clock on the left of the taskbar no longer covers the Windows clock, unless yo
   0.5.0 used 10). After going back, the app runs on its defaults and cannot save until 0.6.0
   or later returns. The saved file is left untouched. This also applies when an older build
   is put on the managed share.
+- **After an update**: users get one Windows notification that links to this page. The policy
+  `DisableWhatsNewNotification` turns it off; see
+  [what users see after an update](installer-deployment.md#what-users-see-after-an-update).
 - **Shared templates**: 0.5.0 refuses a template that uses one of the new format tokens.
