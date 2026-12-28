@@ -1,92 +1,26 @@
 # Desktop test of the new Settings window on an ephemeral Windows CI desktop. Not installed.
 # Drives the settings_window example with real keys and clicks, reads it through UI
-# Automation from outside, saves screenshots of every look, and measures it against
-# the window the app has today. A privacy screen at desktop startup is handled earlier
+# Automation from outside, saves screenshots of every look, and measures Settings in
+# the release app. A privacy screen at desktop startup is handled earlier
 # by test-rust-taskbar.ps1 -PrepareHostedDesktop.
 param(
     [Parameter(Mandatory)][string]$Executable,
-    # Release builds, for the measurement.
-    [Parameter(Mandatory)][string]$MeasuredExecutable,
+    # The release app, for the measurement.
     [Parameter(Mandatory)][string]$AppExecutable,
+    # An earlier release of the app to measure the same way, such as 0.5.0.
+    [string]$BaselineExecutable = '',
     [string]$OutputDirectory = 'native-evidence/settings-window',
-    [int]$Runs = 5
+    [int]$Runs = 3
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This changes display settings and sends real input; it only runs on ephemeral GitHub runners' }
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
 public static class SettingsEvidence {
-    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] public struct Mouse { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
-    [StructLayout(LayoutKind.Sequential)] public struct Keyboard { public ushort Key, Scan; public uint Flags, Time; public IntPtr Extra; }
-    [StructLayout(LayoutKind.Explicit)] public struct Union { [FieldOffset(0)] public Mouse Mouse; [FieldOffset(0)] public Keyboard Keyboard; }
-    [StructLayout(LayoutKind.Sequential)] public struct Input { public uint Type; public Union Value; }
-    delegate bool EnumProc(IntPtr window, IntPtr parameter);
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int count);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int count);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string kind, string title);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
-    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
-    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wparam, string lparam, uint flags, uint timeout, out IntPtr result);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")] static extern IntPtr GetTextMessage(IntPtr window, uint message, IntPtr count, StringBuilder text);
-    public static string ControlText(IntPtr control) { // WM_GETTEXT
-        var text = new StringBuilder(8192); GetTextMessage(control, 0x000D, (IntPtr)text.Capacity, text); return text.ToString();
-    }
-    [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, Input[] inputs, int size);
-    public static IntPtr Find(int process, string title) {
-        IntPtr found = IntPtr.Zero;
-        EnumWindows((window, parameter) => {
-            uint owner; GetWindowThreadProcessId(window, out owner);
-            if (owner != (uint)process || !IsWindowVisible(window)) return true;
-            var text = new StringBuilder(256); GetWindowTextW(window, text, text.Capacity);
-            if (text.ToString() == title) { found = window; return false; }
-            return true;
-        }, IntPtr.Zero);
-        return found;
-    }
-    // A visible dialog box of the process: the color dialog or a message box.
-    public static IntPtr Dialog(int process) {
-        IntPtr found = IntPtr.Zero;
-        EnumWindows((window, parameter) => {
-            uint owner; GetWindowThreadProcessId(window, out owner);
-            if (owner != (uint)process || !IsWindowVisible(window)) return true;
-            var kind = new StringBuilder(64); GetClassNameW(window, kind, kind.Capacity);
-            if (kind.ToString() == "#32770") { found = window; return false; }
-            return true;
-        }, IntPtr.Zero);
-        return found;
-    }
-    static void Send(Input input) {
-        if (SendInput(1, new [] { input }, Marshal.SizeOf(typeof(Input))) != 1)
-            throw new InvalidOperationException("Input injection failed: " + Marshal.GetLastWin32Error());
-    }
-    public static void Key(ushort key, bool down) {
-        // Arrows, Home, End and the page keys are extended keys.
-        uint flags = (key >= 0x21 && key <= 0x28) ? 1u : 0u;
-        if (!down) flags |= 2;
-        Send(new Input { Type = 1, Value = new Union { Keyboard = new Keyboard { Key = key, Flags = flags } } });
-    }
-    public static void Character(char value) {
-        foreach (uint flags in new uint[] { 4, 6 })
-            Send(new Input { Type = 1, Value = new Union { Keyboard = new Keyboard { Scan = value, Flags = flags } } });
-    }
-    public static void Click() {
-        Send(new Input { Value = new Union { Mouse = new Mouse { Flags = 2 } } });
-        System.Threading.Thread.Sleep(40);
-        Send(new Input { Value = new Union { Mouse = new Mouse { Flags = 4 } } });
-    }
+    [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
     [StructLayout(LayoutKind.Sequential)] public struct HighContrast { public uint Size, Flags; public IntPtr Scheme; }
     [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
     static extern bool Parameters(uint action, uint size, ref HighContrast value, uint flags);
@@ -130,20 +64,9 @@ public static class SettingsEvidence {
         if (ChangeDisplaySettingsExW(null, ref mode, IntPtr.Zero, 0, IntPtr.Zero) != 0)
             throw new InvalidOperationException("Display mode change failed");
     }
-    // The name a screen reader takes for a standard control. Through IDispatch, so
-    // that no assembly has to be named.
-    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IDispatch)] out object accessible);
-    public static string Name(IntPtr window) {
-        var iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-        object accessible;
-        Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(window, 0xfffffffc, ref iid, out accessible));
-        return (string)accessible.GetType().InvokeMember("accName", System.Reflection.BindingFlags.GetProperty, null, accessible, new object[] { 0 });
-    }
 }
 '@
-[SettingsEvidence]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 $exe = (Resolve-Path $Executable).Path
-$measured = (Resolve-Path $MeasuredExecutable).Path
 $app = (Resolve-Path $AppExecutable).Path
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $output = (Resolve-Path $OutputDirectory).Path
@@ -156,52 +79,14 @@ function Assert-Check([string]$Name, [bool]$Passed, [string]$Observed = '') {
     $script:context.failed += "$Name ($Observed)"
     Write-Host "::error::Settings window check failed: $Name ($Observed)"
 }
-function Wait-Until([scriptblock]$Condition, [string]$What, [int]$Seconds = 10) {
-    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
-    while (!(& $Condition)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out waiting for $What" }
-        Start-Sleep -Milliseconds 50
-    }
-}
-
-$virtualKeys = @{ Tab = 0x09; Enter = 0x0D; Shift = 0x10; Ctrl = 0x11; Alt = 0x12; Escape = 0x1B; Space = 0x20; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27; A = 0x41; B = 0x42; N = 0x4E; R = 0x52; X = 0x58; Y = 0x59 }
-# 'Alt+A', 'Ctrl+Tab', 'Shift+Tab' or one key.
-function Press([string]$Chord) {
-    $keys = @($Chord -split '\+' | ForEach-Object { [uint16]$virtualKeys[$_] })
-    foreach ($key in $keys) { [SettingsEvidence]::Key($key, $true) }
-    [array]::Reverse($keys)
-    foreach ($key in $keys) { [SettingsEvidence]::Key($key, $false) }
-    Start-Sleep -Milliseconds 150
-}
-function Type-Text([string]$Text) {
-    foreach ($character in $Text.ToCharArray()) { [SettingsEvidence]::Character($character) }
-    Start-Sleep -Milliseconds 300
-}
-
-# Windows may keep the Start menu or another app in front of a window that opens;
-# a click on the title bar then brings it there, as a user would.
-function Show-InFront([IntPtr]$Handle) {
-    foreach ($attempt in 1..5) {
-        if ([SettingsEvidence]::GetForegroundWindow() -eq $Handle) { return }
-        [SettingsEvidence]::SetForegroundWindow($Handle) | Out-Null
-        Start-Sleep -Milliseconds 300
-        if ([SettingsEvidence]::GetForegroundWindow() -eq $Handle) { return }
-        $r = Get-Rect $Handle
-        [SettingsEvidence]::SetCursorPos([int]($r.Left + ($r.Right - $r.Left) * 0.6), $r.Top + 16) | Out-Null
-        [SettingsEvidence]::Click()
-        Start-Sleep -Milliseconds 500
-    }
-    if ([SettingsEvidence]::GetForegroundWindow() -ne $Handle) { throw 'The Settings window does not come to the front' }
-}
-
 function Start-Settings([string[]]$Arguments = @()) {
     $report = Join-Path $output 'report.txt'
     Remove-Item $report -ErrorAction SilentlyContinue
     $quoted = @($Arguments + @('--result-file', $report) | ForEach-Object { '"' + $_ + '"' })
     $process = Start-Process $exe -ArgumentList $quoted -PassThru
     $null = $process.Handle
-    Wait-Until { [SettingsEvidence]::Find($process.Id, $title) -ne [IntPtr]::Zero } 'the Settings window' 30
-    $handle = [SettingsEvidence]::Find($process.Id, $title)
+    Wait-Ui { [SettingsUi]::Settings($process.Id) -ne [IntPtr]::Zero } 'the Settings window' 30
+    $handle = [SettingsUi]::Settings($process.Id)
     Start-Sleep -Milliseconds 700
     Show-InFront $handle
     [pscustomobject]@{ Process = $process; Handle = $handle; Report = $report }
@@ -221,60 +106,12 @@ function Assert-Closed($Window, [string]$How) {
 # -match on a single line gives true or false, not the line: keep it a list.
 function Get-Applied($Window) { @(Read-Report $Window) -match '^applied ' }
 
-function Get-Elements($Window) {
-    $root = [Windows.Automation.AutomationElement]::FromHandle($Window.Handle)
-    @($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
-}
-function Find-Element($Window, [string]$Name) {
-    # A control rather than the label that shares its name.
-    Get-Elements $Window | Where-Object { $_.Current.Name -eq $Name } |
-        Sort-Object { -not $_.Current.IsKeyboardFocusable }, { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Text } -Stable |
-        Select-Object -First 1
-}
-function Get-Element($Window, [string]$Name) {
-    $found = Find-Element $Window $Name
-    if (!$found) { throw "No element named '$Name'" }
-    $found
-}
-# The name of the first color swatch, which also says the color.
-function Get-SwatchName($Window) {
-    Get-Elements $Window | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like 'Choose the * color*' } | Select-Object -First 1
-}
-function Click-Element($Window, [string]$Name) {
-    $element = Get-Element $Window $Name
-    if ($element.Current.IsKeyboardFocusable -and !$element.Current.HasKeyboardFocus) {
-        # Also scrolls it into view.
-        $element.SetFocus()
-        Start-Sleep -Milliseconds 200
-        $element = Get-Element $Window $Name
-    }
-    $bounds = $element.Current.BoundingRectangle
-    [SettingsEvidence]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2)) | Out-Null
-    [SettingsEvidence]::Click()
-    Start-Sleep -Milliseconds 400
-}
-# UI Automation in PowerShell gives a standard text field its text for a name; the
-# name that screen readers use comes from its label.
-function Get-Focused {
-    $focused = [Windows.Automation.AutomationElement]::FocusedElement.Current
-    if ($focused.ClassName -eq 'Edit') { return [SettingsEvidence]::Name([IntPtr]$focused.NativeWindowHandle) }
-    $focused.Name
-}
-function Get-Edit($Window, [string]$Name) {
-    $edit = [IntPtr]::Zero
-    while ($true) {
-        $edit = [SettingsEvidence]::FindWindowExW($Window.Handle, $edit, 'Edit', [NullString]::Value)
-        if ($edit -eq [IntPtr]::Zero) { throw "No text field named '$Name'" }
-        if ([SettingsEvidence]::Name($edit) -eq $Name) { return $edit }
-    }
-}
-function Get-EditText([IntPtr]$Edit) { [SettingsEvidence]::ControlText($Edit) }
 # The window of an open drop-down list, and which window has the keyboard.
 function Get-ListState($Window) {
-    $list = [SettingsEvidence]::FindWindowW('ElevenClock-rs.SettingsList', [NullString]::Value)
-    $front = [SettingsEvidence]::GetForegroundWindow()
+    $list = [SettingsUi]::FindWindowW('ElevenClock-rs.SettingsList', [NullString]::Value)
+    $front = [SettingsUi]::GetForegroundWindow()
     $where = if ($list -eq [IntPtr]::Zero) { 'closed' } else { $r = Get-Rect $list; "open at $($r.Left),$($r.Top),$($r.Right),$($r.Bottom)" }
-    "$where front=$(if ($front -eq $Window.Handle) { 'Settings' } else { [SettingsEvidence]::ControlText($front) })"
+    "$where front=$(if ($front -eq $Window.Handle) { 'Settings' } else { [SettingsUi]::Text($front) })"
 }
 function Copy-Screen($Area) {
     $bitmap = New-Object Drawing.Bitmap ($Area.Right - $Area.Left), ($Area.Bottom - $Area.Top)
@@ -287,7 +124,7 @@ function Copy-Screen($Area) {
 function Measure-ShownList($Window) {
     Press 'Enter'
     Start-Sleep -Milliseconds 300
-    $list = [SettingsEvidence]::FindWindowW('ElevenClock-rs.SettingsList', [NullString]::Value)
+    $list = [SettingsUi]::FindWindowW('ElevenClock-rs.SettingsList', [NullString]::Value)
     if ($list -eq [IntPtr]::Zero) { throw 'Enter opened no list' }
     $area = Get-Rect $list
     $with = Copy-Screen $area
@@ -304,33 +141,6 @@ function Measure-ShownList($Window) {
         }
         [Math]::Round(100 * $changed / $total, 1)
     } finally { $with.Dispose(); $without.Dispose() }
-}
-function Click-Edit($Window, [string]$Name) {
-    $edit = Get-Edit $Window $Name
-    # UI Automation in PowerShell cannot focus a standard text field, so walk to it
-    # with Tab, which also scrolls it into view.
-    foreach ($step in 0..40) {
-        $focused = [Windows.Automation.AutomationElement]::FocusedElement.Current.NativeWindowHandle
-        if ([IntPtr]$focused -eq $edit) { break }
-        if ($step -eq 40) { throw "Tab does not reach the field '$Name'" }
-        Press 'Tab'
-    }
-    $rect = New-Object SettingsEvidence+Rect
-    [SettingsEvidence]::GetWindowRect($edit, [ref]$rect) | Out-Null
-    [SettingsEvidence]::SetCursorPos([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2)) | Out-Null
-    [SettingsEvidence]::Click()
-    Start-Sleep -Milliseconds 300
-}
-function Set-EditText($Window, [string]$Name, [string]$Text) {
-    Click-Edit $Window $Name
-    Press 'Ctrl+A'
-    Type-Text $Text
-}
-
-function Get-Rect([IntPtr]$Handle) {
-    $rect = New-Object SettingsEvidence+Rect
-    if (![SettingsEvidence]::GetWindowRect($Handle, [ref]$rect)) { throw 'The window has no rectangle' }
-    $rect
 }
 # The window and what may reach past it, such as an open list. Returns the mean
 # brightness of a strip of its background, from 0 to 255.
@@ -355,7 +165,7 @@ function Capture($Window, [string]$Name) {
 function Test-Keyboard {
     $window = Start-Settings @('--format', '%H:%M\n%g%V.%u', '--saved', 'Work=%A %d')
     try {
-        $context.observed.dpi = [SettingsEvidence]::GetDpiForWindow($window.Handle)
+        $context.observed.dpi = [SettingsUi]::GetDpiForWindow($window.Handle)
         $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
         $r = Get-Rect $window.Handle
         # The frame's invisible resize border may reach a few pixels past the work area.
@@ -391,7 +201,7 @@ function Test-Keyboard {
         Type-Text '%d'
         Press 'Alt+B'
         Press 'Alt+A'
-        Wait-Until { @(Get-Applied $window).Count -gt 0 } 'Apply'
+        Wait-Ui { @(Get-Applied $window).Count -gt 0 } 'Apply'
         $applied = @(Get-Applied $window)[-1]
         Assert-Check 'typed text, Enter as a new line, Alt+B and Alt+A are applied' ($applied -like 'applied format=%H:%M\n%d size=*bold=true*') $applied
 
@@ -470,23 +280,23 @@ function Test-Dialogs {
     $window = Start-Settings
     try {
         Click-Element $window 'Custom text color'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
         Press 'Enter'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the color dialog to close'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the color dialog to close'
         Start-Sleep -Milliseconds 300
         $swatch = Get-SwatchName $window
         Assert-Check 'a chosen color brings its swatch' ($swatch -like 'Choose the text color, now #*') $swatch
         Press 'Alt+A'
-        Wait-Until { @(Get-Applied $window).Count -gt 0 } 'Apply'
+        Wait-Ui { @(Get-Applied $window).Count -gt 0 } 'Apply'
         Assert-Check 'the chosen color is applied' (@(Get-Applied $window)[-1] -match ' text=#[0-9a-f]{6} ') (@(Get-Applied $window)[-1])
         Click-Element $window $swatch
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
-        $dialog = [SettingsEvidence]::Dialog($window.Process.Id)
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the color dialog'
+        $dialog = [SettingsUi]::Dialog($window.Process.Id)
         # Close while the dialog is open: the request waits for it.
-        [SettingsEvidence]::PostMessageW($window.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        [SettingsUi]::PostMessageW($window.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         Start-Sleep -Milliseconds 500
-        if ([SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero) {
-            [SettingsEvidence]::PostMessageW($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        if ([SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero) {
+            [SettingsUi]::PostMessageW($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         }
         Assert-Closed $window 'closing with the color dialog open'
     } finally { Stop-Settings $window }
@@ -495,8 +305,8 @@ function Test-Dialogs {
     try {
         Press 'Alt+B'
         Press 'Alt+A'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the recovery question'
-        [SettingsEvidence]::PostMessageW($window.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the recovery question'
+        [SettingsUi]::PostMessageW($window.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         Start-Sleep -Milliseconds 500
         Press 'Alt+N'
         Assert-Closed $window 'closing with the recovery question open'
@@ -549,17 +359,6 @@ function Test-Looks {
     }
 }
 
-# Tab round the page once: the name of every stop.
-function Get-TabOrder {
-    $order = @()
-    foreach ($step in 1..45) {
-        Press 'Tab'
-        $focused = Get-Focused
-        if ($order -contains $focused) { break }
-        $order += $focused
-    }
-    $order
-}
 # Exit comes after everything else, for Tab and for UI Automation. Windows places
 # the standard text fields in that tree itself, so only our own elements count.
 function Assert-ExitLast($Window, $Order, [string]$Page) {
@@ -595,16 +394,15 @@ function Assert-Reported($Window, [string]$Pattern, [string]$What) {
     Assert-Check $What (@($lines -like $Pattern).Count -gt 0) ($lines -join '; ')
 }
 # Open a drop-down and take the entry that many places below the chosen one.
-function Select-Entry($Window, [string]$Name, [int]$Down) {
+function Select-Below($Window, [string]$Name, [int]$Down) {
     Click-Element $Window $Name
     foreach ($step in 1..$Down) { Press 'Down' }
     Press 'Enter'
 }
-function Test-Enabled($Window, [string]$Name) { (Get-Element $Window $Name).Current.IsEnabled }
 function Invoke-Apply($Window) {
     $count = @(Get-Applied $Window).Count
     Press 'Alt+A'
-    Wait-Until { @(Get-Applied $Window).Count -gt $count } 'Apply'
+    Wait-Ui { @(Get-Applied $Window).Count -gt $count } 'Apply'
     @(Get-Applied $Window)[-1]
 }
 
@@ -643,16 +441,16 @@ function Test-Saving {
         $format = Get-EditText (Get-Edit $window 'Format')
         Assert-Check 'Review template stages the link' ($format -eq '%H:%M') $format
         Click-Element $window 'Website editor'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the template link question'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the template link question'
         Press 'Alt+N'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the question to close'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the question to close'
         Start-Sleep -Milliseconds 300
         Assert-Reported $window 'open Website*' 'Website editor opens the website'
         Capture $window 'saving' | Out-Null
         Click-Element $window 'Delete'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the delete question'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the delete question'
         Press 'Alt+Y'
-        Wait-Until { @(@(Read-Report $window) -like 'deleted *').Count -gt 0 } 'the deletion'
+        Wait-Ui { @(@(Read-Report $window) -like 'deleted *').Count -gt 0 } 'the deletion'
         Assert-Reported $window 'deleted Home' 'Delete removes the chosen clock'
         Press 'Escape'
         Assert-Closed $window 'Escape after saving'
@@ -671,7 +469,7 @@ function Test-Position {
         Click-Element $window 'Clock on the left'
         Assert-Check 'a free place can be covered' (Test-Enabled $window 'Cover the Windows clock')
         Click-Element $window 'Cover the Windows clock'
-        Select-Entry $window 'Displays' 1
+        Select-Below $window 'Displays' 1
         Set-EditText $window 'Offset in pixels' '-12'
         $applied = Invoke-Apply $window
         Assert-Check 'the position is applied' ($applied -like '*monitors=All left=true second=false cover=true *offset=-12 *') $applied
@@ -685,8 +483,8 @@ function Test-Calendar {
     try {
         Assert-Page $window 'Calendar' @('When you click the clock', 'Open themes folder', 'Reset to defaults', 'OK', 'Cancel')
         Assert-Check 'the calendar settings wait for the ElevenClock calendar' (!(Test-Enabled $window 'View'))
-        Select-Entry $window 'When you click the clock' 1
-        Select-Entry $window 'View' 1
+        Select-Below $window 'When you click the clock' 1
+        Select-Below $window 'View' 1
         Click-Element $window 'Show week numbers'
         $pictures = @(Get-Elements $window | Where-Object { $_.Current.Name -like 'Preview of the ElevenClock calendar:*' })
         Assert-Check 'the calendar picture is one named element' ($pictures.Count -eq 1) $pictures.Count
@@ -695,12 +493,12 @@ function Test-Calendar {
         Assert-Reported $window 'open ThemesFolder' 'the themes folder opens'
         $applied = Invoke-Apply $window
         Assert-Check 'the calendar is applied' ($applied -like '*click=AppCalendar view=Continuous *') $applied
-        Select-Entry $window 'When you click the clock' 1
+        Select-Below $window 'When you click the clock' 1
         Set-EditText $window 'Program or document path' "$env:WINDIR\notepad.exe"
         Click-Element $window "Browse$([char]0x2026)"
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the file dialog'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -ne [IntPtr]::Zero } 'the file dialog'
         Press 'Escape'
-        Wait-Until { [SettingsEvidence]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the file dialog to close'
+        Wait-Ui { [SettingsUi]::Dialog($window.Process.Id) -eq [IntPtr]::Zero } 'the file dialog to close'
         Start-Sleep -Milliseconds 300
         Capture $window 'calendar-program' | Out-Null
         $applied = Invoke-Apply $window
@@ -766,94 +564,113 @@ function Get-PrivateWorkingSet([int]$ProcessId) {
 }
 function Sample([Diagnostics.Process]$Process) {
     $Process.Refresh()
-    [ordered]@{ workingSet = Get-PrivateWorkingSet $Process.Id; commit = $Process.PrivateMemorySize64; gdi = $Process.HandleCount }
+    [ordered]@{
+        workingSet = Get-PrivateWorkingSet $Process.Id; commit = $Process.PrivateMemorySize64; handles = $Process.HandleCount
+        gdi = [int][SettingsEvidence]::GetGuiResources($Process.Handle, 0); user = [int][SettingsEvidence]::GetGuiResources($Process.Handle, 1)
+    }
 }
 function Median($Values) {
     $sorted = @($Values | Sort-Object)
     $sorted[[int][Math]::Floor($sorted.Count / 2)]
 }
-# Open, look and close once, from the same idle process state for both windows:
-# $Ask asks an idle process to show Settings.
-function Measure-Window([Diagnostics.Process]$Process, [scriptblock]$Ask) {
-    Start-Sleep -Seconds 3
-    $idle = Sample $Process
+# The time from the request, as a second start of the app sends it, to a visible window.
+function Open-Measured([Diagnostics.Process]$Process, [IntPtr]$HostWindow) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    & $Ask
-    while ([SettingsEvidence]::Find($Process.Id, $title) -eq [IntPtr]::Zero) {
+    [SettingsUi]::PostMessageW($HostWindow, 0x8002, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # WM_SHOW_SETTINGS
+    while ([SettingsUi]::Settings($Process.Id) -eq [IntPtr]::Zero) {
         if ($watch.Elapsed.TotalSeconds -gt 30) { throw 'Settings did not open' }
-        Start-Sleep -Milliseconds 2
+        Start-Sleep -Milliseconds 1
     }
-    $milliseconds = $watch.Elapsed.TotalMilliseconds
-    Start-Sleep -Seconds 3
-    $open = Sample $Process
-    $Process.Refresh()
-    $cpu = $Process.TotalProcessorTime
-    Start-Sleep -Seconds 5
-    $Process.Refresh()
-    $spent = ($Process.TotalProcessorTime - $cpu).TotalMilliseconds
-    [SettingsEvidence]::PostMessageW([SettingsEvidence]::Find($Process.Id, $title), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-    Wait-Until { [SettingsEvidence]::Find($Process.Id, $title) -eq [IntPtr]::Zero } 'Settings to close'
-    Start-Sleep -Seconds 3
-    $closed = Sample $Process
-    [ordered]@{
-        openMs = $milliseconds
-        openWorkingSet = $open.workingSet - $idle.workingSet
-        openCommit = $open.commit - $idle.commit
-        closedWorkingSet = $closed.workingSet - $idle.workingSet
-        closedCommit = $closed.commit - $idle.commit
-        idleCpuMs = $spent
+    $watch.Elapsed.TotalMilliseconds
+}
+function Close-Measured([Diagnostics.Process]$Process) {
+    [SettingsUi]::PostMessageW([SettingsUi]::Settings($Process.Id), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null # WM_CLOSE
+    Wait-Ui { [SettingsUi]::Settings($Process.Id) -eq [IntPtr]::Zero } 'Settings to close'
+}
+# One process of the app: a quiet start, then ten openings. It needs nothing but the
+# window's title and the message to the host window, which the old dialog had too.
+function Measure-App([string]$Path) {
+    # Both start as on a new account.
+    Remove-Item (Join-Path $env:LOCALAPPDATA 'ElevenClock-rs\preferences.dat') -ErrorAction SilentlyContinue
+    $process = Start-Process $Path -ArgumentList '--startup' -PassThru
+    try {
+        Wait-Ui { [SettingsUi]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value) -ne [IntPtr]::Zero } 'the app' 30
+        Start-Sleep -Seconds 5
+        $hostWindow = [SettingsUi]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value)
+        $idle = Sample $process
+        $firstMs = Open-Measured $process $hostWindow
+        Start-Sleep -Seconds 3
+        $clockPage = Sample $process
+        $process.Refresh()
+        $cpu = $process.TotalProcessorTime
+        Start-Sleep -Seconds 5
+        $process.Refresh()
+        $spent = ($process.TotalProcessorTime - $cpu).TotalMilliseconds
+        # Ctrl+Tab turns the page in both; seven turns visit every page of either.
+        Show-InFront ([SettingsUi]::Settings($process.Id))
+        foreach ($turn in 1..7) { Press 'Ctrl+Tab'; Start-Sleep -Milliseconds 200 }
+        Start-Sleep -Seconds 2
+        $allPages = Sample $process
+        Close-Measured $process
+        Start-Sleep -Seconds 3
+        $closed = Sample $process
+        $secondMs = Open-Measured $process $hostWindow
+        Close-Measured $process
+        foreach ($time in 3..10) {
+            Open-Measured $process $hostWindow | Out-Null
+            Start-Sleep -Milliseconds 500
+            Close-Measured $process
+        }
+        Start-Sleep -Seconds 3
+        $ten = Sample $process
+        $result = [ordered]@{ firstMs = $firstMs; secondMs = $secondMs; idleCpuMs = $spent }
+        foreach ($state in @(@('clock', $clockPage), @('all', $allPages), @('closed', $closed), @('ten', $ten))) {
+            $result["$($state[0])WorkingSet"] = $state[1].workingSet - $idle.workingSet
+            $result["$($state[0])Commit"] = $state[1].commit - $idle.commit
+        }
+        foreach ($kind in 'handles', 'gdi', 'user') { $result["${kind}Growth"] = $ten[$kind] - $closed[$kind] }
+        $result
+    } finally {
+        $process.Kill(); $process.WaitForExit(5000) | Out-Null
+        Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | Stop-Process -Force
     }
 }
 function Test-Measurement {
-    $current = @(); $new = @()
+    $versions = [ordered]@{ 'This build' = $app }
+    if ($BaselineExecutable) { $versions['Baseline'] = (Resolve-Path $BaselineExecutable).Path }
+    $measured = [ordered]@{}
+    foreach ($name in $versions.Keys) { $measured[$name] = @() }
+    # In turn, so that what else the machine does falls on both.
     foreach ($run in 1..$Runs) {
-        $process = Start-Process $app -ArgumentList '--startup' -PassThru
-        try {
-            Wait-Until { [SettingsEvidence]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value) -ne [IntPtr]::Zero } 'the app' 30
-            Start-Sleep -Seconds 5
-            # A first start may show Settings by itself.
-            $shown = [SettingsEvidence]::Find($process.Id, $title)
-            if ($shown -ne [IntPtr]::Zero) {
-                [SettingsEvidence]::PostMessageW($shown, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-                Wait-Until { [SettingsEvidence]::Find($process.Id, $title) -eq [IntPtr]::Zero } 'the first Settings window to close'
-            }
-            $hostWindow = [SettingsEvidence]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value)
-            $current += Measure-Window $process { [SettingsEvidence]::PostMessageW($hostWindow, 0x8002, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-        } finally {
-            $process.Kill(); $process.WaitForExit(5000) | Out-Null
-            Get-Process -Name elevenclock-rs -ErrorAction SilentlyContinue | Stop-Process -Force
-        }
-        $start = New-Object Diagnostics.ProcessStartInfo $measured
-        $start.ArgumentList.Add('--wait')
-        $start.ArgumentList.Add('--result-file')
-        $report = Join-Path $output 'measured.txt'
-        Remove-Item $report -ErrorAction SilentlyContinue
-        $start.ArgumentList.Add($report)
-        $start.UseShellExecute = $false
-        $start.RedirectStandardInput = $true
-        $process = [Diagnostics.Process]::Start($start)
-        try {
-            Wait-Until { (Get-Content $report -ErrorAction SilentlyContinue) -contains 'ready' } 'the example' 30
-            $new += Measure-Window $process { $process.StandardInput.WriteLine(); $process.StandardInput.Flush() }
-        } finally { $process.Kill(); $process.WaitForExit(5000) | Out-Null }
+        foreach ($name in $versions.Keys) { $measured[$name] += Measure-App $versions[$name] }
     }
-    $context.observed.measurement = [ordered]@{ current = $current; new = $new }
-    $mib = { param($bytes) '{0:N1}' -f ($bytes / 1MB) }
+    $context.observed.measurement = $measured
+    $median = { param($name, $key) Median ($measured[$name] | ForEach-Object { $_[$key] }) }
+    # Nothing of the window stays once it is closed, however often it was open.
+    foreach ($kind in 'handles', 'gdi', 'user') {
+        $growth = & $median 'This build' "${kind}Growth"
+        Assert-Check "nine more openings leave no $kind behind" ($growth -le $(if ($kind -eq 'handles') { 50 } else { 10 })) $growth
+    }
     $table = @(
-        "### Settings window, $env:RUNNER_ARCH, median of $Runs (change from the idle process)",
+        "### Settings in the app, $env:RUNNER_ARCH, median of $Runs",
         '',
-        '| | Visible | Private working set, open | Private commit, open | Working set after closing | Commit after closing | CPU in 5 s open |',
-        '| --- | --- | --- | --- | --- | --- | --- |'
+        'Memory is the change from the idle app before the first opening: private working set / private commit, in MiB.',
+        '',
+        "| | $($versions.Keys -join ' | ') |",
+        "| --- |$(' --- |' * $versions.Count)"
     )
-    foreach ($row in @(@('Current window', $current), @('New window', $new))) {
-        $values = $row[1]
-        $median = { param($key) Median ($values | ForEach-Object { $_[$key] }) }
-        $table += '| {0} | {1:N0} ms | {2} MiB | {3} MiB | {4} MiB | {5} MiB | {6:N0} ms |' -f $row[0], (& $median 'openMs'),
-        (& $mib (& $median 'openWorkingSet')), (& $mib (& $median 'openCommit')),
-        (& $mib (& $median 'closedWorkingSet')), (& $mib (& $median 'closedCommit')), (& $median 'idleCpuMs')
+    $rows = @(
+        @('Visible, first opening', 'firstMs'), @('Visible, second opening', 'secondMs'), @('Open, Clock page', 'clock'),
+        @('Open, after all pages', 'all'), @('Closed again', 'closed'), @('After ten openings', 'ten'), @('CPU in 5 s open and idle', 'idleCpuMs'))
+    foreach ($row in $rows) {
+        $cells = foreach ($name in $versions.Keys) {
+            if ($row[1] -like '*Ms') { '{0:N0} ms' -f (& $median $name $row[1]) }
+            else { '{0:N1} / {1:N1}' -f ((& $median $name "$($row[1])WorkingSet") / 1MB), ((& $median $name "$($row[1])Commit") / 1MB) }
+        }
+        $table += "| $($row[0]) | $($cells -join ' | ') |"
     }
     $table | Set-Content -Encoding utf8 (Join-Path $output 'measurement.md')
-    $table | Add-Content $env:GITHUB_STEP_SUMMARY
+    if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content $env:GITHUB_STEP_SUMMARY }
     $table | Write-Host
 }
 
@@ -871,7 +688,7 @@ function Get-ScaleBox {
 }
 function Set-Scale([string]$Label) {
     $settings = Get-DisplaySettings
-    [SettingsEvidence]::SetForegroundWindow([IntPtr]$settings.Current.NativeWindowHandle) | Out-Null
+    [SettingsUi]::SetForegroundWindow([IntPtr]$settings.Current.NativeWindowHandle) | Out-Null
     $scale = Get-ScaleBox
     $scale.SetFocus()
     $scale.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
@@ -892,13 +709,13 @@ function Test-Scaling {
         [SettingsEvidence]::ApplyMode($large)
         Start-Sleep -Seconds 2
         Start-Process 'ms-settings:display'
-        Wait-Until { [bool](Get-ScaleBox) } 'the display scale selector' 30
+        Wait-Ui { [bool](Get-ScaleBox) } 'the display scale selector' 30
         $originalScale = (Get-ScaleBox).GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name
         foreach ($percent in 100, 150, 200) {
             Set-Scale "$percent%"
             $window = Start-Settings @('--format', '%H:%M\n%g%V.%u')
             try {
-                $dpi = [SettingsEvidence]::GetDpiForWindow($window.Handle)
+                $dpi = [SettingsUi]::GetDpiForWindow($window.Handle)
                 Assert-Check "the window has the DPI of $percent%" ($dpi -eq $percent * 96 / 100) $dpi
                 Capture $window "scale-$percent" | Out-Null
                 Press 'Tab'
@@ -912,10 +729,10 @@ function Test-Scaling {
         try {
             $width = (Get-Rect $window.Handle).Right - (Get-Rect $window.Handle).Left
             Set-Scale '150%'
-            $dpi = [SettingsEvidence]::GetDpiForWindow($window.Handle)
+            $dpi = [SettingsUi]::GetDpiForWindow($window.Handle)
             $wider = (Get-Rect $window.Handle).Right - (Get-Rect $window.Handle).Left
             Assert-Check 'an open window follows a change of scale' ($dpi -eq 144 -and $wider -gt $width) "dpi=$dpi width=$width then $wider"
-            [SettingsEvidence]::SetForegroundWindow($window.Handle) | Out-Null
+            [SettingsUi]::SetForegroundWindow($window.Handle) | Out-Null
             Capture $window 'scale-changed-while-open' | Out-Null
         } finally { Stop-Settings $window }
     } finally {

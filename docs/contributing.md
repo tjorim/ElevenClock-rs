@@ -92,7 +92,7 @@ forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
   [ADR 0002](adr/0002-same-executable-discovery-helper.md)). UIA objects stay in the helper.
 - Discovery responses and overlay effects carry the `ShellGeneration`; stale ones are
   discarded. Monitor and taskbar IDs are process-local, never raw handles or persisted IDs.
-- Native handles and COM pointers never cross worker channels. Window and dialog callbacks
+- Native handles and COM pointers never cross worker channels. Window callbacks
   store no borrowed state and never unwind across FFI; wrap a new UI-thread callback body in
   `ui_guard::run`. Custom owned handles need RAII, an explicit disposal order and UI-thread
   affinity. Shared `LoadIcon` resources are not destroyed.
@@ -108,7 +108,8 @@ forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
 Link the design page and the verification evidence in the pull request.
 
 - Put user preferences and format rules in `clock-core`; draft validation, availability,
-  messages and Apply rules in `settings_model`; then wire the controls in `settings.rs`.
+  messages and Apply rules in `settings_model`; then add the control to a page of
+  `settings_window`.
   OS-owned settings such as login startup stay in their own module, outside the preference
   file.
 - Model clock policy as state, events and effects in the reducer, and route user actions

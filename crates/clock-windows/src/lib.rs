@@ -8,13 +8,15 @@ pub mod bindings;
 #[cfg(windows)]
 mod apartment;
 #[cfg(windows)]
+mod platform_error;
+#[cfg(windows)]
 #[doc(hidden)]
 pub mod sampler;
 #[cfg(windows)]
-mod settings;
+mod settings_app;
 pub mod taskbar;
 #[cfg(windows)]
-pub use settings::{PlatformError, SettingsWindow};
+pub use platform_error::PlatformError;
 
 pub mod overlay;
 

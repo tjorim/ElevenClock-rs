@@ -1,6 +1,6 @@
 # Clock format strings
 
-For anyone writing their own clock format. Type it under **Format** on the **Date and time**
+For anyone writing their own clock format. Type it under **Format** on the **Clock**
 page of Settings. A token starts with `%` and is replaced by a part of the date or time.
 
 | Tokens | Meaning |

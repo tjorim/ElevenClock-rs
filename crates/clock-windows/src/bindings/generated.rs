@@ -173,28 +173,6 @@ pub unsafe fn CreateDIBSection(
     }
 }
 #[inline]
-pub unsafe fn CreateDialogParamW<P1>(
-    hinstance: Option<HINSTANCE>,
-    lptemplatename: P1,
-    hwndparent: Option<HWND>,
-    lpdialogfunc: DLGPROC,
-    dwinitparam: LPARAM,
-) -> HWND
-where
-    P1: windows_core::Param<windows_core::PCWSTR>,
-{
-    windows_core::link!("user32.dll" "system" fn CreateDialogParamW(hinstance : HINSTANCE, lptemplatename : windows_core::PCWSTR, hwndparent : HWND, lpdialogfunc : DLGPROC, dwinitparam : LPARAM) -> HWND);
-    unsafe {
-        CreateDialogParamW(
-            hinstance.unwrap_or(core::mem::zeroed()) as _,
-            lptemplatename.param().abi(),
-            hwndparent.unwrap_or(core::mem::zeroed()) as _,
-            lpdialogfunc,
-            dwinitparam,
-        )
-    }
-}
-#[inline]
 pub unsafe fn CreateFontW<P13>(
     cheight: i32,
     cwidth: i32,
@@ -430,11 +408,6 @@ pub unsafe fn EmptyClipboard() -> windows_core::BOOL {
     unsafe { EmptyClipboard() }
 }
 #[inline]
-pub unsafe fn EnableWindow(hwnd: HWND, benable: bool) -> windows_core::BOOL {
-    windows_core::link!("user32.dll" "system" fn EnableWindow(hwnd : HWND, benable : windows_core::BOOL) -> windows_core::BOOL);
-    unsafe { EnableWindow(hwnd, benable.into()) }
-}
-#[inline]
 pub unsafe fn EnumChildWindows(
     hwndparent: Option<HWND>,
     lpenumfunc: WNDENUMPROC,
@@ -562,11 +535,6 @@ pub unsafe fn GetCursorPos(lppoint: LPPOINT) -> windows_core::BOOL {
 pub unsafe fn GetDC(hwnd: Option<HWND>) -> HDC {
     windows_core::link!("user32.dll" "system" fn GetDC(hwnd : HWND) -> HDC);
     unsafe { GetDC(hwnd.unwrap_or(core::mem::zeroed()) as _) }
-}
-#[inline]
-pub unsafe fn GetDlgItem(hdlg: Option<HWND>, niddlgitem: i32) -> HWND {
-    windows_core::link!("user32.dll" "system" fn GetDlgItem(hdlg : HWND, niddlgitem : i32) -> HWND);
-    unsafe { GetDlgItem(hdlg.unwrap_or(core::mem::zeroed()) as _, niddlgitem) }
 }
 #[inline]
 pub unsafe fn GetDpiForSystem() -> UINT {
@@ -765,11 +733,6 @@ pub unsafe fn GetSysColor(nindex: i32) -> DWORD {
     unsafe { GetSysColor(nindex) }
 }
 #[inline]
-pub unsafe fn GetSysColorBrush(nindex: i32) -> HBRUSH {
-    windows_core::link!("user32.dll" "system" fn GetSysColorBrush(nindex : i32) -> HBRUSH);
-    unsafe { GetSysColorBrush(nindex) }
-}
-#[inline]
 pub unsafe fn GetSystemMetrics(nindex: i32) -> i32 {
     windows_core::link!("user32.dll" "system" fn GetSystemMetrics(nindex : i32) -> i32);
     unsafe { GetSystemMetrics(nindex) }
@@ -885,11 +848,6 @@ pub unsafe fn GlobalUnlock(hmem: HGLOBAL) -> windows_core::BOOL {
     unsafe { GlobalUnlock(hmem) }
 }
 #[inline]
-pub unsafe fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> windows_core::BOOL {
-    windows_core::link!("comctl32.dll" "system" fn InitCommonControlsEx(picce : *const INITCOMMONCONTROLSEX) -> windows_core::BOOL);
-    unsafe { InitCommonControlsEx(picce) }
-}
-#[inline]
 pub unsafe fn InvalidateRect(
     hwnd: Option<HWND>,
     lprect: Option<*const RECT>,
@@ -908,11 +866,6 @@ pub unsafe fn InvalidateRect(
 pub unsafe fn IsChild(hwndparent: HWND, hwnd: HWND) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn IsChild(hwndparent : HWND, hwnd : HWND) -> windows_core::BOOL);
     unsafe { IsChild(hwndparent, hwnd) }
-}
-#[inline]
-pub unsafe fn IsDialogMessageW(hdlg: HWND, lpmsg: LPMSG) -> windows_core::BOOL {
-    windows_core::link!("user32.dll" "system" fn IsDialogMessageW(hdlg : HWND, lpmsg : LPMSG) -> windows_core::BOOL);
-    unsafe { IsDialogMessageW(hdlg, lpmsg) }
 }
 #[inline]
 pub unsafe fn IsIconic(hwnd: HWND) -> windows_core::BOOL {
@@ -1059,11 +1012,6 @@ where
             dwflags,
         )
     }
-}
-#[inline]
-pub unsafe fn NotifyWinEvent(event: DWORD, hwnd: HWND, idobject: LONG, idchild: LONG) {
-    windows_core::link!("user32.dll" "system" fn NotifyWinEvent(event : DWORD, hwnd : HWND, idobject : LONG, idchild : LONG));
-    unsafe { NotifyWinEvent(event, hwnd, idobject, idchild) }
 }
 #[inline]
 pub unsafe fn NtCreateFile(
@@ -1431,11 +1379,6 @@ pub unsafe fn SafeArrayPutElement(
 ) -> windows_core::HRESULT {
     windows_core::link!("oleaut32.dll" "system" fn SafeArrayPutElement(psa : *const SAFEARRAY, rgindices : *mut LONG, pv : *const core::ffi::c_void) -> windows_core::HRESULT);
     unsafe { SafeArrayPutElement(psa, rgindices, pv) }
-}
-#[inline]
-pub unsafe fn ScreenToClient(hwnd: HWND, lppoint: LPPOINT) -> windows_core::BOOL {
-    windows_core::link!("user32.dll" "system" fn ScreenToClient(hwnd : HWND, lppoint : LPPOINT) -> windows_core::BOOL);
-    unsafe { ScreenToClient(hwnd, lppoint as _) }
 }
 #[inline]
 pub unsafe fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ {
@@ -2072,21 +2015,8 @@ pub struct BITMAPINFOHEADER {
     pub biClrImportant: DWORD,
 }
 pub const BI_RGB: i32 = 0;
-pub const BM_GETCHECK: i32 = 240;
-pub const BM_SETCHECK: i32 = 241;
 pub type BOOLEAN = u8;
-pub const BST_CHECKED: i32 = 1;
 pub type BYTE = u8;
-pub const CBN_DROPDOWN: i32 = 7;
-pub const CBN_EDITCHANGE: i32 = 5;
-pub const CBN_SELCHANGE: i32 = 1;
-pub const CBN_SETFOCUS: i32 = 3;
-pub const CB_ADDSTRING: i32 = 323;
-pub const CB_GETCURSEL: i32 = 327;
-pub const CB_GETLBTEXT: i32 = 328;
-pub const CB_GETLBTEXTLEN: i32 = 329;
-pub const CB_RESETCONTENT: i32 = 331;
-pub const CB_SETCURSEL: i32 = 334;
 pub const CC_FULLOPEN: i32 = 2;
 pub const CC_RGBINIT: i32 = 1;
 pub const CF_UNICODETEXT: i32 = 13;
@@ -2151,8 +2081,6 @@ pub const COLOR_BTNTEXT: i32 = 18;
 pub const COLOR_GRAYTEXT: i32 = 17;
 pub const COLOR_HIGHLIGHT: i32 = 13;
 pub const COLOR_HIGHLIGHTTEXT: i32 = 14;
-pub const COLOR_INFOBK: i32 = 24;
-pub const COLOR_INFOTEXT: i32 = 23;
 pub const COLOR_WINDOW: i32 = 5;
 pub const COLOR_WINDOWTEXT: i32 = 8;
 pub type CONTROLTYPEID = i32;
@@ -2332,14 +2260,6 @@ pub struct DECIMAL_1_0 {
 }
 pub const DELETE: i32 = 65536;
 pub const DIB_RGB_COLORS: i32 = 0;
-pub type DLGPROC = Option<
-    unsafe extern "system" fn(
-        param0: HWND,
-        param1: UINT,
-        param2: WPARAM,
-        param3: LPARAM,
-    ) -> INT_PTR,
->;
 pub type DOUBLE = f64;
 pub type DPI_AWARENESS_CONTEXT = *mut DPI_AWARENESS_CONTEXT__;
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT = -4 as _;
@@ -2349,13 +2269,10 @@ pub struct DPI_AWARENESS_CONTEXT__ {
     pub unused: i32,
 }
 pub const DRIVE_FIXED: i32 = 3;
-pub const DWMSBT_MAINWINDOW: DWM_SYSTEMBACKDROP_TYPE = 2;
-pub const DWMWA_SYSTEMBACKDROP_TYPE: DWMWINDOWATTRIBUTE = 38;
 pub const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = 20;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = 33;
 pub const DWMWCP_ROUND: DWM_WINDOW_CORNER_PREFERENCE = 2;
 pub type DWMWINDOWATTRIBUTE = i32;
-pub type DWM_SYSTEMBACKDROP_TYPE = i32;
 pub type DWM_WINDOW_CORNER_PREFERENCE = i32;
 pub type DWORD = u32;
 pub type DWORD_PTR = usize;
@@ -2441,7 +2358,6 @@ pub const ES_WANTRETURN: i32 = 4096;
 pub const EVENT_OBJECT_HIDE: i32 = 32771;
 pub const EVENT_OBJECT_LOCATIONCHANGE: i32 = 32779;
 pub const EVENT_OBJECT_SHOW: i32 = 32770;
-pub const EVENT_SYSTEM_ALERT: i32 = 2;
 pub const EVENT_SYSTEM_FOREGROUND: i32 = 3;
 pub const EVENT_SYSTEM_MINIMIZEEND: i32 = 23;
 pub const EVENT_SYSTEM_MOVESIZEEND: i32 = 11;
@@ -2519,7 +2435,6 @@ pub const GENERIC_WRITE: i32 = 1073741824;
 pub const GMEM_MOVEABLE: i32 = 2;
 pub const GR_GDIOBJECTS: i32 = 0;
 pub const GR_USEROBJECTS: i32 = 1;
-pub const GWLP_ID: i32 = -12;
 pub const GWLP_USERDATA: i32 = -21;
 pub const GWL_EXSTYLE: i32 = -20;
 pub const GW_HWNDPREV: i32 = 3;
@@ -2622,11 +2537,6 @@ pub const HWND_TOPMOST: HWND = -1 as _;
 pub struct HWND__ {
     pub unused: i32,
 }
-pub const ICC_STANDARD_CLASSES: i32 = 16384;
-pub const ICC_TAB_CLASSES: i32 = 8;
-pub const ICC_UPDOWN_CLASS: i32 = 16;
-pub const ICON_BIG: i32 = 1;
-pub const ICON_SMALL: i32 = 0;
 windows_core::imp::define_interface!(
     ID2D1Brush,
     ID2D1Brush_Vtbl,
@@ -3153,11 +3063,9 @@ pub struct ID2D1StrokeStyle_Vtbl {
     GetDashes: usize,
 }
 impl windows_core::RuntimeName for ID2D1StrokeStyle {}
-pub const IDCANCEL: i32 = 2;
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const IDI_APPLICATION: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const IDNO: i32 = 7;
-pub const IDOK: i32 = 1;
 windows_core::imp::define_interface!(
     IDWriteFactory,
     IDWriteFactory_Vtbl,
@@ -4608,12 +4516,6 @@ impl IInvokeProvider_Vtbl {
 impl windows_core::RuntimeName for IInvokeProvider {}
 pub const IMAGE_ICON: i32 = 1;
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct INITCOMMONCONTROLSEX {
-    pub dwSize: DWORD,
-    pub dwICC: DWORD,
-}
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct INPUT {
     pub r#type: DWORD,
@@ -4639,7 +4541,6 @@ impl Default for INPUT_0 {
 pub const INPUT_KEYBOARD: i32 = 1;
 pub type INT = i32;
 pub type INTERNET_PORT = u16;
-pub type INT_PTR = isize;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct IO_COUNTERS {
@@ -6837,18 +6738,6 @@ pub const NIN_POPUPCLOSE: i32 = 1031;
 pub const NIN_POPUPOPEN: i32 = 1030;
 pub const NIN_SELECT: i32 = 1024;
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NMHDR {
-    pub hwndFrom: HWND,
-    pub idFrom: UINT_PTR,
-    pub code: UINT,
-}
-impl Default for NMHDR {
-    fn default() -> Self {
-        unsafe { core::mem::zeroed() }
-    }
-}
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NONCLIENTMETRICSW {
     pub cbSize: UINT,
@@ -6985,7 +6874,6 @@ impl Default for OBJECT_ATTRIBUTES {
         unsafe { core::mem::zeroed() }
     }
 }
-pub const OBJID_CLIENT: LONG = 0xFFFFFFFC_u32 as _;
 pub const OBJID_WINDOW: LONG = 0x0_u32 as _;
 pub const OBJ_CASE_INSENSITIVE: i32 = 64;
 pub const OFN_EXPLORER: i32 = 524288;
@@ -7306,22 +7194,6 @@ pub struct SYSTEM_INFO_0_0 {
 pub const S_OK: windows_core::HRESULT = windows_core::HRESULT(0x0_u32 as _);
 pub type StructureChangeType = i32;
 pub const StructureChangeType_ChildrenInvalidated: StructureChangeType = 2;
-pub const TCIF_TEXT: i32 = 1;
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TCITEMW {
-    pub mask: UINT,
-    pub dwState: DWORD,
-    pub dwStateMask: DWORD,
-    pub pszText: windows_core::PWSTR,
-    pub cchTextMax: i32,
-    pub iImage: i32,
-    pub lParam: LPARAM,
-}
-pub const TCM_GETCURSEL: i32 = 4875;
-pub const TCM_INSERTITEMW: i32 = 4926;
-pub const TCM_SETCURSEL: i32 = 4876;
-pub const TCN_SELCHANGE: u32 = 4294966745;
 #[repr(C, packed(4))]
 #[derive(Clone, Copy, Default)]
 pub struct TEXTMETRICW {
@@ -7412,8 +7284,6 @@ pub const ToggleState_On: ToggleState = 1;
 pub const TokenUser: TOKEN_INFORMATION_CLASS = 1;
 pub type TreeScope = i32;
 pub const TreeScope_Children: TreeScope = 2;
-pub const UDM_SETBUDDY: i32 = 1129;
-pub const UDM_SETRANGE32: i32 = 1135;
 pub type UIA_HWND = *mut core::ffi::c_void;
 pub type UINT = u32;
 pub type UINT32 = u32;
@@ -7543,8 +7413,6 @@ pub const WM_CLOSE: i32 = 16;
 pub const WM_COMMAND: i32 = 273;
 pub const WM_CONTEXTMENU: i32 = 123;
 pub const WM_COPYDATA: i32 = 74;
-pub const WM_CTLCOLORBTN: i32 = 309;
-pub const WM_CTLCOLORDLG: i32 = 310;
 pub const WM_CTLCOLOREDIT: i32 = 307;
 pub const WM_CTLCOLORSTATIC: i32 = 312;
 pub const WM_DISPLAYCHANGE: i32 = 126;
@@ -7555,7 +7423,6 @@ pub const WM_ERASEBKGND: i32 = 20;
 pub const WM_EXITSIZEMOVE: i32 = 562;
 pub const WM_GETMINMAXINFO: i32 = 36;
 pub const WM_GETOBJECT: i32 = 61;
-pub const WM_INITDIALOG: i32 = 272;
 pub const WM_KEYDOWN: i32 = 256;
 pub const WM_KILLFOCUS: i32 = 8;
 pub const WM_LBUTTONDOWN: i32 = 513;
@@ -7565,10 +7432,7 @@ pub const WM_MOUSELEAVE: i32 = 675;
 pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_MOUSEWHEEL: i32 = 522;
 pub const WM_MOVE: i32 = 3;
-pub const WM_NCDESTROY: i32 = 130;
 pub const WM_NCLBUTTONDOWN: i32 = 161;
-pub const WM_NEXTDLGCTL: i32 = 40;
-pub const WM_NOTIFY: i32 = 78;
 pub const WM_NULL: i32 = 0;
 pub const WM_PAINT: i32 = 15;
 pub const WM_POWERBROADCAST: i32 = 536;
@@ -7576,7 +7440,6 @@ pub const WM_QUERYENDSESSION: i32 = 17;
 pub const WM_QUIT: i32 = 18;
 pub const WM_SETFOCUS: i32 = 7;
 pub const WM_SETFONT: i32 = 48;
-pub const WM_SETICON: i32 = 128;
 pub const WM_SETTINGCHANGE: i32 = 26;
 pub const WM_SIZE: i32 = 5;
 pub const WM_SYSCOLORCHANGE: i32 = 21;

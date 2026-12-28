@@ -1,4 +1,4 @@
-//! What both Settings windows say and allow beyond the draft's fields: the choice
+//! What Settings says and allows beyond the draft's fields: the choice
 //! lists, which settings apply, the startup registration, template links, saved
 //! clocks and the fixed messages of the actions.
 use super::{ClickChoice, Draft, Problems};
@@ -94,12 +94,12 @@ impl Problems {
             .or(self.fit.as_deref())
             .unwrap_or("")
     }
-    /// The message under the font and its size.
+    /// The message under the font and its size. A clock that does not fit is told
+    /// under the format only.
     pub fn font_message(&self) -> &str {
         self.font
             .as_deref()
             .or(self.font_family.as_deref())
-            .or(self.fit.as_deref())
             .unwrap_or("")
     }
 }

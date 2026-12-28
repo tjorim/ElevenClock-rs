@@ -31,8 +31,9 @@ not cause an endless discovery loop.
 
 ## Shutdown and failures
 
-A panic in a UI-thread callback (window and dialog procedures, the WinEvent hook) is caught
-by `ui_guard::run` and shuts the app down with an error box. Callbacks on foreign threads
+A panic in a UI-thread callback (window procedures, the WinEvent hook) is caught
+by `ui_guard::run` and shuts the app down with an error box. The Settings window is the
+exception: its failures and panics are logged and close that window only. Callbacks on foreign threads
 (WinHTTP, UI Automation) and window enumerations are not wrapped: a panic there aborts
 after the panic hook has logged it. The enumerations also run in the discovery helper,
 where aborting fails closed. A crash removes the windows, and the kill-on-close job the
@@ -43,7 +44,7 @@ helper. Exit drops the update worker without joining a network operation.
 Interactive launch opens Settings; `--startup` runs quietly. A second launch calls
 `AllowSetForegroundWindow`, posts `WM_SHOW_SETTINGS` to the running host window (found by
 class and SID-derived title, with a bounded retry for simultaneous launches) and exits.
-Closing Settings destroys only the dialog; the app quits from **Exit**, a `WM_CLOSE` to the
+Closing Settings destroys only its window; the app quits from **Exit**, a `WM_CLOSE` to the
 host or session end.
 
 ## Found on Windows

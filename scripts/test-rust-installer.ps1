@@ -17,6 +17,7 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'ElevenClock-rs
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $value = 'ElevenClockRust'
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 function Assert($condition, [string]$message) { if (!$condition) { throw $message } }
 function Read-Run([string]$name) { (Get-ItemProperty -LiteralPath $run -Name $name -ErrorAction SilentlyContinue).$name }
 Assert (!(Test-Path $install) -and !(Test-Path $private) -and !(Test-Path $shortcut)) 'Account already has an installation or private data'
@@ -280,7 +281,12 @@ function Wait-App {
 function Exit-App($app) {
     $window = [PackageWindow]::Settings($app.Id)
     Assert ($window -ne [IntPtr]::Zero) 'No Settings window for Exit'
-    [PackageWindow]::SendMessage($window, 0x111, [IntPtr]1003, [IntPtr]::Zero) | Out-Null
+    # An earlier release still has the dialog, whose Exit button is control 1003.
+    if ([SettingsUi]::GetDlgItem($window, 1003) -ne [IntPtr]::Zero) { [PackageWindow]::SendMessage($window, 0x111, [IntPtr]1003, [IntPtr]::Zero) | Out-Null }
+    else {
+        Start-Sleep -Milliseconds 700
+        Click-Element $window 'Exit ElevenClock-rs'
+    }
     Assert ($app.WaitForExit(20000)) 'App did not exit through Settings'
 }
 function Test-Log([string]$label, [string]$text) { [bool](Select-String -LiteralPath "$evidence/$label.log" -SimpleMatch $text -Quiet) }

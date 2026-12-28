@@ -1,11 +1,12 @@
 //! Settings drafts and the Apply / Cancel / Reset flow.
 //!
-//! The native window (`settings`) only reads and writes controls; every rule lives
-//! here so it is covered by deterministic tests on any host:
+//! The window (`settings_window`) only shows values and asks for changes; every
+//! rule lives here so it is covered by deterministic tests on any host:
 //!
 //! * the window edits a [`Draft`], never the active preferences;
 //! * [`SettingsController::evaluate`] turns the draft into field messages (parser
-//!   errors, font bounds, fit on the selected taskbars) and a live preview;
+//!   errors, font bounds, fit on the selected taskbars), and
+//!   [`SettingsController::preview_clock`] into what a preview draws;
 //! * [`SettingsController::apply`] persists first and only then hands back the
 //!   validated value for the runtime, so a failed save changes nothing that is
 //!   live and leaves the draft editable;
@@ -20,14 +21,13 @@ use crate::{
     theme::contrast_ratio,
     whats_new,
 };
-use clock_core::format::{month_abbreviation, weekday_abbreviation};
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
     FontColor, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError,
     TextAlignment, TextStyle, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
 };
 use std::ops::Range;
-use time::{Date, Month, OffsetDateTime, UtcOffset};
+use time::OffsetDateTime;
 
 mod pages;
 pub use pages::*;
@@ -49,19 +49,6 @@ fn offset(text: &str, max: i16) -> Option<i16> {
         .and_then(|offset| i16::try_from(offset).ok())
         .filter(|offset| (-max..=max).contains(offset))
 }
-
-/// What the tokens mean, as shown beside the format editor. Every directive the
-/// core accepts is listed (a test keeps the two in step).
-pub const TOKEN_HELP: &str = "\
-Time: %H hour (00 to 23)   %I hour (01 to 12)   %M minute   %S second   %p AM or PM\n\
-Date: %d day   %j day of the year (001 to 366)   %m month   %b short month   %B month   %a short weekday   %A weekday\n\
-Calendar year: %Y (2026)   %y (26)\n\
-ISO week-year: %G (2026)   %g (26). This is the year the ISO week belongs to, so it \
-differs from the calendar year around 1 January.\n\
-ISO week and weekday: %V week (01 to 53)   %u weekday (Monday = 1 to Sunday = 7)\n\
-No leading zero: add - after the % in %-d %-m %-j %-H %-I %-M %-S %-V\n\
-%% shows a percent sign. Press Enter for another line. Text automatically shrinks to fit, down to 6 pt. Other \
-text is shown as typed.";
 
 /// The parts of a format offered as buttons, with the token each inserts.
 pub const FORMAT_PARTS: [(&str, &str); 7] = [
@@ -98,10 +85,7 @@ pub const FORMAT_TOKENS: [(&str, &str); 20] = [
     ("%%", "Percent sign"),
 ];
 
-/// What the status line says after Apply, in either window.
-/// Where the current window's tokens are, as the message about an unknown one
-/// says it.
-pub const TOKEN_LIST_BELOW: &str = "The token list below shows what you can use.";
+/// What the status line says after Apply.
 pub const APPLIED_STATUS: &str = "Settings applied.";
 pub const INVALID_STATUS: &str =
     "Settings were not applied. Fix the message shown next to the highlighted setting.";
@@ -417,16 +401,6 @@ impl Problems {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Evaluation {
-    pub problems: Problems,
-    /// One line per sample, LF separated; a hint instead when the format is invalid.
-    pub preview: String,
-    pub dirty: bool,
-    /// Index into `PRESETS`, or `None` for a custom format.
-    pub preset: Option<usize>,
-}
-
 #[derive(Debug, Eq, PartialEq)]
 pub enum ApplyOutcome {
     /// Saved, then ready for the runtime.
@@ -662,7 +636,8 @@ impl<S: PreferencesStore> SettingsController<S> {
         }
     }
 
-    pub fn evaluate(&self, layout: &mut dyn LayoutCheck, now: OffsetDateTime) -> Evaluation {
+    /// What is wrong with the draft; fit is measured by `layout`.
+    pub fn evaluate(&self, layout: &mut dyn LayoutCheck, now: OffsetDateTime) -> Problems {
         let mut problems = Problems::default();
         let font = self.draft.font();
         if let Err(message) = &font {
@@ -694,13 +669,9 @@ impl<S: PreferencesStore> SettingsController<S> {
             problems.y_offset = Some(message.clone());
         }
         let compiled = CompiledFormat::parse(&self.draft.format);
-        let preview = match &compiled {
-            Ok(format) => preview_text(format, now),
-            Err(error) => {
-                problems.format = Some(format_problem(&self.draft.format, error));
-                "Fix the format to see a preview.".to_owned()
-            }
-        };
+        if let Err(error) = &compiled {
+            problems.format = Some(format_problem(&self.draft.format, error));
+        }
         if let (Ok(format), Ok(font_pt), Ok(extra_width), Ok(x_offset), Ok(y_offset)) =
             (&compiled, &font, &extra_width, &x_offset, &y_offset)
         {
@@ -726,14 +697,7 @@ impl<S: PreferencesStore> SettingsController<S> {
                 problems.fit = Some(fit_message(&found));
             }
         }
-        Evaluation {
-            problems,
-            preview,
-            dirty: self.is_dirty(),
-            preset: PRESETS
-                .iter()
-                .position(|preset| preset.format == self.draft.format),
-        }
+        problems
     }
 
     /// Validate, check fit, persist, and only then return the value to apply live.
@@ -744,7 +708,7 @@ impl<S: PreferencesStore> SettingsController<S> {
         now: OffsetDateTime,
         recover: bool,
     ) -> ApplyOutcome {
-        if !self.evaluate(layout, now).problems.is_empty() {
+        if !self.evaluate(layout, now).is_empty() {
             return ApplyOutcome::Invalid;
         }
         let Some(preferences) = self.draft.preferences() else {
@@ -779,63 +743,6 @@ fn log_unsaved(saved: Result<(), StoreError>) {
     }
 }
 
-fn sample(year: i32, month: Month, day: u8, offset_hours: i8) -> Option<OffsetDateTime> {
-    Some(
-        Date::from_calendar_date(year, month, day)
-            .ok()?
-            .with_hms(12, 34, 56)
-            .ok()?
-            .assume_offset(UtcOffset::from_hms(offset_hours, 0, 0).ok()?),
-    )
-}
-
-/// The documented examples, with the ISO week-year each one belongs to so the
-/// difference from the calendar year is visible rather than implied.
-fn examples() -> Vec<OffsetDateTime> {
-    [
-        (2026, Month::October, 13, 2),
-        (2025, Month::December, 29, 1),
-        (2027, Month::January, 1, 1),
-        (2027, Month::January, 4, 1),
-    ]
-    .into_iter()
-    .filter_map(|(year, month, day, hours)| sample(year, month, day, hours))
-    .collect()
-}
-
-fn describe(when: OffsetDateTime) -> String {
-    let (week_year, week, _) = when.to_iso_week_date();
-    format!(
-        "{} {} {} {} (ISO week-year {week_year}, week {week})",
-        weekday_abbreviation(when.weekday()),
-        when.day(),
-        month_abbreviation(when.month()),
-        when.year(),
-    )
-}
-
-fn lines_text(lines: &[String]) -> String {
-    lines.join(" \u{21b5} ")
-}
-
-fn preview_text(format: &CompiledFormat, now: OffsetDateTime) -> String {
-    std::iter::once(("Now".to_owned(), now))
-        .chain(examples().into_iter().map(|when| (describe(when), when)))
-        .map(|(label, when)| match format.render(when) {
-            Ok(text) => format!("{label}: {}", lines_text(&text.lines)),
-            Err(error) => format!("{label}: cannot be shown ({})", render_reason(error.kind)),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn render_reason(kind: FormatErrorKind) -> &'static str {
-    match kind {
-        FormatErrorKind::OutputTooLong => "the result is longer than 512 characters",
-        _ => "the date is out of range",
-    }
-}
-
 fn format_problem(text: &str, error: &FormatError) -> FormatProblem {
     let chars: Vec<char> = text.chars().collect();
     let snippet: String = chars
@@ -861,7 +768,10 @@ fn format_problem(text: &str, error: &FormatError) -> FormatProblem {
             "\u{201c}{snippet}\u{201d} is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V."
         ),
         FormatErrorKind::UnsupportedDirective => {
-            format!("\u{201c}{snippet}\u{201d} is not a supported token. {TOKEN_LIST_BELOW}")
+            format!(
+                "\u{201c}{snippet}\u{201d} is not a supported token. The list under More\u{2026} \
+                 shows what you can use."
+            )
         }
         FormatErrorKind::OutputTooLong => {
             "The result would be longer than 512 characters.".to_owned()
@@ -1130,9 +1040,9 @@ mod tests {
         c.set_x_offset("-12");
         assert!(c.is_dirty());
         let mut layout = FakeLayout::default();
-        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(c.evaluate(&mut layout, now()).is_empty());
         c.set_extra_width("201");
-        let problems = c.evaluate(&mut layout, now()).problems;
+        let problems = c.evaluate(&mut layout, now());
         assert_eq!(
             problems.extra_width.as_deref(),
             Some("Extra width must be between 0 and 200 px.")
@@ -1140,14 +1050,14 @@ mod tests {
         assert_eq!(problems.first(), Some(Field::ExtraWidth));
         c.set_extra_width("40");
         c.set_x_offset("201");
-        let problems = c.evaluate(&mut layout, now()).problems;
+        let problems = c.evaluate(&mut layout, now());
         assert_eq!(
             problems.x_offset.as_deref(),
             Some("Horizontal offset must be between -200 and 200 px.")
         );
         assert_eq!(problems.first(), Some(Field::Offset));
         c.set_x_offset("-12");
-        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(c.evaluate(&mut layout, now()).is_empty());
         c.set_extra_width("0");
         c.set_x_offset("0");
         assert!(!c.is_dirty());
@@ -1179,7 +1089,7 @@ mod tests {
         }
         let mut layout = FakeLayout::default();
         c.set_y_offset("201");
-        let problems = c.evaluate(&mut layout, now()).problems;
+        let problems = c.evaluate(&mut layout, now());
         assert_eq!(
             problems.y_offset.as_deref(),
             Some("Vertical offset must be between -200 and 200 px.")
@@ -1187,7 +1097,7 @@ mod tests {
         assert_eq!(problems.first(), Some(Field::VerticalOffset));
         c.set_y_offset("-200");
         c.set_location(ClockLocation::ScreenBottom);
-        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(c.evaluate(&mut layout, now()).is_empty());
         let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
             panic!("a valid placement applies");
         };
@@ -1261,48 +1171,12 @@ mod tests {
     }
 
     #[test]
-    fn preset_and_format_edits_preview_the_fixture_and_year_boundaries() {
+    fn choosing_a_preset_stages_its_format_only() {
         let (mut c, _) = fresh();
-        let mut layout = FakeLayout::default();
-        assert!(c.select_preset(0));
-        let iso = c.evaluate(&mut layout, now());
-        assert_eq!(iso.preset, Some(0));
-        assert!(iso.problems.is_empty());
-        let rows: Vec<&str> = iso.preview.lines().collect();
-        assert_eq!(rows[0], "Now: 2642.2");
-        assert_eq!(
-            rows[1],
-            "Tue 13 Oct 2026 (ISO week-year 2026, week 42): 2642.2"
-        );
-        assert_eq!(
-            rows[2],
-            "Mon 29 Dec 2025 (ISO week-year 2026, week 1): 2601.1"
-        );
-        assert_eq!(
-            rows[3],
-            "Fri 1 Jan 2027 (ISO week-year 2026, week 53): 2653.5"
-        );
-        assert_eq!(
-            rows[4],
-            "Mon 4 Jan 2027 (ISO week-year 2027, week 1): 2701.1"
-        );
-
-        // The calendar-year preset differs exactly where the documentation says.
         assert!(c.select_preset(1));
-        let calendar = c.evaluate(&mut layout, now());
-        assert_eq!(calendar.preset, Some(1));
-        let rows: Vec<&str> = calendar.preview.lines().collect();
-        assert!(rows[1].ends_with(": 2642.2"));
-        assert!(rows[2].ends_with(": 2501.1"), "{}", rows[2]);
-        assert!(rows[3].ends_with(": 2753.5"), "{}", rows[3]);
-        assert!(rows[4].ends_with(": 2701.1"));
-
-        // Typing the same text is the same preset; anything else is custom.
-        c.set_format("%y%V.%u");
-        assert_eq!(c.evaluate(&mut layout, now()).preset, Some(1));
-        c.set_format("Week %V");
-        assert_eq!(c.evaluate(&mut layout, now()).preset, None);
+        assert_eq!(c.draft().format, PRESETS[1].format);
         assert!(!c.select_preset(PRESETS.len()));
+        assert_eq!(c.draft().format, PRESETS[1].format);
     }
 
     #[test]
@@ -1311,22 +1185,15 @@ mod tests {
         c.set_format("%H:%M\r\n%g%V.%u");
         assert_eq!(c.draft().format, "%H:%M\n%g%V.%u");
         assert!(!c.is_dirty(), "CRLF from the edit control is not a change");
-        let eval = c.evaluate(&mut FakeLayout::default(), now());
-        assert_eq!(
-            eval.preview.lines().next(),
-            Some("Now: 09:15 \u{21b5} 2642.2")
-        );
-        assert_eq!(eval.preset, Some(2));
+        assert_eq!(c.preview_clock(now()).unwrap().lines, ["09:15", "2642.2"]);
     }
 
     #[test]
     fn multiline_format_is_accepted_in_settings() {
         let (mut c, _) = fresh();
         c.set_format("%H:%M\r\n%a\r\n%g%V.%u");
-        let eval = c.evaluate(&mut FakeLayout::default(), now());
-        assert!(eval.preview.contains("09:15"));
-        assert!(eval.preview.contains("2642.2"));
-        assert_eq!(c.draft().format.lines().count(), 3);
+        assert!(c.evaluate(&mut FakeLayout::default(), now()).is_empty());
+        assert_eq!(c.preview_clock(now()).unwrap().lines.len(), 3);
     }
 
     #[test]
@@ -1348,13 +1215,13 @@ mod tests {
         for (text, message, selection) in cases {
             c.set_format(text);
             let eval = c.evaluate(&mut layout, now());
-            let problem = eval.problems.format.as_ref().expect(text);
+            let problem = eval.format.as_ref().expect(text);
             assert!(problem.message.contains(message), "{text:?}: {problem:?}");
             if let Some(selection) = selection {
                 assert_eq!(problem.selection, Some(selection), "{text:?}");
             }
-            assert_eq!(eval.problems.first(), Some(Field::Format));
-            assert_eq!(eval.preview, "Fix the format to see a preview.");
+            assert_eq!(eval.first(), Some(Field::Format));
+            assert!(c.preview_clock(now()).is_none());
         }
         assert!(
             layout.calls.is_empty(),
@@ -1381,32 +1248,22 @@ mod tests {
         };
         // A blank family means the system font and is always valid.
         c.set_font_family("   ");
-        assert!(
-            c.evaluate(&mut layout, now())
-                .problems
-                .font_family
-                .is_none()
-        );
+        assert!(c.evaluate(&mut layout, now()).font_family.is_none());
         assert!(!c.is_dirty());
         c.set_font_family("NoSuch Font");
         let eval = c.evaluate(&mut layout, now());
         assert_eq!(
-            eval.problems.font_family.as_deref(),
+            eval.font_family.as_deref(),
             Some("Font family not found on this PC.")
         );
-        assert_eq!(eval.problems.first(), Some(Field::FontFamily));
+        assert_eq!(eval.first(), Some(Field::FontFamily));
         assert!(matches!(
             c.apply(&mut layout, now(), false),
             ApplyOutcome::Invalid
         ));
         // A family the machine has is clean, and clearing it returns to clean.
         c.set_font_family(" Courier New ");
-        assert!(
-            c.evaluate(&mut layout, now())
-                .problems
-                .font_family
-                .is_none()
-        );
+        assert!(c.evaluate(&mut layout, now()).font_family.is_none());
         assert!(c.is_dirty());
         // The draft family, not the committed one, is what gets measured.
         assert_eq!(
@@ -1427,10 +1284,10 @@ mod tests {
         c.set_click_path("");
         let eval = c.evaluate(&mut layout, now());
         assert_eq!(
-            eval.problems.click_path.as_deref(),
+            eval.click_path.as_deref(),
             Some("Enter the full path of a program or document.")
         );
-        assert_eq!(eval.problems.first(), Some(Field::ClickPath));
+        assert_eq!(eval.first(), Some(Field::ClickPath));
         assert!(matches!(
             c.apply(&mut layout, now(), false),
             ApplyOutcome::Invalid
@@ -1438,12 +1295,12 @@ mod tests {
         // Control characters and absurd lengths are rejected like the core is.
         for bad in ["a\u{0}b", &"x".repeat(1025)] {
             c.set_click_path(bad);
-            assert!(c.evaluate(&mut layout, now()).problems.click_path.is_some());
+            assert!(c.evaluate(&mut layout, now()).click_path.is_some());
         }
         // A real path is clean and dirty; switching back to the calendar is clean.
         c.set_click_path("  C:\\Tools\\clock.bat  ");
         let eval = c.evaluate(&mut layout, now());
-        assert!(eval.problems.click_path.is_none());
+        assert!(eval.click_path.is_none());
         assert!(c.is_dirty());
         assert!(matches!(
             c.apply(&mut layout, now(), false),
@@ -1470,7 +1327,7 @@ mod tests {
         c.set_click_path("relative\u{0}");
         c.set_click(ClickChoice::AppCalendar);
         assert!(c.is_dirty());
-        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(c.evaluate(&mut layout, now()).is_empty());
         let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
             panic!("not applied");
         };
@@ -1545,7 +1402,7 @@ mod tests {
         // A file that does not exist does not block Apply: the calendar falls back.
         let missing = CalendarTheme::File(clock_core::ThemeFileName::new("gone.json").unwrap());
         c.set_calendar_theme(missing.clone());
-        assert!(c.evaluate(&mut layout, now()).problems.is_empty());
+        assert!(c.evaluate(&mut layout, now()).is_empty());
         assert!(matches!(
             c.apply(&mut layout, now(), false),
             ApplyOutcome::Applied(ref applied) if *applied.calendar_theme() == missing
@@ -1604,18 +1461,15 @@ mod tests {
             c.set_font_size(bad);
             let eval = c.evaluate(&mut layout, now());
             assert_eq!(
-                eval.problems.font.as_deref(),
+                eval.font.as_deref(),
                 Some("Font size must be between 6 and 24 pt."),
                 "{bad:?}"
             );
-            assert_eq!(eval.problems.first(), Some(Field::FontSize));
+            assert_eq!(eval.first(), Some(Field::FontSize));
         }
         for good in ["6", "24", " 12 ", "09"] {
             c.set_font_size(good);
-            assert!(
-                c.evaluate(&mut layout, now()).problems.font.is_none(),
-                "{good:?}"
-            );
+            assert!(c.evaluate(&mut layout, now()).font.is_none(), "{good:?}");
         }
         c.set_font_size("09");
         assert!(!c.is_dirty(), "09 is the same size as 9");
@@ -1635,7 +1489,7 @@ mod tests {
             layout.calls.last(),
             Some(&("09:15\n2642.2".to_owned(), 20, Monitors::All))
         );
-        let fit = eval.problems.fit.as_ref().expect("fit problem");
+        let fit = eval.fit.as_ref().expect("fit problem");
         assert!(fit.contains("the primary taskbar"), "{fit}");
         assert!(
             fit.contains("needs 140 \u{d7} 32 px, 96 \u{d7} 40 px available"),
@@ -1643,7 +1497,7 @@ mod tests {
         );
         assert!(fit.contains("even at 6 pt"));
         assert!(fit.contains("shorter format or fewer lines"));
-        assert_eq!(eval.problems.first(), Some(Field::Format));
+        assert_eq!(eval.first(), Some(Field::Format));
         assert_eq!(c.apply(&mut layout, now(), false), ApplyOutcome::Invalid);
         assert!(
             log.entries().is_empty(),
@@ -1829,20 +1683,6 @@ mod tests {
         assert!(problem.message.contains("\u{201c}%-A\u{201d}"));
         assert!(problem.message.contains("%-d"));
         assert_eq!(problem.selection, Some(4..7));
-    }
-
-    #[test]
-    fn token_help_lists_every_supported_token() {
-        for directive in clock_core::format::DIRECTIVES.chars() {
-            let token = format!("%{directive}");
-            assert!(TOKEN_HELP.contains(&token), "help is missing {token}");
-        }
-        for directive in clock_core::format::UNPADDED_DIRECTIVES.chars() {
-            let token = format!("%-{directive}");
-            assert!(TOKEN_HELP.contains(&token), "help is missing {token}");
-        }
-        assert!(TOKEN_HELP.contains("ISO week-year"));
-        assert!(TOKEN_HELP.contains("Calendar year"));
     }
 
     #[test]

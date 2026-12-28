@@ -18,6 +18,7 @@ use std::{
 
 thread_local! {
     static PANICKED: Cell<bool> = const { Cell::new(false) };
+    static SETTINGS_PANICKED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Run a UI-thread callback body. On a panic, record it and return `default`.
@@ -26,6 +27,22 @@ pub(crate) fn run<R>(default: R, body: impl FnOnce() -> R) -> R {
         PANICKED.set(true);
         default
     })
+}
+
+/// The same for a callback of the Settings window, whose failure closes that
+/// window only and leaves the clock running.
+#[cfg(windows)]
+pub(crate) fn run_settings<R>(default: R, body: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(body)).unwrap_or_else(|_| {
+        SETTINGS_PANICKED.set(true);
+        default
+    })
+}
+
+/// Whether a Settings callback panicked since the last call. Clears the flag.
+#[cfg(windows)]
+pub(crate) fn take_settings_panic() -> bool {
+    SETTINGS_PANICKED.take()
 }
 
 /// Whether a guarded callback panicked since the last call. Clears the flag.

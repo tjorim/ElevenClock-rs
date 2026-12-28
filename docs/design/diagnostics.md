@@ -8,9 +8,9 @@ in `clock-windows` because Settings shows the report and the runtime writes the 
 
 ![Support page](images/diagnostics/support-page.png)
 
-Choosing a display is never counted as a problem, and every other status that leaves the
-Windows clock showing says why, with one actionable sentence. The result line raises a
-screen-reader alert (`EVENT_SYSTEM_ALERT`) when it changes. **Refresh status** is never
+(The picture is of an earlier window and awaits a new capture.) Choosing a display is never counted as a problem, and every other status that leaves the
+Windows clock showing says why, with one actionable sentence. The result line is a UI
+Automation live region, so a screen reader announces it when it changes. **Refresh status** is never
 disabled, so the keyboard cannot be stranded on a disabled control.
 
 Refresh asks for the ordinary discovery in the helper process, with its deadline: no UI

@@ -309,7 +309,7 @@ fn every_state_has_words_and_stale_ones_name_the_repair() {
         assert!(!text.is_empty());
         assert_eq!(
             matches!(state, StartupState::Stale(_)),
-            text.contains("Repair startup entry"),
+            text.contains("Choose Repair"),
             "{text}"
         );
     }

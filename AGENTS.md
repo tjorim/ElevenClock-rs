@@ -72,11 +72,11 @@ Crates (dependency direction app → windows → core, app → core):
   `Platform` trait and tested on Linux with a scripted platform; `runtime::native` is the
   real message loop, host window, timers and overlay windows. Other areas: `taskbar`
   (discovery), `render` (DirectWrite/Direct2D), `calendar` (the month pop-up, not yet
-  offered in Settings), `settings` (Win32 dialog, rules in
-  `settings_model`), `accessibility` (UIA provider), `startup` (HKCU Run value),
+  offered in Settings), `settings_window` (the self-drawn
+  Settings window, ADR 0007; rules in `settings_model`), `settings_app` (its app side), `accessibility` (UIA provider), `startup` (HKCU Run value),
   `support`/`logging` (diagnostics), `instance` (single instance and process roles).
 - **`clock-app`**: thin `#![forbid(unsafe_code)]` entry point and the linked resources
-  (dialog, icon, DPI-v2 manifest). `instance::Role` decides whether the process is the
+  (icon, version information, DPI-v2 manifest). `instance::Role` decides whether the process is the
   app or the taskbar discovery helper.
 - **`clock-launcher`**: the managed launcher of ADR 0004, shipped in the company
   `-managed.zip` only. It copies the centrally deployed app to
@@ -92,7 +92,7 @@ Cross-cutting rules (details in `docs/contributing.md` and the ADRs):
   process: the same executable started with a private marker (ADR 0001, ADR 0002). It
   never runs in application callbacks. Responses carry a `ShellGeneration` (an Explorer
   identity); stale generations are discarded and Explorer restarts destroy old overlays.
-- Native handles and COM pointers never cross worker channels; window/dialog callbacks
+- Native handles and COM pointers never cross worker channels; window callbacks
   store no borrowed state and never unwind across FFI.
 - Monitor/taskbar IDs are process-local values, never raw handles or persisted IDs.
 - Only `clock-app`'s release executable ships, plus `clock-launcher`'s in the managed

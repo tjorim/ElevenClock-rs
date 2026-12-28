@@ -49,6 +49,7 @@ use clock_core::{
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     time::Instant,
 };
@@ -1419,115 +1420,20 @@ pub struct SettingsWindow<S: PreferencesStore> {
 
 impl<S: PreferencesStore> SettingsWindow<S> {
     /// Create, place, draw and show the window on the monitor of the pointer.
-    /// The thread has one at a time.
+    /// The thread has one at a time. The controller comes back if that fails,
+    /// also when it failed by panicking.
     pub fn open(
         controller: SettingsController<S>,
         host: &mut dyn Host,
-    ) -> Result<Self, RenderError> {
-        if !main_window().is_null() {
-            return Err(native("Settings is open")(windows_core::Error::empty()));
-        }
-        let classes = Classes::register()?;
-        let mut cursor = POINT::default();
-        // SAFETY: plain queries.
-        let monitor = unsafe {
-            let _ = GetCursorPos(&mut cursor);
-            let at = RECT {
-                left: cursor.x,
-                top: cursor.y,
-                right: cursor.x + 1,
-                bottom: cursor.y + 1,
-            };
-            MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST as u32)
+    ) -> Result<Self, (RenderError, Box<SettingsController<S>>)> {
+        let mut session = Session::idle(controller);
+        let built = catch_unwind(AssertUnwindSafe(|| build(&mut session, host)))
+            .unwrap_or_else(|_| Err(panicked()));
+        let (window, classes) = match built {
+            Ok(built) => built,
+            Err(error) => return Err((error, Box::new(session.controller))),
         };
-        let area = work_area(monitor);
-        let title = wide(TITLE);
-        // SAFETY: a hidden window on the target monitor, so that its DPI is known.
-        let hwnd = unsafe {
-            CreateWindowExW(
-                0,
-                CLASS_NAME,
-                PCWSTR(title.as_ptr()),
-                WS_OVERLAPPEDWINDOW as u32 | WS_CLIPCHILDREN as u32,
-                area.left,
-                area.top,
-                100,
-                100,
-                None,
-                None,
-                Some(classes.0),
-                None,
-            )
-            .ok()
-            .map_err(native("CreateWindowExW"))?
-        };
-        MAIN.set(hwnd as usize);
-        let window = Window(hwnd);
-        let dpi = dpi_of(hwnd);
-        let (width, height) = frame_size(PREFERRED_SIZE, dpi);
-        let (width, height) = (width.min(area.width()), height.min(area.height()));
-        // SAFETY: sizes and centers our own hidden window.
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                None,
-                area.left + (area.width() - width) / 2,
-                area.top + (area.height() - height) / 2,
-                width,
-                height,
-                (SWP_NOACTIVATE | SWP_NOZORDER) as u32,
-            )
-        }
-        .ok()
-        .map_err(native("SetWindowPos"))?;
-
-        let picture = || create_child(hwnd, classes.0, PREVIEW_CLASS, w!(""), 0, 0);
-        let (first, second, calendar) = (picture()?, picture()?, picture()?);
-
-        let session = Session::new(controller, host);
-        let view = View::default();
-        let data = session.data(host, dpi);
-        let appearance = system_appearance();
-        let renderer = Renderer::new()?;
-        let preview_renderer = Renderer::new()?;
-        let clock = |window| ClockPreview {
-            child: Child::new(window),
-            surface: preview_renderer.create_surface(window),
-        };
-        let clocks = [clock(first), clock(second)];
-        let text = Text {
-            renderer,
-            formats: RefCell::new(HashMap::new()),
-            dpi: Cell::new(dpi),
-        };
-        let scene = layout(&data, client_size(hwnd), dpi, 0, &text);
-        let mut surface = Surface {
-            hwnd,
-            text,
-            target: Target::default(),
-            painted: Vec::new(),
-            view,
-            data,
-            scene,
-            appearance,
-            chrome: Chrome::new(appearance),
-            taskbar: host.preview_taskbar(),
-            edits: Vec::new(),
-            edit_fonts: None,
-            preview: Preview {
-                renderer: preview_renderer,
-                clocks,
-                calendar: Child::new(calendar),
-                calendar_surface: CalendarPictureSurface::new(calendar),
-                clock: session.preview_clock().cloned(),
-                worst_case: None,
-                too_large: None,
-            },
-            list: None,
-            failure: None,
-        };
-        surface.set_appearance(appearance);
-        SURFACE.set(Some(surface));
+        let hwnd = window.0;
         let mut this = Self {
             window,
             _classes: classes,
@@ -1536,11 +1442,19 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             alt_used: false,
             started: Instant::now(),
         };
-        this.refresh(host, false, true);
+        let shown = catch_unwind(AssertUnwindSafe(|| this.show(host, hwnd)))
+            .unwrap_or_else(|_| Err(panicked()));
+        match shown {
+            Ok(()) => Ok(this),
+            Err(error) => Err((error, Box::new(this.into_controller()))),
+        }
+    }
+
+    fn show(&mut self, host: &mut dyn Host, hwnd: HWND) -> Result<(), RenderError> {
+        self.refresh(host, false, true);
         if let Some(error) = with_surface(|s| s.failure.take()).flatten() {
             return Err(error);
         }
-
         // SAFETY: shows and activates our own window.
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -1554,11 +1468,16 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             surface.render();
         });
         announce_banner(hwnd);
-        Ok(this)
+        Ok(())
     }
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Whether [`Self::runtime_changed`] is wanted although nothing changed.
+    pub fn waiting(&self) -> bool {
+        self.session.waiting()
     }
 
     /// The preferences session, for what the app does with it while the window
@@ -1864,6 +1783,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
         let hwnd = self.window.0;
         let data = self.session.data(host, dpi_of(hwnd));
+        let taskbar = host.preview_taskbar();
         let clock = self.session.preview_clock().cloned();
         // Controls of a page that is shown for the first time. Made with nothing
         // borrowed: creating a window sends messages.
@@ -1891,6 +1811,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             }
             surface.data = data;
             surface.preview.clock = clock;
+            if surface.taskbar != taskbar {
+                surface.taskbar = taskbar;
+                surface.preview.mark_dirty();
+            }
             surface.fill_edits(fill);
             surface.sync_list();
             surface.render();
@@ -2031,7 +1955,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         } else if pointed {
             with_surface(Surface::render);
         }
-        if let Some(error) = with_surface(|s| s.failure.take()).flatten() {
+        let failure = with_surface(|s| s.failure.take()).flatten();
+        if let Some(error) =
+            failure.or_else(|| crate::ui_guard::take_settings_panic().then(panicked))
+        {
             self.open = false;
             return Err(error);
         }
@@ -2055,17 +1982,131 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     let _ = DispatchMessageW(&message);
                 }
             }
-            if crate::ui_guard::take_panic() {
-                self.open = false;
-                return Err(RenderError::Native {
-                    operation: "Settings callback panic",
-                    code: 0x8000_4005u32 as i32,
-                });
-            }
             self.service(host)?;
         }
         Ok(())
     }
+}
+
+fn panicked() -> RenderError {
+    RenderError::Native {
+        operation: "Settings panicked",
+        code: 0x8000_4005u32 as i32,
+    }
+}
+
+/// The hidden window and everything that draws it, for `session`.
+fn build<S: PreferencesStore>(
+    session: &mut Session<S>,
+    host: &mut dyn Host,
+) -> Result<(Window, Classes), RenderError> {
+    if !main_window().is_null() {
+        return Err(native("Settings is open")(windows_core::Error::empty()));
+    }
+    // A failure of an earlier window is not this one's.
+    crate::ui_guard::take_settings_panic();
+    let classes = Classes::register()?;
+    let mut cursor = POINT::default();
+    // SAFETY: plain queries.
+    let monitor = unsafe {
+        let _ = GetCursorPos(&mut cursor);
+        let at = RECT {
+            left: cursor.x,
+            top: cursor.y,
+            right: cursor.x + 1,
+            bottom: cursor.y + 1,
+        };
+        MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST as u32)
+    };
+    let area = work_area(monitor);
+    let title = wide(TITLE);
+    // SAFETY: a hidden window on the target monitor, so that its DPI is known.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            CLASS_NAME,
+            PCWSTR(title.as_ptr()),
+            WS_OVERLAPPEDWINDOW as u32 | WS_CLIPCHILDREN as u32,
+            area.left,
+            area.top,
+            100,
+            100,
+            None,
+            None,
+            Some(classes.0),
+            None,
+        )
+        .ok()
+        .map_err(native("CreateWindowExW"))?
+    };
+    MAIN.set(hwnd as usize);
+    let window = Window(hwnd);
+    let dpi = dpi_of(hwnd);
+    let (width, height) = frame_size(PREFERRED_SIZE, dpi);
+    let (width, height) = (width.min(area.width()), height.min(area.height()));
+    // SAFETY: sizes and centers our own hidden window.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            area.left + (area.width() - width) / 2,
+            area.top + (area.height() - height) / 2,
+            width,
+            height,
+            (SWP_NOACTIVATE | SWP_NOZORDER) as u32,
+        )
+    }
+    .ok()
+    .map_err(native("SetWindowPos"))?;
+
+    let picture = || create_child(hwnd, classes.0, PREVIEW_CLASS, w!(""), 0, 0);
+    let (first, second, calendar) = (picture()?, picture()?, picture()?);
+
+    session.read(host);
+    let view = View::default();
+    let data = session.data(host, dpi);
+    let appearance = system_appearance();
+    let renderer = Renderer::new()?;
+    let preview_renderer = Renderer::new()?;
+    let clock = |window| ClockPreview {
+        child: Child::new(window),
+        surface: preview_renderer.create_surface(window),
+    };
+    let clocks = [clock(first), clock(second)];
+    let text = Text {
+        renderer,
+        formats: RefCell::new(HashMap::new()),
+        dpi: Cell::new(dpi),
+    };
+    let scene = layout(&data, client_size(hwnd), dpi, 0, &text);
+    let mut surface = Surface {
+        hwnd,
+        text,
+        target: Target::default(),
+        painted: Vec::new(),
+        view,
+        data,
+        scene,
+        appearance,
+        chrome: Chrome::new(appearance),
+        taskbar: host.preview_taskbar(),
+        edits: Vec::new(),
+        edit_fonts: None,
+        preview: Preview {
+            renderer: preview_renderer,
+            clocks,
+            calendar: Child::new(calendar),
+            calendar_surface: CalendarPictureSurface::new(calendar),
+            clock: session.preview_clock().cloned(),
+            worst_case: None,
+            too_large: None,
+        },
+        list: None,
+        failure: None,
+    };
+    surface.set_appearance(appearance);
+    SURFACE.set(Some(surface));
+    Ok((window, classes))
 }
 
 /// Move the keyboard between our own windows, only while this window has it.
@@ -2091,6 +2132,24 @@ fn announce_banner(window: HWND) {
             .clone()
     });
     accessible.set(SNAPSHOT.with_borrow(Clone::clone));
+}
+
+/// The monitor the open window is on.
+pub(crate) fn window_monitor() -> Option<PhysicalRect> {
+    let window = main_window();
+    if window.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is correctly sized and writable.
+    unsafe { GetMonitorInfoW(monitor_of(window), &mut info) }
+        .ok()
+        .ok()?;
+    let m = info.rcMonitor;
+    PhysicalRect::new(m.left, m.top, m.right - m.left, m.bottom - m.top).ok()
 }
 
 /// The colors and clock size of the taskbar are read by `preview_taskbar`; this
@@ -2184,51 +2243,6 @@ fn create_edit(parent: HWND, field: &'static Field) -> Result<HWND, RenderError>
     )
 }
 
-/// What the app holds while Settings is closed: its renderer and a window that
-/// has been drawn with it. The measurements of the development example start
-/// from here, so that they count what opening Settings adds.
-pub struct Idle {
-    hwnd: HWND,
-    _surface: ClockSurface,
-    _renderer: Renderer,
-}
-impl Drop for Idle {
-    fn drop(&mut self) {
-        // SAFETY: our own window.
-        let _ = unsafe { DestroyWindow(self.hwnd) };
-    }
-}
-pub fn idle_like_the_app() -> Result<Idle, RenderError> {
-    // SAFETY: a hidden window of a system class.
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW as u32,
-            w!("STATIC"),
-            w!(""),
-            WS_POPUP,
-            0,
-            0,
-            80,
-            48,
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-    .ok()
-    .map_err(native("CreateWindowExW"))?;
-    let renderer = Renderer::new()?;
-    let mut surface = renderer.create_surface(hwnd);
-    let (palette, edge) = clock_palette(theme::system_appearance(), None, None);
-    surface.fill(&renderer, palette, edge)?;
-    Ok(Idle {
-        hwnd,
-        _surface: surface,
-        _renderer: renderer,
-    })
-}
-
 /// A screen reader's request, as the acts a click would make.
 fn automate(surface: &mut Surface, request: Request) -> Vec<Act> {
     match request {
@@ -2282,7 +2296,7 @@ fn frame_size((width, height): (i32, i32), dpi: u32) -> (i32, i32) {
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SAFETY: invoked by Windows for our own window on the UI thread.
-    crate::ui_guard::run(0, || unsafe { window_body(hwnd, message, wp, lp) })
+    crate::ui_guard::run_settings(0, || unsafe { window_body(hwnd, message, wp, lp) })
 }
 
 /// # Safety
@@ -2451,7 +2465,7 @@ unsafe extern "system" fn preview_proc(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
-    crate::ui_guard::run(0, || {
+    crate::ui_guard::run_settings(0, || {
         // SAFETY: invoked by Windows for our own window on the UI thread.
         unsafe {
             match message as i32 {
@@ -2477,7 +2491,7 @@ unsafe extern "system" fn preview_proc(
 }
 
 unsafe extern "system" fn list_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    crate::ui_guard::run(0, || {
+    crate::ui_guard::run_settings(0, || {
         // SAFETY: invoked by Windows for our own window on the UI thread.
         unsafe {
             let line = || {

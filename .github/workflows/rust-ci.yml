@@ -94,9 +94,6 @@ jobs:
           & $sdk.FullName "-inputresource:$exe;#1" '-out:app.manifest'
           if ($LASTEXITCODE -ne 0) { throw 'Missing embedded manifest' }
           if (!(Select-String -Path app.manifest -Pattern 'PerMonitorV2' -Quiet)) { throw 'Missing DPI-v2 manifest' }
-          # Dialog and icon resources must be present in the PE resource table.
-          $utf16 = [Text.Encoding]::Unicode.GetString($bytes)
-          if (!$utf16.Contains('ElevenClock-rs Settings')) { throw 'Missing Settings dialog resource' }
           $info = (Get-Item $exe).VersionInfo
           $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
             Where-Object name -eq 'clock-app' | Select-Object -ExpandProperty version
@@ -106,6 +103,7 @@ jobs:
       # The managed launcher (ADR 0004) ships only in the managed ZIP, but it must keep
       # building with its resources. Its size is reported so growth is noticed.
       - name: Launcher release build, subsystem, version info and size
+        id: built
         shell: pwsh
         run: |
           cargo build -p clock-launcher --release --target x86_64-pc-windows-msvc --locked
@@ -120,30 +118,33 @@ jobs:
           }
           $app = (Get-Item 'target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe').Length
           "Launcher: $($bytes.Length) bytes; app: $app bytes" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
-      - name: Native dialog launch, focus, capture and close smoke check
+      # Each desktop test restores what it changes, so one failure does not skip the others.
+      - name: Settings window in the real app
         shell: pwsh
         run: ./scripts/test-rust-settings.ps1
       # Writes the real machine policy on this disposable runner and removes it again.
       - name: Machine policy that turns update checks off
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-update-policy.ps1 -DisposableMachine
       - name: Native harness setup failures preserve saved data
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: powershell
         run: ./scripts/test-rust-harness-cleanup.ps1
       - name: Native template links, sharing and local presets
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-templates.ps1
       # Only a debug build can have something to announce before the version is raised.
       - name: Debug build with an update to announce
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: cargo build -p clock-app --features whats-new-test --target x86_64-pc-windows-msvc --locked
       # Writes the machine policy on this disposable runner and opens the browser.
       - name: What's new after an update
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-rust-whats-new.ps1 -DisposableMachine
-      - name: High contrast, keyboard and real display-scaling feasibility
-        shell: powershell
-        run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
       # A build you can run. x64 only; not a release package.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -156,6 +157,29 @@ jobs:
         with:
           # Settings/UI captures, for reviewing a change and diagnosing a failed run.
           name: windows-ui-evidence
+          retention-days: 14
+          path: native-evidence/
+          if-no-files-found: warn
+  # Apart from the tests above, because it repeats the Settings test in high contrast, at
+  # four display scales and with every way to close the window: about ten minutes.
+  windows-environment:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build -p clock-app --release --target x86_64-pc-windows-msvc --locked
+      - run: cargo build -p clock-app --features whats-new-test --target x86_64-pc-windows-msvc --locked
+      - name: High contrast, keyboard and real display-scaling feasibility
+        shell: powershell
+        run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-environment-evidence
           retention-days: 14
           path: native-evidence/
           if-no-files-found: warn

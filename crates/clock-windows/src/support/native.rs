@@ -212,7 +212,7 @@ pub fn detect_environment() -> Environment {
         update_policy: crate::update_policy::disables_update_checks(),
         update_automatic: false,
         update_result: crate::update_check::ResultKind::NotChecked,
-        // The Startup page fills this in from the registry when it is shown.
+        // The General page fills this in from the registry when it is shown.
         startup: StartupKind::Off,
     }
 }

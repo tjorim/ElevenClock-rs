@@ -23,7 +23,7 @@ so choose your format again in its Settings window.
 
 | Original ElevenClock | ElevenClock-rs |
 | --- | --- |
-| Custom date/time format | Re-enter it in **Settings > Date and time**, or pick a preset. Plain date/time tokens are supported; the token list beside the editor shows which |
+| Custom date/time format | Re-enter it in **Settings > Clock**, or pick a preset. Plain date/time tokens are supported; the list under **More…** beside the editor shows which |
 | Clock on every display | **Settings > Appearance > All displays** (or primary display only) |
 | Font size, light/dark clock | **Settings > Appearance**: font size 6–24 pt. The clock takes the color of the taskbar; for another one, set a custom background color |
 | Font and custom colors | **Settings > Appearance**: font family, bold, italic, a custom text color and a custom background color |
