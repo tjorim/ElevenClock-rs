@@ -100,7 +100,7 @@ jobs:
           if ($info.ProductName -ne 'ElevenClock-rs' -or $info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
             throw "Unexpected version resource: $($info.ProductName) $($info.ProductVersion) $($info.FileVersion)"
           }
-      # The managed launcher (ADR 0004) ships only in the managed ZIP, but it must keep
+      # The managed launcher ships only in the managed ZIP, but it must keep
       # building with its resources. Its size is reported so growth is noticed.
       - name: Launcher release build, subsystem, version info and size
         id: built

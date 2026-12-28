@@ -9,6 +9,7 @@ Pick the part that is about you.
 - [Calendar themes](calendar-themes.md): your own colors for the calendar
 - [Moving from ElevenClock](migration.md): what is different, and how to go back
 - [What's new](whats-new.md): the changes in each version since 0.6.0
+- [Privacy and machine policies](privacy.md): what goes over the network, and how to turn it off
 
 ## For administrators
 
@@ -16,6 +17,7 @@ Pick the part that is about you.
 - [Installer deployment](installer-deployment.md): deploying the installer with Intune, Configuration Manager or a similar tool
 - [Managed deployment](managed-deployment.md): rollout, updates and removal from a central share
 - [Inventory and reports](inventory.md): what managed installations can record, and how to summarize it
+- [Privacy and machine policies](privacy.md#machine-policy): update checks and the settings for every user of a PC
 - [Tested configurations](tested-configurations.md): what has run on real Windows, resource use and known limitations
 
 ## For developers

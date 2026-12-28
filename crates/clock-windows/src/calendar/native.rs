@@ -1430,8 +1430,8 @@ impl CalendarPopup {
             let _ = SetFocus(Some(window.hwnd));
         }
         // Drop what showing it queued, such as a WM_PAINT. Focus that was refused or
-        // lost again this soon does not close it (ADR 0006): it stays open without the
-        // keyboard, and a click on it activates it.
+        // lost again this soon does not close it: a click has to show this calendar,
+        // so it stays open without the keyboard, and a click on it activates it.
         let open = !drain_events()
             .iter()
             .any(|event| matches!(event, PopupEvent::CloseRequested));

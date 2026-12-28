@@ -55,7 +55,7 @@ try {
     $themesTouched = $true
     $startupTouched = $true
     Clear-Startup
-    # A launcher beside the executable makes it a managed copy (ADR 0004), which registers
+    # A launcher beside the executable makes it a managed copy, which registers
     # the launcher for startup. This harness covers the plain app, so a build folder that
     # also holds the launcher is tested through a lone copy of the executable.
     $sibling = Join-Path (Split-Path (Resolve-Path -LiteralPath $Executable).Path) 'elevenclock-rs-launcher.exe'

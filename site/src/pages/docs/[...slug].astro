@@ -1,7 +1,6 @@
 ---
 import SiteLayout from '../../layouts/SiteLayout.astro';
 import { documentRoute, repository, siteUrl, sourceUrl } from '../../../lib/paths.mjs';
-import { anchorLinks, movedSections } from '../../../lib/moved.mjs';
 import { describe } from '../../../lib/describe.mjs';
 import { developerIndex, navigation, titles } from '../../../lib/nav.mjs';
 
@@ -24,10 +23,6 @@ const { Content, getHeadings, rawContent } = doc;
 const headings = getHeadings();
 const labels = Object.fromEntries(navigation.flatMap(([, pages]) => pages));
 const title = titles[source] ?? labels[source] ?? 'Documentation';
-const moved = anchorLinks(movedSections[source]);
-// A link to a section that moved goes on to the page that has it now.
-const FOLLOW_MOVED = `{const link=[...document.querySelectorAll('a[data-from]')]
-.find(link=>'#'+link.dataset.from===location.hash);if(link)location.replace(link.href)}`;
 ---
 <SiteLayout title={`${title} · ElevenClock-rs`} description={describe(rawContent(), undefined)} documentation>
   <main id="main" tabindex="-1" class="docs-layout">
@@ -49,8 +44,6 @@ const FOLLOW_MOVED = `{const link=[...document.querySelectorAll('a[data-from]')]
     <article class="prose">
       <div class="source-links"><a href={sourceUrl(source)}>View Markdown source ↗</a><a href={`${repository}/edit/main/${source}`}>Edit on GitHub ↗</a></div>
       <Content />
-      {moved.map(([from, href]) => <a hidden data-from={from} href={href}></a>)}
-      {moved.length > 0 && <script is:inline set:html={FOLLOW_MOVED}></script>}
     </article>
   </main>
 </SiteLayout>

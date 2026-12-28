@@ -114,7 +114,7 @@ export function decorate(html, { file, current, versions, pages }) {
       html = insert(html, /<meta charset="utf-8">/i, '$&<meta name="robots" content="noindex">', 'charset', file);
     }
   }
-  // Releases before 0.6.0 have Astro's redirect pages; later ones keep the address themselves.
+  // A redirect page that a release built without `data-forward` loses the query and fragment.
   if (redirect && !html.includes('data-forward')) html = html.replace(refresh, meta => meta + KEEP_ADDRESS);
   // Redirect pages have no layout to add to.
   if (redirect && !html.includes('</head>')) return html;

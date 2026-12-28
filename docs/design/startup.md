@@ -20,7 +20,7 @@ start at sign-in, and the page says which.
 ## Managed mode: the launcher is the registered program
 
 When `elevenclock-rs-launcher.exe` sits in the app's own folder, the copy is managed
-([ADR 0004](../adr/0004-managed-launcher.md)) and the registered program is the launcher,
+([managed launcher](managed-launcher.md)) and the registered program is the launcher,
 so each sign-in picks up updates. Only that fixed name in that folder counts, never a path
 from configuration, the environment or the registry.
 

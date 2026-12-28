@@ -204,7 +204,7 @@ begin
     'Setup will not change it.';
 end;
 
-// The managed launcher (ADR 0004) deploys its copy into this same folder. A copy
+// The managed launcher deploys its copy into this same folder. A copy
 // managed by the organization is never overwritten or uninstalled from here.
 function ManagedCopyIn(Folder: String): Boolean;
 begin

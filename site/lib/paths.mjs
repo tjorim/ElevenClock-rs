@@ -1,5 +1,5 @@
 // Kept independent of Astro so config, Markdown transforms and tests share routing.
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,7 @@ const published = {
   'docs/calendar-themes.md': 'docs/calendar-themes/',
   'docs/migration.md': 'docs/migration/',
   'docs/whats-new.md': 'docs/whats-new/',
+  'docs/privacy.md': 'docs/privacy/',
   'docs/choosing-a-package.md': 'docs/choosing-a-package/',
   'docs/installer-deployment.md': 'docs/installer-deployment/',
   'docs/managed-deployment.md': 'docs/managed-deployment/',
@@ -63,3 +64,17 @@ export function rewriteUrl(url, source) {
 
 // Every published Markdown source in the working tree, as repository-relative paths.
 export const listSources = () => Object.keys(published).filter(file => existsSync(path.join(root, file))).sort();
+
+// The developer documentation, read on GitHub only: all Markdown under docs/ that is not a
+// page, and `outside`. The folders under docs/dependency-notices/ hold license texts.
+const outside = ['site/README.md', 'CODE_OF_CONDUCT.md'];
+export function developerSources() {
+  const found = outside.filter(file => existsSync(path.join(root, file)));
+  for (const file of readdirSync(path.join(root, 'docs'), { recursive: true })) {
+    const source = `docs/${file.replaceAll('\\', '/')}`;
+    if (!source.endsWith('.md') || documentRoute(source) !== undefined) continue;
+    if (/^docs\/dependency-notices\/.+\//.test(source)) continue;
+    found.push(source);
+  }
+  return found.sort();
+}

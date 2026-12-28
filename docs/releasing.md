@@ -39,7 +39,7 @@ the portable ZIP, the managed ZIP and `SHA256SUMS.txt`. The source is the tagged
 **Keep the release notes and the asset list short.** The app's update check reads at most
 64 KiB of the `releases/latest` response, which includes the notes and every asset; a larger
 response is a silent "Couldn't check for updates" on every installed copy
-([ADR 0003](adr/0003-update-checks.md)). The publish job fails above 32 KiB. After editing
+([update checks](design/update-check.md#the-request)). The publish job fails above 32 KiB. After editing
 the notes by hand, check the size:
 
 ```sh
@@ -130,8 +130,9 @@ What administrators see (switches, exit codes, log lines) is in
 ## Replacing a managed or portable copy
 
 [Switching copies](installer-deployment.md#switch-from-a-managed-or-portable-copy) describes
-what `/REPLACEOTHER` does; [ADR 0004](adr/0004-managed-launcher.md#replacing-a-managed-copy-2026-12-24)
-why it works in that order. The rules to keep:
+what `/REPLACEOTHER` does; the
+[managed launcher design](design/managed-launcher.md#replacing-a-managed-copy) why it works
+in that order. The rules to keep:
 
 - A managed copy is converted only in its own folder. From it, setup removes only the
   launcher, its `.old` copy, `source.txt`, `template-links.txt` and staged or temporary

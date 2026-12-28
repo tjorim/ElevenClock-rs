@@ -3,11 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { documentRoute, listSources, rewriteUrl } from '../site/lib/paths.mjs';
+import { developerSources, documentRoute, listSources, rewriteUrl } from '../site/lib/paths.mjs';
 import { describe } from '../site/lib/describe.mjs';
 import { developerIndex, navigation, titles } from '../site/lib/nav.mjs';
-import { developerSources, forwardPage, forwards } from '../site/lib/moved.mjs';
-import { runInBrowser } from './headless-browser.mjs';
 import remarkLinks from '../site/lib/remark-links.mjs';
 
 const base = '/ElevenClock-rs/';
@@ -22,7 +20,7 @@ test('the pages for users and administrators have routes, the README is About', 
 });
 
 test('developer documentation and other Markdown are not published', () => {
-  for (const source of ['docs/design/settings.md', 'docs/adr/0001-taskbar-discovery.md', 'docs/developers.md',
+  for (const source of ['docs/design/settings.md', 'docs/decisions.md', 'docs/developers.md',
     'docs/dependency-notices/README.md', 'site/README.md', 'CODE_OF_CONDUCT.md', 'CONTRIBUTING.md', 'assets/README.md']) {
     assert.equal(documentRoute(source), undefined, source);
   }
@@ -40,7 +38,7 @@ test('the navigation has users first and no developer page', () => {
   const developer = developerSources();
   for (const source of [...menu, ...listSources()]) {
     assert.ok(!developer.includes(source), source);
-    assert.doesNotMatch(source, /^docs\/(design|adr)\/|contributing|releasing|dependenc|licensing|product-name|^site\//);
+    assert.doesNotMatch(source, /^docs\/design\/|decisions|contributing|releasing|dependenc|licensing|product-name|^site\//);
   }
 });
 
@@ -52,50 +50,6 @@ test('every developer page is in the developer index', () => {
   for (const source of developerSources().filter(source => source !== developerIndex)) {
     assert.ok(linked.has(source), `${source} is neither a page of the website nor in ${developerIndex}`);
   }
-});
-
-test('every address the website had is still made', () => {
-  const app = ['404.html', 'index.html', 'design/index.html', 'theme-editor/index.html'];
-  const made = new Set([...app,
-    ...[...listSources().map(documentRoute), ...forwards().map(forward => forward.route)]
-      .map(route => `${route}index.html`)]);
-  const kept = read('scripts/site-addresses.txt').split('\n').filter(line => line && !line.startsWith('#'));
-  assert.ok(kept.length > 60);
-  assert.deepEqual(kept.filter(address => !made.has(address)), []);
-});
-
-test('forwarding addresses lead to a page or to the file on GitHub', () => {
-  const to = new Map(forwards().map(forward => [forward.route, forward]));
-  assert.equal(to.size, forwards().length, 'one forward per address');
-  assert.ok(listSources().every(source => !to.has(documentRoute(source))), 'no forward over a page');
-  const github = 'https://github.com/tjorim/ElevenClock-rs/blob/main/';
-  assert.equal(to.get('docs/design/settings/').to, `${github}docs/design/settings.md`);
-  assert.equal(to.get('docs/design/settings.md/').to, `${github}docs/design/settings.md`);
-  assert.equal(to.get('docs/website/').to, `${github}site/README.md`);
-  assert.equal(to.get('docs/dependency-notices/').to, `${github}docs/dependency-notices/README.md`);
-  assert.equal(to.get('docs/migration.md/').to, `${base}docs/migration/`);
-  const guide = to.get('docs/guide/');
-  assert.equal(guide.to, `${base}docs/user-guide/`);
-  assert.equal(new Map(guide.anchors).get('code-signing-policy'), `${base}docs/about/#code-signing-policy`);
-  const html = forwardPage(guide);
-  assert.match(html, /<meta http-equiv="refresh" content="0;url=\/ElevenClock-rs\/docs\/user-guide\/">/);
-  assert.match(html, /data-from="uninstall-and-rollback" href="\/ElevenClock-rs\/docs\/user-guide\/#uninstall"/);
-});
-
-test('a forwarding page keeps an anchor, or follows where it moved', t => {
-  const guide = forwards().find(forward => forward.route === 'docs/guide/');
-  const script = forwardPage(guide).split('<script>')[1].split('</script>')[0].replace('location.replace(to)', 'seen.push(to.hash)');
-  const links = [['data-to', guide.to], ...guide.anchors];
-  const dom = runInBrowser(t, `${links.map(([from, href]) => from === 'data-to'
-    ? `<a data-to href="https://example.test${href}"></a>` : `<a data-from="${from}" href="https://example.test${href}"></a>`).join('')}<script>
-    const seen = [];
-    for (const hash of ['install', 'uninstall-and-rollback', 'use']) {
-      history.replaceState(null, '', '#' + hash);
-      ${script}
-    }
-    document.body.setAttribute('data-result', seen.join(','));
-  </script>`);
-  if (dom) assert.match(dom, /data-result="#install,#uninstall,"/);
 });
 
 // The slugs GitHub and the website give headings.
