@@ -173,11 +173,11 @@ pub fn startup_view(state: Option<Result<StartupState, StartupError>>) -> Startu
 pub fn startup_feedback(action: StartupAction, result: &Result<(), StartupError>) -> String {
     let (done, failed) = match action {
         StartupAction::Enable => (
-            "ElevenClock-rs will start when you sign in to Windows.",
+            "Start with Windows is turned on.",
             "Startup was not turned on.",
         ),
         StartupAction::Disable => (
-            "ElevenClock-rs will no longer start when you sign in.",
+            "Start with Windows is turned off.",
             "Startup was not turned off.",
         ),
         StartupAction::Repair => (
@@ -217,6 +217,8 @@ pub const TEMPLATE_RECEIVED: &str = "Template received. Select Review template t
     your current edits are unchanged.";
 pub const TEMPLATE_STAGED: &str =
     "Template staged. Review the format and appearance, then Apply to change the clock.";
+pub const DESIGN_STAGED: &str =
+    "Template staged, with its calendar. Check the Clock and Calendar pages, then Apply.";
 pub const TEMPLATE_BLOCKED: &str =
     "Templates cannot be applied while saved settings are from a newer version.";
 pub const LIBRARY_BACK: &str = "Saved templates are available again.";
@@ -230,6 +232,10 @@ pub const SAVE_NEEDS_VALID: &str = "Fix the format and font size before saving a
 pub const DELETED_CLOCK: &str = "Local preset deleted. Your current clock and draft are unchanged.";
 pub const CHOOSE_SAVED: &str = "Choose a saved local preset first.";
 pub const LINK_COPIED: &str = "Template link copied. It includes your format text and font size.";
+pub const DESIGN_COPIED: &str = "Template link copied. It includes your format text, font size \
+    and calendar. ElevenClock-rs 0.5.0 cannot open it.";
+pub const THEME_NOT_SHARED: &str = "The chosen theme file cannot be used, so the link cannot \
+    include the calendar. Choose another theme on the Calendar page.";
 pub const LINK_NOT_COPIED: &str =
     "Could not copy the link. Select and copy it from the Template link box.";
 pub const SHARE_NEEDS_VALID: &str = "Fix the format and font size before sharing a template.";

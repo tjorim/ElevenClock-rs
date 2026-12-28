@@ -1,6 +1,6 @@
 //! Named local presentation presets, stored separately from active preferences.
 //! Invalid/newer libraries are preserved; reads and writes are bounded and explicit.
-use clock_core::template::ClockTemplate;
+use clock_core::{design::SharedDesign, template::ClockTemplate};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -14,21 +14,21 @@ pub const MAX_PRESETS: usize = 50;
 const MAX_BYTES: usize = 256 * 1024;
 static STAGING_ID: AtomicU64 = AtomicU64::new(0);
 thread_local! {
-    static INCOMING: RefCell<Option<ClockTemplate>> = const { RefCell::new(None) };
+    static INCOMING: RefCell<Option<SharedDesign>> = const { RefCell::new(None) };
 }
 /// Accepts a template delivered by another process only when none is already waiting,
 /// so a burst cannot replace a template the user has not seen yet.
-pub fn try_receive(template: ClockTemplate) -> bool {
+pub fn try_receive(design: SharedDesign) -> bool {
     if INCOMING.with(|slot| slot.borrow().is_some()) {
         return false;
     }
-    receive(template);
+    receive(design);
     true
 }
-pub fn receive(template: ClockTemplate) {
-    INCOMING.with(|slot| *slot.borrow_mut() = Some(template));
+pub fn receive(design: SharedDesign) {
+    INCOMING.with(|slot| *slot.borrow_mut() = Some(design));
 }
-pub fn take_incoming() -> Option<ClockTemplate> {
+pub fn take_incoming() -> Option<SharedDesign> {
     INCOMING.with(|slot| slot.borrow_mut().take())
 }
 
@@ -241,8 +241,11 @@ mod tests {
     }
     #[test]
     fn a_waiting_template_is_not_replaced_by_later_deliveries() {
-        let first = ClockTemplate::new("%H", 9).unwrap();
-        let second = ClockTemplate::new("%M", 10).unwrap();
+        let design = |format, size| {
+            SharedDesign::new(ClockTemplate::new(format, size).unwrap(), None).unwrap()
+        };
+        let first = design("%H", 9);
+        let second = design("%M", 10);
         assert!(try_receive(first.clone()));
         assert!(!try_receive(second.clone()));
         assert_eq!(take_incoming(), Some(first));

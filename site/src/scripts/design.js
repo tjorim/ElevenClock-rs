@@ -76,7 +76,7 @@ export function setupDesign() {
   });
   const calendar = createCalendar(byId('calendar'), { stage: byId('stage'), format: clock.format, options: options() });
   for (const control of [view, spacing, ...Object.values(parts)]) {
-    control.addEventListener('change', () => calendar.setOptions(options()));
+    control.addEventListener('change', () => { calendar.setOptions(options()); offer(); });
   }
 
   // Colors: those of the Windows mode, a built-in theme or your own.
@@ -96,14 +96,16 @@ export function setupDesign() {
     }
     calendar.paint({ colors, font: cssFontFamily() });
   }
-  const themes = setupThemeEditor({
-    onLook: look => { own = look; if (source() === 'custom') calendar.paint(own); },
+  let themes, share, last;
+  themes = setupThemeEditor({
+    onLook: look => { own = look; if (source() === 'custom') calendar.paint(own); offer(); },
   });
   for (const radio of document.querySelectorAll('input[name="calendar-theme"]')) {
     radio.addEventListener('change', () => {
       if (radio.value === 'custom') themes.startFrom(builtIn);
       else if (radio.value !== 'follow') builtIn = radio.value;
       paint();
+      offer();
     });
   }
   if (new URLSearchParams(location.search).get('theme') === 'custom') {
@@ -114,18 +116,61 @@ export function setupDesign() {
   }
   dark.addEventListener('change', () => { followVisitor(); paint(); });
 
-  let share, last;
+  // What a link holds of the calendar. Its names for the parts are those it
+  // hides; `undefined` while your own colors cannot be used.
+  const PARTS = { today: parts.todayButton, selected: parts.selectedDay, weeks: parts.weekNumbers };
+  const include = byId('include-calendar');
+  function sharedCalendar() {
+    const chosen = source();
+    const theme = chosen === 'custom' || chosen === 'follow' ? chosen : chosen.toLowerCase();
+    const custom = chosen === 'custom' ? themes.current() : undefined;
+    if (chosen === 'custom' && !custom) return undefined;
+    return {
+      view: view.value, spacing: spacing.value,
+      hide: Object.keys(PARTS).filter(part => !PARTS[part].checked),
+      theme, ...(custom && { custom }),
+    };
+  }
+  function offer() {
+    if (!share) return;
+    if (!last || !include.checked) { share.update(last && { clock: last }); return; }
+    const chosen = sharedCalendar();
+    share.update(chosen && { clock: last, calendar: chosen }, 'No link yet: correct the colors on the Colors tab.');
+  }
+  include.addEventListener('change', offer);
+  const calendarSettings = {
+    state() {
+      const own = themes.state();
+      return [view.value, spacing.value, ...Object.values(PARTS).map(box => box.checked), source(),
+        source() === 'custom' || own.dirty ? own.fields : null];
+    },
+    write(shared) {
+      view.value = shared.view;
+      spacing.value = shared.spacing;
+      for (const [part, box] of Object.entries(PARTS)) box.checked = !shared.hide.includes(part);
+      const name = shared.theme === 'custom' || shared.theme === 'follow' ? shared.theme
+        : Object.keys(BUILT_INS).find(builtInName => builtInName.toLowerCase() === shared.theme);
+      document.querySelector(`input[name="calendar-theme"][value="${name}"]`).checked = true;
+      if (shared.theme === 'custom') themes.open(shared.custom);
+      else if (shared.theme !== 'follow') builtIn = name;
+      include.checked = true;
+      calendar.setOptions(options());
+      paint();
+      offer();
+    },
+  };
+
   function changed(value) {
     last = value;
-    share?.update(value && { clock: value });
+    offer();
     if (!value) return;
     clock = value;
     drawClock();
     calendar.setFormat(clock.format);
   }
   const editor = setupEditor(changed);
-  share = setupShare(editor, () => select('clock'));
-  share.update(last && { clock: last });
+  share = setupShare(editor, () => select('clock'), calendarSettings);
+  offer();
   paint();
   share.loadHash();
 

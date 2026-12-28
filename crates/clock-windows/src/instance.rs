@@ -16,10 +16,10 @@ pub const TEMPLATE_MARKER: &str = "--template";
 
 pub fn template_from_args(
     args: &[String],
-) -> Result<Option<clock_core::template::ClockTemplate>, clock_core::template::TemplateError> {
+) -> Result<Option<clock_core::design::SharedDesign>, clock_core::template::TemplateError> {
     if args.first().is_some_and(|arg| arg == TEMPLATE_MARKER) {
         match args {
-            [_, link] => clock_core::template::ClockTemplate::from_link(link).map(Some),
+            [_, link] => clock_core::design::SharedDesign::from_link(link).map(Some),
             _ => Err(clock_core::template::TemplateError::Invalid),
         }
     } else {
@@ -152,6 +152,17 @@ mod tests {
             template_from_args(&args(&[TEMPLATE_MARKER, link]))
                 .unwrap()
                 .is_some()
+        );
+        let calendar = "elevenclock://template?v=2&format=%25H&font=9&view=month\
+            &spacing=large&hide=&calendar=plum";
+        let design = template_from_args(&args(&[TEMPLATE_MARKER, calendar]))
+            .unwrap()
+            .unwrap();
+        // What a second instance hands over is the whole design.
+        assert!(design.calendar().is_some());
+        assert_eq!(
+            clock_core::design::SharedDesign::from_link(&design.app_link()),
+            Ok(design)
         );
         for values in [
             args(&[TEMPLATE_MARKER]),

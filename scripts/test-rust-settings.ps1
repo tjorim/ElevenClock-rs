@@ -401,7 +401,7 @@ try {
     Assert-Soon { (Get-Registered) -eq $expectedCommand } "Enabling must register exactly the quoted executable and marker; found: $(Get-Registered)"
     Assert-Soon { Startup-On } 'The switch must show the registration'
     Assert (Says-Text 'ElevenClock-rs starts when you sign in*') "On status was: $(Says)"
-    Assert (Says-Text '*will start when you sign in*') "Enable feedback was: $(Says)"
+    Assert (Says-Text 'Start with Windows is turned on.') "Enable feedback was: $(Says)"
     Assert ((Get-ItemProperty -Path $runKey -Name $neighbour).$neighbour -eq '"C:\Neighbour\app.exe" /quiet') 'Enabling must leave other Run values untouched'
     Assert ([SettingsUi]::GetForegroundWindow() -eq $window) 'Changing startup must not move the window'
     # What Windows would run at logon: the registered command, while the app already runs.
@@ -421,7 +421,7 @@ try {
     Assert-Soon { $null -eq (Get-Registered) } 'Disabling must remove the registration'
     Assert-Soon { -not (Startup-On) } 'The switch must show it is off'
     Assert ((Get-ItemProperty -Path $runKey -Name $neighbour).$neighbour -eq '"C:\Neighbour\app.exe" /quiet') 'Disabling must leave other Run values untouched'
-    Assert (Says-Text '*no longer start*') "Disable feedback was: $(Says)"
+    Assert (Says-Text 'Start with Windows is turned off.') "Disable feedback was: $(Says)"
     $steps.startupToggle = 'Startup defaults off; Space enables exactly the quoted executable + --startup, a logon-style launch leaves one instance, disabling removes only that value'
     # A moved portable copy: reported, never silently rewritten, repaired only on request.
     Set-ItemProperty -Path $runKey -Name $startupName -Value '"C:\Gone Away\Eleven Clock\elevenclock-rs.exe" --startup'

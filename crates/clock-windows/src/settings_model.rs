@@ -15,7 +15,7 @@
 //! Fit is checked through [`LayoutCheck`] (implemented by the runtime with the
 //! measured clock slots and DirectWrite), so the tests supply a fake layout.
 use crate::{
-    calendar::themes::READABLE,
+    calendar::themes::{self, READABLE, SavedTheme, ThemeError},
     preferences_store::{PreferenceSession, PreferencesStore, StoreError},
     render::Overflow,
     theme::contrast_ratio,
@@ -24,12 +24,15 @@ use crate::{
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
     FontColor, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError,
-    TextAlignment, TextStyle, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX, format::PRESETS,
+    TextAlignment, TextStyle, ThemeFileName, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX,
+    design::SharedDesign, format::PRESETS, theme::CustomTheme,
 };
 use std::ops::Range;
 use time::OffsetDateTime;
 
+mod link;
 mod pages;
+pub use link::{link_changes, shared_theme};
 pub use pages::*;
 
 pub const FONT_MIN: u8 = 6;
@@ -132,6 +135,9 @@ pub struct Draft {
     pub click_path: String,
     /// The ElevenClock calendar's colors.
     pub calendar_theme: CalendarTheme,
+    /// Colors from a share link that no theme file holds yet. They take the
+    /// place of `calendar_theme`, and Apply writes them to a new file.
+    pub new_theme: Option<CustomTheme>,
     /// The ElevenClock calendar's spacing and parts.
     pub calendar_options: CalendarOptions,
     /// Extra clock width in 96-DPI pixels, as typed.
@@ -173,6 +179,7 @@ impl Draft {
                 ClickAction::Calendar | ClickAction::AppCalendar => String::new(),
             },
             calendar_theme: preferences.calendar_theme.clone(),
+            new_theme: None,
             calendar_options: preferences.calendar_options,
             extra_width: preferences.extra_width_dip.to_string(),
             x_offset: preferences.x_offset_dip.to_string(),
@@ -257,6 +264,7 @@ impl Draft {
             && self.click == other.click
             && self.click_path.trim() == other.click_path.trim()
             && self.calendar_theme == other.calendar_theme
+            && self.new_theme == other.new_theme
             && self.calendar_options == other.calendar_options
             && match (self.font(), other.font()) {
                 (Ok(a), Ok(b)) => a == b,
@@ -333,6 +341,15 @@ pub trait LayoutCheck {
         let _ = family;
         true
     }
+}
+
+/// What Apply needs beyond the draft: the fit check, and the themes folder for
+/// colors that came with a share link.
+pub trait ApplyHost: LayoutCheck {
+    /// Keep `theme` in the themes folder (`calendar::themes::save`).
+    fn save_theme(&mut self, theme: &CustomTheme) -> Result<SavedTheme, ThemeError>;
+    /// Take back a file that `save_theme` has just made, when nothing was saved.
+    fn remove_theme(&mut self, file: &ThemeFileName);
 }
 
 /// A format error in words, and where it is in the edit control's text.
@@ -450,6 +467,7 @@ impl<S: PreferencesStore> SettingsController<S> {
     }
     pub fn set_calendar_theme(&mut self, theme: CalendarTheme) {
         self.draft.calendar_theme = theme;
+        self.draft.new_theme = None;
     }
     pub fn set_calendar_options(&mut self, options: CalendarOptions) {
         self.draft.calendar_options = options;
@@ -531,6 +549,11 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn stage_template(&mut self, template: &clock_core::template::ClockTemplate) {
         self.draft.format = template.format().into();
         self.draft.font_size = template.font_size_pt().to_string();
+    }
+    /// Put a shared design in the draft; `scan` is what the themes folder holds.
+    /// Nothing is saved and no file is written before Apply.
+    pub fn stage_design(&mut self, design: &SharedDesign, scan: Option<&themes::Scan>) {
+        link::stage(&mut self.draft, design, scan);
     }
     /// The draft as a clock at `now`; `None` while its format or size is not valid,
     /// so that a preview can keep showing the last one that was. Half-typed
@@ -704,21 +727,43 @@ impl<S: PreferencesStore> SettingsController<S> {
     /// `recover` is the user's confirmation to replace damaged saved data.
     pub fn apply(
         &mut self,
-        layout: &mut dyn LayoutCheck,
+        host: &mut dyn ApplyHost,
         now: OffsetDateTime,
         recover: bool,
     ) -> ApplyOutcome {
-        if !self.evaluate(layout, now).is_empty() {
+        if !self.evaluate(host, now).is_empty() {
             return ApplyOutcome::Invalid;
         }
-        let Some(preferences) = self.draft.preferences() else {
+        let Some(mut preferences) = self.draft.preferences() else {
             return ApplyOutcome::Invalid;
         };
+        // The file first: without it there is nothing to choose.
+        let mut written = None;
+        if let Some(theme) = self.draft.new_theme.as_ref()
+            && !self.saving_blocked()
+        {
+            match host.save_theme(theme) {
+                Ok(saved) => {
+                    preferences.calendar_theme = CalendarTheme::File(saved.file.clone());
+                    written = saved.created.then_some(saved.file);
+                }
+                Err(error) => {
+                    let message = themes::save_message(error);
+                    crate::logging::log(&format!("theme file not written: {error}"));
+                    return ApplyOutcome::NotSaved(message);
+                }
+            }
+        }
         let saved = if recover {
             self.session.recover(preferences)
         } else {
             self.session.apply(preferences)
         };
+        if saved.is_err()
+            && let Some(file) = &written
+        {
+            host.remove_theme(file);
+        }
         match saved {
             Ok(()) => {
                 self.discard();
@@ -845,7 +890,10 @@ mod tests {
         preferences_store::{MemoryPreferencesStore, StoredPreferences},
         render::PixelSize,
     };
-    use clock_core::{CalendarSpacing, CalendarView};
+    use clock_core::{
+        CalendarSpacing, CalendarView,
+        design::{SharedCalendar, SharedTheme},
+    };
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -866,6 +914,9 @@ mod tests {
         families: Vec<Option<String>>,
         /// The one family this machine claims is not installed.
         deny_family: Option<String>,
+        themes_saved: Vec<String>,
+        themes_removed: Vec<String>,
+        theme_error: Option<ThemeError>,
     }
     impl LayoutCheck for FakeLayout {
         fn check(
@@ -884,6 +935,21 @@ mod tests {
         }
         fn has_font(&mut self, family: &str) -> bool {
             self.deny_family.as_deref() != Some(family)
+        }
+    }
+    impl ApplyHost for FakeLayout {
+        fn save_theme(&mut self, theme: &CustomTheme) -> Result<SavedTheme, ThemeError> {
+            if let Some(error) = self.theme_error {
+                return Err(error);
+            }
+            self.themes_saved.push(theme.name().to_owned());
+            Ok(SavedTheme {
+                file: ThemeFileName::new("shared.json").unwrap(),
+                created: true,
+            })
+        }
+        fn remove_theme(&mut self, file: &ThemeFileName) {
+            self.themes_removed.push(file.as_str().to_owned());
         }
     }
     fn too_wide() -> FitProblem {
@@ -1697,5 +1763,116 @@ mod tests {
         c.set_bold(false);
         c.set_font_size("");
         assert!(c.is_dirty());
+    }
+    fn shared(theme: SharedTheme) -> SharedDesign {
+        let clock = clock_core::template::ClockTemplate::new("%d", 11).unwrap();
+        let options = CalendarOptions {
+            view: CalendarView::Continuous,
+            spacing: CalendarSpacing::Large,
+            hide_week_numbers: true,
+            ..CalendarOptions::default()
+        };
+        SharedDesign::new(clock, Some(SharedCalendar { options, theme })).unwrap()
+    }
+    fn ocean() -> CustomTheme {
+        let colors = ["#0B1D2A"; 7];
+        CustomTheme::new("Ocean".into(), colors, None, None).unwrap()
+    }
+
+    #[test]
+    fn the_changes_of_a_link_are_said_before_it_is_staged() {
+        let (mut c, _) = fresh();
+        let clock = clock_core::template::ClockTemplate::new("%d", 11).unwrap();
+        let design = SharedDesign::new(clock, None).unwrap();
+        let text = link_changes(c.draft(), &design, "Follow Windows", None);
+        assert!(text.contains("Format: \u{201c}%H:%M / %g%V.%u\u{201d} becomes"));
+        assert!(text.contains("Font size: 9 pt becomes 11 pt."), "{text}");
+        assert!(!text.contains("alendar"), "a version 1 link: {text}");
+        c.stage_design(&design, None);
+        assert_eq!(
+            link_changes(c.draft(), &design, "Follow Windows", None),
+            "This link changes nothing."
+        );
+
+        let design = shared(SharedTheme::Custom(ocean()));
+        let text = link_changes(c.draft(), &design, "Follow Windows", None);
+        for part in [
+            "Calendar view: One month becomes Continuous weeks.",
+            "Calendar spacing: Comfortable becomes Large.",
+            "Week numbers: shown becomes hidden.",
+            "Calendar theme: Follow Windows becomes \u{201c}Ocean\u{201d}",
+            "(Calendar page)",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("Today button"), "unchanged: {text}");
+    }
+
+    #[test]
+    fn a_version_1_link_never_touches_the_calendar() {
+        let (mut c, _) = fresh();
+        c.stage_design(&shared(SharedTheme::Custom(ocean())), None);
+        let before = c.draft().clone();
+        let clock = clock_core::template::ClockTemplate::new("%H", 8).unwrap();
+        c.stage_design(&SharedDesign::new(clock, None).unwrap(), None);
+        assert_eq!(c.draft().calendar_options, before.calendar_options);
+        assert_eq!(c.draft().calendar_theme, before.calendar_theme);
+        assert_eq!(c.draft().new_theme, before.new_theme);
+    }
+
+    #[test]
+    fn colors_of_a_link_become_a_file_only_on_apply() {
+        let (mut c, log) = fresh();
+        let mut layout = FakeLayout::default();
+        c.stage_design(&shared(SharedTheme::Custom(ocean())), None);
+        assert!(c.is_dirty());
+        assert!(layout.themes_saved.is_empty() && log.entries().is_empty());
+        c.discard();
+        assert_eq!(c.draft().new_theme, None);
+
+        c.stage_design(&shared(SharedTheme::Custom(ocean())), None);
+        let ApplyOutcome::Applied(applied) = c.apply(&mut layout, now(), false) else {
+            panic!("applies")
+        };
+        assert_eq!(layout.themes_saved, ["Ocean"]);
+        assert!(layout.themes_removed.is_empty());
+        assert_eq!(
+            *applied.calendar_theme(),
+            CalendarTheme::File(ThemeFileName::new("shared.json").unwrap())
+        );
+    }
+
+    #[test]
+    fn nothing_is_applied_when_the_theme_file_cannot_be_written() {
+        let (mut c, log) = fresh();
+        let mut layout = FakeLayout {
+            theme_error: Some(ThemeError::NotAFile),
+            ..FakeLayout::default()
+        };
+        c.stage_design(&shared(SharedTheme::Custom(ocean())), None);
+        let ApplyOutcome::NotSaved(why) = c.apply(&mut layout, now(), false) else {
+            panic!("not saved")
+        };
+        assert!(
+            why.starts_with("The theme file could not be written"),
+            "{why}"
+        );
+        assert!(log.entries().is_empty());
+        assert!(c.draft().new_theme.is_some(), "can be tried again");
+    }
+
+    #[test]
+    fn a_new_theme_file_is_taken_back_when_the_settings_are_not_saved() {
+        let log = Log::default();
+        let store = FakeStore::new(&log);
+        store.fail_save.set(true);
+        let mut c = controller(store);
+        let mut layout = FakeLayout::default();
+        c.stage_design(&shared(SharedTheme::Custom(ocean())), None);
+        assert!(matches!(
+            c.apply(&mut layout, now(), false),
+            ApplyOutcome::NotSaved(_)
+        ));
+        assert_eq!(layout.themes_removed, ["shared.json"]);
     }
 }

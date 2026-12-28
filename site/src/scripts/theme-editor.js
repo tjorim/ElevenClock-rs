@@ -192,6 +192,16 @@ export function setupThemeEditor({ onLook = () => {} } = {}) {
   spoken = contrast.textContent;
 
   return {
+    // The theme as the fields have it, or `undefined` while one cannot be used.
+    current: () => theme,
+    // The fields as typed, and whether they hold edits that were not saved.
+    state: () => ({ fields: read(), dirty: dirty() }),
+    // Put a checked theme in the fields, such as one from a link.
+    open(values) {
+      opening++;
+      load(fromFile(values));
+      message.textContent = `Opened ${values.name} from a link.`;
+    },
     // Start from a built-in theme where that loses nothing.
     startFrom(builtIn) {
       if (dirty()) return;

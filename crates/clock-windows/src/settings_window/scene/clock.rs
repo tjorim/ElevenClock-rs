@@ -1,6 +1,6 @@
 //! The Clock page: the format, how it looks, and saving and sharing it.
 use super::{
-    Builder, Kind, Press, button_width, buttons, close_card, edit, heading, open_card, row,
+    Builder, Kind, Press, button_width, buttons, close_card, edit, heading, message, open_card, row,
 };
 use crate::{
     settings_model::FORMAT_PARTS,
@@ -36,6 +36,10 @@ pub struct ClockData {
     /// False while the saved clocks cannot be read.
     pub library: bool,
     pub link: String,
+    /// What the link in the field would change; empty without one to review.
+    pub link_changes: String,
+    /// Whether a copied link carries the calendar too.
+    pub include_calendar: bool,
 }
 
 /// The Clock page's cards from `y` down; returns where they end.
@@ -445,6 +449,31 @@ fn save_and_share(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wid
         None,
     );
     y += b.px(8);
+    let (box_size, button) = (b.px(18), b.px(32));
+    let label = "Include the calendar";
+    let wide = (box_size + b.px(8) + b.measure.width(label, Font::Body)).min(inner);
+    let widget = b.add(
+        Id::IncludeCalendar,
+        Kind::Check,
+        ClientRect::new(x + pad_x, y, wide, button),
+        label,
+    );
+    widget.on = data.include_calendar;
+    widget.access = Some(('n', Id::IncludeCalendar));
+    y += button;
+    let text =
+        "Adds its view, spacing, parts and colors. ElevenClock-rs 0.5.0 cannot open such a link.";
+    let tall = b.measure.block(text, Font::Small, inner);
+    b.add(
+        Id::Label(b.widgets.len() as u16),
+        Kind::Text {
+            font: Font::Small,
+            dim: true,
+        },
+        ClientRect::new(x + pad_x, y, inner, tall),
+        text,
+    );
+    y += tall + b.px(8);
     buttons(
         b,
         (x + pad_x, &mut y, inner),
@@ -464,6 +493,13 @@ fn save_and_share(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wid
     );
     y += b.px(8);
     y += edit(b, Id::Link, (x + pad_x, y, inner), 1, &data.link, true);
+    message(
+        b,
+        Id::LinkChanges,
+        (x + pad_x, &mut y, inner),
+        &data.link_changes,
+        false,
+    );
     y += b.px(8);
     buttons(
         b,

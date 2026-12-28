@@ -25,9 +25,11 @@ use crate::{
     whats_new,
 };
 use clock_core::{
-    CalendarOptions, CalendarTheme, FontColor, ValidatedPreferences,
+    CalendarOptions, CalendarTheme, FontColor, ThemeFileName, ValidatedPreferences,
+    design::{SharedCalendar, SharedDesign, SharedTheme},
     format::PRESETS,
     template::{ClockTemplate, TemplateError},
+    theme::CustomTheme,
 };
 use std::{ops::Range, time::Instant};
 use time::OffsetDateTime;
@@ -62,7 +64,7 @@ pub enum Open {
 /// is lent for each call, so that the app can lend what its message loop owns.
 ///
 /// Nothing here may run a message loop or call back into the window.
-pub trait Host: LayoutCheck {
+pub trait Host: ApplyHost {
     /// The local time now.
     fn now(&mut self) -> OffsetDateTime;
     /// The installed font families, for the font list.
@@ -188,6 +190,10 @@ pub struct Session<S> {
     saved: Option<Vec<SavedTemplate>>,
     save_name: String,
     link: String,
+    /// The link was reviewed and has not changed since: its changes are no
+    /// longer listed.
+    reviewed: bool,
+    include_calendar: bool,
     /// The saved clock chosen in the list, by name.
     picked: Option<String>,
     // Calendar, read when first shown
@@ -242,6 +248,8 @@ impl<S: PreferencesStore> Session<S> {
             saved: None,
             save_name: String::new(),
             link: String::new(),
+            reviewed: false,
+            include_calendar: false,
             picked: None,
             themes: None,
             themes_failed: false,
@@ -422,7 +430,11 @@ impl<S: PreferencesStore> Session<S> {
                 return;
             }
             Id::Link => {
-                text.clone_into(&mut self.link);
+                // Every edit of any field hands all of them over again.
+                if self.link != text {
+                    text.clone_into(&mut self.link);
+                    self.link_changed(host);
+                }
                 return;
             }
             _ => return,
@@ -491,11 +503,39 @@ impl<S: PreferencesStore> Session<S> {
         (items, selected)
     }
 
+    /// The theme list, with the colors of a link that no file holds yet.
     fn theme_menu(&self) -> themes::Menu {
-        themes::menu(
-            self.themes.as_ref(),
-            &self.controller.draft().calendar_theme,
-        )
+        let draft = self.controller.draft();
+        let mut menu = themes::menu(self.themes.as_ref(), &draft.calendar_theme);
+        if let Some(theme) = &draft.new_theme {
+            menu.selected = menu.entries.len();
+            menu.entries.push((
+                format!("{} (from the link)", theme.name()),
+                draft.calendar_theme.clone(),
+            ));
+        }
+        menu
+    }
+
+    /// Read the theme files, unless that was done already.
+    fn read_themes(&mut self, host: &mut dyn Host) {
+        if self.themes.is_none() {
+            self.themes = Some(host.themes());
+        }
+    }
+
+    /// The design in the link field, if it is one.
+    fn linked(&self) -> Option<SharedDesign> {
+        SharedDesign::from_link(self.link.trim()).ok()
+    }
+
+    /// Another link is in the field. To say what a link with a calendar changes,
+    /// the theme files have to be known.
+    fn link_changed(&mut self, host: &mut dyn Host) {
+        self.reviewed = false;
+        if self.linked().is_some_and(|d| d.calendar().is_some()) {
+            self.read_themes(host);
+        }
     }
 
     /// The entries of a drop-down list and the chosen one.
@@ -535,6 +575,7 @@ impl<S: PreferencesStore> Session<S> {
 
     fn choose(&mut self, host: &mut dyn Host, owner: Id, index: usize) -> Vec<Effect> {
         let options = self.controller.draft().calendar_options;
+        let draft_pending = self.controller.draft().new_theme.is_some();
         match owner {
             Id::StartFrom => {
                 if !self.controller.select_preset(index) {
@@ -588,6 +629,10 @@ impl<S: PreferencesStore> Session<S> {
                 None => return Vec::new(),
             },
             Id::Theme => match self.theme_menu().entries.into_iter().nth(index) {
+                // The colors of a link are chosen already.
+                Some(_) if draft_pending && index == self.theme_menu().selected => {
+                    return Vec::new();
+                }
                 Some((_, theme)) => {
                     self.themes_failed = false;
                     self.controller.set_calendar_theme(theme);
@@ -683,6 +728,7 @@ impl<S: PreferencesStore> Session<S> {
                 vec![Effect::PickColor(id, start)]
             }
             Act::Reset => {
+                self.reviewed = false;
                 self.controller.reset_to_defaults();
                 if !self.updates(host).is_available() {
                     self.controller.keep_saved_update_choice();
@@ -720,6 +766,11 @@ impl<S: PreferencesStore> Session<S> {
                 self.links = host.template_links();
                 self.status = link_change_status(done, self.links).into();
                 return vec![Effect::Reload];
+            }
+            // Says what a link carries; not a setting.
+            Id::IncludeCalendar => {
+                self.include_calendar = !self.include_calendar;
+                return Vec::new();
             }
             _ => {}
         }
@@ -807,7 +858,7 @@ impl<S: PreferencesStore> Session<S> {
                 }
                 self.open_website(host, false);
             }
-            Id::Review => return self.review(),
+            Id::Review => return self.review(host),
             Id::Browse => return vec![Effect::Browse],
             Id::ThemesFolder => {
                 self.themes_failed = !host.open(Open::ThemesFolder);
@@ -927,28 +978,66 @@ impl<S: PreferencesStore> Session<S> {
         self.picked = None;
     }
 
+    /// The draft as a link, with its calendar if that was chosen. The error is
+    /// what to say instead.
+    fn design(&mut self, host: &mut dyn Host) -> Result<SharedDesign, String> {
+        let clock = self.controller.template().map_err(|error| match error {
+            TemplateError::Invalid => SHARE_NEEDS_VALID.into(),
+            // The format is valid and applied, but not shareable as a template.
+            reason => reason.to_string(),
+        })?;
+        let calendar = if self.include_calendar {
+            self.read_themes(host);
+            let draft = self.controller.draft();
+            let theme: SharedTheme =
+                shared_theme(draft, self.themes.as_ref()).ok_or(THEME_NOT_SHARED)?;
+            Some(SharedCalendar {
+                options: draft.calendar_options,
+                theme,
+            })
+        } else {
+            None
+        };
+        SharedDesign::new(clock, calendar).map_err(|error| error.to_string())
+    }
+
     fn share(&mut self, host: &mut dyn Host) {
-        self.status = match self.controller.template() {
-            Ok(template) => {
-                self.link = template.share_link();
+        self.status = match self.design(host) {
+            Ok(design) => {
+                self.link = design.share_link();
+                // The draft's own link has nothing to review.
+                self.reviewed = true;
+                let copied = if design.calendar().is_some() {
+                    DESIGN_COPIED
+                } else {
+                    LINK_COPIED
+                };
                 match host.copy(&self.link) {
-                    Ok(()) => LINK_COPIED,
+                    Ok(()) => copied,
                     Err(_) => LINK_NOT_COPIED,
                 }
                 .into()
             }
-            Err(TemplateError::Invalid) => SHARE_NEEDS_VALID.into(),
-            // The format is valid and applied, but not shareable as a template.
-            Err(reason) => reason.to_string(),
+            Err(message) => message,
         };
     }
 
-    fn review(&mut self) -> Vec<Effect> {
-        match ClockTemplate::from_link(self.link.trim()) {
-            Ok(template) if !self.controller.saving_blocked() => {
-                self.controller.stage_template(&template);
+    fn review(&mut self, host: &mut dyn Host) -> Vec<Effect> {
+        match SharedDesign::from_link(self.link.trim()) {
+            Ok(design) if !self.controller.saving_blocked() => {
+                if design.calendar().is_some() {
+                    self.read_themes(host);
+                }
+                self.controller.stage_design(&design, self.themes.as_ref());
+                self.reviewed = true;
                 self.page = Page::Clock;
-                self.status = TEMPLATE_STAGED.into();
+                self.evaluate(host);
+                self.status = if design.calendar().is_some() {
+                    DESIGN_STAGED
+                } else {
+                    TEMPLATE_STAGED
+                }
+                .into();
                 return vec![Effect::Focus {
                     page: Page::Clock,
                     id: Id::Format,
@@ -962,10 +1051,11 @@ impl<S: PreferencesStore> Session<S> {
     }
 
     fn open_website(&mut self, host: &mut dyn Host, links_failed: bool) {
+        // Without a link for the whole design, the clock still goes along.
         let link = self
-            .controller
-            .template()
-            .map(|template| template.share_link())
+            .design(host)
+            .map(|design| design.share_link())
+            .or_else(|_| self.controller.template().map(|clock| clock.share_link()))
             .unwrap_or_else(|_| WEBSITE_URL.into());
         let opened = host.open(Open::Website(link));
         self.status = website_status(opened, links_failed);
@@ -993,12 +1083,9 @@ impl<S: PreferencesStore> Session<S> {
 
     /// A template received from outside is put in the link field to be reviewed;
     /// the draft is as it was.
-    pub fn receive_template(
-        &mut self,
-        host: &mut dyn Host,
-        template: &ClockTemplate,
-    ) -> Vec<Effect> {
-        self.link = template.share_link();
+    pub fn receive_template(&mut self, host: &mut dyn Host, design: &SharedDesign) -> Vec<Effect> {
+        self.link = design.share_link();
+        self.link_changed(host);
         self.enter(host, Page::Clock);
         self.status = TEMPLATE_RECEIVED.into();
         vec![Effect::Focus {
@@ -1046,6 +1133,13 @@ impl<S: PreferencesStore> Session<S> {
         let now = host.now();
         match self.controller.apply(host, now, recover == Some(true)) {
             ApplyOutcome::Applied(applied) => {
+                // A theme file may have been added.
+                if matches!(applied.calendar_theme(), CalendarTheme::File(_)) {
+                    self.themes = None;
+                    if self.page == Page::Calendar {
+                        self.read_themes(host);
+                    }
+                }
                 host.applied(applied);
                 self.controller.finish_first_run();
                 if close {
@@ -1163,6 +1257,20 @@ impl<S: PreferencesStore> Session<S> {
             has_saved: !names.is_empty(),
             library: self.saved.is_some(),
             link: self.link.clone(),
+            link_changes: self.linked().filter(|_| !self.reviewed).map_or_else(
+                String::new,
+                |design| {
+                    let mut menu = self.theme_menu();
+                    let theme = menu.entries.swap_remove(menu.selected).0;
+                    link_changes(
+                        self.controller.draft(),
+                        &design,
+                        &theme,
+                        self.themes.as_ref(),
+                    )
+                },
+            ),
+            include_calendar: self.include_calendar,
         }
     }
 
@@ -1194,6 +1302,11 @@ impl<S: PreferencesStore> Session<S> {
         let theme = menu.entries.swap_remove(menu.selected).0;
         let (theme_notice, theme_problem) = if self.themes_failed {
             (THEMES_NOT_OPENED.to_owned(), true)
+        } else if let Some(theme) = &draft.new_theme {
+            (
+                new_theme_notice(theme, |family| host.has_font(family)),
+                false,
+            )
         } else {
             themes::notice(self.themes.as_ref(), &draft.calendar_theme, |family| {
                 host.has_font(family)
@@ -1296,11 +1409,23 @@ impl<S: PreferencesStore> Session<S> {
         }
         let format = self.shown.as_ref()?.clock.format.clone();
         let choice: &CalendarTheme = &draft.calendar_theme;
-        // From what was read; the picture reads no file.
+        // From what was read; the picture reads no file. Colors that are not
+        // in a file yet are drawn from the link.
+        let pending = draft
+            .new_theme
+            .as_ref()
+            .map(|theme| themes::ThemeDocument::from(theme.clone()));
+        let stand_in = pending
+            .as_ref()
+            .and(ThemeFileName::new("link.json"))
+            .map(CalendarTheme::File);
         let style = OpeningTheme::default().style(
-            choice,
+            stand_in.as_ref().unwrap_or(choice),
             system,
             |name| {
+                if let Some(theme) = &pending {
+                    return Ok(theme.clone());
+                }
                 self.themes
                     .iter()
                     .flat_map(|scan| &scan.themes)
@@ -1325,6 +1450,20 @@ impl<S: PreferencesStore> Session<S> {
             ),
         }))
     }
+}
+
+/// Below the theme list while the colors of a link are chosen.
+fn new_theme_notice(theme: &CustomTheme, font_exists: impl FnOnce(&str) -> bool) -> String {
+    let mut text = "Apply saves these colors as a new theme file.".to_owned();
+    let document = themes::ThemeDocument::from(theme.clone());
+    let hard = document.colors.hard_to_read();
+    if !hard.is_empty() {
+        text += &format!(" Hard to read on its background: {}.", hard.join(", "));
+    }
+    if theme.font().is_some_and(|font| !font_exists(font)) {
+        text += " The theme's font is not installed; the system font is used.";
+    }
+    text
 }
 
 /// Halfway to the background, for a clock that is no longer the draft's.

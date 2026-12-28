@@ -379,6 +379,8 @@ main section.design { padding-top: 2.5rem; }
 .preview-taskbar p { flex-basis: 100%; margin: 0; opacity: 0.75; }
 .share-bar p { margin: 0.6rem 0 0; font-size: 0.88rem; }
 .share-bar .editor-actions { margin-top: 0.8rem; }
+.share-include { display: flex; align-items: center; gap: 0.6rem; min-height: 2rem; margin-top: 0.6rem; cursor: pointer; }
+.try .share-include input { width: 1.1rem; height: 1.1rem; margin: 0; padding: 0; accent-color: var(--mint); }
 .share-bar p:empty { display: none; }
 #share-unavailable { color: #ffd3c7; }
 .design-link { margin-top: 2rem; }

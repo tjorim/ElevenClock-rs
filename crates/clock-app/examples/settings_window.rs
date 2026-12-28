@@ -115,17 +115,20 @@ fn main() {
 mod app {
     use super::Options;
     use clock_core::{
-        CompiledFormat, Preferences, TextStyle, ValidatedPreferences, template::ClockTemplate,
+        CompiledFormat, Preferences, TextStyle, ThemeFileName, ValidatedPreferences,
+        template::ClockTemplate, theme::CustomTheme,
     };
     use clock_windows::{
-        calendar::themes::Scan,
+        calendar::themes::{SavedTheme, Scan, ThemeError},
         preferences_store::{
             MemoryPreferencesStore, PreferenceSession, PreferencesStore, StoreError,
             StoredPreferences,
         },
         render::{Fit, PixelSize, Renderer, WorstCase, font_families, font_family_exists},
         runtime::Diagnostics,
-        settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction},
+        settings_model::{
+            ApplyHost, FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction,
+        },
         settings_window::{
             Page, SettingsWindow, preview_taskbar,
             session::{Host, Open, PreviewTaskbar},
@@ -223,6 +226,17 @@ mod app {
         fn has_font(&mut self, family: &str) -> bool {
             font_family_exists(family)
         }
+    }
+    /// The example writes no files.
+    impl ApplyHost for Fake {
+        fn save_theme(&mut self, _: &CustomTheme) -> Result<SavedTheme, ThemeError> {
+            self.report.line("saved a theme");
+            Ok(SavedTheme {
+                file: ThemeFileName::new("example.json").ok_or(ThemeError::FileName)?,
+                created: false,
+            })
+        }
+        fn remove_theme(&mut self, _: &ThemeFileName) {}
     }
     impl Host for Fake {
         fn now(&mut self) -> OffsetDateTime {

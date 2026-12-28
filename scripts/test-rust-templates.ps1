@@ -1,6 +1,7 @@
 # Template-flow smoke test in the real app: the second-instance handoff, saved clocks,
-# sharing and an optional owned URL handler. Saves/restores the current user's
-# preferences, template library and clipboard.
+# sharing, a link with a calendar and an optional owned URL handler. Saves/restores
+# the current user's preferences, template library and clipboard, and removes the
+# one theme file it adds.
 param([string]$Executable = 'target/x86_64-pc-windows-msvc/release/elevenclock-rs.exe',
       [string]$OutputDirectory = 'native-evidence/templates')
 $ErrorActionPreference = 'Stop'
@@ -23,6 +24,11 @@ $protocolWasPresent = Test-Path -LiteralPath $protocol
 $ownedCommand = '"' + $exe + '" --template "%1"'
 $otherCopy = Join-Path (Split-Path $exe) 'other\elevenclock-rs.exe'
 $app = $null
+# A theme of this run's own, so that no file of the user's is touched.
+$themes = Join-Path $data 'themes'
+$themeId = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$themeFile = Join-Path $themes "smoke-$themeId.json"
+function Count-Themes { @(Get-ChildItem -LiteralPath $themes -Filter '*.json' -ErrorAction SilentlyContinue).Count }
 function Assert($value, [string]$message) { if (!$value) { throw $message }; Write-Output "PASS: $message" }
 function Click([string]$name) { Click-Element $window $name }
 function Field([string]$name) { Get-Field $window $name }
@@ -138,6 +144,51 @@ try {
     Click 'Cancel'
     Wait-For { [SettingsUi]::Settings($app.Id) -eq [IntPtr]::Zero } 'Cancel closes Settings'
     Assert ([IO.File]::ReadAllText($preferences) -eq $saved) 'Cancel discards the imported draft'
+
+    # A version 2 link: the clock and a calendar with colors of its own.
+    $design = 'elevenclock://template?v=2&format=%25H%3A%25M&font=10&view=stacked&spacing=compact&hide=today' +
+        "&calendar=custom&name=Smoke%20$themeId&background=%230B1D2A&text=%23EEF6FB&muted_text=%239FB6C6" +
+        '&week_numbers=%236FD6C9&today=%23FFC15E&selected=%231F4E73&border=%232C4356'
+    $count = Count-Themes
+    Launch-Link $design
+    $window = Wait-Settings $app
+    Wait-For { Says-Text "This link would change:*Calendar view:*Calendar theme:*Smoke $themeId*" } 'the changes of a version 2 link are listed before Review'
+    Click 'Review template'
+    Wait-For { (Field 'Maximum font size in points') -eq '10' } 'Review stages a version 2 link'
+    Assert ((Count-Themes) -eq $count) 'Review writes no theme file'
+    Click 'Cancel'
+    Wait-For { [SettingsUi]::Settings($app.Id) -eq [IntPtr]::Zero } 'Cancel closes Settings'
+    Assert ((Count-Themes) -eq $count -and [IO.File]::ReadAllText($preferences) -eq $saved) 'Cancel leaves no theme file and no change'
+
+    Launch-Link $design
+    $window = Wait-Settings $app
+    Click 'Review template'
+    Click 'Apply'
+    Wait-For { Says-Text 'Settings applied.' } 'a version 2 link applies'
+    Assert ((Test-Path -LiteralPath $themeFile) -and (Count-Themes) -eq ($count + 1)) 'Apply writes one theme file'
+    Assert ((Get-Content -LiteralPath $themeFile -Raw | ConvertFrom-Json).name -eq "Smoke $themeId") 'the theme file holds the colors of the link'
+    Assert ([IO.File]::ReadAllText($preferences) -like "*file:smoke-$themeId.json*") 'the new theme is selected'
+
+    Launch-Link $design
+    Wait-For { Says-Text 'This link changes nothing.' } 'the same link has nothing left to change'
+    # Away from that theme, the same link finds its file again.
+    Show-Page $window 'Calendar'
+    Select-Entry $window 'When you click the clock' 'ElevenClock calendar'
+    Assert ((Get-Value $window 'Theme') -eq "Smoke $themeId") 'the theme list shows the new theme'
+    Select-Entry $window 'Theme' 'Follow Windows'
+    Click 'Apply'
+    Wait-For { Says-Text 'Settings applied.' } 'another theme applies'
+    Launch-Link $design
+    Click 'Review template'
+    Click 'Apply'
+    Wait-For { [IO.File]::ReadAllText($preferences) -like "*file:smoke-$themeId.json*" } 'the same link selects the theme again'
+    Assert ((Count-Themes) -eq ($count + 1)) 'the same link reuses the theme file'
+
+    Click 'Include the calendar'
+    Click 'Copy share link'
+    Wait-For { "$(Get-Clipboard -Raw)" -like "*#template=2&*&calendar=custom&name=Smoke%20$themeId&*" } 'Include the calendar copies a version 2 link with the colors'
+    Click 'Cancel'
+    Wait-For { [SettingsUi]::Settings($app.Id) -eq [IntPtr]::Zero } 'Settings closes'
 } finally {
     $cleanupFailures = @()
     foreach ($cleanup in @(
@@ -161,6 +212,7 @@ try {
             }
             if ($restoreFailures.Count) { throw $restoreFailures[0] }
         },
+        { if (Test-Path -LiteralPath $themeFile) { Remove-Item -LiteralPath $themeFile } },
         { if ([string]::IsNullOrEmpty($clipboard)) { [SettingsUi]::ClearClipboard() } else { Set-Clipboard -Value $clipboard } },
         {
             # The disposable executable is removed by exact file path, without recursion.

@@ -104,10 +104,9 @@ impl ClockTemplate {
         format!("{WEB_PREFIX}{}", self.query("template"))
     }
 
-    /// Read a link that reached the app. Every way in comes through here, and it
-    /// reads version 1 only: the app does not open version 2 links until Settings
-    /// can show what they change. [`SharedDesign`](crate::design::SharedDesign)
-    /// reads both.
+    /// Read a version 1 link, as saved clocks hold it. Links that reach the app
+    /// may also carry a calendar: [`SharedDesign`](crate::design::SharedDesign)
+    /// reads both versions.
     pub fn from_link(link: &str) -> Result<Self, TemplateError> {
         if link.len() > MAX_LINK_BYTES {
             return Err(TemplateError::Invalid);
