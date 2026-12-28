@@ -123,7 +123,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
           path: native-evidence/packaging/
-  # The managed ZIP (ADR 0004) in its own disposable runner: it uses the same install
+  # The managed ZIP in its own disposable runner: it uses the same install
   # folder and private data as the installer lifecycle above.
   managed:
     needs: package
@@ -235,7 +235,7 @@ jobs:
             --title "ElevenClock-rs ${TAG#v}" --notes-file notes.md \
             "release/$name-setup.exe" "release/$name-portable.zip" \
             "release/$name-managed.zip" release/SHA256SUMS.txt
-      # The app reads at most 64 KiB of this response for its update check (ADR 0003).
+      # The app reads at most 64 KiB of this response for its update check.
       # A larger one fails every installed copy silently, so fail here at half the cap.
       - name: Check the update-check response size
         env:
@@ -249,6 +249,6 @@ jobs:
             "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | wc -c)
           echo "Release response: $size bytes (limit $limit)"
           if [ "$size" -gt "$limit" ]; then
-            echo "::error::The release response is $size bytes. The app's update check reads at most 64 KiB (ADR 0003); shorten the release notes or assets."
+            echo "::error::The release response is $size bytes. The app's update check reads at most 64 KiB; shorten the release notes or assets."
             exit 1
           fi

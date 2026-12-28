@@ -1,4 +1,4 @@
-//! What the launcher does when it is started (ADR 0004).
+//! What the launcher does when it is started.
 //!
 //! The flow is plain code over a [`Host`], the few things only the operating system
 //! can answer: is the app running, does the installer's entry exist, start a program,

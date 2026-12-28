@@ -41,7 +41,7 @@ pub struct Environment {
     pub windows: String,
     pub os_architecture: String,
     pub app_architecture: String,
-    /// The company launcher sits beside the app (managed mode, ADR 0004).
+    /// The company launcher sits beside the app (managed mode).
     pub managed: bool,
     /// The machine policy turns update checks off ([`crate::update_policy`]).
     pub update_policy: bool,

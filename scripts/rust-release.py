@@ -22,7 +22,7 @@ README_SOURCES = {
     "managed": "packaging/MANAGED-README.txt",
 }
 APP_EXE = "elevenclock-rs.exe"
-# The managed launcher (ADR 0004) ships only in the managed ZIP.
+# The managed launcher ships only in the managed ZIP.
 LAUNCHER_EXE = "elevenclock-rs-launcher.exe"
 RAW_LAUNCHER = f"launcher/{LAUNCHER_EXE}"
 MANAGED_MANAGER_README = "README-MANAGER.txt"

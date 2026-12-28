@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# Ships only in the company `-managed.zip` (ADR 0004), never in the installer.
+# Ships only in the company `-managed.zip`, never in the installer.
 [[bin]]
 name = "elevenclock-rs-launcher"
 path = "src/main.rs"

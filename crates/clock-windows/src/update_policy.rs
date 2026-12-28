@@ -1,4 +1,4 @@
-//! The machine policies: the one that turns update checks off (ADR 0003) and the one
+//! The machine policies: the one that turns update checks off and the one
 //! that turns off the notification about an update's changes.
 //!
 //! An administrator sets the `REG_DWORD` value `DisableUpdateChecks` under

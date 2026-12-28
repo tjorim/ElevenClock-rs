@@ -67,7 +67,7 @@ pub enum LaunchMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Role {
     Application(LaunchMode),
-    /// Private discovery helper (see the helper ADR). Not a user command.
+    /// Private discovery helper (`docs/design/discovery.md`). Not a user command.
     DiscoveryHelper {
         generation: u64,
     },

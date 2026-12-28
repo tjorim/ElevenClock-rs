@@ -1,4 +1,4 @@
-//! Optional, bounded GitHub release checks (ADR 0003). No work starts on construction.
+//! Optional, bounded GitHub release checks. No work starts on construction.
 use serde::Deserialize;
 
 #[cfg(windows)]
@@ -186,7 +186,7 @@ pub fn backoff(now: u64, retry: Option<&str>, reset: Option<&str>) -> u64 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateAccess {
     Available,
-    /// The managed launcher provides updates (ADR 0004).
+    /// The managed launcher provides updates.
     Managed,
     /// The machine policy turns update checks off ([`crate::update_policy`]).
     Policy,

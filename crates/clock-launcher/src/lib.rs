@@ -1,4 +1,4 @@
-//! The managed launcher (ADR 0004): copies the centrally deployed app to a per-user
+//! The managed launcher: copies the centrally deployed app to a per-user
 //! local folder, starts that copy and exits.
 //!
 //! Portable logic (arguments, source rules, validation, hashing, the decisions
