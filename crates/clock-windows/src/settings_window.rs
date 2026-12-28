@@ -1,4 +1,4 @@
-//! The self-drawn Settings window (ADR 0007). The app opens it from
+//! The self-drawn Settings window. The app opens it from
 //! `settings_app`; the `settings_window` example in `clock-app` shows it alone.
 //!
 //! Portable: [`scene`] (where everything is), [`view`] (focus, pointer, keys and

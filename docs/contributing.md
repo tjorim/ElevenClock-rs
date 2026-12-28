@@ -71,8 +71,8 @@ Every page is for one reader: someone who uses the app, an administrator or a de
 
 Pages for users and administrators are on the website; developer pages are read on GitHub
 only and are listed in [developers.md](developers.md). To add a website page, list it in
-`site/lib/paths.mjs` and `site/lib/nav.mjs`. When a published page moves, its old address
-must keep forwarding (`site/lib/moved.mjs`). Write links the way GitHub resolves them.
+`site/lib/paths.mjs` and `site/lib/nav.mjs`. Write links the way GitHub resolves them. A
+decision with lasting consequences goes into [decisions.md](decisions.md).
 
 Check with `pnpm install --frozen-lockfile && pnpm test && pnpm run build && pnpm run
 check:site`; the rest is in [website development](../site/README.md).
@@ -90,17 +90,16 @@ of the run.
 
 ## Boundaries and ownership
 
-Dependencies go app → windows → core and app → core; the launcher
-([ADR 0004](adr/0004-managed-launcher.md)) goes launcher → windows → core. Core has no
-Windows crate, only `time` values ([ADR 0005](adr/0005-date-time-library.md)). App and core
+Dependencies go app → windows → core and app → core; the
+[managed launcher](design/managed-launcher.md) goes launcher → windows → core. Core has no
+Windows crate, only [`time` values](decisions.md#date-and-time-values). App and core
 forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
 
 - Discovery owns snapshot validation: a clock rect means **proven clock-only bounds**, with
   a nonzero DPI, inside the taskbar and monitor, excluding neighboring controls. Unknown
   visibility or geometry must not produce an overlay.
-- Discovery is blocking work in a separate helper process and never runs in a callback
-  ([ADR 0001](adr/0001-taskbar-discovery.md),
-  [ADR 0002](adr/0002-same-executable-discovery-helper.md)). UIA objects stay in the helper.
+- [Discovery](design/discovery.md) is blocking work in a separate helper process and never
+  runs in a callback. UIA objects stay in the helper.
 - Discovery responses and overlay effects carry the `ShellGeneration`; stale ones are
   discarded. Monitor and taskbar IDs are process-local, never raw handles or persisted IDs.
 - Native handles and COM pointers never cross worker channels. Window callbacks

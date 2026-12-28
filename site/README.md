@@ -40,9 +40,9 @@ Linux; `CLOCK_TEST_BROWSER` can specify its executable. It uses a disposable bro
 profile and local fixture without adding a JavaScript DOM dependency.
 After `pnpm run build`,
 `pnpm run check:site` validates every output page: internal links, fragments, local
-assets and redirect targets must resolve under `/ElevenClock-rs/`. It also checks that
-every address in `scripts/site-addresses.txt` is still made, that the documentation menu
-lists only pages of the website, and that links to files on `main` name files that exist.
+assets and redirect targets must resolve under `/ElevenClock-rs/`. It also checks that the
+documentation menu lists only pages of the website, and that links to files on `main` name
+files that exist.
 
 ## Versions
 
@@ -52,6 +52,10 @@ lists only pages of the website, and that links to files on `main` name files th
 | `/ElevenClock-rs/X.Y.Z/` | Older releases, from 0.5.0 on |
 | `/ElevenClock-rs/next/` | `main`, marked as not released yet |
 | `/ElevenClock-rs/versions/` | The list of versions |
+
+The app opens `/#try` (the *Try a format* box) and `/#template=…` (a shared clock) on the
+front page, also in released versions, so both must keep working. A page that moves gets no
+forward at its old address.
 
 The latest release also answers at its own `/X.Y.Z/` address, with a small page at each
 of its routes that forwards to the main address, so such a link keeps working when that
@@ -120,8 +124,6 @@ have the notice and `noindex`.
     `theme-editor.js` is its controls. The app and the website are tested against the same
     [examples](../crates/clock-windows/tests/fixtures/theme-vectors.json); keep them in
     step when a rule or a built-in theme changes.
-- `site/src/pages/theme-editor.astro`: keeps the old address of the theme editor and
-  forwards to the **Colors** tab.
 - `site/src/pages/404.astro`: the not-found page GitHub Pages serves for unknown URLs.
 - `site/lib/describe.mjs`: derives each documentation page's meta description from its
   first paragraph.
@@ -135,14 +137,12 @@ have the notice and `noindex`.
 - `site/lib/nav.mjs`: the documentation menu, users first, then administrators, then one
   link to the developer documentation. `pnpm test` fails when a published page is missing
   from it or a developer page is in it.
-- `site/lib/paths.mjs` and `remark-links.mjs`: which files are pages, their routes and
-  Markdown URL rewriting, shared by the build and the tests.
-- `site/lib/moved.mjs`: the addresses that forward elsewhere.
+- `site/lib/paths.mjs` and `remark-links.mjs`: which files are pages, which are developer
+  documentation, their routes and Markdown URL rewriting, shared by the build and the tests.
 - `site/src/styles/global.css`: the design (the app icon's navy, ivory, orange and mint)
   for the landing page and the documentation.
 - `scripts/prepare-site.mjs`: copies `assets/` and `docs/design/images/` into the
-  generated `site/public/`, keeps the pre-Astro `icon.svg`, `icon.png` and
-  `settings.png` URLs working and writes the forwarding pages.
+  generated `site/public/`.
 - `_site/`: the generated output, ignored by Git together with `site/public/`,
   `site/.astro/` and `node_modules/`. There are no hand-maintained HTML copies of the
   Markdown.
@@ -172,23 +172,12 @@ paths within the prefix. Links to any other repository file or folder open it on
 GitHub. External URLs, mail links and same-page anchors are left alone. Raw HTML in
 Markdown does not pass through the transform, so keep its URLs absolute.
 
-GitHub Pages cannot send HTTP redirects, so `scripts/prepare-site.mjs` writes a static
-refresh page at every address that is not a page, listed by `site/lib/moved.mjs`. It keeps
-an anchor, or follows it to the heading's new place:
-
-- each Markdown path, for example `docs/migration.md`, leads to the published page;
-- the address a developer page has or had, for example `docs/design/settings/`, leads to
-  the file on GitHub;
-- `docs/guide/`, which showed the README, leads to the user guide.
-
-Older releases keep the pages of their tag.
-
 ## Repository prefix
 
 `site/lib/paths.mjs` defines the origin, the `/ElevenClock-rs/` base and the GitHub
-repository once; the layouts, landing page, Markdown transform and redirects all use
-them. The versioned build sets another base with the `SITE_BASE` environment variable.
-Astro prefixes its own generated assets. Do not add a second prefix by hand.
+repository once; the layouts, landing page and Markdown transform all use them. The
+versioned build sets another base with the `SITE_BASE` environment variable. Astro
+prefixes its own generated assets. Do not add a second prefix by hand.
 
 ## CI and deployment
 

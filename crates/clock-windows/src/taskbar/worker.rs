@@ -4,7 +4,7 @@
 //! helper is the only place blocking shell/UIA calls happen, so nothing the UI
 //! thread does can wait on Explorer or a UI Automation provider, and a stalled
 //! provider is contained by terminating a *process*, never by pretending COM calls
-//! can be cancelled (see ADR 0001 and ADR 0002).
+//! can be cancelled (see `docs/design/discovery.md`).
 //!
 //! Lifetime rules, each covered by tests below:
 //! * the helper is assigned to a kill-on-close, single-process job *before* it is

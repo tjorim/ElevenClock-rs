@@ -1,4 +1,4 @@
-//! Managed mode (ADR 0004).
+//! Managed mode: the launcher deploys and updates this copy.
 //!
 //! The app runs in managed mode when the company launcher sits next to it, in the
 //! app's own folder: the local copy the launcher deploys to

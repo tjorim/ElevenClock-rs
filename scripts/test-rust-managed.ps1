@@ -1,5 +1,5 @@
 # Development harness for an explicitly disposable Windows account. Never shipped.
-# Exercises the managed ZIP (ADR 0004) with the real launcher: the launcher copies the
+# Exercises the managed ZIP with the real launcher: the launcher copies the
 # app from a temporary "source" folder to %LOCALAPPDATA%\Programs\ElevenClock-rs, the
 # app recognises managed mode, the Startup option registers the launcher, a changed
 # source is picked up on the next launch, and the installer refuses while the managed

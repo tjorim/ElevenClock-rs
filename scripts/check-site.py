@@ -15,18 +15,16 @@ ROOT = Path(__file__).resolve().parent.parent / "_site"
 BASE = "/ElevenClock-rs/"
 ORIGIN = "https://tjorim.github.io"
 REPOSITORY = "/tjorim/ElevenClock-rs/"
-# Every address the website ever had to keep, as paths of HTML files.
-ADDRESSES = ROOT.parent / "scripts" / "site-addresses.txt"
 # The one link of the documentation menu that leaves the website.
 DEVELOPERS = "docs/developers.md"
-# The addresses of developer documentation, which the menu must not have as pages.
-DEVELOPER_PAGES = re.compile(r"docs/(design|adr|developers|contributing|releasing|dependenc|licensing|"
+# The addresses developer documentation would have, which the menu must not have as pages.
+DEVELOPER_PAGES = re.compile(r"docs/(design|decisions|developers|contributing|releasing|dependenc|licensing|"
                              r"product-name|website|code-of-conduct)")
 # Every release has these; the current checkout (a single build, or Next) has more.
 ALWAYS = ("index.html", "docs/index.html", "404.html")
-CURRENT = ("design/index.html", "theme-editor/index.html", "docs/user-guide/index.html",
+CURRENT = ("design/index.html", "docs/user-guide/index.html", "docs/privacy/index.html",
            "docs/inventory/index.html", "docs/about/index.html")
-MIN_PAGES = 26
+MIN_PAGES = 14
 
 
 class Page(HTMLParser):
@@ -104,7 +102,7 @@ def repository_file(link, repository):
     return f"missing file in the repository: {link}"
 
 
-def check(root, addresses=None):
+def check(root):
     """Returns the errors of the site in `root` and the number of pages checked."""
     pages = {file: Page(file.read_text(encoding="utf-8")) for file in root.rglob("*.html")}
     manifest = root / "versions" / "versions.json"
@@ -126,13 +124,6 @@ def check(root, addresses=None):
         count = sum(1 for file in pages if folder(file.relative_to(root).as_posix()) == version)
         if count < MIN_PAGES:
             errors.append(f"{version or 'main address'}: only {count} pages; build the landing page and all documentation pages")
-
-    kept = [line for line in (addresses or ADDRESSES).read_text(encoding="utf-8").splitlines()
-            if line and not line.startswith("#")]
-    # The main address and Next; older releases have what their tag had.
-    for version in ("", "next/") if published else ("",):
-        errors += [f"{version}{name}: an address of the website no longer leads anywhere"
-                   for name in kept if root / version / name not in pages]
 
     for file, page in pages.items():
         relative = file.relative_to(root).as_posix()
