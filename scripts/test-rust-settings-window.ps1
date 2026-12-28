@@ -544,7 +544,7 @@ function Test-General {
         Assert-Reported $window 'open ReleaseNotes' "What's new opens the notes"
         Click-Element $window 'Check for updates automatically'
         $applied = Invoke-Apply $window
-        Assert-Check 'the update choice is applied' ($applied -like '*updates=true') $applied
+        Assert-Check 'the update choice is applied' ($applied -like '* updates=true *') $applied
         Press 'Escape'
         Assert-Closed $window 'Escape on General'
     } finally { Stop-Settings $window }
