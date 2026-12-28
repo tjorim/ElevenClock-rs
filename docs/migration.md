@@ -25,6 +25,8 @@ so choose your format again in its Settings window.
 | --- | --- |
 | Custom date/time format | Re-enter it in **Settings > Clock**, or pick a preset. Plain date/time tokens are supported; the list under **More…** beside the editor shows which |
 | Clock on every display | **Settings > Position > Displays**: **All displays** or **Primary display only** |
+| Other time zones | One second zone: put `%{` and `%}` around that part of the format, as in `%H:%M / NYC %{%H:%M%}`, and choose the zone under **Settings > Clock > Second time zone** |
+| Date tooltip on the clock | On by default. **Settings > Clock**: **Show a tooltip** and **Tooltip format** |
 | Font size, light/dark clock | **Settings > Clock**: font size 6–24 pt. The clock takes the color of the taskbar; for another one, turn on **Custom background** |
 | Font and custom colors | **Settings > Clock**: **Font family**, **Bold**, **Italic**, **Custom text color** and **Custom background** |
 | Background tint | **Settings > Clock > Custom background**. The color is opaque |
@@ -44,9 +46,11 @@ Removed, with no replacement planned:
 - Notification counters, focus-assist indicators and other copies of Windows tray
   status.
 - Custom gestures, double/middle-click actions and running commands or scripts.
-- Format expressions: arithmetic, time offsets, extra time zones and HTML styling.
+- Format expressions: arithmetic, time offsets, more than one extra time zone and HTML
+  styling.
 - Opacity, see-through tints and background images.
-- Translations: the app is in English only.
+- Translations: the app is in English only. The clock and the calendar can show the
+  [day and month names of Windows](user-guide.md#set-the-format).
 - In-app installation and telemetry. Self-managed copies can **Check now** or
   opt into **Check for updates automatically** in Settings (off by default,
   including upgrades). Automatic checks offer one tray notification per newer

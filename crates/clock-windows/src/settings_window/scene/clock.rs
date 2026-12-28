@@ -1,6 +1,7 @@
 //! The Clock page: the format, how it looks, and saving and sharing it.
 use super::{
-    Builder, Kind, Press, button_width, buttons, close_card, edit, heading, message, open_card, row,
+    Builder, Kind, Press, button_width, buttons, close_card, edit, heading, message, open_card,
+    row, switch_row,
 };
 use crate::{
     settings_model::FORMAT_PARTS,
@@ -15,6 +16,21 @@ use clock_core::TextAlignment;
 pub struct ClockData {
     /// The format editor's text, LF separated.
     pub format: String,
+    /// Something in the draft has a part for a second zone.
+    pub zone_applies: bool,
+    /// What the list of zones shows.
+    pub zone: String,
+    pub zone_message: String,
+    /// The message keeps the settings from being applied.
+    pub zone_error: bool,
+    /// Day and month names follow the Windows regional format.
+    pub windows_names: bool,
+    /// Something in the draft writes day or month names.
+    pub names_apply: bool,
+    pub tooltip: bool,
+    /// The tooltip format editor's text, LF separated.
+    pub tooltip_format: String,
+    pub tooltip_message: String,
     pub size: String,
     /// What "Start from" shows.
     pub start: String,
@@ -66,14 +82,14 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     );
     y += b.px(8);
     let tall = b.measure.line(Font::Mono) * 2 + b.px(16);
-    let edit = b.add(
+    let editor = b.add(
         Id::Format,
         Kind::Edit { multiline: true },
         ClientRect::new(x + pad_x, y, inner, tall),
         &data.format,
     );
-    edit.name = "Format".into();
-    edit.enabled = editable;
+    editor.name = "Format".into();
+    editor.enabled = editable;
     y += tall;
     if !data.format_message.is_empty() {
         y += b.px(6);
@@ -90,6 +106,50 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     b.widgets[card].rect.bottom = y;
     debug_assert!(y > top);
     y += b.px(4);
+
+    // A zone's name is long, so its list has the card's width.
+    if data.zone_applies {
+        let card = open_card(b, x, &mut y, width);
+        y += b.label(
+            (x + pad_x, y, inner),
+            "Second time zone",
+            "For the part between %{ and %}.",
+            Some(('z', Id::SecondZone)),
+        );
+        y += b.px(8);
+        let widget = b.add(
+            Id::SecondZone,
+            Kind::DropDown,
+            ClientRect::new(x + pad_x, y, inner, b.px(32)),
+            &data.zone,
+        );
+        widget.name = "Second time zone".into();
+        widget.enabled = editable;
+        y += b.px(32);
+        message(
+            b,
+            Id::ZoneMessage,
+            (x + pad_x, &mut y, inner),
+            &data.zone_message,
+            data.zone_error,
+        );
+        close_card(b, card, &mut y);
+    }
+
+    // Without anything that writes them, the choice is kept but not offered.
+    if data.names_apply {
+        switch_row(
+            b,
+            (x, &mut y, width),
+            Id::WindowsNames,
+            (
+                "Use day and month names from Windows",
+                "In the clock, its tooltip and the calendar. Off: English.",
+                'm',
+            ),
+            (data.windows_names, editable),
+        );
+    }
 
     let drop_width = b.px(230).min(inner);
     let button = b.px(32);
@@ -161,6 +221,40 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     y += chip + pad_y;
     b.widgets[card].rect.bottom = y;
     y += b.px(4);
+
+    switch_row(
+        b,
+        (x, &mut y, width),
+        Id::Tooltip,
+        ("Show a tooltip", "When you point at the clock.", 'o'),
+        (data.tooltip, editable),
+    );
+    if data.tooltip {
+        let card = open_card(b, x, &mut y, width);
+        y += b.label(
+            (x + pad_x, y, inner),
+            "Tooltip format",
+            "Written like the format above.",
+            None,
+        );
+        y += b.px(8);
+        y += edit(
+            b,
+            Id::TooltipFormat,
+            (x + pad_x, y, inner),
+            2,
+            &data.tooltip_format,
+            editable,
+        );
+        message(
+            b,
+            Id::TooltipMessage,
+            (x + pad_x, &mut y, inner),
+            &data.tooltip_message,
+            true,
+        );
+        close_card(b, card, &mut y);
+    }
 
     heading(b, 0, x, &mut y, width, "Look");
 

@@ -80,6 +80,14 @@ pub enum Id {
     // Clock
     Format,
     FormatMessage,
+    /// The zone of the parts between `%{` and `%}`.
+    SecondZone,
+    ZoneMessage,
+    /// Day and month names follow the Windows regional format.
+    WindowsNames,
+    Tooltip,
+    TooltipFormat,
+    TooltipMessage,
     StartFrom,
     /// One of `FORMAT_PARTS`.
     Insert(u8),

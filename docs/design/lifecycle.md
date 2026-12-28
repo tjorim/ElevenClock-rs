@@ -21,6 +21,7 @@ a cheap recovery poll stands behind them. The timers, all one-shots:
 | Transition poll, 100 ms, a bounded number | After a taskbar WinEvent, while it animates |
 | Topology settle, 250 ms, and discovery backoff up to 60 s | While a discovery is due |
 | Clock | At the next local second or minute boundary |
+| [Tooltip](interaction.md#tooltip) | Only while one is on screen |
 | [Update check](../adr/0003-update-checks.md) | Only with automatic checks on |
 
 Clock ticks never postpone a poll, and nothing runs at a high frequency. Do not add a timer

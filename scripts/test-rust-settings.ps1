@@ -352,6 +352,54 @@ try {
     Wait-Ui { $share = Clock-Share $background; $share -ge 0 -and $share -lt 0.1 } 'the clock to drop the custom background' 15
     $steps.background = 'Picker, cancel, persistence, the color on the real clock and the contrast warning passed'
 
+    # 8-names. Day and month names of the regional format: the switch is turned on through
+    #     UI Automation, applied and saved. Then the regional format of this user becomes
+    #     Dutch while the app runs, which Settings and the clock must follow, and is put back.
+    $namesSwitch = 'Use day and month names from Windows'
+    $formatBefore = Field 'Format'
+    Assert (-not (Test-On $window $namesSwitch)) 'Names of Windows must be off by default'
+    Set-EditText $window 'Format' '%a %d %b'
+    Click $namesSwitch
+    Assert-Soon { Test-On $window $namesSwitch } 'Clicking the switch must turn it on'
+    Click 'Apply'
+    Assert-Saved '"windows_date_names"\s*:\s*true' 'The switch was not persisted'
+    function Send-RegionChange {
+        $hostWindow = [SettingsUi]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value)
+        Assert ($hostWindow -ne [IntPtr]::Zero) 'The window that hears of setting changes was not found'
+        $text = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('intl')
+        try { [SettingsUi]::SendMessageW($hostWindow, 0x001A, [IntPtr]::Zero, $text) | Out-Null } # WM_SETTINGCHANGE
+        finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($text) }
+    }
+    function Clock-Text {
+        $clock = [SettingsUi]::Clock($app.Id)
+        if ($clock -ne [IntPtr]::Zero) { [Windows.Automation.AutomationElement]::FromHandle($clock).Current.Name }
+    }
+    $international = Join-Path ([IO.Path]::GetTempPath()) "international-$([guid]::NewGuid().ToString('N')).reg"
+    reg.exe export 'HKCU\Control Panel\International' $international /y | Out-Null
+    Assert ($LASTEXITCODE -eq 0) 'The regional format could not be saved, so it is not changed'
+    try {
+        Set-Culture nl-NL
+        Send-RegionChange
+        $weekday = '(ma|di|wo|do|vr|za|zo)\b'
+        Wait-Ui { (Clock-Text) -cmatch "^$weekday" } 'the clock to show Dutch names' 15
+        Assert-Soon { @(@(Find-Text $window 'Preview: *') -cmatch "^Preview: $weekday").Count -gt 0 } 'The preview did not follow the regional format'
+        $steps.regionalClock = "After the change to nl-NL the clock reads '$(Clock-Text)'"
+        Clock-Share (0, 0, 0) 'regional-names-clock.png' | Out-Null
+        Capture-Window $window 'regional-names.png'
+    } finally {
+        # Through cmd: reg reports success on the error stream, which stops this script.
+        cmd.exe /c "reg.exe import ""$international"" >nul 2>&1"
+        $restored = $LASTEXITCODE -eq 0
+        Remove-Item -LiteralPath $international -ErrorAction SilentlyContinue
+        Send-RegionChange
+    }
+    Assert $restored 'The regional format was not put back'
+    Click $namesSwitch
+    Set-EditText $window 'Format' $formatBefore
+    Click 'Apply'
+    Assert-Soon { (Get-Content $preferences -Raw) -notmatch 'windows_date_names' } 'Turning the names off was not persisted'
+    $steps.regionalNames = 'The switch was saved, the clock and preview followed a change of regional format, and it was turned off again'
+
     # 8-consent. Automatic update checks are opt-in: enabling one is applied, persisted
     #     and shown again after reopening; it is switched back off so the run makes no
     #     further update traffic.

@@ -1,5 +1,5 @@
 //! Editable Settings drafts and immutable, validated runtime preferences.
-use crate::{CompiledFormat, FormatError};
+use crate::{CompiledFormat, FormatError, Names};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -325,7 +325,24 @@ pub struct Preferences {
     pub y_offset_dip: i16,
     /// Keep a clock that is off the taskbar behind other windows.
     pub pin_to_desktop: bool,
+    /// Write day, month and AM/PM names as the Windows regional format does.
+    /// Off, they are English.
+    pub windows_date_names: bool,
+    /// Show a tooltip while the pointer is over the clock.
+    pub tooltip: bool,
+    /// What the tooltip says, in the clock's format language. Kept while the
+    /// tooltip is off.
+    pub tooltip_format: String,
+    /// The Windows key name of the zone for the parts between `%{` and `%}`.
+    /// Whether this PC has that zone is not checked here.
+    pub second_zone: Option<String>,
 }
+
+/// The longest key name Windows can hold.
+const SECOND_ZONE_MAX: usize = 127;
+
+/// The tooltip's format unless the user chose another: the full date.
+pub const TOOLTIP_FORMAT: &str = "%A %-d %B %Y";
 
 /// Inclusive bounds for extra clock width, in 96-DPI pixels.
 pub const EXTRA_WIDTH_MAX: u16 = 200;
@@ -356,6 +373,10 @@ impl Default for Preferences {
             location: ClockLocation::default(),
             y_offset_dip: 0,
             pin_to_desktop: false,
+            windows_date_names: false,
+            tooltip: true,
+            tooltip_format: TOOLTIP_FORMAT.into(),
+            second_zone: None,
         }
     }
 }
@@ -363,6 +384,8 @@ impl Default for Preferences {
 pub enum PreferencesError {
     FontSizeOutOfRange(i64),
     Format(FormatError),
+    TooltipFormat(FormatError),
+    InvalidSecondZone,
     InvalidMonitors(String),
     InvalidTheme(String),
     InvalidAlignment(String),
@@ -378,6 +401,8 @@ impl fmt::Display for PreferencesError {
         match self {
             Self::FontSizeOutOfRange(_) => f.write_str("Font size must be between 6 and 24 pt."),
             Self::Format(e) => write!(f, "Invalid clock format: {e}"),
+            Self::TooltipFormat(e) => write!(f, "Invalid tooltip format: {e}"),
+            Self::InvalidSecondZone => f.write_str("Unrecognized second time zone."),
             Self::InvalidMonitors(_) => f.write_str("Unrecognized display selection."),
             Self::InvalidTheme(_) => f.write_str("Unrecognized theme."),
             Self::InvalidAlignment(_) => f.write_str("Unrecognized text alignment."),
@@ -400,8 +425,11 @@ impl std::error::Error for PreferencesError {}
 /// Fields are private so runtime consumers cannot bypass validation.
 #[derive(Clone, Debug)]
 pub struct ValidatedPreferences {
-    draft: Preferences,
+    /// Boxed to keep the reducer's events small.
+    draft: Box<Preferences>,
     compiled: CompiledFormat,
+    /// Boxed to keep the reducer's events small.
+    tooltip: Box<CompiledFormat>,
 }
 /// A launch path as typed or pasted: trimmed, and without the quotes that
 /// Explorer's "Copy as path" puts around it.
@@ -435,6 +463,18 @@ impl Preferences {
         }
         let compiled = CompiledFormat::parse(&self.format).map_err(PreferencesError::Format)?;
         self.format = self.format.replace("\r\n", "\n");
+        // Checked while off too, so that turning it on cannot fail.
+        let tooltip = CompiledFormat::parse(&self.tooltip_format)
+            .map_err(PreferencesError::TooltipFormat)?
+            .into();
+        self.tooltip_format = self.tooltip_format.replace("\r\n", "\n");
+        if self.second_zone.as_ref().is_some_and(|zone| {
+            zone.is_empty()
+                || zone.chars().count() > SECOND_ZONE_MAX
+                || zone.chars().any(char::is_control)
+        }) {
+            return Err(PreferencesError::InvalidSecondZone);
+        }
         // Structural check only: existence on the machine is the settings layer's job.
         if let Some(family) = self.font_family.take() {
             let family = family.trim().to_owned();
@@ -461,17 +501,46 @@ impl Preferences {
             other => other,
         };
         Ok(ValidatedPreferences {
-            draft: self,
+            draft: Box::new(self),
             compiled,
+            tooltip,
         })
     }
 }
 impl ValidatedPreferences {
     pub fn draft(&self) -> Preferences {
-        self.draft.clone()
+        (*self.draft).clone()
     }
     pub fn format(&self) -> &CompiledFormat {
         &self.compiled
+    }
+    /// The same preferences writing `names`. They are not part of the saved
+    /// value: whoever runs the clock adds them, when
+    /// [`Self::windows_date_names`] asks for them.
+    pub fn with_names(mut self, names: Names) -> Self {
+        self.compiled = self.compiled.with_names(names.clone());
+        *self.tooltip = self.tooltip.as_ref().clone().with_names(names);
+        self
+    }
+    pub fn windows_date_names(&self) -> bool {
+        self.draft.windows_date_names
+    }
+    /// What the tooltip shows, with the clock's names; `None` while it is off.
+    pub fn tooltip(&self) -> Option<&CompiledFormat> {
+        self.draft.tooltip.then_some(&*self.tooltip)
+    }
+    pub fn tooltip_format_source(&self) -> &str {
+        &self.draft.tooltip_format
+    }
+    /// The saved second zone, whether or not anything shows it.
+    pub fn second_zone(&self) -> Option<&str> {
+        self.draft.second_zone.as_deref()
+    }
+    /// The zone whose time the clock or its tooltip needs, if any.
+    pub fn zone_in_use(&self) -> Option<&str> {
+        let used = self.format().uses_second_zone()
+            || self.tooltip().is_some_and(CompiledFormat::uses_second_zone);
+        self.second_zone().filter(|_| used)
     }
     pub fn format_source(&self) -> &str {
         &self.draft.format
@@ -568,7 +637,7 @@ impl std::str::FromStr for ClockLocation {
 }
 impl PartialEq for ValidatedPreferences {
     fn eq(&self, other: &Self) -> bool {
-        self.draft == other.draft
+        self.draft == other.draft && self.compiled.names() == other.compiled.names()
     }
 }
 impl Eq for ValidatedPreferences {}

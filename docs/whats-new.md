@@ -58,6 +58,23 @@ also go on a taskbar at the top or side of the screen, but that has not been tes
 A clock on the left of the taskbar no longer covers the Windows clock, unless you turn on
 **Cover the Windows clock**. If you already had it on the left, nothing changes.
 
+### Day and month names in your language
+
+Turn on **Use day and month names from Windows** in **Settings > Clock**, and the clock and
+the ElevenClock calendar show the days and months of your regional format. The switch is
+off until you turn it on, and the app itself stays in English.
+
+### A second time zone
+
+Your clock can show the time somewhere else beside your own, such as `09:05 / NYC 03:05`.
+Put `%{` and `%}` around that part of your format and choose the zone in
+**Settings > Clock**. Daylight saving is applied for both places.
+
+### A tooltip with the full date
+
+Point at the clock to see the full date. You can change what the tooltip says, or turn it
+off, in **Settings > Clock**.
+
 ### Also new
 
 - **Custom background**: give the clock its own color in **Settings > Clock**.

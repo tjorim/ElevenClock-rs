@@ -21,18 +21,19 @@ use crate::{
     template_protocol::{Links, should_offer},
     templates::SavedTemplate,
     theme::{Rgb, SystemAppearance, TaskbarColors, clock_palette},
+    time_zone::Zone,
     update_check::UpdateAccess,
     whats_new,
 };
 use clock_core::{
-    CalendarOptions, CalendarTheme, FontColor, ThemeFileName, ValidatedPreferences,
+    CalendarOptions, CalendarTheme, CompiledFormat, FontColor, ThemeFileName, ValidatedPreferences,
     design::{SharedCalendar, SharedDesign, SharedTheme},
     format::PRESETS,
     template::{ClockTemplate, TemplateError},
     theme::CustomTheme,
 };
 use std::{ops::Range, time::Instant};
-use time::OffsetDateTime;
+use time::{Month, OffsetDateTime, Weekday};
 
 /// The taskbar of the monitor the window is on, as its clock would see it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +68,8 @@ pub enum Open {
 pub trait Host: ApplyHost {
     /// The local time now.
     fn now(&mut self) -> OffsetDateTime;
+    /// The zones Windows knows, in its order.
+    fn time_zones(&mut self) -> Vec<Zone>;
     /// The installed font families, for the font list.
     fn font_families(&mut self) -> Vec<String>;
     /// The colors and clock size of the taskbar by the window; see
@@ -182,6 +185,16 @@ pub struct Session<S> {
     status: String,
     problems: Problems,
     shown: Option<Shown>,
+    /// Whether the clock format and the tooltip format write day or month
+    /// names, as of when each was last valid, so that the switch for them does
+    /// not come and go while a token is typed.
+    format_writes_names: bool,
+    tooltip_writes_names: bool,
+    /// The same for a part of the second zone.
+    format_uses_zone: bool,
+    tooltip_uses_zone: bool,
+    /// The zones of this PC, read when a format first asks for one.
+    zones: Option<Vec<Zone>>,
     welcome: bool,
     environment: Environment,
     families: Vec<String>,
@@ -209,6 +222,7 @@ pub struct Session<S> {
     refresh: Option<(RefreshWatch, Instant)>,
 }
 
+const CHOOSE_ZONE: &str = "Choose a time zone";
 const SYSTEM_FONT: &str = "System font";
 const CUSTOM_FORMAT: &str = "Custom format";
 const NO_SAVED: &str = "None saved yet";
@@ -242,6 +256,11 @@ impl<S: PreferencesStore> Session<S> {
             status: String::new(),
             problems: Problems::default(),
             shown: None,
+            format_writes_names: false,
+            tooltip_writes_names: false,
+            format_uses_zone: false,
+            tooltip_uses_zone: false,
+            zones: None,
             environment: Environment::unknown(),
             families: Vec::new(),
             typed: TypeAhead::default(),
@@ -365,6 +384,14 @@ impl<S: PreferencesStore> Session<S> {
     /// The runtime has moved on: a taskbar answered, a check ran, a policy
     /// changed. Cheap for a page that does not show any of it.
     pub fn runtime_changed(&mut self, host: &mut dyn Host) {
+        // The regional format can change while the window is open.
+        if self.controller.draft().windows_date_names
+            && self
+                .preview_clock()
+                .is_some_and(|clock| *clock.format.names() != host.date_names())
+        {
+            self.evaluate(host);
+        }
         if self.page == Page::Support {
             self.environment = host.environment();
             self.write_support(host);
@@ -389,9 +416,30 @@ impl<S: PreferencesStore> Session<S> {
 
     /// Look at the draft again. Nothing else measures or renders it.
     pub fn evaluate(&mut self, host: &mut dyn Host) {
+        let draft = self.controller.draft();
+        for (format, writes, zone) in [
+            (
+                &draft.format,
+                &mut self.format_writes_names,
+                &mut self.format_uses_zone,
+            ),
+            (
+                &draft.tooltip_format,
+                &mut self.tooltip_writes_names,
+                &mut self.tooltip_uses_zone,
+            ),
+        ] {
+            if let Ok(format) = CompiledFormat::parse(format) {
+                *writes = format.writes_names();
+                *zone = format.uses_second_zone();
+            }
+        }
+        if self.zone_applies() && self.zones.is_none() {
+            self.zones = Some(host.time_zones());
+        }
         let now = host.now();
         self.problems = self.controller.evaluate(host, now);
-        match self.controller.preview_clock(now) {
+        match self.controller.preview_clock(host, now) {
             Some(clock) => {
                 self.shown = Some(Shown {
                     clock,
@@ -418,6 +466,9 @@ impl<S: PreferencesStore> Session<S> {
         match id {
             Id::Format if draft.format != text.replace("\r\n", "\n") => {
                 self.controller.set_format(text);
+            }
+            Id::TooltipFormat if draft.tooltip_format != text.replace("\r\n", "\n") => {
+                self.controller.set_tooltip_format(text);
             }
             Id::Size if draft.font_size != text => self.controller.set_font_size(text),
             Id::Path if draft.click_path != text => self.controller.set_click_path(text),
@@ -473,6 +524,38 @@ impl<S: PreferencesStore> Session<S> {
             items,
             preset.or_else(|| saved().map(|at| PRESETS.len() + at)),
         )
+    }
+
+    /// Whether the picker of the second zone is shown.
+    fn zone_applies(&self) -> bool {
+        self.format_uses_zone || self.controller.draft().tooltip && self.tooltip_uses_zone
+    }
+
+    fn zone_choices(&self) -> (Vec<String>, Option<usize>) {
+        let zones = self.zones.as_deref().unwrap_or_default();
+        let chosen = self.controller.draft().second_zone.as_deref();
+        (
+            zones.iter().map(|zone| zone.name.clone()).collect(),
+            zones
+                .iter()
+                .position(|zone| Some(zone.key.as_str()) == chosen),
+        )
+    }
+
+    /// What the list of zones shows, what is said below it and whether that
+    /// holds up Apply.
+    fn zone_view(&self) -> (String, String, bool) {
+        let (mut names, selected) = self.zone_choices();
+        let problem = self.problems.second_zone.clone().unwrap_or_default();
+        match (&self.controller.draft().second_zone, selected) {
+            (Some(_), Some(at)) => (names.swap_remove(at), problem, true),
+            (Some(key), None) => (
+                format!("{key} (not on this PC)"),
+                UNKNOWN_ZONE_MESSAGE.into(),
+                false,
+            ),
+            (None, _) => (CHOOSE_ZONE.into(), problem, true),
+        }
     }
 
     fn fonts(&self) -> (Vec<String>, Option<usize>) {
@@ -548,13 +631,8 @@ impl<S: PreferencesStore> Session<S> {
         Some(match owner {
             Id::StartFrom => self.start(),
             Id::Font => self.fonts(),
-            Id::More => (
-                FORMAT_TOKENS
-                    .iter()
-                    .map(|(token, what)| format!("{token}  {what}"))
-                    .collect(),
-                None,
-            ),
+            Id::SecondZone => self.zone_choices(),
+            Id::More => (self.tokens(), None),
             Id::SavedList => self.saved_choices(),
             Id::Displays => (names(&DISPLAYS), at(&DISPLAYS, &draft.monitors)),
             Id::Location => (names(&LOCATIONS), at(&LOCATIONS, &draft.location)),
@@ -571,6 +649,34 @@ impl<S: PreferencesStore> Session<S> {
             }
             _ => return None,
         })
+    }
+
+    /// The list behind "More\u{2026}". With Windows' names on, the tokens that
+    /// write a name show one.
+    fn tokens(&self) -> Vec<String> {
+        let names = self
+            .shown
+            .as_ref()
+            .filter(|_| self.controller.draft().windows_date_names)
+            .map(|shown| shown.clock.format.names());
+        FORMAT_TOKENS
+            .iter()
+            .map(|(token, what)| {
+                let example = names.map_or("", |names| match *token {
+                    "%a" => names.weekday_short(Weekday::Monday),
+                    "%A" => names.weekday(Weekday::Monday),
+                    "%b" => names.month_short(Month::January, false),
+                    "%B" => names.month(Month::January, false),
+                    "%p" => names.am_pm(13),
+                    _ => "",
+                });
+                if example.is_empty() {
+                    format!("{token}  {what}")
+                } else {
+                    format!("{token}  {what}: {example}")
+                }
+            })
+            .collect()
     }
 
     fn choose(&mut self, host: &mut dyn Host, owner: Id, index: usize) -> Vec<Effect> {
@@ -596,6 +702,13 @@ impl<S: PreferencesStore> Session<S> {
                     _ => items.get(index).map_or("", String::as_str),
                 };
                 self.controller.set_font_family(family);
+            }
+            Id::SecondZone => {
+                let zone = self.zones.as_deref().and_then(|zones| zones.get(index));
+                match zone {
+                    Some(zone) => self.controller.set_second_zone(&zone.key),
+                    None => return Vec::new(),
+                }
             }
             // Only which one Delete takes.
             Id::SavedList => {
@@ -789,8 +902,11 @@ impl<S: PreferencesStore> Session<S> {
             draft.pin_to_desktop,
             draft.update_check_enabled,
         );
+        let (windows_names, tooltip) = (draft.windows_date_names, draft.tooltip);
         let controller = &mut self.controller;
         match id {
+            Id::WindowsNames => controller.set_windows_date_names(!windows_names),
+            Id::Tooltip => controller.set_tooltip(!tooltip),
             Id::Bold => controller.set_bold(!style.bold),
             Id::Italic => controller.set_italic(!style.italic),
             // Turning a color on asks for it; cancelling leaves it off.
@@ -1167,6 +1283,8 @@ impl<S: PreferencesStore> Session<S> {
     fn problem_focus(&mut self, host: &mut dyn Host, view: &View) -> Vec<Effect> {
         let (page, id) = match self.problems.first() {
             Some(Field::Format) => (Page::Clock, Id::Format),
+            Some(Field::TooltipFormat) => (Page::Clock, Id::TooltipFormat),
+            Some(Field::SecondZone) => (Page::Clock, Id::SecondZone),
             Some(Field::FontSize) => (Page::Clock, Id::Size),
             Some(Field::FontFamily) => (Page::Clock, Id::Font),
             Some(Field::ClickPath) => (Page::Calendar, Id::Path),
@@ -1175,12 +1293,12 @@ impl<S: PreferencesStore> Session<S> {
             Some(Field::VerticalOffset) => (Page::Position, Id::VerticalOffset),
             None => return Vec::new(),
         };
-        let selection = self
-            .problems
-            .format
-            .as_ref()
-            .filter(|_| id == Id::Format)
-            .and_then(|problem| problem.selection.clone());
+        let problem = match id {
+            Id::Format => self.problems.format.as_ref(),
+            Id::TooltipFormat => self.problems.tooltip_format.as_ref(),
+            _ => None,
+        };
+        let selection = problem.and_then(|problem| problem.selection.clone());
         if view.page != page {
             self.enter(host, page);
         }
@@ -1235,8 +1353,24 @@ impl<S: PreferencesStore> Session<S> {
             None if self.saved.is_some() => NO_SAVED.into(),
             None => UNREADABLE_SAVED.into(),
         };
+        let (zone, zone_message, zone_error) = self.zone_view();
         ClockData {
             format: draft.format.clone(),
+            zone_applies: self.zone_applies(),
+            zone,
+            zone_message,
+            zone_error,
+            windows_names: draft.windows_date_names,
+            names_apply: self.format_writes_names
+                || draft.tooltip && self.tooltip_writes_names
+                || draft.click == ClickChoice::AppCalendar,
+            tooltip: draft.tooltip,
+            tooltip_format: draft.tooltip_format.clone(),
+            tooltip_message: self
+                .problems
+                .tooltip_format
+                .as_ref()
+                .map_or_else(String::new, |problem| problem.message.clone()),
             size: draft.font_size.clone(),
             start,
             font: if family.is_empty() {

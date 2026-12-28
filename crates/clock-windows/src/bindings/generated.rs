@@ -423,6 +423,14 @@ pub unsafe fn EnumChildWindows(
     }
 }
 #[inline]
+pub unsafe fn EnumDynamicTimeZoneInformation(
+    dwindex: DWORD,
+    lptimezoneinformation: PDYNAMIC_TIME_ZONE_INFORMATION,
+) -> DWORD {
+    windows_core::link!("advapi32.dll" "system" fn EnumDynamicTimeZoneInformation(dwindex : DWORD, lptimezoneinformation : PDYNAMIC_TIME_ZONE_INFORMATION) -> DWORD);
+    unsafe { EnumDynamicTimeZoneInformation(dwindex, lptimezoneinformation as _) }
+}
+#[inline]
 pub unsafe fn EnumFontFamiliesExW(
     hdc: HDC,
     lplogfont: LPLOGFONTW,
@@ -625,6 +633,26 @@ pub unsafe fn GetKeyState(nvirtkey: i32) -> SHORT {
 pub unsafe fn GetLastError() -> DWORD {
     windows_core::link!("kernel32.dll" "system" fn GetLastError() -> DWORD);
     unsafe { GetLastError() }
+}
+#[inline]
+pub unsafe fn GetLocaleInfoEx<P0>(
+    lplocalename: P0,
+    lctype: LCTYPE,
+    lplcdata: Option<windows_core::PWSTR>,
+    cchdata: i32,
+) -> i32
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetLocaleInfoEx(lplocalename : windows_core::PCWSTR, lctype : LCTYPE, lplcdata : windows_core::PWSTR, cchdata : i32) -> i32);
+    unsafe {
+        GetLocaleInfoEx(
+            lplocalename.param().abi(),
+            lctype,
+            lplcdata.unwrap_or(core::mem::zeroed()) as _,
+            cchdata,
+        )
+    }
 }
 #[inline]
 pub unsafe fn GetMessageW(
@@ -846,6 +874,11 @@ pub unsafe fn GlobalLock(hmem: HGLOBAL) -> LPVOID {
 pub unsafe fn GlobalUnlock(hmem: HGLOBAL) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn GlobalUnlock(hmem : HGLOBAL) -> windows_core::BOOL);
     unsafe { GlobalUnlock(hmem) }
+}
+#[inline]
+pub unsafe fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> windows_core::BOOL {
+    windows_core::link!("comctl32.dll" "system" fn InitCommonControlsEx(picce : *const INITCOMMONCONTROLSEX) -> windows_core::BOOL);
+    unsafe { InitCommonControlsEx(picce) }
 }
 #[inline]
 pub unsafe fn InvalidateRect(
@@ -1213,6 +1246,33 @@ where
             pdwtype.unwrap_or(core::mem::zeroed()) as _,
             pvdata.unwrap_or(core::mem::zeroed()) as _,
             pcbdata.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn RegLoadMUIStringW<P1, P6>(
+    hkey: HKEY,
+    pszvalue: P1,
+    pszoutbuf: Option<windows_core::PWSTR>,
+    cboutbuf: DWORD,
+    pcbdata: Option<LPDWORD>,
+    flags: DWORD,
+    pszdirectory: P6,
+) -> LSTATUS
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P6: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("advapi32.dll" "system" fn RegLoadMUIStringW(hkey : HKEY, pszvalue : windows_core::PCWSTR, pszoutbuf : windows_core::PWSTR, cboutbuf : DWORD, pcbdata : LPDWORD, flags : DWORD, pszdirectory : windows_core::PCWSTR) -> LSTATUS);
+    unsafe {
+        RegLoadMUIStringW(
+            hkey,
+            pszvalue.param().abi(),
+            pszoutbuf.unwrap_or(core::mem::zeroed()) as _,
+            cboutbuf,
+            pcbdata.unwrap_or(core::mem::zeroed()) as _,
+            flags,
+            pszdirectory.param().abi(),
         )
     }
 }
@@ -1656,6 +1716,21 @@ pub unsafe fn SystemTimeToTzSpecificLocalTime(
     windows_core::link!("kernel32.dll" "system" fn SystemTimeToTzSpecificLocalTime(lptimezoneinformation : *const TIME_ZONE_INFORMATION, lpuniversaltime : *const SYSTEMTIME, lplocaltime : LPSYSTEMTIME) -> windows_core::BOOL);
     unsafe {
         SystemTimeToTzSpecificLocalTime(
+            lptimezoneinformation.unwrap_or(core::mem::zeroed()) as _,
+            lpuniversaltime,
+            lplocaltime as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn SystemTimeToTzSpecificLocalTimeEx(
+    lptimezoneinformation: Option<*const DYNAMIC_TIME_ZONE_INFORMATION>,
+    lpuniversaltime: *const SYSTEMTIME,
+    lplocaltime: LPSYSTEMTIME,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn SystemTimeToTzSpecificLocalTimeEx(lptimezoneinformation : *const DYNAMIC_TIME_ZONE_INFORMATION, lpuniversaltime : *const SYSTEMTIME, lplocaltime : LPSYSTEMTIME) -> windows_core::BOOL);
+    unsafe {
+        SystemTimeToTzSpecificLocalTimeEx(
             lptimezoneinformation.unwrap_or(core::mem::zeroed()) as _,
             lpuniversaltime,
             lplocaltime as _,
@@ -2336,6 +2411,24 @@ pub const DWRITE_WORD_WRAPPING_NO_WRAP: DWRITE_WORD_WRAPPING = 1;
 pub const DWRITE_WORD_WRAPPING_WRAP: DWRITE_WORD_WRAPPING = 0;
 pub type DXGI_FORMAT = i32;
 pub const DXGI_FORMAT_B8G8R8A8_UNORM: DXGI_FORMAT = 87;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DYNAMIC_TIME_ZONE_INFORMATION {
+    pub Bias: LONG,
+    pub StandardName: [WCHAR; 32],
+    pub StandardDate: SYSTEMTIME,
+    pub StandardBias: LONG,
+    pub DaylightName: [WCHAR; 32],
+    pub DaylightDate: SYSTEMTIME,
+    pub DaylightBias: LONG,
+    pub TimeZoneKeyName: [WCHAR; 128],
+    pub DynamicDaylightTimeDisabled: BOOLEAN,
+}
+impl Default for DYNAMIC_TIME_ZONE_INFORMATION {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 pub const EC_LEFTMARGIN: i32 = 1;
 pub const EC_RIGHTMARGIN: i32 = 2;
 pub const EM_LIMITTEXT: i32 = 197;
@@ -2349,6 +2442,7 @@ pub const ERROR_ALREADY_EXISTS: i32 = 183;
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 pub const ERROR_MORE_DATA: i32 = 234;
 pub const ERROR_PATH_NOT_FOUND: i32 = 3;
+pub const ERROR_SUCCESS: i32 = 0;
 pub const ES_AUTOHSCROLL: i32 = 128;
 pub const ES_AUTOVSCROLL: i32 = 64;
 pub const ES_MULTILINE: i32 = 4;
@@ -2537,6 +2631,7 @@ pub const HWND_TOPMOST: HWND = -1 as _;
 pub struct HWND__ {
     pub unused: i32,
 }
+pub const ICC_WIN95_CLASSES: i32 = 255;
 windows_core::imp::define_interface!(
     ID2D1Brush,
     ID2D1Brush_Vtbl,
@@ -4515,6 +4610,12 @@ impl IInvokeProvider_Vtbl {
 }
 impl windows_core::RuntimeName for IInvokeProvider {}
 pub const IMAGE_ICON: i32 = 1;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct INITCOMMONCONTROLSEX {
+    pub dwSize: DWORD,
+    pub dwICC: DWORD,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct INPUT {
@@ -6599,6 +6700,55 @@ pub struct LARGE_INTEGER_1 {
     pub LowPart: DWORD,
     pub HighPart: LONG,
 }
+pub type LCTYPE = u32;
+pub const LOCALE_RETURN_GENITIVE_NAMES: i32 = 268435456;
+pub const LOCALE_S1159: i32 = 40;
+pub const LOCALE_S2359: i32 = 41;
+pub const LOCALE_SABBREVDAYNAME1: i32 = 49;
+pub const LOCALE_SABBREVDAYNAME2: i32 = 50;
+pub const LOCALE_SABBREVDAYNAME3: i32 = 51;
+pub const LOCALE_SABBREVDAYNAME4: i32 = 52;
+pub const LOCALE_SABBREVDAYNAME5: i32 = 53;
+pub const LOCALE_SABBREVDAYNAME6: i32 = 54;
+pub const LOCALE_SABBREVDAYNAME7: i32 = 55;
+pub const LOCALE_SABBREVMONTHNAME1: i32 = 68;
+pub const LOCALE_SABBREVMONTHNAME10: i32 = 77;
+pub const LOCALE_SABBREVMONTHNAME11: i32 = 78;
+pub const LOCALE_SABBREVMONTHNAME12: i32 = 79;
+pub const LOCALE_SABBREVMONTHNAME2: i32 = 69;
+pub const LOCALE_SABBREVMONTHNAME3: i32 = 70;
+pub const LOCALE_SABBREVMONTHNAME4: i32 = 71;
+pub const LOCALE_SABBREVMONTHNAME5: i32 = 72;
+pub const LOCALE_SABBREVMONTHNAME6: i32 = 73;
+pub const LOCALE_SABBREVMONTHNAME7: i32 = 74;
+pub const LOCALE_SABBREVMONTHNAME8: i32 = 75;
+pub const LOCALE_SABBREVMONTHNAME9: i32 = 76;
+pub const LOCALE_SDAYNAME1: i32 = 42;
+pub const LOCALE_SDAYNAME2: i32 = 43;
+pub const LOCALE_SDAYNAME3: i32 = 44;
+pub const LOCALE_SDAYNAME4: i32 = 45;
+pub const LOCALE_SDAYNAME5: i32 = 46;
+pub const LOCALE_SDAYNAME6: i32 = 47;
+pub const LOCALE_SDAYNAME7: i32 = 48;
+pub const LOCALE_SMONTHNAME1: i32 = 56;
+pub const LOCALE_SMONTHNAME10: i32 = 65;
+pub const LOCALE_SMONTHNAME11: i32 = 66;
+pub const LOCALE_SMONTHNAME12: i32 = 67;
+pub const LOCALE_SMONTHNAME2: i32 = 57;
+pub const LOCALE_SMONTHNAME3: i32 = 58;
+pub const LOCALE_SMONTHNAME4: i32 = 59;
+pub const LOCALE_SMONTHNAME5: i32 = 60;
+pub const LOCALE_SMONTHNAME6: i32 = 61;
+pub const LOCALE_SMONTHNAME7: i32 = 62;
+pub const LOCALE_SMONTHNAME8: i32 = 63;
+pub const LOCALE_SMONTHNAME9: i32 = 64;
+pub const LOCALE_SSHORTESTDAYNAME1: i32 = 96;
+pub const LOCALE_SSHORTESTDAYNAME2: i32 = 97;
+pub const LOCALE_SSHORTESTDAYNAME3: i32 = 98;
+pub const LOCALE_SSHORTESTDAYNAME4: i32 = 99;
+pub const LOCALE_SSHORTESTDAYNAME5: i32 = 100;
+pub const LOCALE_SSHORTESTDAYNAME6: i32 = 101;
+pub const LOCALE_SSHORTESTDAYNAME7: i32 = 102;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LOGFONTW {
@@ -6737,6 +6887,33 @@ pub const NIN_BALLOONSHOW: i32 = 1026;
 pub const NIN_POPUPCLOSE: i32 = 1031;
 pub const NIN_POPUPOPEN: i32 = 1030;
 pub const NIN_SELECT: i32 = 1024;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NMHDR {
+    pub hwndFrom: HWND,
+    pub idFrom: UINT_PTR,
+    pub code: UINT,
+}
+impl Default for NMHDR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NMTTDISPINFOW {
+    pub hdr: NMHDR,
+    pub lpszText: windows_core::PWSTR,
+    pub szText: [WCHAR; 80],
+    pub hinst: HINSTANCE,
+    pub uFlags: UINT,
+    pub lParam: LPARAM,
+}
+impl Default for NMTTDISPINFOW {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NONCLIENTMETRICSW {
@@ -6994,6 +7171,7 @@ pub const PBT_APMRESUMESUSPEND: i32 = 7;
 pub const PBT_APMSUSPEND: i32 = 4;
 pub type PDWORD = *mut u32;
 pub type PDWORD_PTR = *mut ULONG_PTR;
+pub type PDYNAMIC_TIME_ZONE_INFORMATION = *mut DYNAMIC_TIME_ZONE_INFORMATION;
 pub type PHANDLE = *mut *mut core::ffi::c_void;
 pub type PHKEY = *mut *mut HKEY__;
 pub type PIO_STATUS_BLOCK = *mut IO_STATUS_BLOCK;
@@ -7256,6 +7434,7 @@ pub const TOKEN_QUERY: i32 = 8;
 pub struct TOKEN_USER {
     pub User: SID_AND_ATTRIBUTES,
 }
+pub const TOOLTIPS_CLASSW: windows_core::PCWSTR = windows_core::w!("tooltips_class32");
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TPMPARAMS {
@@ -7274,6 +7453,35 @@ pub struct TRACKMOUSEEVENT {
     pub dwHoverTime: DWORD,
 }
 impl Default for TRACKMOUSEEVENT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const TTF_SUBCLASS: i32 = 16;
+pub const TTM_ADDTOOLW: i32 = 1074;
+pub const TTM_NEWTOOLRECTW: i32 = 1076;
+pub const TTM_POP: i32 = 1052;
+pub const TTM_SETMAXTIPWIDTH: i32 = 1048;
+pub const TTM_UPDATE: i32 = 1053;
+pub const TTN_GETDISPINFOW: u32 = 4294966766;
+pub const TTN_POP: u32 = 4294966774;
+pub const TTN_SHOW: u32 = 4294966775;
+pub const TTS_ALWAYSTIP: i32 = 1;
+pub const TTS_NOPREFIX: i32 = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TTTOOLINFOW {
+    pub cbSize: UINT,
+    pub uFlags: UINT,
+    pub hwnd: HWND,
+    pub uId: UINT_PTR,
+    pub rect: RECT,
+    pub hinst: HINSTANCE,
+    pub lpszText: windows_core::PWSTR,
+    pub lParam: LPARAM,
+    pub lpReserved: *mut core::ffi::c_void,
+}
+impl Default for TTTOOLINFOW {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
@@ -7433,6 +7641,7 @@ pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_MOUSEWHEEL: i32 = 522;
 pub const WM_MOVE: i32 = 3;
 pub const WM_NCLBUTTONDOWN: i32 = 161;
+pub const WM_NOTIFY: i32 = 78;
 pub const WM_NULL: i32 = 0;
 pub const WM_PAINT: i32 = 15;
 pub const WM_POWERBROADCAST: i32 = 536;

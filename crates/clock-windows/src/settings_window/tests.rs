@@ -18,18 +18,21 @@ use crate::{
     render::scale_dip,
     runtime::Diagnostics,
     settings_model::{
-        ApplyHost, FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction,
+        ApplyHost, ApplyOutcome, FitProblem, FitQuery, LayoutCheck, SettingsController,
+        StartupAction, UNKNOWN_ZONE_MESSAGE,
     },
     startup::{Stale, StartupError, StartupState},
     support::{ClipboardError, Environment},
     template_protocol::Links,
     templates::SavedTemplate,
     theme::{Rgb, SystemAppearance},
+    time_zone::Zone,
     ui::ClientRect,
 };
+use clock_core::Names;
 use clock_core::{
     BuiltInTheme, CalendarOptions, CalendarTheme, CalendarView, CompiledFormat, FontColor,
-    ShellGeneration, TextStyle, ThemeFileName, ValidatedPreferences,
+    ShellGeneration, TextStyle, ThemeFileName, Times, ValidatedPreferences,
     design::{SharedCalendar, SharedDesign, SharedTheme},
     template::ClockTemplate,
     theme::CustomTheme,
@@ -115,6 +118,10 @@ struct FakeHost {
     themes: Option<tempfile::TempDir>,
     /// Stands for a themes folder that cannot be written to.
     theme_error: bool,
+    /// Windows' names.
+    date_names: Names,
+    /// The zones of this PC, with a fixed offset in minutes each.
+    zones: Vec<Zone>,
 }
 impl FakeHost {
     fn theme_folder(&mut self) -> &std::path::Path {
@@ -174,6 +181,7 @@ impl Default for FakeHost {
                 discovery_health: Default::default(),
                 shell_running: true,
                 discovery_pending: false,
+                second_zone: Default::default(),
                 discovery_completed: 1,
             },
             checking: false,
@@ -181,10 +189,34 @@ impl Default for FakeHost {
             refuse: false,
             themes: None,
             theme_error: false,
+            date_names: crate::test_names::dutch(),
+            zones: [
+                ("UTC", "(UTC) Coordinated Universal Time", 0),
+                (
+                    "W. Europe Standard Time",
+                    "(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna",
+                    60,
+                ),
+                (
+                    "India Standard Time",
+                    "(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi",
+                    330,
+                ),
+                ("Nepal Standard Time", "(UTC+05:45) Kathmandu", 345),
+            ]
+            .map(|(key, name, offset)| Zone {
+                key: key.into(),
+                name: name.into(),
+                offset,
+            })
+            .into(),
         }
     }
 }
 impl LayoutCheck for FakeHost {
+    fn date_names(&mut self) -> Names {
+        self.date_names.clone()
+    }
     fn check(
         &mut self,
         _: &CompiledFormat,
@@ -192,7 +224,7 @@ impl LayoutCheck for FakeHost {
         _: TextStyle,
         _: Option<&str>,
         _: FitQuery,
-        _: OffsetDateTime,
+        _: Times,
     ) -> Vec<FitProblem> {
         self.checks += 1;
         self.fit.clone()
@@ -200,8 +232,16 @@ impl LayoutCheck for FakeHost {
     fn has_font(&mut self, family: &str) -> bool {
         family != "Missing Sans"
     }
+    fn second_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        let zone = self.zones.iter().find(|known| known.key == zone)?;
+        Some(at.to_offset(time::UtcOffset::from_whole_seconds(zone.offset * 60).unwrap()))
+    }
 }
 impl Host for FakeHost {
+    fn time_zones(&mut self) -> Vec<Zone> {
+        self.asked.push("time zones".into());
+        self.zones.clone()
+    }
     fn now(&mut self) -> OffsetDateTime {
         self.now
     }
@@ -478,8 +518,11 @@ fn tab_goes_through_every_control_once_and_comes_back() {
         [
             Nav(Page::Clock),
             Format,
+            WindowsNames,
             StartFrom,
             Insert(0),
+            Tooltip,
+            TooltipFormat,
             Font,
             Size,
             Bold,
@@ -527,7 +570,7 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     w.key(Key::End);
     assert_eq!(w.view.focus, Id::More);
     w.key(Key::Tab);
-    assert_eq!(w.view.focus, Id::Font, "the parts are one stop");
+    assert_eq!(w.view.focus, Id::Tooltip, "the parts are one stop");
     w.key_with(Key::Tab, SHIFT);
     assert_eq!(w.view.focus, Id::More, "which Tab comes back to");
 
@@ -577,6 +620,12 @@ fn states() -> Vec<(&'static str, Window)> {
     let mut w = Window::new();
     w.set(Id::Link, &design(colors_called("Ocean")).share_link());
     all.push(("clock link", w));
+    let mut w = Window::new();
+    w.click(Id::Tooltip);
+    all.push(("clock without a tooltip", w));
+    let mut w = Window::new();
+    w.set(Id::Format, "%A %{%A%}");
+    all.push(("clock with a second zone", w));
     all.push(("position", Window::at(Page::Position)));
     let mut w = Window::at(Page::Position);
     w.click(Id::SecondClock);
@@ -1815,4 +1864,210 @@ fn the_startup_status_names_the_controls_this_window_has() {
         assert!(!text.contains("checkbox"), "{text}");
         assert!(!text.contains("startup entry to "), "{text}");
     }
+}
+
+#[test]
+fn the_names_switch_shows_in_the_preview_and_the_token_list() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%A");
+    assert_eq!(w.data().preview.lines, ["Sunday"]);
+    w.click(Id::WindowsNames);
+    assert!(w.clock().windows_names);
+    assert_eq!(w.data().preview.lines, ["zondag"]);
+    w.click(Id::More);
+    let popup = format!("{:?}", w.view.popup.as_ref().unwrap());
+    assert!(popup.contains("maandag"), "{popup}");
+    w.key(Key::Escape);
+
+    // The regional format changes while the window is open.
+    w.host.date_names = Names::default();
+    w.session.runtime_changed(&mut w.host);
+    assert_eq!(w.data().preview.lines, ["Sunday"]);
+
+    w.click(Id::Apply);
+    assert!(w.host.applied.last().unwrap().windows_date_names());
+    w.click(Id::Reset);
+    assert!(!w.clock().windows_names);
+}
+
+#[test]
+fn the_tooltip_switch_shows_its_format_which_is_checked() {
+    let mut w = Window::new();
+    assert!(w.clock().tooltip, "on by default");
+    assert_eq!(w.clock().tooltip_format, clock_core::TOOLTIP_FORMAT);
+    w.set(Id::TooltipFormat, "%Q");
+    assert!(w.clock().tooltip_message.contains("%Q"));
+    assert!(w.scene().widget(Id::TooltipMessage).is_some());
+    assert!(w.clock().format_message.is_empty());
+
+    w.click(Id::Tooltip);
+    assert!(!w.clock().tooltip);
+    assert!(w.scene().widget(Id::TooltipFormat).is_none());
+    assert!(w.clock().tooltip_message.is_empty());
+
+    w.click(Id::Tooltip);
+    w.set(Id::TooltipFormat, "%Y");
+    w.click(Id::Apply);
+    let applied = w.host.applied.last().unwrap();
+    assert_eq!(applied.tooltip_format_source(), "%Y");
+}
+
+#[test]
+fn the_names_switch_is_offered_only_while_something_writes_names() {
+    let mut w = Window::new();
+    let offered = |w: &mut Window| w.scene().widget(Id::WindowsNames).is_some();
+    w.set(Id::Format, "%H:%M");
+    assert!(offered(&mut w), "the tooltip writes them");
+    w.click(Id::WindowsNames);
+    w.click(Id::Tooltip);
+    assert!(!offered(&mut w));
+    assert!(w.clock().windows_names, "the choice is kept");
+
+    // Typing a token does not make the row come and go.
+    w.set(Id::Format, "%A");
+    assert!(offered(&mut w));
+    w.set(Id::Format, "%A %");
+    assert!(offered(&mut w));
+    w.set(Id::Format, "%H");
+    assert!(!offered(&mut w));
+    w.set(Id::Format, "%H %");
+    assert!(!offered(&mut w));
+
+    // The ElevenClock calendar writes them too.
+    w.show(Page::Calendar);
+    w.choose(Id::Click, 1);
+    w.show(Page::Clock);
+    assert!(offered(&mut w));
+}
+
+#[test]
+fn a_tooltip_format_without_names_does_not_offer_the_switch() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%H:%M");
+    w.set(Id::TooltipFormat, "%d/%m/%Y");
+    assert!(w.scene().widget(Id::WindowsNames).is_none());
+    w.set(Id::TooltipFormat, "%d %B");
+    assert!(w.scene().widget(Id::WindowsNames).is_some());
+}
+
+#[test]
+fn focus_and_tab_order_follow_the_names_switch() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%H:%M");
+    let scene = w.scene();
+    w.view.set_focus(&scene, Id::WindowsNames);
+    w.set(Id::TooltipFormat, "%d");
+    let scene = w.scene();
+    w.view.settle(&scene);
+    assert_eq!(w.view.focus, Id::StartFrom);
+    assert!(!w.view.tab_stops(&scene).contains(&Id::WindowsNames));
+
+    // It comes and goes without taking the focus from the editor.
+    w.view.set_focus(&scene, Id::Format);
+    for format in ["%A", "%H"] {
+        w.set(Id::Format, format);
+        let scene = w.scene();
+        w.view.settle(&scene);
+        assert_eq!(w.view.focus, Id::Format);
+    }
+}
+
+#[test]
+fn the_zone_picker_shows_only_while_a_part_asks_for_it() {
+    let mut w = Window::new();
+    assert!(w.scene().widget(Id::SecondZone).is_none());
+    assert!(!w.host.asked.iter().any(|asked| asked == "time zones"));
+
+    w.set(Id::Format, "%H:%M %{%H:%M%}");
+    assert!(w.scene().widget(Id::SecondZone).is_some());
+    assert_eq!(w.clock().zone, "Choose a time zone");
+    // Typing does not make the row come and go.
+    w.set(Id::Format, "%H:%M %{%H:%M");
+    assert!(w.scene().widget(Id::SecondZone).is_some());
+    w.set(Id::Format, "%H:%M");
+    assert!(w.scene().widget(Id::SecondZone).is_none());
+
+    w.set(Id::TooltipFormat, "%{%A%}");
+    assert!(w.scene().widget(Id::SecondZone).is_some());
+    w.click(Id::Tooltip);
+    assert!(w.scene().widget(Id::SecondZone).is_none());
+}
+
+#[test]
+fn apply_asks_for_a_zone_and_takes_the_one_chosen_with_the_keyboard() {
+    let mut w = Window::new();
+    w.set(Id::Format, "%H:%M / %{%H:%M%}");
+    assert_eq!(
+        w.clock().zone_message,
+        "Choose a time zone for the part between %{ and %}."
+    );
+    assert!(w.clock().zone_error);
+    assert_eq!(w.session.preview_clock().unwrap().lines, ["16:42 / --:--"]);
+    w.click(Id::Apply);
+    assert!(w.host.applied.is_empty());
+    assert_eq!(w.view.focus, Id::SecondZone);
+
+    // The letters of a city lead to it, although each name starts with its offset.
+    for letter in "kol".chars() {
+        w.key(Key::Char(letter));
+    }
+    assert_eq!(
+        w.clock().zone,
+        "(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi"
+    );
+    assert!(w.clock().zone_message.is_empty());
+    assert_eq!(w.session.preview_clock().unwrap().lines, ["16:42 / 21:12"]);
+    w.key(Key::Down);
+    assert_eq!(w.clock().zone, "(UTC+05:45) Kathmandu");
+    w.click(Id::Apply);
+    let applied = w.host.applied.last().unwrap();
+    assert_eq!(applied.second_zone(), Some("Nepal Standard Time"));
+
+    // A choice that nothing shows any more is kept, until Reset.
+    w.set(Id::Format, "%H:%M");
+    w.click(Id::Apply);
+    let applied = w.host.applied.last().unwrap();
+    assert_eq!(applied.second_zone(), Some("Nepal Standard Time"));
+    w.click(Id::Reset);
+    w.click(Id::Apply);
+    assert_eq!(w.host.applied.last().unwrap().second_zone(), None);
+}
+
+#[test]
+fn a_saved_zone_this_pc_lacks_is_explained_and_kept() {
+    let mut saved = controller();
+    saved.set_format("%{%H:%M%}");
+    saved.set_second_zone("India Standard Time");
+    let now = FakeHost::default().now;
+    assert!(matches!(
+        saved.apply(&mut FakeHost::default(), now, false),
+        ApplyOutcome::Applied(_)
+    ));
+    let mut host = FakeHost::default();
+    host.zones.retain(|zone| zone.key != "India Standard Time");
+    let mut w = Window::with(host, saved);
+
+    assert_eq!(w.clock().zone, "India Standard Time (not on this PC)");
+    assert_eq!(w.clock().zone_message, UNKNOWN_ZONE_MESSAGE);
+    assert!(!w.clock().zone_error);
+    assert_eq!(w.session.preview_clock().unwrap().lines, ["--:--"]);
+    // Something else can be changed without losing it.
+    w.click(Id::Bold);
+    w.click(Id::Apply);
+    let applied = w.host.applied.last().unwrap();
+    assert_eq!(applied.second_zone(), Some("India Standard Time"));
+}
+
+#[test]
+fn a_shared_link_brings_the_part_and_asks_for_a_zone() {
+    let link = ClockTemplate::new("%H:%M %{%H:%M%}", 11)
+        .unwrap()
+        .share_link();
+    let mut w = Window::new();
+    w.set(Id::Link, &link);
+    w.click(Id::Review);
+    assert_eq!(w.clock().format, "%H:%M %{%H:%M%}");
+    assert!(w.clock().zone_error);
+    w.click(Id::Apply);
+    assert!(w.host.applied.is_empty());
 }

@@ -183,13 +183,13 @@ function Test-Keyboard {
         $before = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
         $order = @(Get-TabOrder)
         $context.observed.tabOrder = $order
-        foreach ($expected in 'Format', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
+        foreach ($expected in 'Format', 'Use day and month names from Windows', 'Start from a preset', 'Insert hour', 'Show a tooltip', 'Tooltip format', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
             Assert-Check "Tab reaches $expected" ($order -contains $expected) ($order -join ' > ')
         }
         Assert-ExitLast $window $order 'Clock'
         Assert-Check 'a color that is off has no swatch' (!(Get-SwatchName $window))
         $at = [array]::IndexOf($order, 'Format')
-        Assert-Check 'Tab leaves the format editor' ($at -ge 0 -and $order[($at + 1) % $order.Count] -eq 'Start from a preset') ($order -join ' > ')
+        Assert-Check 'Tab leaves the format editor' ($at -ge 0 -and $order[($at + 1) % $order.Count] -eq 'Use day and month names from Windows') ($order -join ' > ')
         $after = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
         Assert-Check 'Tab changes no field' (($before -join '|') -eq ($after -join '|') -and !(Get-Element $window 'Apply').Current.IsEnabled) ($after -join '|')
         Press 'Shift+Tab'
@@ -457,6 +457,80 @@ function Test-Saving {
     } finally { Stop-Settings $window }
 }
 
+# Dutch is read by name, so that the runner's own regional format does not matter.
+function Test-Names {
+    $window = Start-Settings @('--format', '%A\n%d %b', '--region', 'nl-NL')
+    try {
+        $names = 'Use day and month names from Windows'
+        Assert-Check 'the preview starts in English' (@(Find-Text $window 'Preview: *day*').Count -gt 0)
+        Click-Element $window $names
+        $dutch = '^Preview: (maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag), \d\d \p{Ll}+\.?$'
+        Wait-Ui { @(@(Find-Text $window 'Preview: *') -match $dutch).Count -gt 0 } 'the Dutch preview'
+        Assert-Check 'the preview shows the names of Windows' $true (@(Find-Text $window 'Preview: *') -join ' | ')
+        Capture $window 'regional-names' | Out-Null
+        $applied = Invoke-Apply $window
+        Assert-Check 'the switch is applied' ($applied -like '* names=true *') $applied
+        Assert-Check 'the tooltip is on with the full date' ($applied -clike '* tooltip=true tooltip_format=%A %-d %B %Y') $applied
+        Set-EditText $window 'Tooltip format' '%d %B'
+        $applied = Invoke-Apply $window
+        Assert-Check 'the tooltip format is applied' ($applied -clike '* tooltip=true tooltip_format=%d %B') $applied
+        Click-Element $window 'Show a tooltip'
+        Assert-Check 'an off tooltip has no format field' (![SettingsUi]::IsWindowVisible((Get-Edit $window 'Tooltip format')))
+        $applied = Invoke-Apply $window
+        Assert-Check 'turning the tooltip off is applied' ($applied -like '* tooltip=false *') $applied
+        Set-EditText $window 'Format' '%H:%M'
+        Wait-Ui { !(Find-Element $window $names) } 'the names switch to go when nothing writes names'
+        $applied = Invoke-Apply $window
+        Assert-Check 'a hidden names switch keeps its choice' ($applied -like '* names=true *') $applied
+        Set-EditText $window 'Format' '%A'
+        Wait-Ui { Find-Element $window $names } 'the names switch to come back'
+        Press 'Escape'
+        Assert-Closed $window 'Escape with Windows names'
+    } finally { Stop-Settings $window }
+}
+
+# The zones are those of this Windows, chosen by typing a city.
+function Test-Zone {
+    $window = Start-Settings @('--format', '%H:%M')
+    try {
+        $picker = 'Second time zone'
+        $missing = 'Choose a time zone for the part between %{ and %}.'
+        Assert-Check 'no zone is asked for without a second time' (!(Find-Element $window $picker))
+        Set-EditText $window 'Format' '%H:%M / '
+        Click-Element $window 'More parts'
+        Press 'End'
+        Press 'Enter'
+        $format = Get-Field $window 'Format'
+        Assert-Check 'More parts inserts a second time' ($format -ceq '%H:%M / %{%H:%M%}') $format
+        Wait-Ui { Find-Element $window $picker } 'the zone list'
+        $count = @(Get-Applied $window).Count
+        Press 'Alt+A'
+        Wait-Text $window $missing 'the question for a zone'
+        Assert-Check 'a second time without a zone is not applied and the keyboard goes to the zone' `
+            (@(Get-Applied $window).Count -eq $count -and (Get-Focused) -eq $picker) (Get-Focused)
+        Capture $window 'second-zone-refused' | Out-Null
+        Click-Element $window $picker
+        # Lists listen to keys, not to the characters that Type-Text sends.
+        foreach ($letter in 'Chennai'.ToCharArray()) { Press "$letter" }
+        Press 'Enter'
+        $chosen = Get-Value $window $picker
+        Assert-Check 'typing a city chooses its zone' ($chosen -like '(UTC+05:30) *Chennai*') $chosen
+        Capture $window 'second-zone' | Out-Null
+        $applied = Invoke-Apply $window
+        Assert-Check 'the zone is applied by its key' ($applied -clike '* zone=India Standard Time tooltip=true *') $applied
+        Set-EditText $window 'Format' '%H:%M'
+        Wait-Ui { !(Find-Element $window $picker) } 'the zone list to go without a second time'
+        $applied = Invoke-Apply $window
+        Assert-Check 'a hidden zone list keeps its choice' ($applied -clike '* zone=India Standard Time *') $applied
+        Set-EditText $window 'Tooltip format' '%{%H:%M%}'
+        Wait-Ui { Find-Element $window $picker } 'the zone list for the tooltip'
+        $kept = Get-Value $window $picker
+        Assert-Check 'the tooltip shares the zone' ($kept -ceq $chosen) $kept
+        Press 'Escape'
+        Assert-Closed $window 'Escape with a second time zone'
+    } finally { Stop-Settings $window }
+}
+
 function Test-Position {
     $window = Start-Settings @('--page', 'position')
     try {
@@ -526,7 +600,7 @@ function Test-General {
         Assert-Reported $window 'open ReleaseNotes' "What's new opens the notes"
         Click-Element $window 'Check for updates automatically'
         $applied = Invoke-Apply $window
-        Assert-Check 'the update choice is applied' ($applied -like '*updates=true') $applied
+        Assert-Check 'the update choice is applied' ($applied -like '* updates=true *') $applied
         Press 'Escape'
         Assert-Closed $window 'Escape on General'
     } finally { Stop-Settings $window }
@@ -746,7 +820,7 @@ function Test-Scaling {
 
 # Measured first, on the desktop as it was found. Each part runs even if one
 # before it failed.
-foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
+foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Names', 'Test-Zone', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
     try { & $part } catch {
         $context.failed += "$part stopped: $_"
         Write-Host "::error::$part stopped: $_`n$($_.ScriptStackTrace)"

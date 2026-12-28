@@ -131,8 +131,26 @@ pub enum OverlayState {
     Visible,
 }
 
-/// Value-only inputs; each time event carries one OS-local snapshot for all clocks.
-/// PreferencesApplied carries the committed, validated preferences. Theme revisions
+/// One instant as the platform reads it. The second zone's snapshot is the same
+/// instant with that zone's offset at it; `None` while no zone is in use or the
+/// platform cannot tell its time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Times {
+    pub local: OffsetDateTime,
+    pub second: Option<OffsetDateTime>,
+}
+impl From<OffsetDateTime> for Times {
+    fn from(local: OffsetDateTime) -> Self {
+        Self {
+            local,
+            second: None,
+        }
+    }
+}
+
+/// Value-only inputs; each time event carries one OS-local reading for all clocks.
+/// PreferencesApplied carries the committed, validated preferences, and a new
+/// reading when they need another second zone than before. Theme revisions
 /// identify resolved platform appearance changes, including high contrast.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -145,8 +163,8 @@ pub enum Event {
         key: TaskbarKey,
         visibility: TaskbarVisibility,
     },
-    Tick(OffsetDateTime),
-    TimeChanged(OffsetDateTime),
+    Tick(Times),
+    TimeChanged(Times),
     FullscreenChanged {
         key: TaskbarKey,
         fullscreen: bool,
@@ -154,7 +172,7 @@ pub enum Event {
     ThemeChanged {
         revision: u64,
     },
-    PreferencesApplied(crate::ValidatedPreferences),
+    PreferencesApplied(crate::ValidatedPreferences, Option<Times>),
     ExplorerLost,
     SessionLocked,
     SessionUnlocked,

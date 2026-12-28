@@ -37,11 +37,13 @@ use crate::{
         protocol::Inspection,
     },
     theme::{AppearanceTracker, SystemAppearance, TaskbarColors, needs_sample},
+    time_zone::Zone,
 };
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy,
-    Effect, Event, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration, State,
-    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
+    Effect, Event, HiddenReason, Monitors, Names, OverlayState, PhysicalRect, ShellGeneration,
+    State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, Times, ValidatedPreferences,
+    reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -265,6 +267,8 @@ pub use shell::{Observation, Placement};
 pub mod native;
 #[cfg(windows)]
 pub(crate) mod overlay_window;
+#[cfg(windows)]
+pub(crate) mod tooltip;
 
 /// Trailing-edge settle window: display changes arrive as several messages, and
 /// each discovery costs a helper process, so one refresh serves the whole burst.
@@ -388,6 +392,28 @@ pub trait Platform {
     /// One fresh OS-local snapshot (zone and DST resolved by the OS).
     fn local_now(&mut self) -> OffsetDateTime;
     fn system_appearance(&mut self) -> SystemAppearance;
+    /// Read the names of the user's regional format; English where they cannot
+    /// be read.
+    fn date_names(&mut self) -> Names {
+        Names::default()
+    }
+    /// The zone of the clock and its tooltip, with its rules read afresh; `None`
+    /// while neither has a part for it. False if this PC does not have the zone.
+    fn set_second_zone(&mut self, _zone: Option<&str>) -> bool {
+        false
+    }
+    /// The instant `at` in that zone, from the rules already read.
+    fn second_time(&mut self, _at: OffsetDateTime) -> Option<OffsetDateTime> {
+        None
+    }
+    /// The instant `at` in any zone, for Settings.
+    fn zone_time(&mut self, _zone: &str, _at: OffsetDateTime) -> Option<OffsetDateTime> {
+        None
+    }
+    /// The zones Windows knows, in its order.
+    fn time_zones(&mut self) -> Vec<Zone> {
+        Vec::new()
+    }
     /// Re-read the system UI font; true if it changed.
     fn refresh_fonts(&mut self) -> bool;
     /// Apply the user's font family override (`None` = system font).
@@ -396,6 +422,9 @@ pub trait Platform {
     }
     /// Tell the clock what a click does, for its screen-reader help text.
     fn set_click_action(&mut self, _action: &ClickAction) {}
+    /// What hovering over a clock shows, with the clock's names; `None` for no
+    /// tooltip.
+    fn set_tooltip(&mut self, _format: Option<&CompiledFormat>) {}
     /// What the discovery helpers did so far, for diagnostics.
     fn discovery_health(&self) -> Health {
         Health::default()
@@ -598,6 +627,20 @@ pub struct Diagnostics {
     pub discovery_pending: bool,
     /// Discovery results processed so far; Support uses it to see a new answer.
     pub discovery_completed: u64,
+    pub second_zone: SecondZone,
+}
+
+/// The second time zone, without saying which.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SecondZone {
+    /// Neither the clock nor its tooltip has a part for it.
+    #[default]
+    Unused,
+    Used,
+    /// A part asks for it, and none is saved.
+    Missing,
+    /// The saved zone is not on this PC.
+    Unknown,
 }
 
 /// The last state written to the log, so that only changes are logged.
@@ -662,7 +705,14 @@ pub struct Runtime<P: Platform> {
     /// Each taskbar's color.
     matching: Matching,
     worst_case: WorstCase,
+    /// Whether this PC has the second zone in use; true when none is.
+    second_zone_known: bool,
     fit_cache: Option<FitCache>,
+    /// Windows' names as last read; `None` until something asks for them, and
+    /// again once the regional format has changed.
+    windows_names: Option<Names>,
+    /// Counts those changes, for an open Settings window.
+    region_revision: u64,
     shell: Option<ShellIdentity>,
     snapshots: BTreeMap<u64, TaskbarSnapshot>,
     last_seen: Vec<TaskbarDiagnostic>,
@@ -772,7 +822,21 @@ impl<P: Platform> Runtime<P> {
         // A saved family override must reach the renderer before the first paint.
         platform.set_font_family(preferences.font_family());
         platform.set_click_action(preferences.click_action());
+        let windows_names = preferences
+            .windows_date_names()
+            .then(|| platform.date_names());
+        let preferences = match &windows_names {
+            Some(names) => preferences.with_names(names.clone()),
+            None => preferences,
+        };
+        platform.set_tooltip(preferences.tooltip());
+        let zone = preferences.zone_in_use();
+        let second_zone_known = platform.set_second_zone(zone) || zone.is_none();
+        log_zone(second_zone_known);
         Self {
+            second_zone_known,
+            windows_names,
+            region_revision: 0,
             worst_case: WorstCase::for_format(preferences.format()),
             platform,
             placed: BTreeMap::new(),
@@ -821,7 +885,7 @@ impl<P: Platform> Runtime<P> {
         self.shell = self.platform.shell_identity();
         self.platform.shell_changed(self.shell);
         self.platform.restore_tray();
-        let now = self.platform.local_now();
+        let now = self.now();
         self.dispatch(Event::Tick(now));
         self.dispatch(Event::TopologyChanged);
         self.rearm_poll();
@@ -874,7 +938,7 @@ impl<P: Platform> Runtime<P> {
         match input {
             Input::Signal(signal) => self.signal(signal),
             Input::Timer => {
-                let now = self.platform.local_now();
+                let now = self.now();
                 self.dispatch(Event::Tick(now));
             }
             Input::Poll => {
@@ -883,19 +947,7 @@ impl<P: Platform> Runtime<P> {
             }
             Input::Discovery(report) => self.discovery(report),
             Input::Action(action) => self.action(action),
-            Input::Preferences(preferences) => {
-                if self.state().preferences().format_source() != preferences.format_source() {
-                    self.worst_case = WorstCase::for_format(preferences.format());
-                }
-                if self.state().preferences().font_family() != preferences.font_family() {
-                    self.platform.set_font_family(preferences.font_family());
-                }
-                if self.state().preferences().click_action() != preferences.click_action() {
-                    self.platform.set_click_action(preferences.click_action());
-                }
-                self.dispatch(Event::PreferencesApplied(preferences));
-                self.reconcile_placement();
-            }
+            Input::Preferences(preferences) => self.apply_preferences(preferences),
             Input::PopupClosed(cause) => self.popup_closed(cause),
             Input::Quit => self.quit(),
         }
@@ -904,6 +956,84 @@ impl<P: Platform> Runtime<P> {
         }
         self.sync_overlay_failures();
         self.log_transitions();
+    }
+
+    /// Windows' names, read if they have not been since the last change of the
+    /// regional format.
+    pub fn windows_date_names(&mut self) -> Names {
+        self.windows_names
+            .get_or_insert_with(|| self.platform.date_names())
+            .clone()
+    }
+
+    /// How often the regional format has changed since the start.
+    pub fn region_revision(&self) -> u64 {
+        self.region_revision
+    }
+
+    /// Run on `preferences`, with Windows' names where they ask for them.
+    fn apply_preferences(&mut self, preferences: ValidatedPreferences) {
+        let preferences = if preferences.windows_date_names() {
+            let names = self.windows_date_names();
+            preferences.with_names(names)
+        } else {
+            preferences.with_names(Names::default())
+        };
+        let current = self.state().preferences();
+        if current.format() != preferences.format() {
+            self.worst_case = WorstCase::for_format(preferences.format());
+        }
+        if self.state().preferences().font_family() != preferences.font_family() {
+            self.platform.set_font_family(preferences.font_family());
+        }
+        if self.state().preferences().click_action() != preferences.click_action() {
+            self.platform.set_click_action(preferences.click_action());
+        }
+        if self.state().preferences().tooltip() != preferences.tooltip() {
+            self.platform.set_tooltip(preferences.tooltip());
+        }
+        // Another zone needs its rules and a reading before it is painted.
+        let zone = preferences.zone_in_use();
+        let time = (self.state().preferences().zone_in_use() != zone).then(|| {
+            self.second_zone_known = self.platform.set_second_zone(zone) || zone.is_none();
+            log_zone(self.second_zone_known);
+            let local = self.platform.local_now();
+            Times {
+                local,
+                second: zone.and_then(|_| self.platform.second_time(local)),
+            }
+        });
+        self.dispatch(Event::PreferencesApplied(preferences, time));
+        self.reconcile_placement();
+    }
+
+    /// One reading of the local time and, if anything shows it, of the second
+    /// zone at that instant.
+    pub fn now(&mut self) -> Times {
+        let local = self.platform.local_now();
+        let used = self.state().preferences().zone_in_use().is_some();
+        Times {
+            local,
+            second: used.then(|| self.platform.second_time(local)).flatten(),
+        }
+    }
+
+    /// The system time or zone settings changed: read the zone's rules again.
+    fn reload_zone(&mut self) {
+        let Some(zone) = self.state().preferences().zone_in_use().map(str::to_owned) else {
+            return;
+        };
+        self.second_zone_known = self.platform.set_second_zone(Some(&zone));
+        log_zone(self.second_zone_known);
+    }
+
+    /// Forget the names, and read them again only if the clock writes them.
+    fn region_changed(&mut self) {
+        self.windows_names = None;
+        self.region_revision = self.region_revision.wrapping_add(1);
+        if self.state().preferences().windows_date_names() {
+            self.apply_preferences(self.state().preferences().clone());
+        }
     }
 
     /// Reconcile failures from native upkeep before diagnostics or another action.
@@ -1131,7 +1261,17 @@ impl<P: Platform> Runtime<P> {
     pub fn diagnostics(&self) -> Diagnostics {
         let state = self.state();
         let taskbars = self.taskbar_diagnostics();
+        let preferences = state.preferences();
+        let second_zone = match (preferences.zone_in_use(), self.second_zone_known) {
+            (Some(_), true) => SecondZone::Used,
+            (Some(_), false) => SecondZone::Unknown,
+            (None, _) if preferences.second_zone().is_none() && uses_zone(preferences) => {
+                SecondZone::Missing
+            }
+            (None, _) => SecondZone::Unused,
+        };
         Diagnostics {
+            second_zone,
             generation: state.generation(),
             paused: state.is_paused(),
             last_seen: if taskbars.is_empty() {
@@ -1210,6 +1350,9 @@ impl<P: Platform> Runtime<P> {
             Signal::TopologyChanged => {
                 self.announce_backdrop();
                 // Its position and scale may no longer be right.
+                if self.popup.is_some() {
+                    logging::log("calendar pop-up closed: the display layout changed");
+                }
                 self.close_popup();
                 self.unverified_retry.reset();
                 self.topology_changed();
@@ -1221,8 +1364,14 @@ impl<P: Platform> Runtime<P> {
             }
             Signal::WallpaperChanged => self.announce_backdrop(),
             Signal::SettingsChanged => self.appearance_changed(),
+            // The same message may also bring another font.
+            Signal::RegionChanged => {
+                self.region_changed();
+                self.appearance_changed();
+            }
             Signal::TimeChanged => {
-                let now = self.platform.local_now();
+                self.reload_zone();
+                let now = self.now();
                 self.dispatch(Event::TimeChanged(now));
             }
             Signal::Suspended => self.close_popup(),
@@ -1230,7 +1379,8 @@ impl<P: Platform> Runtime<P> {
                 self.close_popup();
                 // Sleep invalidates everything the runtime inferred: wall time,
                 // the monitor set, Explorer and appearance.
-                let now = self.platform.local_now();
+                self.reload_zone();
+                let now = self.now();
                 self.dispatch(Event::TimeChanged(now));
                 self.check_shell(false);
                 self.announce_backdrop();
@@ -1242,7 +1392,8 @@ impl<P: Platform> Runtime<P> {
                 self.announce_backdrop();
                 self.dispatch(Event::SessionUnlocked);
                 // The reducer asks for discovery; the runtime owes a fresh time.
-                let now = self.platform.local_now();
+                self.reload_zone();
+                let now = self.now();
                 self.dispatch(Event::TimeChanged(now));
                 self.check_shell(false);
             }
@@ -1426,7 +1577,7 @@ impl<P: Platform> Runtime<P> {
             return;
         }
         self.overlay_retry_not_before = now + RECOVERY_POLL;
-        let wall = self.platform.local_now();
+        let wall = self.now();
         if let Ok(text) = self.state().preferences().format().render(wall) {
             for key in keys {
                 if matches!(self.faults.get(&key), Some(Reason::PlacementFailed(_))) {
@@ -1918,6 +2069,7 @@ impl<P: Platform> Runtime<P> {
         // The click that took the focus away may be the one on the clock that is
         // still on its way: it must not reopen what it just closed.
         if cause == CloseCause::FocusLost {
+            logging::log("calendar pop-up closed: it lost the focus");
             let now = self.platform.monotonic();
             self.activation.record(now);
         }
@@ -1937,11 +2089,15 @@ impl<P: Platform> Runtime<P> {
             self.state().overlay_state(popup.key),
             OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
         );
+        let moved = self.anchor(popup.key, popup.slot) != Some(popup.anchor);
         if !shown
             || *self.state().preferences().click_action() != ClickAction::AppCalendar
             || self.faults.contains_key(&popup.key)
-            || self.anchor(popup.key, popup.slot) != Some(popup.anchor)
+            || moved
         {
+            if moved {
+                logging::log("calendar pop-up closed: its clock moved");
+            }
             self.close_popup();
             return;
         }
@@ -2038,11 +2194,31 @@ impl<P: Platform> Runtime<P> {
     }
 }
 
+fn uses_zone(preferences: &ValidatedPreferences) -> bool {
+    preferences.format().uses_second_zone()
+        || preferences
+            .tooltip()
+            .is_some_and(CompiledFormat::uses_second_zone)
+}
+
+/// The name of the zone stays out of the log.
+fn log_zone(known: bool) {
+    if !known {
+        logging::log("the saved second time zone is not on this PC");
+    }
+}
+
 /// Settings asks the runtime, which owns the measured clock slots and the renderer,
 /// whether a draft would fit before it is applied.
 impl<P: Platform> LayoutCheck for Runtime<P> {
+    fn date_names(&mut self) -> Names {
+        self.windows_date_names()
+    }
     fn has_font(&mut self, family: &str) -> bool {
         self.platform.font_family_exists(family)
+    }
+    fn second_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.platform.zone_time(zone, at)
     }
     fn check(
         &mut self,
@@ -2051,7 +2227,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         style: TextStyle,
         family: Option<&str>,
         query: FitQuery,
-        now: OffsetDateTime,
+        now: Times,
     ) -> Vec<FitProblem> {
         let targets = self.fit_targets(query);
         let Ok(current) = format.render(now) else {

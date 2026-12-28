@@ -14,6 +14,7 @@ use super::{
     content_layout,
     overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH, Strip},
     shell::{covers_monitor, is_click_through},
+    tooltip,
 };
 use crate::bindings::*;
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
         CalendarPopup, CloseCause,
         themes::{self, CalendarStyle, OpeningTheme},
     },
-    clock_time,
+    clock_time, date_names,
     events::{self, Notifications, WM_WAKE},
     instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
     interaction::{
@@ -39,12 +40,13 @@ use crate::{
         worker::{DEADLINE, DiscoveryWorker, TEARDOWN_LIMIT, same_executable},
     },
     theme::{self, SystemAppearance, TaskbarColors},
+    time_zone,
     tray::{Tray, WM_TRAYICON, interaction_for_message},
     ui_guard, whats_new,
 };
 use clock_core::{
-    ClickAction, ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
-    ValidatedPreferences,
+    ClickAction, ClockText, CompiledFormat, Names, PhysicalRect, ShellGeneration, TaskbarKey,
+    TaskbarSnapshot, TextStyle, ValidatedPreferences,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -192,6 +194,12 @@ pub struct NativePlatform {
     popup: Option<CalendarPopup>,
     /// The menu offers the changes of an update.
     update_announced: bool,
+    /// Reading Windows' names failed once, which the log already says.
+    date_names_failed: bool,
+    /// The rules of the clock's second zone, while something shows it.
+    second_zone: Option<time_zone::native::Rules>,
+    /// The zone Settings last asked about, with its rules if the PC has it.
+    settings_zone: Option<(String, Option<time_zone::native::Rules>)>,
     /// The open pop-up's theme, so that its file is read once.
     popup_theme: OpeningTheme,
 }
@@ -264,6 +272,14 @@ impl NativePlatform {
         };
         (valid && is_taskbar_class(hwnd) && self.shell.is_some_and(|s| s.pid == pid))
             .then_some(hwnd)
+    }
+
+    /// Before a menu or calendar opens, however it was asked for.
+    fn dismiss_tooltips(&self) {
+        self.overlays
+            .values()
+            .flat_map(OverlayGroup::windows)
+            .for_each(Overlay::dismiss_tooltip);
     }
 
     /// The overlay a click or UIA Invoke named, if it still exists. Window ids are
@@ -604,6 +620,15 @@ impl Platform for NativePlatform {
     fn system_appearance(&mut self) -> SystemAppearance {
         theme::system_appearance()
     }
+    fn date_names(&mut self) -> Names {
+        if let Some(names) = date_names::read(None) {
+            return names.into();
+        }
+        if !std::mem::replace(&mut self.date_names_failed, true) {
+            logging::log("Windows gave no day and month names; English ones are shown");
+        }
+        Names::default()
+    }
     fn refresh_fonts(&mut self) -> bool {
         self.renderer.refresh_system_font()
     }
@@ -612,6 +637,33 @@ impl Platform for NativePlatform {
     }
     fn set_click_action(&mut self, action: &ClickAction) {
         crate::accessibility::set_help_text(click_help(action));
+    }
+    fn set_tooltip(&mut self, format: Option<&CompiledFormat>) {
+        self.dismiss_tooltips();
+        tooltip::set_format(format);
+    }
+    fn set_second_zone(&mut self, zone: Option<&str>) -> bool {
+        self.second_zone = zone.and_then(time_zone::native::rules);
+        // Settings may have read rules that have changed since.
+        self.settings_zone = None;
+        tooltip::set_zone(self.second_zone);
+        self.second_zone.is_some()
+    }
+    fn second_time(&mut self, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.second_zone?.at(at)
+    }
+    fn zone_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        if self
+            .settings_zone
+            .as_ref()
+            .is_none_or(|(key, _)| key != zone)
+        {
+            self.settings_zone = Some((zone.to_owned(), time_zone::native::rules(zone)));
+        }
+        self.settings_zone.as_ref()?.1?.at(at)
+    }
+    fn time_zones(&mut self) -> Vec<time_zone::Zone> {
+        time_zone::native::list()
     }
     fn font_family_exists(&mut self, family: &str) -> bool {
         crate::render::font_family_exists(family)
@@ -729,6 +781,11 @@ impl Platform for NativePlatform {
                     .for_each(|(_, clock)| clock.remember_text(text));
             }
             rebuilt.colors = group.colors;
+            if let Some(state) = &self.paint_state {
+                rebuilt
+                    .windows_mut()
+                    .for_each(|overlay| overlay.dress_tooltip(state.appearance));
+            }
             *group = rebuilt;
             return Ok(());
         }
@@ -752,6 +809,9 @@ impl Platform for NativePlatform {
                 .map_err(error)?;
                 if let Some(text) = &group.clock.last_text {
                     second.remember_text(text);
+                }
+                if let Some(state) = &self.paint_state {
+                    second.dress_tooltip(state.appearance);
                 }
                 group.second = Some(second);
             }
@@ -797,6 +857,9 @@ impl Platform for NativePlatform {
             return PaintResult::Failed(format!("restore: {error}"));
         }
         group.colors = context.colors;
+        group
+            .windows_mut()
+            .for_each(|overlay| overlay.dress_tooltip(context.appearance));
         let (palette, edge) = theme::taskbar_palette(context.appearance, context.colors);
         if let Some(cover) = &mut group.cover {
             match cover.fill(&self.renderer, palette, edge.filter(|_| !vertical)) {
@@ -879,9 +942,11 @@ impl Platform for NativePlatform {
     }
     fn open_calendar(&mut self, _key: TaskbarKey) -> CalendarOutcome {
         // One keystroke batch on the UI thread, no COM, no retry (hosted-desktop evidence).
+        self.dismiss_tooltips();
         interaction::send_win_n()
     }
     fn open_popup(&mut self, anchor: PhysicalRect, look: &PopupLook) -> Result<(), String> {
+        self.dismiss_tooltips();
         // Its window class is registered per pop-up, so the old one goes first.
         self.popup = None;
         self.popup_theme = OpeningTheme::default();
@@ -902,6 +967,7 @@ impl Platform for NativePlatform {
             logging::log("calendar pop-up opened without the keyboard: Windows refused the focus");
         }
         self.popup = Some(popup);
+        tooltip::set_suppressed(true);
         Ok(())
     }
     fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
@@ -924,6 +990,7 @@ impl Platform for NativePlatform {
     }
     fn close_popup(&mut self) {
         self.popup = None;
+        tooltip::set_suppressed(false);
     }
     fn launch_program(&mut self, path: &str) -> bool {
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
@@ -950,6 +1017,7 @@ impl Platform for NativePlatform {
         let news = self
             .update_announced
             .then(|| format!("What's new in {}", whats_new::NOTES_VERSION));
+        self.dismiss_tooltips();
         interaction::show_menu(self.host, anchor, paused, news.as_deref())
     }
     fn open_settings(&mut self) {
@@ -1336,6 +1404,9 @@ pub fn run<S: PreferencesStore>(
         placements: HashMap::new(),
         popup: None,
         update_announced: false,
+        date_names_failed: false,
+        second_zone: None,
+        settings_zone: None,
         popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };

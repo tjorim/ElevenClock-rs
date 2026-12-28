@@ -384,6 +384,19 @@ fn rust_and_website_agree_on_the_format_language() {
             "{format} {at}"
         );
     }
+    for case in vectors["second_zone"].as_array().unwrap() {
+        let format = case["format"].as_str().unwrap();
+        let now = clock_core::Times {
+            local: snapshot(case["at"].as_str().unwrap()),
+            second: Some(snapshot(case["second"].as_str().unwrap())),
+        };
+        let lines = CompiledFormat::parse(format)
+            .unwrap()
+            .render(now)
+            .unwrap()
+            .lines;
+        assert_eq!(lines, strings(&case["lines"]), "{format}");
+    }
     for format in strings(&vectors["reject"]) {
         assert!(CompiledFormat::parse(&format).is_err(), "{format:?}");
     }

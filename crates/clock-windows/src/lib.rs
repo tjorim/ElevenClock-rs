@@ -8,6 +8,8 @@ pub mod bindings;
 #[cfg(windows)]
 mod apartment;
 #[cfg(windows)]
+pub mod date_names;
+#[cfg(windows)]
 mod platform_error;
 #[cfg(windows)]
 #[doc(hidden)]
@@ -15,6 +17,8 @@ pub mod sampler;
 #[cfg(windows)]
 mod settings_app;
 pub mod taskbar;
+#[cfg(test)]
+mod test_names;
 #[cfg(windows)]
 pub use platform_error::PlatformError;
 
@@ -43,6 +47,7 @@ pub mod whats_new;
 
 pub mod render;
 pub mod theme;
+pub mod time_zone;
 #[cfg(any(windows, test))]
 pub(crate) mod ui_guard;
 

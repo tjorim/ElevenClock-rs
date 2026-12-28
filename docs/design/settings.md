@@ -12,7 +12,7 @@ a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |
 | --- | --- |
-| Clock | Format editor with buttons that insert its parts and a list of every token; a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
+| Clock | Format editor with buttons that insert its parts and a list of every token; the list for a [second time zone](#second-time-zone), while a format asks for one; a switch for the [day and month names of Windows](#day-and-month-names); a list to start from a preset or a saved clock; a switch for the [tooltip](interaction.md#tooltip) and its format; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
 | Calendar | What a left click opens: the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) or a program or document. With the ElevenClock calendar, its [layout](interaction.md#layout), [view](interaction.md#views) and [theme](../calendar-themes.md), and a picture of it in the preview |
 | General | Login startup ([details](startup.md)), template links, [What's new](#whats-new-after-an-update) and the [automatic update check](#version-and-update-checks) |
@@ -151,6 +151,36 @@ anchor in a build older than it). Opening counts as seen, as does **Dismiss**: t
 and the menu item go, also from an open window. If the page cannot be opened, they stay
 and Settings says so.
 
+## Day and month names
+
+**Use day and month names from Windows** is offered only while the draft writes such names:
+the clock format, the tooltip format while the tooltip is on, or the ElevenClock calendar. A
+format with a mistake counts as it last did, so that the row does not come and go while
+typing. Hiding it leaves the choice as it is. It sits below the format, because it changes what
+the format writes. It is off by default, so that nothing changes on an upgrade. The names
+are read only while the switch is on, at start and when the regional format changes
+(`WM_SETTINGCHANGE` with `intl`), and never on a tick. If Windows does not give all of
+them, all are English and the log says so once. The names are never saved, and links
+carry only the format.
+
+## Second time zone
+
+**Second time zone** is shown only while the clock format, or the tooltip format while the
+tooltip is on, has a `%{` part. As for the names switch, a format with a mistake counts as
+it last did. It lists the zones of Windows with their Windows display names, west to east
+by standard offset and then by name, as Windows' own settings do. They are read when a
+format first asks for one. Every name starts with its offset, so typing also finds a later
+word of a name, such as a city.
+
+| Saved zone | The list shows | Below it | Apply |
+| --- | --- | --- | --- |
+| None | "Choose a time zone" | "Choose a time zone for the part between %{ and %}." | Refused, with the keyboard moved to the list |
+| On this PC | Its name | | |
+| Not on this PC | "&lt;key name&gt; (not on this PC)" | "This PC does not have the saved time zone. The clock shows -- for it until you choose another one." | Allowed, and keeps it |
+
+Hiding the list keeps the choice. **Reset to defaults** removes it. A share link does not
+carry it.
+
 ## Preview
 
 The preview draws the draft on a taskbar in the colours of the taskbar under the window,
@@ -168,6 +198,12 @@ to.
 | `%Q` | "“%Q” is not a supported token. The list under More… shows what you can use." | Under the format editor; the token is selected on Apply |
 | `%-A` | "“%-A” is not a supported token. A - works only in %-d, %-m, %-j, %-H, %-I, %-M, %-S and %-V." | same |
 | trailing `%` | "A % must be followed by a token. Use %% to show a percent sign." | same |
+| `%{%H` | "A part that starts with %{ needs a %} where it ends." | Under the format editor; the `%{` is selected on Apply |
+| `%H%}` | "There is no %{ before this %}." | same |
+| `%{a%{` | "Close the part with %} before you start another with %{." | same |
+| `%{%}` | "Put something between %{ and %}, such as %{%H:%M%}." | same |
+| a part and no zone chosen | "Choose a time zone for the part between %{ and %}." | Under **Second time zone** |
+| the same mistakes in the tooltip format | the same sentences | Under the tooltip format; only while the tooltip is on. It is not measured against the taskbar |
 | empty / empty line | "Enter a format, or choose a preset." / "Each line needs some content…" | same |
 | three lines, control characters, > 256 characters, > 512 rendered | one sentence each (see `settings_model::format_problem`) | same |
 | font `30`, `5`, empty, `abc` | "Font size must be between 6 and 24 pt." | Under the font size |

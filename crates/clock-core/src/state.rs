@@ -1,10 +1,9 @@
 //! Pure UI-effect reducer. Discovery batches are authoritative for one generation.
 use crate::{
     ClockText, Effect, Event, HiddenReason, Monitors, OverlayState, PhysicalRect, ShellGeneration,
-    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, ValidatedPreferences, next_delay,
+    TaskbarKey, TaskbarSnapshot, TaskbarVisibility, Times, ValidatedPreferences, next_delay,
 };
 use std::collections::BTreeMap;
-use time::OffsetDateTime;
 
 #[derive(Clone, Debug)]
 struct Taskbar {
@@ -23,7 +22,7 @@ pub struct State {
     generation: ShellGeneration,
     taskbars: BTreeMap<u64, Taskbar>,
     preferences: ValidatedPreferences,
-    wall: Option<OffsetDateTime>,
+    wall: Option<Times>,
     theme_revision: u64,
     locked: bool,
     paused: bool,
@@ -233,14 +232,24 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                 }
             }
         }
-        Event::PreferencesApplied(preferences) => {
+        Event::PreferencesApplied(preferences, wall) => {
             if state.preferences != preferences {
+                if wall.is_some() {
+                    state.wall = wall;
+                } else if state.preferences.second_zone() != preferences.second_zone()
+                    && let Some(wall) = &mut state.wall
+                {
+                    // The old zone's time must not be shown as the new one's.
+                    wall.second = None;
+                }
                 let appearance_changed = state.preferences.font_size_pt()
                     != preferences.font_size_pt()
                     || state.preferences.text_style() != preferences.text_style()
                     || state.preferences.font_color() != preferences.font_color()
                     || state.preferences.background_color() != preferences.background_color()
-                    || state.preferences.font_family() != preferences.font_family();
+                    || state.preferences.font_family() != preferences.font_family()
+                    // The widest date may have changed even if today's text has not.
+                    || state.preferences.format().names() != preferences.format().names();
                 state.preferences = preferences;
                 for bar in state.taskbars.values_mut() {
                     bar.dirty |= appearance_changed;
