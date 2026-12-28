@@ -119,8 +119,7 @@ impl SharedDesign {
         query
     }
 
-    /// Read a version 1 or version 2 link. The app does not use this yet: see
-    /// [`ClockTemplate::from_link`].
+    /// Read a version 1 or version 2 link: what every way into the app uses.
     pub fn from_link(link: &str) -> Result<Self, TemplateError> {
         if link.len() > MAX_LINK_BYTES {
             return Err(TemplateError::Invalid);

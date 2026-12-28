@@ -46,7 +46,7 @@ pub fn main() -> ExitCode {
 
 fn application(
     launch: LaunchMode,
-    template: Option<clock_core::template::ClockTemplate>,
+    template: Option<clock_core::design::SharedDesign>,
 ) -> Result<(), PlatformError> {
     match instance::acquire()? {
         Acquired::Existing(names) => {

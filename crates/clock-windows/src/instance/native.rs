@@ -127,13 +127,13 @@ fn find_existing(names: &InstanceNames, wait: Duration) -> Option<crate::binding
 /// The receiver copies validated values; no sender pointer is retained.
 pub fn signal_template(
     names: &InstanceNames,
-    template: &clock_core::template::ClockTemplate,
+    design: &clock_core::design::SharedDesign,
     wait: Duration,
 ) -> bool {
     let Some(host) = find_existing(names, wait) else {
         return false;
     };
-    let link = template.app_link();
+    let link = design.app_link();
     let data = crate::bindings::COPYDATASTRUCT {
         dwData: super::TEMPLATE_MESSAGE_TAG,
         cbData: link.len() as u32,

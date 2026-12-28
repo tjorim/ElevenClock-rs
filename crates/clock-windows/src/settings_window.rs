@@ -105,6 +105,9 @@ pub enum Id {
     Website,
     Link,
     Review,
+    IncludeCalendar,
+    /// What the link in the field would change.
+    LinkChanges,
     // Position
     Displays,
     OnLeft,
