@@ -1,9 +1,11 @@
 # Clock templates and sharing
 
-Templates carry the clock format and the maximum font size (6–24 pt). Display selection, login startup, update-check consent,
-onboarding, update history and organization configuration stay local. Templates do
-not contain account identifiers or machine information, but format literals can
-contain personal text; both the website and Settings explain this before sharing.
+Templates carry the clock format and the maximum font size (6–24 pt) and, only when the
+sender asks for it, the ElevenClock calendar's layout and colors. Display selection, what a
+click opens, login startup, update-check consent, onboarding, update history and organization
+configuration stay local. Templates do not contain account identifiers or machine
+information, but format literals and a theme's name can contain personal text; the website
+explains this before sharing, and Settings says that a link holds any text in the format.
 
 ## Website editor
 
@@ -25,8 +27,11 @@ the problem and disable copy/open actions; the preview keeps the last valid cloc
 app for review when a compatible handler is registered. The app still measures fit
 against real taskbar slots and DPI before Apply; the browser cannot establish fit.
 
-A link carries the clock only. The calendar's layout is set in the app's Settings, and
-your own colors go into a [theme file](../calendar-themes.md). In the website's code,
+**Include the calendar** adds the **Calendar** and **Colors** tabs to **Open in
+ElevenClock-rs** and **Copy share link**. It is off at first, so that a link opens in any
+version of the app. While your own colors have a mistake, there is no link with them.
+Opening a version 2 link on the page fills in those tabs too, and asks before it replaces
+edits there; a version 1 link never touches them. In the website's code,
 `site/src/scripts/share.js` is the one place that knows what a link carries.
 
 The home page has a small **Try a format** box. Its button opens the design page with the
@@ -74,16 +79,16 @@ message pump opens/focuses Settings. No pointer survives the callback, no worker
 owns a native handle, and no new timer or polling loop is introduced.
 
 The received link is put in the **Template link** field of the Clock page without replacing
-existing edits. **Review template** explicitly stages format and font size. The clock changes only after the normal validation, fit check,
+existing edits. While a usable link waits there, received or pasted, the page lists what it
+would change compared with the draft, so that nothing arrives unannounced. **Review
+template** explicitly stages those changes. The clock changes only after the normal validation, fit check,
 save and **Apply** path. Cancel discards the imported draft. Unsupported saved
 preference versions continue to block Apply, including template imports.
 
-## Version 2: the clock and the calendar
+What a click opens is not part of a link. A link with a calendar therefore changes nothing
+visible while a click opens the Windows calendar, and the list says so.
 
-**The app does not open version 2 links yet**, and the website offers none. Settings
-must first be able to show what such a link changes
-([#284](https://github.com/tjorim/ElevenClock-rs/issues/284)). The website and the app
-already read and write the format, so that both sides agree before either uses it.
+## Version 2: the clock and the calendar
 
 The prefixes are those of version 1, with `template=2` or `v=2`. These are a built-in
 theme and colors of your own:
@@ -119,8 +124,24 @@ Both forms of a design must fit in 4,096 bytes. Very long text outside the Latin
 alphabet can exceed that, and then there is no link at all, rather than one that only
 the app form can carry.
 
-A design without the calendar is a version 1 link: older apps refuse version 2, so
-including the calendar has to be the sender's choice.
+A design without the calendar is a version 1 link: 0.5.0 and older refuse version 2, so
+including the calendar has to be the sender's choice. **Include the calendar** beside
+**Copy share link** is that choice; it also applies to **Website editor**.
+
+### Colors of a link become a theme file
+
+Your own colors can only be kept as a [theme file](../calendar-themes.md). **Review
+template** holds them in the draft, and **Apply** or **OK** writes the file, so that looking
+at a link and cancelling leaves nothing behind. A link is untrusted, so:
+
+- The file name is made from the theme's name: letters and digits, everything else a hyphen,
+  at most 40 characters. A device name such as `CON` gets `-theme` added.
+- No file is ever overwritten. A file that already says the same is reused, also one you
+  renamed; otherwise a taken name gets a number.
+- If the file cannot be written, nothing is applied and Settings says why. If the settings
+  cannot be saved afterwards, a file made for them is removed again.
+
+A link made from a chosen theme file carries its colors, not its file name.
 
 ## Windows link registration
 
@@ -185,6 +206,8 @@ clock. Names contain 1–48 characters and are matched by their lowercased names
 saving an existing name replaces that preset, as the label explains. At most 50
 presets are stored. Built-in format presets share the list the clock can be started from.
 
+A saved clock holds the clock only, never the calendar.
+
 The separate `%LOCALAPPDATA%\ElevenClock-rs\templates.json` library has a version-1
 envelope containing names and validated share links. Active preferences keep their
 existing schema. Reads are capped at 256 KiB; invalid/newer libraries are preserved
@@ -203,9 +226,12 @@ version-1 persisted contract independently of the writer.
 Core tests cover link round trips, Unicode/literal text, invalid encodings, version
 and field boundaries. Website tests use the same canonical link example. Portable
 Settings tests verify that template staging preserves local-only settings and
-changes neither active values nor storage before Apply. Library tests cover
+changes neither active values nor storage before Apply. They also cover the list of
+changes, when a theme file is written, reused or taken back, and file names made from
+hostile theme names. Library tests cover
 replacement, reopening, deletion, unknown-version preservation and failed commits.
 Portable tests cover the registration states, the takeover rule and when Settings asks.
 Launcher tests cover the one-time registration. Native registry tests use throwaway HKCU
 keys to check exact ownership, takeover and cleanup.
-The Settings harness checks the controls and the native template flow.
+The Settings harness checks the controls and the native template flow, including a link
+with a calendar from a second instance to the written theme file.
