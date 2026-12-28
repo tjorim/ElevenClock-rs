@@ -30,7 +30,7 @@ no file watcher.
 
 The managed launcher can [read the saved format](../inventory.md#optional-clock-format-popularity-reporting)
 without writing, migrating or recovering anything. The update history in the same file
-follows [ADR 0003](../adr/0003-update-checks.md).
+follows [update checks](update-check.md#scheduling-and-saved-state).
 
 ## Compatibility and retained fixtures
 

@@ -1,5 +1,5 @@
 # Development harness for a disposable Windows machine. Never shipped.
-# Sets the real machine policy that turns update checks off (ADR 0003) and drives the real
+# Sets the real machine policy that turns update checks off and drives the real
 # Settings window: removed controls, diagnostics, the saved
 # automatic-check choice, mistyped values and removing the policy again.
 #

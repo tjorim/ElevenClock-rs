@@ -11,7 +11,8 @@ taskbar hidden, full screen.
 
 ## A second time zone
 
-The reducer holds no zone rules. Each time event carries `Times`: local time and, while the
+The reducer holds no zone rules ([why](../decisions.md#time-zone-rules-stay-with-windows)).
+Each time event carries `Times`: local time and, while the
 clock or its tooltip shows a part of the second zone, that zone's time at the same instant.
 `ArmTimer` waits for the first second or minute boundary of either. Windows zones are whole
 minutes apart, so those coincide, and a daylight-saving change in only one zone is picked

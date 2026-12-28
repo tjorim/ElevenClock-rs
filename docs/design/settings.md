@@ -1,6 +1,7 @@
 # Settings and the preference flow
 
-The window is drawn by the app ([ADR 0007](../adr/0007-settings-window.md)).
+The window is drawn by the app ([why](../decisions.md#drawing-without-a-ui-library)). It
+follows the Windows mode for apps, the accent colour and high contrast.
 
 ## What the user gets
 
@@ -21,9 +22,9 @@ a taskbar. A page that does not fit scrolls.
 Below every page are the status line and the buttons for the whole window: **Reset to
 defaults**, **OK**, **Cancel** and **Apply**. **Exit ElevenClock-rs** is below the page list.
 
-Colours follow the Windows mode for apps, the accent colour and high contrast. Text fields
-are standard Windows edit controls; everything drawn has its own UI Automation element, and
-messages and the status line are live regions.
+Text fields are standard Windows edit controls inside a drawn frame, and bring their own
+screen-reader support. Everything drawn has its own UI Automation element, and messages and
+the status line are live regions.
 
 Nothing of Settings exists while it is closed: no window, window class, renderer, timer, or
 list of fonts, themes or saved clocks. A page reads what only it needs when it is shown.
@@ -82,41 +83,27 @@ display.
 
 ## Version and update checks
 
-The Support page shows the running app version, taken from the same Cargo workspace
-version as the executable's file properties. **GitHub Releases** opens
-[GitHub Releases](https://github.com/tjorim/ElevenClock-rs/releases/latest) in your
-default browser. **Check now** makes one bounded GitHub request on a worker, only
-when clicked. The disabled button shows “Checking…” while Settings remains usable.
-The status says “You have the latest version.”, “Version X.Y.Z is available”, or
-“Couldn't check for updates.” (also the result behind a proxy: the check connects directly
-and ignores the system proxy; see [ADR 0003](../adr/0003-update-checks.md)). An available result makes GitHub Releases open that release's
-validated page, and explains updating: run the new setup, or exit and replace the
-portable exe. Nothing is downloaded or installed.
+The Support page shows the running app version, the same Cargo workspace version as in the
+executable's file properties. **GitHub Releases** opens
+[GitHub Releases](https://github.com/tjorim/ElevenClock-rs/releases/latest) in your default
+browser. **Check now** makes one request; the disabled button shows “Checking…” while
+Settings remains usable. The status then says “You have the latest version.”, “Version
+X.Y.Z is available”, or “Couldn't check for updates.” An available result makes GitHub
+Releases open that release's page, and says how to update: run the new setup, or exit and
+replace the portable exe. A release page that cannot be opened is reported in the status.
 
-**Check for updates automatically** starts unchecked for new installs and upgrades.
-Apply or OK saves consent; Cancel discards it. There is no first-run prompt. When
-enabled, a one-shot timer waits at least three minutes after startup, resume or
-unlock, and checks at most once per 24 hours. Failed checks are quiet and wait for
-the next daily opportunity. A manual check also advances that deadline. One tray
-notification per newer version says “ElevenClock-rs X.Y.Z is available”; clicking
-opens the validated release page. Windows may suppress notifications (for example,
-Do Not Disturb); they are not retried.
+**Check for updates automatically** starts unchecked for new installs and upgrades. Apply or
+OK saves that consent; Cancel discards it. There is no first-run prompt. A notification
+says “ElevenClock-rs X.Y.Z is available”, once per version, and a click on it opens the
+release page. Windows may suppress it, for example with Do Not Disturb; it is not retried.
+Closing Settings cancels a check by hand; automatic checks go on without the window.
 
-A release-opening failure appears in the Settings status. Closing Settings
-cancels a manual check; automatic checks continue without the window. Turning the
-option off, locking, suspending or pausing cancels automatic work and removes its
-wakeup; late results cannot notify. Exit never waits for the network.
-Requests time out after ten seconds overall, accept at most 64 KiB, never overlap,
-and respect server rate-limit backoff, persisted across restarts.
-Managed copies show “managed by your organization” beside the version, have neither
-button nor the automatic switch and reject request dispatch, because their launcher handles updates.
-See [ADR 0003](../adr/0003-update-checks.md) for data sent and GitHub retention.
-
-The [machine policy](../adr/0003-update-checks.md#machine-policy) `DisableUpdateChecks`
-removes the same controls and shows “Update checks are turned off by your organization.”
-in their place. Nothing else in Settings changes. An open window follows a policy change.
-The saved automatic choice stays as it was on Apply, OK and Reset to defaults, and returns
-with the switch when the policy is removed.
+Managed copies show “managed by your organization” beside the version and have neither
+button nor the switch. Under the
+[machine policy](../privacy.md#machine-policy) `DisableUpdateChecks`, the same controls give
+way to “Update checks are turned off by your organization.” The saved choice stays as it was
+on Apply, OK and Reset to defaults. The rules of the request and its scheduling are in
+[update checks](update-check.md).
 
 ## What's new after an update
 

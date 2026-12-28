@@ -168,6 +168,23 @@ test('tabs have addresses, and a usable template link on the home page goes on t
     `));
 });
 
+// Released copies of the app cannot be changed, and 0.5.0 opens these two
+// addresses on the front page: `/#try` from Website editor, and `/#template=…`
+// from a shared clock. They must keep working.
+test('the addresses that app version 0.5.0 opens keep working', { timeout: 80_000 }, (t) => {
+  assert.match(readFileSync('site/src/pages/index.astro', 'utf8'), /<section id="try"/);
+  // The link as 0.5.0 writes it, not one made by the current website.
+  const link = '#template=1&format=%25H%3A%25M&font=9&theme=taskbar';
+  passes(t, checks(`import { forwardTemplate } from ${siteScript('home.js')};`, '', `
+    const gone = [];
+    location.hash = ${JSON.stringify(link)};
+    check(forwardTemplate('design/', url => gone.push(url)), true, 'the template link');
+    check(gone, ['design/' + ${JSON.stringify(link)}], 'goes on to the design page with it');
+    location.hash = '#try';
+    check([forwardTemplate('design/', url => gone.push(url)), gone.length], [true, 1], '#try stays');
+  `));
+});
+
 test('the pages have the elements the scripts look for', () => {
   for (const [page, scripts] of [['design.astro', ['design.js', 'editor.js', 'share.js']], ['index.astro', ['home.js']]]) {
     const markup = readFileSync(`site/src/pages/${page}`, 'utf8');

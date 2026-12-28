@@ -10,8 +10,7 @@ const {
   noindex = false,
 } = Astro.props;
 const canonical = origin + Astro.url.pathname;
-// The pre-Astro site served its social image from the root; keep that URL.
-const image = origin + siteUrl('icon.png');
+const image = origin + siteUrl('assets/icon.png');
 const icon = (name) => siteUrl(`assets/${name}`);
 ---
 <!doctype html>
@@ -78,7 +77,7 @@ const icon = (name) => siteUrl(`assets/${name}`);
         Privacy: Check now or optional automatic checks (off by default) contact GitHub Releases, sending your IP
         address and app version. Managed copies never check GitHub; a machine policy can turn checks off. No telemetry,
         upload or crash reporter. Copy diagnostics stays local.
-        <a href={sourceUrl('docs/adr/0003-update-checks.md')}>Update-check privacy details</a>.</p>
+        <a href={siteUrl('docs/privacy/')}>Privacy and machine policies</a>.</p>
     </div>
   </footer>
 </body>

@@ -8,6 +8,7 @@ export const navigation = [
     ['docs/calendar-themes.md', 'Calendar themes'],
     ['docs/migration.md', 'Moving from ElevenClock'],
     ['docs/whats-new.md', 'What’s new'],
+    ['docs/privacy.md', 'Privacy and policies'],
   ]],
   ['For administrators', [
     ['docs/choosing-a-package.md', 'Choosing a package'],
