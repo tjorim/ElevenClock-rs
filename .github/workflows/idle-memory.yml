@@ -1,0 +1,57 @@
+name: Idle memory (experiment)
+on:
+  push:
+    branches: [experiment/idle-memory]
+permissions:
+  contents: read
+concurrency:
+  group: idle-memory
+  cancel-in-progress: true
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo +stable build -p clock-windows --example taskbar_probe --target ${{ matrix.target }} --locked
+      - name: Build each version
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'target'
+          $n = 0
+          foreach ($ref in 'v0.5.0', 'e481e7c', 'fcb575b', 'be4ff98', 'ec98797') {
+            $tree = Join-Path $env:RUNNER_TEMP "tree-$ref"
+            git worktree add -q $tree $ref
+            Push-Location $tree
+            cargo +stable build -p clock-app --bins --release --target ${{ matrix.target }} --locked
+            if ($LASTEXITCODE) { throw "build of $ref" }
+            Pop-Location
+            $n++
+            New-Item -ItemType Directory "versions/$n-$ref" -Force | Out-Null
+            Copy-Item "$env:CARGO_TARGET_DIR/${{ matrix.target }}/release/elevenclock-rs.exe" "versions/$n-$ref/"
+          }
+      - if: startsWith(matrix.runner, 'windows-11')
+        shell: pwsh
+        run: ./scripts/block-wsl-prompt.ps1
+      - shell: pwsh
+        run: ./scripts/test-rust-taskbar.ps1 -PrepareHostedDesktop -ProbeTarget '${{ matrix.target }}' -Executable 'target/${{ matrix.target }}/debug/examples/taskbar_probe.exe'
+      - shell: pwsh
+        run: ./scripts/idle-memory.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: idle-memory-${{ matrix.runner }}
+          path: native-evidence/
