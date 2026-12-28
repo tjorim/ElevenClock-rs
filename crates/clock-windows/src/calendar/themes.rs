@@ -533,7 +533,12 @@ pub fn save(folder: &Path, theme: &CustomTheme) -> Result<SavedTheme, ThemeError
 pub fn save_message(error: ThemeError) -> String {
     let why = match error {
         ThemeError::NotAFile => "the themes folder is a link or not a folder".to_owned(),
-        ThemeError::Unreadable(kind) => format!("{kind:?}"),
+        ThemeError::Unreadable(io::ErrorKind::PermissionDenied) => "access was denied".to_owned(),
+        ThemeError::Unreadable(io::ErrorKind::StorageFull) => "the disk is full".to_owned(),
+        ThemeError::Unreadable(io::ErrorKind::AlreadyExists) => {
+            "too many files have this name".to_owned()
+        }
+        ThemeError::Unreadable(kind) => format!("Windows reported {kind:?}"),
         other => other.to_string(),
     };
     format!("The theme file could not be written ({why}). Nothing was changed.")

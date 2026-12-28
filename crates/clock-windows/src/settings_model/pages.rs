@@ -173,11 +173,11 @@ pub fn startup_view(state: Option<Result<StartupState, StartupError>>) -> Startu
 pub fn startup_feedback(action: StartupAction, result: &Result<(), StartupError>) -> String {
     let (done, failed) = match action {
         StartupAction::Enable => (
-            "ElevenClock-rs will start when you sign in to Windows.",
+            "Start with Windows is turned on.",
             "Startup was not turned on.",
         ),
         StartupAction::Disable => (
-            "ElevenClock-rs will no longer start when you sign in.",
+            "Start with Windows is turned off.",
             "Startup was not turned off.",
         ),
         StartupAction::Repair => (
