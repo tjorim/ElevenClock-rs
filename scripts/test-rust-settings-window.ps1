@@ -183,13 +183,13 @@ function Test-Keyboard {
         $before = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
         $order = @(Get-TabOrder)
         $context.observed.tabOrder = $order
-        foreach ($expected in 'Format', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
+        foreach ($expected in 'Format', 'Use day and month names from Windows', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
             Assert-Check "Tab reaches $expected" ($order -contains $expected) ($order -join ' > ')
         }
         Assert-ExitLast $window $order 'Clock'
         Assert-Check 'a color that is off has no swatch' (!(Get-SwatchName $window))
         $at = [array]::IndexOf($order, 'Format')
-        Assert-Check 'Tab leaves the format editor' ($at -ge 0 -and $order[($at + 1) % $order.Count] -eq 'Start from a preset') ($order -join ' > ')
+        Assert-Check 'Tab leaves the format editor' ($at -ge 0 -and $order[($at + 1) % $order.Count] -eq 'Use day and month names from Windows') ($order -join ' > ')
         $after = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
         Assert-Check 'Tab changes no field' (($before -join '|') -eq ($after -join '|') -and !(Get-Element $window 'Apply').Current.IsEnabled) ($after -join '|')
         Press 'Shift+Tab'
@@ -454,6 +454,24 @@ function Test-Saving {
         Assert-Reported $window 'deleted Home' 'Delete removes the chosen clock'
         Press 'Escape'
         Assert-Closed $window 'Escape after saving'
+    } finally { Stop-Settings $window }
+}
+
+# Dutch is read by name, so that the runner's own regional format does not matter.
+function Test-Names {
+    $window = Start-Settings @('--format', '%A\n%d %b', '--region', 'nl-NL')
+    try {
+        $names = 'Use day and month names from Windows'
+        Assert-Check 'the preview starts in English' (@(Find-Text $window 'Preview: *day*').Count -gt 0)
+        Click-Element $window $names
+        $dutch = '^Preview: (maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag), \d\d \p{Ll}+\.?$'
+        Wait-Ui { @(@(Find-Text $window 'Preview: *') -match $dutch).Count -gt 0 } 'the Dutch preview'
+        Assert-Check 'the preview shows the names of Windows' $true (@(Find-Text $window 'Preview: *') -join ' | ')
+        Capture $window 'regional-names' | Out-Null
+        $applied = Invoke-Apply $window
+        Assert-Check 'the switch is applied' ($applied -like '* names=true') $applied
+        Press 'Escape'
+        Assert-Closed $window 'Escape with Windows names'
     } finally { Stop-Settings $window }
 }
 
@@ -746,7 +764,7 @@ function Test-Scaling {
 
 # Measured first, on the desktop as it was found. Each part runs even if one
 # before it failed.
-foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
+foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Names', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
     try { & $part } catch {
         $context.failed += "$part stopped: $_"
         Write-Host "::error::$part stopped: $_`n$($_.ScriptStackTrace)"
