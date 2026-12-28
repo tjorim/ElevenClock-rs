@@ -624,6 +624,13 @@ fn states() -> Vec<(&'static str, Window)> {
     w.click(Id::Tooltip);
     all.push(("clock without a tooltip", w));
     let mut w = Window::new();
+    w.set(
+        Id::TooltipFormat,
+        "%A %-d %B %Y\n%H:%M:%S\nWeek %V of the year %G, and a line that is longer than the preview is wide in any window",
+    );
+    w.view.focus = Id::TooltipFormat;
+    all.push(("clock tooltip", w));
+    let mut w = Window::new();
     w.set(Id::Format, "%A %{%A%}");
     all.push(("clock with a second zone", w));
     all.push(("position", Window::at(Page::Position)));
@@ -1910,6 +1917,92 @@ fn the_tooltip_switch_shows_its_format_which_is_checked() {
     w.click(Id::Apply);
     let applied = w.host.applied.last().unwrap();
     assert_eq!(applied.tooltip_format_source(), "%Y");
+}
+
+#[test]
+fn the_preview_shows_the_tooltip_while_its_format_is_edited() {
+    let mut w = Window::new();
+    let chrome = Chrome::new(Appearance::Normal {
+        dark: false,
+        accent: None,
+    });
+    // The drawn tooltip, if any, and its color.
+    let drawn = |w: &mut Window, text: &str| {
+        let (data, scene) = (w.data(), w.scene());
+        let measure = Approximate { dpi: 96 };
+        paint(&scene, &w.view, chrome, &data.preview, &measure)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Cmd::Text { text: t, color, .. } if t == text => Some(color),
+                _ => None,
+            })
+    };
+    let date = "Sunday 27 December 2026";
+    let before = w.scene();
+    assert_eq!(
+        drawn(&mut w, date),
+        None,
+        "not while something else is used"
+    );
+    w.view.focus = Id::TooltipFormat;
+    let plain = drawn(&mut w, date).expect("shown");
+    assert_eq!(w.scene(), before, "nothing moves for it");
+    let name = &before.widget(Id::Preview).unwrap().name;
+    assert_eq!(name, &format!("Preview: 16:42, 2652.7. Tooltip: {date}"));
+
+    // A mistake keeps the last one, dimmed.
+    w.set(Id::TooltipFormat, "%Q");
+    assert_ne!(drawn(&mut w, date), Some(plain));
+    assert!(drawn(&mut w, date).is_some());
+
+    // As typed, with the names and the zone of the draft, over more lines.
+    w.session.controller.set_windows_date_names(true);
+    w.session.controller.set_second_zone("UTC");
+    w.set(Id::TooltipFormat, "%A\n%{%H:%M%}\n%Y");
+    assert_eq!(drawn(&mut w, "zondag\n15:42\n2026"), Some(plain));
+    let more = w.scene();
+    let height = |scene: &Scene| scene.widget(Id::Preview).unwrap().rect.height();
+    assert!(height(&more) > height(&before));
+
+    w.click(Id::Tooltip);
+    assert!(w.data().preview.tooltip.is_none(), "turned off");
+    assert_eq!(height(&w.scene()), height(&before));
+    w.click(Id::Tooltip);
+    w.show(Page::Position);
+    assert!(w.data().preview.tooltip.is_none(), "another page");
+}
+
+#[test]
+fn the_tooltip_in_the_preview_is_inside_it_and_beside_the_clock() {
+    for (state, mut w) in states() {
+        for (on_left, y) in [(false, "0"), (true, "0"), (false, "-60"), (false, "-30")] {
+            w.session.controller.set_clock_on_left(on_left);
+            w.session.controller.set_y_offset(y);
+            w.session.evaluate(&mut w.host);
+            for dpi in [96, 120, 144, 168, 192, 240] {
+                w.dpi = dpi;
+                for size in [MINIMUM_SIZE, PREFERRED_SIZE, (1200, 900)] {
+                    w.size = size;
+                    let scene = w.scene();
+                    let Some(r) = scene.tooltip else {
+                        assert!(w.data().preview.tooltip.is_none());
+                        continue;
+                    };
+                    let strip = scene.widget(Id::Preview).unwrap().rect;
+                    let what = format!("{state} {on_left} {y} {size:?} at {dpi}");
+                    assert!(
+                        r.left > strip.left && r.right < strip.right,
+                        "{what}: {r:?}"
+                    );
+                    assert!(
+                        r.top > strip.top && r.bottom < strip.bottom,
+                        "{what}: {r:?}"
+                    );
+                    assert!(!overlaps(r, scene.clock), "{what}: {r:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

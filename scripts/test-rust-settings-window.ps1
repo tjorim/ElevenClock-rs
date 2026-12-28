@@ -462,9 +462,9 @@ function Test-Names {
     $window = Start-Settings @('--format', '%A\n%d %b', '--region', 'nl-NL')
     try {
         $names = 'Use day and month names from Windows'
-        Assert-Check 'the preview starts in English' (@(Find-Text $window 'Preview: *day*').Count -gt 0)
+        Assert-Check 'the preview starts in English' (@(@(Find-Text $window 'Preview: *') -match '^Preview: \w+day,').Count -gt 0)
         Click-Element $window $names
-        $dutch = '^Preview: (maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag), \d\d \p{Ll}+\.?$'
+        $dutch = '^Preview: (maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag), \d\d \p{Ll}+\.?(\. Tooltip: .+)?$'
         Wait-Ui { @(@(Find-Text $window 'Preview: *') -match $dutch).Count -gt 0 } 'the Dutch preview'
         Assert-Check 'the preview shows the names of Windows' $true (@(Find-Text $window 'Preview: *') -join ' | ')
         Capture $window 'regional-names' | Out-Null
@@ -472,6 +472,8 @@ function Test-Names {
         Assert-Check 'the switch is applied' ($applied -like '* names=true *') $applied
         Assert-Check 'the tooltip is on with the full date' ($applied -clike '* tooltip=true tooltip_format=%A %-d %B %Y') $applied
         Set-EditText $window 'Tooltip format' '%d %B'
+        Wait-Ui { @(@(Find-Text $window 'Preview: *') -match 'Tooltip: \d\d \p{Ll}+$').Count -gt 0 } 'the preview to show the tooltip'
+        Capture $window 'tooltip-preview' | Out-Null
         $applied = Invoke-Apply $window
         Assert-Check 'the tooltip format is applied' ($applied -clike '* tooltip=true tooltip_format=%d %B') $applied
         Click-Element $window 'Show a tooltip'

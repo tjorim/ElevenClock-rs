@@ -187,6 +187,10 @@ The preview draws the draft on a taskbar in the colours of the taskbar under the
 with the clock space the running clock measured there. It shows the current time. While the
 draft is invalid it keeps the last valid clock, dimmed.
 
+The tooltip is drawn above the clock only while its format has the keyboard, and follows the
+same rules. The strip always has room for it, so that the page does not move when the format
+gets the keyboard; more lines make the strip higher.
+
 The list of tokens beside the editor has every directive the core accepts (a test compares
 it with `format::DIRECTIVES`) and explains that `%G`/`%g` are the year the ISO week belongs
 to.

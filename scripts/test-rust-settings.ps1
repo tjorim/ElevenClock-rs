@@ -136,7 +136,7 @@ try {
 
     # 4. The preview and the preset follow what is typed.
     Set-EditText $window 'Format' '%y%V.%u'
-    Assert-Soon { @(@(Find-Text $window 'Preview: *') -match '^Preview: \d{4}\.\d$').Count -gt 0 } 'The preview did not follow the format'
+    Assert-Soon { @(@(Find-Text $window 'Preview: *') -match '^Preview: \d{4}\.\d(\. Tooltip: .+)?$').Count -gt 0 } 'The preview did not follow the format'
     Assert ((Get-Value $window 'Start from a preset') -like '*Calendar year*') "Typing a preset's format must select that preset, not $(Get-Value $window 'Start from a preset')"
     Assert (Test-Enabled $window 'Apply') 'Apply must enable after an edit'
     $steps.preview = 'The preview and the preset followed the typed format'
