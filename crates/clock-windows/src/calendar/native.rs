@@ -2053,13 +2053,14 @@ mod tests {
                 .unwrap();
             invoke.Invoke().ok().unwrap();
         }
-        assert_eq!(popup.state().selected(), today, "posted, not yet done");
+        assert_eq!(popup.state().cursor(), today, "posted, not yet done");
         pump();
         assert_eq!(popup.service(&renderer).unwrap(), None);
         assert_eq!(
-            popup.state().selected(),
+            popup.state().cursor(),
             Date::from_calendar_date(2027, time::Month::January, 27).unwrap()
         );
+        assert_eq!(popup.state().selected(), today, "only browsed");
         assert_eq!(popup.focus, Focus::Grid, "Invoke leaves the focus alone");
         drop(popup);
         // SAFETY: as above.
@@ -2148,7 +2149,8 @@ mod tests {
             );
             assert_eq!(popup.state().view(), fits.options.view);
             assert_eq!(popup.bounds().height(), fits.size.height);
-            // A swipe in two parts, scrolling on: one month.
+            // A swipe in two parts, scrolling on: one month. The last view's is over.
+            std::thread::sleep(std::time::Duration::from_millis(200));
             let month = popup.state().shown();
             for _ in 0..2 {
                 // SAFETY: a message to our own window on its thread.
