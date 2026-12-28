@@ -573,6 +573,21 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     assert_eq!(w.view.focus, Id::Tooltip, "the parts are one stop");
     w.key_with(Key::Tab, SHIFT);
     assert_eq!(w.view.focus, Id::More, "which Tab comes back to");
+    // Forward as well, and from the last button as from "More…".
+    let last = Id::Insert(u8::try_from(FORMAT_PARTS.len() - 1).unwrap());
+    for left in [Id::More, last] {
+        let scene = w.scene();
+        w.view.set_focus(&scene, left);
+        w.key_with(Key::Tab, SHIFT);
+        w.key(Key::Tab);
+        assert_eq!(w.view.focus, left);
+        let scene = w.scene();
+        let stops = w.view.tab_stops(&scene);
+        let parts = stops
+            .iter()
+            .filter(|id| matches!(id, Id::Insert(_) | Id::More));
+        assert_eq!(parts.count(), 1, "one stop after {left:?}");
+    }
 
     let scene = w.scene();
     w.view

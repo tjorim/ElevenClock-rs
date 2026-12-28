@@ -817,8 +817,11 @@ impl Surface {
             });
             let readonly = field.readonly || !widget.is_some_and(|w| w.enabled);
             let height = |place: Option<(ClientRect, ClientRect)>| place.map(|(r, _)| r.height());
+            // Hiding a field and showing it again leaves its scroll position.
             let resized = field.multiline
-                && height(edit.child.placed).is_some_and(|old| Some(old) != height(place));
+                && height(edit.child.placed)
+                    .zip(height(place))
+                    .is_some_and(|(old, new)| old != new);
             moved |= edit.child.place(place);
             if resized {
                 // The control scrolled for the size it had: back to the top,

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     render::scale_dip,
+    settings_model::FORMAT_PARTS,
     ui::{ClientRect, Wheel},
 };
 use clock_core::TextAlignment;
@@ -201,7 +202,8 @@ impl View {
                     widget.id == self.focus
                         || group(self.focus) != Some(1)
                             && (widget.id == Id::Insert(self.part)
-                                || widget.id == Id::More && usize::from(self.part) >= 7)
+                                || widget.id == Id::More
+                                    && usize::from(self.part) >= FORMAT_PARTS.len())
                 }
                 Some(_) => widget.on,
                 None => true,
@@ -227,7 +229,7 @@ impl View {
         self.focus = id;
         match id {
             Id::Insert(part) => self.part = part,
-            Id::More => self.part = 7,
+            Id::More => self.part = FORMAT_PARTS.len() as u8,
             _ => {}
         }
         self.reveal(scene, id);
@@ -616,7 +618,7 @@ impl View {
             };
             match widget.id {
                 Id::Insert(part) => self.part = part,
-                Id::More => self.part = 7,
+                Id::More => self.part = FORMAT_PARTS.len() as u8,
                 _ => {}
             }
         }

@@ -217,7 +217,8 @@ function Test-Keyboard {
         Assert-Check 'a part button inserts its part at the caret' ((Get-EditText $edits.Format) -eq 'x%H') (Get-EditText $edits.Format)
 
         $two = Get-Rect $edits.Format
-        Press 'Home'
+        # EM_SETSEL: the caret at the start. A key would go to the button.
+        [void][SettingsUi]::SendMessageW($edits.Format, 0x00B1, [IntPtr]::Zero, [IntPtr]::Zero)
         Click-Element $window 'Insert date'
         Assert-Check 'the date button adds a line below the format, not at the caret' ((Get-EditText $edits.Format) -eq "x%H`n%d/%m/%Y") (Get-EditText $edits.Format)
         Set-EditText $window 'Format' "%H:%M`n%g%V.%u`n%d/%m/%Y"

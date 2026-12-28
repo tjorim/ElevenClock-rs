@@ -67,7 +67,7 @@ choose **Apply** or **OK**. Closing the window leaves your clock running.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** change the page.
 - Press **Alt** with the underlined letter of a setting to go to it.
 - **Enter** presses the button or opens the list that you are on; elsewhere it is **OK**.
-  In the **Format** box it starts a second line.
+  In the **Format** box it starts a new line.
 - **Esc** is **Cancel**.
 
 ## Set the format
