@@ -37,7 +37,26 @@ The preset **Time + ISO week date** shows `%H:%M` on the first line and `%g%V.%u
 second.
 
 The [tooltip](../../docs/user-guide.md#the-tooltip) has a format of its own, written the
-same way and with the same names as the clock.
+same way and with the same names and second time zone as the clock.
+
+## A second time zone
+
+`%{` starts a part that shows the time zone chosen under **Second time zone** on the
+**Clock** page, and `%}` ends it. `%H:%M / NYC %{%H:%M%}` gives `09:05 / NYC 03:05`. The
+text `NYC` is your own: the format does not know which zone you chose.
+
+- Every token works inside, dates and names too, so `%{%a %H:%M%}` also shows the day
+  there.
+- A format can have more than one part. All use the same zone. A part can cover more than
+  one line.
+- A part cannot be inside another. A `%{` without its `%}`, a `%}` without a `%{` and a
+  part with nothing in it are errors, which Settings points out.
+- The two marks show nothing, so a line with only a mark is empty.
+
+Windows applies the daylight saving rules of both zones. While no zone is chosen, or the
+saved one is not on this PC, each token in a part shows `--`, so `%{%H:%M%}` shows `--:--`.
+
+A share link carries the parts but not the zone: whoever opens it chooses their own.
 
 ## Day and month names
 
@@ -59,7 +78,8 @@ it. The preview of the website's editor always shows English names.
 
 ## A day without a time
 
-A day that you pick in the calendar has no time. Lines of your format with a time token
+A day that you pick in the calendar has no time, so it is the same day in the second time
+zone: a date inside `%{` and `%}` shows the day you picked. Lines of your format with a time token
 (`%H`, `%I`, `%M`, `%S`, `%p`, with or without the `-`) are left out, also when the line has
 a date as well. The other lines stay in order, with the text beside a date included.
 `%%H` shows a literal `%H` and is not a time token. If no line with a date is left, you get

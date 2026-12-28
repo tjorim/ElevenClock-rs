@@ -64,6 +64,12 @@ Turn on **Use day and month names from Windows** in **Settings > Clock**, and th
 the ElevenClock calendar show the days and months of your regional format. The switch is
 off until you turn it on, and the app itself stays in English.
 
+### A second time zone
+
+Your clock can show the time somewhere else beside your own, such as `09:05 / NYC 03:05`.
+Put `%{` and `%}` around that part of your format and choose the zone in
+**Settings > Clock**. Daylight saving is applied for both places.
+
 ### A tooltip with the full date
 
 Point at the clock to see the full date. You can change what the tooltip says, or turn it
