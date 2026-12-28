@@ -119,8 +119,17 @@ pub struct PreviewData {
     pub windows_clock: [String; 2],
     /// The draft is not valid; this is the last clock that was.
     pub stale: bool,
+    /// What the tooltip says, on the Clock page while there is one.
+    pub tooltip: Option<TooltipPicture>,
     /// The ElevenClock calendar, on the Calendar page while it is chosen.
     pub calendar: Option<Box<CalendarPicture>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TooltipPicture {
+    pub text: String,
+    /// Its format is not valid; this is the last text that was.
+    pub stale: bool,
 }
 
 /// What the picture of the calendar is drawn from.
@@ -314,6 +323,8 @@ pub struct Scene {
     pub windows_clock: Option<ClientRect>,
     /// The notification icons next to it.
     pub tray: ClientRect,
+    /// Where the tooltip is drawn while its format is edited.
+    pub tooltip: Option<ClientRect>,
     /// Where the calendar is drawn, and the DPI that makes it fit there.
     pub calendar: Option<(ClientRect, u32)>,
 }
@@ -380,6 +391,11 @@ const RAISED_PREVIEW_HEIGHT: i32 = 136;
 /// With the calendar above the taskbar.
 const CALENDAR_PREVIEW_HEIGHT: i32 = 240;
 const CLOCK_HEIGHT: i32 = 48;
+/// Around the tooltip's text, and between it and what is above and below it.
+pub(super) const TOOLTIP_PAD: (i32, i32) = (8, 4);
+const TOOLTIP_GAP: i32 = 4;
+/// Where a long line of the tooltip wraps, as in the real one.
+const TOOLTIP_WIDTH: i32 = 480;
 /// The preview's taskbar: the usual height, between a line above and below that
 /// the clock's window must not cover.
 pub(super) fn taskbar_height(dpi: u32) -> i32 {
@@ -785,6 +801,25 @@ pub fn layout(
     } else {
         PREVIEW_HEIGHT
     });
+    // Room for a tooltip of more lines, also while it is not shown: the page must
+    // not move when its format gets the keyboard.
+    let tooltip = data
+        .preview
+        .tooltip
+        .as_ref()
+        .map(|tooltip| tooltip_size(&b, &tooltip.text, content_width));
+    let mut preview_height = preview_height;
+    if let Some(size) = tooltip {
+        let fits = |height| {
+            let preview = ClientRect::new(0, 0, content_width, height);
+            let clock = preview_taskbar(&data.preview, preview, dpi).clock;
+            place_tooltip(size, clock, preview, dpi).is_some()
+        };
+        let enough = preview_height * 2 + size.1;
+        while preview_height < enough && !fits(preview_height) {
+            preview_height += b.px(4);
+        }
+    }
     let pinned = height
         >= b.px(PINNED_PREVIEW_HEIGHT)
             .max(preview_height + b.px(BELOW_PINNED));
@@ -815,7 +850,7 @@ pub fn layout(
         ClientRect::new(content_x, preview_top, content_width, preview_height),
         "",
     )
-    .name = format!("Preview: {}", data.preview.lines.join(", "));
+    .name = preview_name(&data.preview);
     let calendar = data.preview.calendar.as_deref().map(|picture| {
         let preview = b.widgets[preview_index].rect;
         let (rect, scaled) = place_calendar(picture, preview, placement.on_left, dpi);
@@ -846,6 +881,7 @@ pub fn layout(
     let calendar = calendar.map(|(at, scaled)| (b.widgets[at].rect, scaled));
     let preview = b.widgets[preview_index].rect;
     let taskbar = preview_taskbar(&data.preview, preview, dpi);
+    let tooltip = tooltip.and_then(|size| place_tooltip(size, taskbar.clock, preview, dpi));
 
     // The banner's widgets go before the page list, for the focus order.
     let banner_end = preview_index;
@@ -917,6 +953,7 @@ pub fn layout(
         second_clock: taskbar.second_clock,
         windows_clock: taskbar.windows_clock,
         tray: taskbar.tray,
+        tooltip,
         calendar,
     }
 }
@@ -969,6 +1006,47 @@ fn banner(b: &mut Builder<'_>, data: &PageData, x: i32, y: i32, width: i32) -> i
     at += pad_y;
     b.widgets[card].rect.bottom = at;
     at - y + b.px(6)
+}
+
+fn preview_name(data: &PreviewData) -> String {
+    let clock = format!("Preview: {}", data.lines.join(", "));
+    match &data.tooltip {
+        Some(tooltip) => format!("{clock}. Tooltip: {}", tooltip.text.replace('\n', ", ")),
+        None => clock,
+    }
+}
+
+/// The tooltip's width and height in a preview that is `room` wide.
+fn tooltip_size(b: &Builder<'_>, text: &str, room: i32) -> (i32, i32) {
+    let (pad_x, pad_y) = (b.px(TOOLTIP_PAD.0) * 2, b.px(TOOLTIP_PAD.1) * 2);
+    let limit = b.px(TOOLTIP_WIDTH).min(room - b.px(16)) - pad_x;
+    let widest = text
+        .split('\n')
+        .map(|line| b.measure.width(line, Font::Small) + 1)
+        .max()
+        .unwrap_or(0)
+        .min(limit);
+    (
+        widest + pad_x,
+        b.measure.block(text, Font::Small, widest) + pad_y,
+    )
+}
+
+/// The tooltip above the clock or else below it; `None` without room for either.
+fn place_tooltip(
+    (width, height): (i32, i32),
+    clock: ClientRect,
+    preview: ClientRect,
+    dpi: u32,
+) -> Option<ClientRect> {
+    let (margin, gap) = (scale_dip(8, dpi), scale_dip(TOOLTIP_GAP, dpi));
+    let left = ((clock.left + clock.right - width) / 2)
+        .min(preview.right - margin - width)
+        .max(preview.left + margin);
+    [clock.top - gap - height, clock.bottom + gap]
+        .into_iter()
+        .find(|top| *top >= preview.top + gap && top + height < preview.bottom)
+        .map(|top| ClientRect::new(left, top, width, height))
 }
 
 struct Taskbar {

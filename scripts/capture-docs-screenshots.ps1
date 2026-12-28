@@ -334,6 +334,23 @@ function Capture-Taskbar {
     Save-Screen ($bar.Right - 320) $bar.Top 320 ($bar.Bottom - $bar.Top) (Join-Path $output 'taskbar/taskbar.png')
     Assert-Size 320 ($bar.Bottom - $bar.Top) 320 48 'taskbar/taskbar'
 }
+# The tooltip above the clock, with the pointer on it, which a picture leaves out.
+function Capture-Tooltip {
+    $width = 320; $height = 104
+    $app = Start-App -Quiet
+    Click-Other
+    $x, $y = Find-Clock $app
+    [SettingsUi]::SetCursorPos($x - 2, $y) | Out-Null
+    Start-Sleep -Milliseconds 100
+    [SettingsUi]::SetCursorPos($x, $y) | Out-Null
+    Wait-Ui { [SettingsUi]::WindowOfClass($app.Id, 'tooltips_class32') -ne [IntPtr]::Zero } 'the tooltip' 10
+    Start-Sleep -Milliseconds 700
+    $bar = Get-Taskbar
+    $left = $bar.Right - $width; $top = $bar.Bottom - $height
+    $tooltip = Get-Rect ([SettingsUi]::WindowOfClass($app.Id, 'tooltips_class32'))
+    if ($tooltip.Left -lt $left -or $tooltip.Top -lt $top) { throw "The tooltip at $($tooltip.Left),$($tooltip.Top) does not fit the picture" }
+    Save-Screen $left $top $width $height (Join-Path $output 'taskbar/tooltip.png')
+}
 # The calendar open above the clock on a bare desktop.
 function Capture-DesktopCorner {
     $width = 480; $height = 416
@@ -391,6 +408,7 @@ try {
     }
     Take 'settings/support' { Capture-Page 'settings/support' 'Support' @{} { param($window) Show-ReportStatus $window } }
     Take 'taskbar/taskbar' { Capture-Taskbar }
+    Take 'taskbar/tooltip' { Capture-Tooltip }
     Take 'taskbar/calendar' { Capture-DesktopCorner }
     Take 'calendar/paper' { Capture-Calendar 'paper' 302 344 @{ calendar_theme = 'paper' } }
     Take 'calendar/harbor' { Capture-Calendar 'harbor' 302 344 @{ calendar_theme = 'harbor' } }

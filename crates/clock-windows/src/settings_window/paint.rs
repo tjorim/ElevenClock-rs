@@ -2,7 +2,10 @@
 //! write them out as SVG. Equal commands mean an unchanged frame.
 use super::{
     Font, Id,
-    scene::{Icon, Kind, Measure, PreviewData, Scene, Widget, field_of, taskbar_height},
+    scene::{
+        Icon, Kind, Measure, PreviewData, Scene, TOOLTIP_PAD, Widget, field_of, taskbar_height,
+    },
+    session::dimmed,
     theme::Chrome,
     view::{Popup, View},
 };
@@ -532,6 +535,10 @@ pub fn paint(
         {
             if widget.id == Id::Preview {
                 p.preview(scene, widget, preview);
+                // Only while it is worked on, so that the strip stays calm.
+                if view.focus == Id::TooltipFormat {
+                    p.tooltip(scene, preview);
+                }
             } else {
                 p.widget(scene, widget, view);
             }
@@ -655,6 +662,43 @@ impl Painter<'_> {
             x += size + gap;
         }
         self.windows_corner(scene, data);
+    }
+
+    /// The tooltip, in the colors that Windows gives it on this taskbar.
+    fn tooltip(&mut self, scene: &Scene, data: &PreviewData) {
+        let (Some(r), Some(tooltip)) = (scene.tooltip, &data.tooltip) else {
+            return;
+        };
+        let c = self.chrome;
+        let (back, edge, text) = if c.high_contrast {
+            (c.window, c.line, c.text)
+        } else if data.taskbar_text.r > 0x80 {
+            (
+                Rgb::new(0x2b, 0x2b, 0x2b),
+                Rgb::new(0x48, 0x48, 0x48),
+                Rgb::new(0xff, 0xff, 0xff),
+            )
+        } else {
+            (
+                Rgb::new(0xf9, 0xf9, 0xf9),
+                Rgb::new(0xc8, 0xc8, 0xc8),
+                Rgb::new(0x1b, 0x1b, 0x1b),
+            )
+        };
+        let color = if tooltip.stale {
+            dimmed(text, back)
+        } else {
+            text
+        };
+        self.boxed(r, self.px(4), back, edge);
+        let (pad_x, pad_y) = (self.px(TOOLTIP_PAD.0), self.px(TOOLTIP_PAD.1));
+        let inner = ClientRect {
+            left: r.left + pad_x,
+            top: r.top + pad_y,
+            right: r.right - pad_x,
+            bottom: r.bottom - pad_y,
+        };
+        self.text(inner, &tooltip.text, Font::Small, color, Align::Left, true);
     }
 
     /// The notification icons and, where the app leaves it, the Windows clock.
