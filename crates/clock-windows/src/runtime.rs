@@ -1261,6 +1261,9 @@ impl<P: Platform> Runtime<P> {
             Signal::TopologyChanged => {
                 self.announce_backdrop();
                 // Its position and scale may no longer be right.
+                if self.popup.is_some() {
+                    logging::log("calendar pop-up closed: the display layout changed");
+                }
                 self.close_popup();
                 self.unverified_retry.reset();
                 self.topology_changed();
@@ -1974,6 +1977,7 @@ impl<P: Platform> Runtime<P> {
         // The click that took the focus away may be the one on the clock that is
         // still on its way: it must not reopen what it just closed.
         if cause == CloseCause::FocusLost {
+            logging::log("calendar pop-up closed: it lost the focus");
             let now = self.platform.monotonic();
             self.activation.record(now);
         }
@@ -1993,11 +1997,15 @@ impl<P: Platform> Runtime<P> {
             self.state().overlay_state(popup.key),
             OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
         );
+        let moved = self.anchor(popup.key, popup.slot) != Some(popup.anchor);
         if !shown
             || *self.state().preferences().click_action() != ClickAction::AppCalendar
             || self.faults.contains_key(&popup.key)
-            || self.anchor(popup.key, popup.slot) != Some(popup.anchor)
+            || moved
         {
+            if moved {
+                logging::log("calendar pop-up closed: its clock moved");
+            }
             self.close_popup();
             return;
         }
