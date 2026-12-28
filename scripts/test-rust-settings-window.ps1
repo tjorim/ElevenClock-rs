@@ -489,6 +489,47 @@ function Test-Names {
     } finally { Stop-Settings $window }
 }
 
+# The zones are those of this Windows, chosen by typing a city.
+function Test-Zone {
+    $window = Start-Settings @('--format', '%H:%M')
+    try {
+        $picker = 'Second time zone'
+        $missing = 'Choose a time zone for the part between %{ and %}.'
+        Assert-Check 'no zone is asked for without a second time' (!(Find-Element $window $picker))
+        Set-EditText $window 'Format' '%H:%M / '
+        Click-Element $window 'More parts'
+        Press 'End'
+        Press 'Enter'
+        $format = Get-Field $window 'Format'
+        Assert-Check 'More parts inserts a second time' ($format -ceq '%H:%M / %{%H:%M%}') $format
+        Wait-Ui { Find-Element $window $picker } 'the zone list'
+        $count = @(Get-Applied $window).Count
+        Press 'Alt+A'
+        Wait-Text $window $missing 'the question for a zone'
+        Assert-Check 'a second time without a zone is not applied and the keyboard goes to the zone' `
+            (@(Get-Applied $window).Count -eq $count -and (Get-Focused) -eq $picker) (Get-Focused)
+        Capture $window 'second-zone-refused' | Out-Null
+        Click-Element $window $picker
+        Type-Text 'Chennai'
+        Press 'Enter'
+        $chosen = Get-Value $window $picker
+        Assert-Check 'typing a city chooses its zone' ($chosen -like '(UTC+05:30) *Chennai*') $chosen
+        Capture $window 'second-zone' | Out-Null
+        $applied = Invoke-Apply $window
+        Assert-Check 'the zone is applied by its key' ($applied -clike '* zone=India Standard Time tooltip=true *') $applied
+        Set-EditText $window 'Format' '%H:%M'
+        Wait-Ui { !(Find-Element $window $picker) } 'the zone list to go without a second time'
+        $applied = Invoke-Apply $window
+        Assert-Check 'a hidden zone list keeps its choice' ($applied -clike '* zone=India Standard Time *') $applied
+        Set-EditText $window 'Tooltip format' '%{%H:%M%}'
+        Wait-Ui { Find-Element $window $picker } 'the zone list for the tooltip'
+        $kept = Get-Value $window $picker
+        Assert-Check 'the tooltip shares the zone' ($kept -ceq $chosen) $kept
+        Press 'Escape'
+        Assert-Closed $window 'Escape with a second time zone'
+    } finally { Stop-Settings $window }
+}
+
 function Test-Position {
     $window = Start-Settings @('--page', 'position')
     try {
@@ -778,7 +819,7 @@ function Test-Scaling {
 
 # Measured first, on the desktop as it was found. Each part runs even if one
 # before it failed.
-foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Names', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
+foreach ($part in 'Test-Measurement', 'Test-Keyboard', 'Test-Dialogs', 'Test-TooWide', 'Test-Saving', 'Test-Position', 'Test-Names', 'Test-Zone', 'Test-Calendar', 'Test-General', 'Test-Support', 'Test-Looks', 'Test-Scaling') {
     try { & $part } catch {
         $context.failed += "$part stopped: $_"
         Write-Host "::error::$part stopped: $_`n$($_.ScriptStackTrace)"

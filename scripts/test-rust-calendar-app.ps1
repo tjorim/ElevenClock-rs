@@ -9,11 +9,12 @@ param(
     # Timing: from the click to a visible calendar, recorded and not judged. HighContrast,
     # Explorer (a restart while the calendar is open) and AutoHide are checks. Clock
     # checks the calendar at the display scale that the caller has set. Tooltip checks what
-    # hovering over the clock shows, which needs the same pointer and calendar.
+    # hovering over the clock shows, which needs the same pointer and calendar. SecondZone
+    # checks the time of another zone on the clock and in the tooltip.
     # AutoHide goes first: after the timing and high contrast, the taskbar of these
     # desktops stayed on the screen although Windows reported auto-hide as on.
-    [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock', 'Tooltip')]
-    [string[]]$Part = @('AutoHide', 'Tooltip', 'Timing', 'HighContrast', 'Explorer'),
+    [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock', 'Tooltip', 'SecondZone')]
+    [string[]]$Part = @('AutoHide', 'Tooltip', 'SecondZone', 'Timing', 'HighContrast', 'Explorer'),
     [int]$Percent = 100,
     [string]$OutputDirectory = 'native-evidence/calendar-app',
     # Starts of the app for the timing, and openings of each after the first.
@@ -495,6 +496,43 @@ function Test-Tooltip {
     Enter-Clock $app
     Test-NoTooltip $app 'no tooltip when it is turned off'
     $context.results.tooltip = [ordered]@{ fullDate = $text; seconds = "$first, then $second" }
+}
+
+# India is 5:30 ahead of UTC all year, so no daylight-saving rule of this test is needed.
+# Read more than once: the minute can change between the clock and this script.
+function Test-SecondZone {
+    $app = Start-App -More @{ format = '%H:%M %{%H:%M%}'; tooltip_format = '%{%H:%M%}'; second_time_zone = 'India Standard Time' }
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    function Get-India { [DateTime]::UtcNow.AddMinutes(330).ToString('HH:mm', $invariant) }
+    function Get-ClockText { [Windows.Automation.AutomationElement]::FromHandle((Get-Clock $app)).Current.Name }
+    $seen = @{}
+    try {
+        Wait-Ui {
+            $expected = "$((Get-Date).ToString('HH:mm', $invariant)) $(Get-India)"
+            $seen.clock = Get-ClockText
+            $seen.clock -ceq $expected
+        } 'the clock with the time in India' 5
+    } catch { }
+    Assert-Check 'the clock shows the local time and that of India' ($seen.clock -ceq "$((Get-Date).ToString('HH:mm', $invariant)) $(Get-India)") "'$($seen.clock)', India $(Get-India), UTC $([DateTime]::UtcNow.ToString('HH:mm', $invariant))"
+    Capture-Desktop 'desktop-second-zone'
+    Click-Other
+    $expected = @(Get-India)
+    Enter-Clock $app
+    Wait-Ui { (Get-Tooltip $app) -ne [IntPtr]::Zero } 'the tooltip with the second time' 10
+    Start-Sleep -Milliseconds 300
+    $text = Get-TooltipText $app
+    $expected += Get-India
+    Assert-Check 'the tooltip shows the time in India' ($text -cin $expected) "'$text', expected '$($expected[0])'"
+    Leave-Clock $app
+
+    # A zone that this PC does not have shows no time rather than a wrong one, and stays saved.
+    $app = Start-App -More @{ format = '%{%H:%M%}'; second_time_zone = 'No Such Standard Time' }
+    $unknown = Get-ClockText
+    Assert-Check 'an unknown zone shows no time' ($unknown -ceq '--:--') "'$unknown'"
+    Stop-App
+    $kept = (Get-Content -Raw $preferences | ConvertFrom-Json).second_time_zone
+    Assert-Check 'an unknown zone stays saved' ($kept -ceq 'No Such Standard Time') "'$kept'"
+    $context.results.secondZone = [ordered]@{ clock = $seen.clock; tooltip = $text; unknown = $unknown }
 }
 
 function Wait-Parked($App, [bool]$Hidden, [string]$What, [int]$Seconds) {
