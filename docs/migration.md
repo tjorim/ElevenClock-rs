@@ -46,7 +46,8 @@ Removed, with no replacement planned:
 - Custom gestures, double/middle-click actions and running commands or scripts.
 - Format expressions: arithmetic, time offsets, extra time zones and HTML styling.
 - Opacity, see-through tints and background images.
-- Translations: the app is in English only.
+- Translations: the app is in English only. The clock and the calendar can show the
+  [day and month names of Windows](user-guide.md#set-the-format).
 - In-app installation and telemetry. Self-managed copies can **Check now** or
   opt into **Check for updates automatically** in Settings (off by default,
   including upgrades). Automatic checks offer one tray notification per newer
