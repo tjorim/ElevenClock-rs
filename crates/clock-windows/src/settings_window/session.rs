@@ -137,6 +137,8 @@ pub enum Effect {
     Reload,
     /// Replace the format editor's selection.
     Insert(String),
+    /// Put this after the end of the format, wherever the caret is.
+    Append(String),
     OpenList {
         owner: Id,
         items: Vec<String>,
@@ -784,7 +786,15 @@ impl<S: PreferencesStore> Session<S> {
             }
             Act::InsertPart(part) => FORMAT_PARTS
                 .get(part)
-                .map(|(_, token)| Effect::Insert((*token).to_owned()))
+                .map(|&(_, token)| {
+                    if token != DATE_PART {
+                        return Effect::Insert(token.to_owned());
+                    }
+                    let format = &self.controller.draft().format;
+                    let ready = format.is_empty() || format.ends_with('\n');
+                    // An edit control breaks a line at CR LF.
+                    Effect::Append(format!("{}{token}", if ready { "" } else { "\r\n" }))
+                })
                 .into_iter()
                 .collect(),
             // The entry about leading zeros inserts its example.

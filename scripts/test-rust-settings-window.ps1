@@ -216,6 +216,18 @@ function Test-Keyboard {
         Click-Element $window 'Insert hour'
         Assert-Check 'a part button inserts its part at the caret' ((Get-EditText $edits.Format) -eq 'x%H') (Get-EditText $edits.Format)
 
+        $two = Get-Rect $edits.Format
+        Press 'Home'
+        Click-Element $window 'Insert date'
+        Assert-Check 'the date button adds a line below the format, not at the caret' ((Get-EditText $edits.Format) -eq "x%H`n%d/%m/%Y") (Get-EditText $edits.Format)
+        Set-EditText $window 'Format' "%H:%M`n%g%V.%u`n%d/%m/%Y"
+        $three = Get-Rect $edits.Format
+        # EM_GETFIRSTVISIBLELINE
+        $first = [int][SettingsUi]::SendMessageW($edits.Format, 0x00CE, [IntPtr]::Zero, [IntPtr]::Zero)
+        Assert-Check 'the format box grows to show a third line' (($three.Bottom - $three.Top) -gt ($two.Bottom - $two.Top) -and $first -eq 0) "$($two.Bottom - $two.Top) to $($three.Bottom - $three.Top) px, first visible line $first"
+        Capture $window 'light-three-lines' | Out-Null
+        Set-EditText $window 'Format' 'x%H'
+
         Click-Element $window 'Center'
         Press 'Right'
         $right = (Get-Element $window 'Right').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)

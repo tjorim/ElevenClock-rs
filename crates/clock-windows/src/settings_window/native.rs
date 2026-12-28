@@ -816,7 +816,19 @@ impl Surface {
                 (rect, clip)
             });
             let readonly = field.readonly || !widget.is_some_and(|w| w.enabled);
+            let height = |place: Option<(ClientRect, ClientRect)>| place.map(|(r, _)| r.height());
+            let resized = field.multiline
+                && height(edit.child.placed).is_some_and(|old| Some(old) != height(place));
             moved |= edit.child.place(place);
+            if resized {
+                // The control scrolled for the size it had: back to the top,
+                // and from there no further than the caret needs.
+                // SAFETY: our own control.
+                unsafe {
+                    SendMessageW(edit.child.hwnd, EM_LINESCROLL as u32, 0, -0x7fff);
+                    SendMessageW(edit.child.hwnd, EM_SCROLLCARET as u32, 0, 0);
+                }
+            }
             if edit.readonly.replace(readonly) != Some(readonly) {
                 // SAFETY: our own control.
                 unsafe {
@@ -1674,6 +1686,23 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
     }
 
+    /// Replace what is selected in the format field, or add at its end.
+    fn type_into_format(&self, part: &str, at_end: bool) {
+        let Some(edit) = with_surface(|s| s.edit_of(Id::Format)).flatten() else {
+            return;
+        };
+        let text = wide(part);
+        let end = window_text(edit).encode_utf16().count();
+        // SAFETY: our own control; `text` is NUL-terminated and outlives the
+        // call, and the replacement can be undone.
+        unsafe {
+            if at_end {
+                SendMessageW(edit, EM_SETSEL as u32, end, end as isize);
+            }
+            SendMessageW(edit, EM_REPLACESEL as u32, 1, text.as_ptr() as isize);
+        }
+    }
+
     fn run(&mut self, host: &mut dyn Host, acts: Vec<Act>) {
         for act in acts {
             if !self.open {
@@ -1693,14 +1722,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             match effect {
                 Effect::Reload => self.refresh(host, false, true),
                 Effect::Insert(part) => {
-                    let text = wide(&part);
-                    if let Some(edit) = with_surface(|s| s.edit_of(Id::Format)).flatten() {
-                        // SAFETY: `text` is NUL-terminated and outlives the call;
-                        // the replacement can be undone.
-                        unsafe {
-                            SendMessageW(edit, EM_REPLACESEL as u32, 1, text.as_ptr() as isize);
-                        }
-                    }
+                    self.type_into_format(&part, false);
+                    self.pull_edits(host);
+                }
+                Effect::Append(part) => {
+                    self.type_into_format(&part, true);
                     self.pull_edits(host);
                 }
                 Effect::OpenList {
