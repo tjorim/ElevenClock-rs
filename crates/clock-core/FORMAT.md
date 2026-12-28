@@ -38,6 +38,9 @@ second.
 
 ## Day and month names
 
+The [tooltip](../../docs/user-guide.md#the-tooltip) has a format of its own, written the
+same way and with the same names as the clock.
+
 `%a`, `%A`, `%b`, `%B` and `%p` are English. With **Use day and month names from Windows**
 on the **Clock** page, they are written as your Windows regional format writes them. The
 regional format is the one for dates and times, which can differ from the language of

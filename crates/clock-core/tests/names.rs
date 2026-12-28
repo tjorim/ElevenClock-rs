@@ -176,3 +176,34 @@ fn other_names_make_another_format_and_other_preferences() {
     assert_ne!(preferences, named);
     assert_eq!(preferences.draft(), named.draft(), "names are not saved");
 }
+
+#[test]
+fn the_tooltip_writes_the_clocks_names_and_can_be_turned_off() {
+    let preferences = Preferences::default().validate().unwrap();
+    let text = |preferences: &clock_core::ValidatedPreferences| {
+        preferences
+            .tooltip()
+            .map(|format| format.render(monday()).unwrap().lines)
+    };
+    let english = text(&preferences).unwrap();
+    assert!(english[0].starts_with("Monday "), "{english:?}");
+    let named = preferences.with_names(names(tagged));
+    assert_eq!(*named.tooltip().unwrap().names(), names(tagged));
+    assert_ne!(text(&named).unwrap(), english);
+
+    let off = Preferences {
+        tooltip: false,
+        ..Preferences::default()
+    };
+    assert_eq!(text(&off.validate().unwrap()), None);
+    // Checked while off too, so that turning it on cannot fail.
+    let broken = Preferences {
+        tooltip: false,
+        tooltip_format: "%Q".into(),
+        ..Preferences::default()
+    };
+    assert!(matches!(
+        broken.validate(),
+        Err(clock_core::PreferencesError::TooltipFormat(_))
+    ));
+}

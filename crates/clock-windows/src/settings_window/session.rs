@@ -427,6 +427,9 @@ impl<S: PreferencesStore> Session<S> {
             Id::Format if draft.format != text.replace("\r\n", "\n") => {
                 self.controller.set_format(text);
             }
+            Id::TooltipFormat if draft.tooltip_format != text.replace("\r\n", "\n") => {
+                self.controller.set_tooltip_format(text);
+            }
             Id::Size if draft.font_size != text => self.controller.set_font_size(text),
             Id::Path if draft.click_path != text => self.controller.set_click_path(text),
             Id::ExtraWidth if draft.extra_width != text => self.controller.set_extra_width(text),
@@ -819,10 +822,11 @@ impl<S: PreferencesStore> Session<S> {
             draft.pin_to_desktop,
             draft.update_check_enabled,
         );
-        let windows_names = draft.windows_date_names;
+        let (windows_names, tooltip) = (draft.windows_date_names, draft.tooltip);
         let controller = &mut self.controller;
         match id {
             Id::WindowsNames => controller.set_windows_date_names(!windows_names),
+            Id::Tooltip => controller.set_tooltip(!tooltip),
             Id::Bold => controller.set_bold(!style.bold),
             Id::Italic => controller.set_italic(!style.italic),
             // Turning a color on asks for it; cancelling leaves it off.
@@ -1199,6 +1203,7 @@ impl<S: PreferencesStore> Session<S> {
     fn problem_focus(&mut self, host: &mut dyn Host, view: &View) -> Vec<Effect> {
         let (page, id) = match self.problems.first() {
             Some(Field::Format) => (Page::Clock, Id::Format),
+            Some(Field::TooltipFormat) => (Page::Clock, Id::TooltipFormat),
             Some(Field::FontSize) => (Page::Clock, Id::Size),
             Some(Field::FontFamily) => (Page::Clock, Id::Font),
             Some(Field::ClickPath) => (Page::Calendar, Id::Path),
@@ -1207,12 +1212,12 @@ impl<S: PreferencesStore> Session<S> {
             Some(Field::VerticalOffset) => (Page::Position, Id::VerticalOffset),
             None => return Vec::new(),
         };
-        let selection = self
-            .problems
-            .format
-            .as_ref()
-            .filter(|_| id == Id::Format)
-            .and_then(|problem| problem.selection.clone());
+        let problem = match id {
+            Id::Format => self.problems.format.as_ref(),
+            Id::TooltipFormat => self.problems.tooltip_format.as_ref(),
+            _ => None,
+        };
+        let selection = problem.and_then(|problem| problem.selection.clone());
         if view.page != page {
             self.enter(host, page);
         }
@@ -1270,6 +1275,13 @@ impl<S: PreferencesStore> Session<S> {
         ClockData {
             format: draft.format.clone(),
             windows_names: draft.windows_date_names,
+            tooltip: draft.tooltip,
+            tooltip_format: draft.tooltip_format.clone(),
+            tooltip_message: self
+                .problems
+                .tooltip_format
+                .as_ref()
+                .map_or_else(String::new, |problem| problem.message.clone()),
             size: draft.font_size.clone(),
             start,
             font: if family.is_empty() {

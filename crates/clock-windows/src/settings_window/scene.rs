@@ -61,6 +61,7 @@ impl PageData {
     pub fn field_text(&self, id: Id) -> Option<&str> {
         Some(match (&self.content, id) {
             (Content::Clock(c), Id::Format) => &c.format,
+            (Content::Clock(c), Id::TooltipFormat) => &c.tooltip_format,
             (Content::Clock(c), Id::Size) => &c.size,
             (Content::Clock(c), Id::SaveName) => &c.save_name,
             (Content::Clock(c), Id::Link) => &c.link,
@@ -171,7 +172,7 @@ const fn digits(of: Field) -> Field {
 }
 
 /// Every edit control of the window. The first two exist from the start.
-pub const FIELDS: [Field; 10] = [
+pub const FIELDS: [Field; 11] = [
     Field {
         multiline: true,
         mono: true,
@@ -186,6 +187,11 @@ pub const FIELDS: [Field; 10] = [
     field(Id::VerticalOffset, "Vertical offset in pixels", 4),
     text_box(Id::StatusInfo, "Status", false),
     text_box(Id::Report, "Report text", true),
+    Field {
+        multiline: true,
+        mono: true,
+        ..field(Id::TooltipFormat, "Tooltip format", 0)
+    },
 ];
 
 pub fn field_of(id: Id) -> Option<&'static Field> {

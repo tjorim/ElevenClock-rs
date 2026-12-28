@@ -488,6 +488,8 @@ fn tab_goes_through_every_control_once_and_comes_back() {
             WindowsNames,
             StartFrom,
             Insert(0),
+            Tooltip,
+            TooltipFormat,
             Font,
             Size,
             Bold,
@@ -535,7 +537,7 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     w.key(Key::End);
     assert_eq!(w.view.focus, Id::More);
     w.key(Key::Tab);
-    assert_eq!(w.view.focus, Id::Font, "the parts are one stop");
+    assert_eq!(w.view.focus, Id::Tooltip, "the parts are one stop");
     w.key_with(Key::Tab, SHIFT);
     assert_eq!(w.view.focus, Id::More, "which Tab comes back to");
 
@@ -585,6 +587,9 @@ fn states() -> Vec<(&'static str, Window)> {
     let mut w = Window::new();
     w.set(Id::Link, &design(colors_called("Ocean")).share_link());
     all.push(("clock link", w));
+    let mut w = Window::new();
+    w.click(Id::Tooltip);
+    all.push(("clock without a tooltip", w));
     all.push(("position", Window::at(Page::Position)));
     let mut w = Window::at(Page::Position);
     w.click(Id::SecondClock);
@@ -1847,4 +1852,26 @@ fn the_names_switch_shows_in_the_preview_and_the_token_list() {
     assert!(w.host.applied.last().unwrap().windows_date_names());
     w.click(Id::Reset);
     assert!(!w.clock().windows_names);
+}
+
+#[test]
+fn the_tooltip_switch_shows_its_format_which_is_checked() {
+    let mut w = Window::new();
+    assert!(w.clock().tooltip, "on by default");
+    assert_eq!(w.clock().tooltip_format, clock_core::TOOLTIP_FORMAT);
+    w.set(Id::TooltipFormat, "%Q");
+    assert!(w.clock().tooltip_message.contains("%Q"));
+    assert!(w.scene().widget(Id::TooltipMessage).is_some());
+    assert!(w.clock().format_message.is_empty());
+
+    w.click(Id::Tooltip);
+    assert!(!w.clock().tooltip);
+    assert!(w.scene().widget(Id::TooltipFormat).is_none());
+    assert!(w.clock().tooltip_message.is_empty());
+
+    w.click(Id::Tooltip);
+    w.set(Id::TooltipFormat, "%Y");
+    w.click(Id::Apply);
+    let applied = w.host.applied.last().unwrap();
+    assert_eq!(applied.tooltip_format_source(), "%Y");
 }

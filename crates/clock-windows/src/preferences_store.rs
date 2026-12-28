@@ -2,8 +2,8 @@
 use crate::whats_new;
 use clock_core::{
     CLOCK_THEME, CalendarOptions, CalendarSpacing, CalendarTheme, CalendarView, ClickAction,
-    ClockLocation, FontColor, Monitors, Preferences, PreferencesError, TextAlignment, TextStyle,
-    ValidatedPreferences, is_clock_theme,
+    ClockLocation, FontColor, Monitors, Preferences, PreferencesError, TOOLTIP_FORMAT,
+    TextAlignment, TextStyle, ValidatedPreferences, is_clock_theme,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -454,6 +454,12 @@ struct Document {
     // Stored only when so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     windows_date_names: Option<bool>,
+    // Also version 14: no tooltip on the clock. Stored only when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tooltip: Option<bool>,
+    // Also version 14: stored only when it is not the full date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tooltip_format: Option<String>,
     // Also version 14: the user declined template links. Stored only when so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template_links_declined: Option<bool>,
@@ -572,6 +578,8 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
             y_offset_dip: doc.y_offset_dip.unwrap_or(0),
             pin_to_desktop: doc.pin_to_desktop.unwrap_or(false),
             windows_date_names: doc.windows_date_names.unwrap_or(false),
+            tooltip: doc.tooltip.unwrap_or(true),
+            tooltip_format: doc.tooltip_format.unwrap_or_else(|| TOOLTIP_FORMAT.into()),
         }
         .validate()
     })()
@@ -639,6 +647,9 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         y_offset_dip: (p.y_offset_dip() != 0).then_some(p.y_offset_dip()),
         pin_to_desktop: p.pin_to_desktop().then_some(true),
         windows_date_names: p.windows_date_names().then_some(true),
+        tooltip: p.tooltip().is_none().then_some(false),
+        tooltip_format: (p.tooltip_format_source() != TOOLTIP_FORMAT)
+            .then(|| p.tooltip_format_source().to_owned()),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
         calendar_theme: p.calendar_theme().stored().map(Into::into),
         calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),
@@ -2309,6 +2320,33 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
+            as_written(bytes)
+        );
+    }
+
+    #[test]
+    fn the_tooltip_is_on_with_the_full_date_and_stored_only_when_it_is_not() {
+        let plain = include_bytes!("../tests/fixtures/preferences/v14-defaults.json");
+        let defaults = decode(plain).unwrap();
+        assert!(defaults.preferences.tooltip().is_some());
+        assert_eq!(defaults.preferences.tooltip_format_source(), TOOLTIP_FORMAT);
+        let written = String::from_utf8(encode(&defaults).unwrap()).unwrap();
+        assert!(!written.contains("tooltip"), "{written}");
+
+        let bytes = include_bytes!("../tests/fixtures/preferences/v14-tooltip.json");
+        let stored = decode(bytes).unwrap();
+        assert_eq!(
+            stored.preferences.draft(),
+            Preferences {
+                tooltip: false,
+                tooltip_format: "%A %-d %B\nweek %V".into(),
+                cover_windows_clock: false,
+                cover_notifications: false,
+                ..Preferences::default()
+            }
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&encode(&stored).unwrap()).unwrap(),
             as_written(bytes)
         );
     }
