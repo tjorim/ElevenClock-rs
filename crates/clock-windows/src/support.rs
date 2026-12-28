@@ -10,7 +10,7 @@
 //! person (or a bug report) to read, and its layout may change between versions.
 use crate::{
     managed,
-    runtime::{Diagnostics, Reason, TaskbarDiagnostic},
+    runtime::{Diagnostics, Reason, SecondZone, TaskbarDiagnostic},
     startup::StartupKind,
     update_check::UpdateAccess,
 };
@@ -676,6 +676,15 @@ pub fn report(
         environment.update_result.label()
     ));
     line(format!("Startup: {}", environment.startup.label()));
+    line(format!(
+        "Second time zone: {}",
+        match diagnostics.second_zone {
+            SecondZone::Unused => "not used",
+            SecondZone::Used => "used",
+            SecondZone::Missing => "used by the format, none chosen",
+            SecondZone::Unknown => "used, the saved zone is not on this PC",
+        }
+    ));
     line(String::new());
     line(format!("Clock replacement: {}", status.replacement.label()));
     line(format!("Summary: {}", status.explanation));

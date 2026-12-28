@@ -24,8 +24,8 @@ use crate::{
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
     FontColor, FormatError, FormatErrorKind, Monitors, Names, Preferences, PreferencesError,
-    TOOLTIP_FORMAT, TextAlignment, TextStyle, ThemeFileName, ValidatedPreferences, X_OFFSET_MAX,
-    Y_OFFSET_MAX, design::SharedDesign, format::PRESETS, theme::CustomTheme,
+    TOOLTIP_FORMAT, TextAlignment, TextStyle, ThemeFileName, Times, ValidatedPreferences,
+    X_OFFSET_MAX, Y_OFFSET_MAX, design::SharedDesign, format::PRESETS, theme::CustomTheme,
 };
 use std::ops::Range;
 use time::OffsetDateTime;
@@ -40,6 +40,10 @@ pub const FONT_MAX: u8 = 24;
 const FONT_MESSAGE: &str = "Font size must be between 6 and 24 pt.";
 const FONT_FAMILY_MESSAGE: &str = "Font family not found on this PC.";
 const CLICK_PATH_MESSAGE: &str = "Enter the full path of a program or document.";
+const SECOND_ZONE_MESSAGE: &str = "Choose a time zone for the part between %{ and %}.";
+/// Under the picker when the saved zone is not one of this PC's.
+pub const UNKNOWN_ZONE_MESSAGE: &str = "This PC does not have the saved time zone. The clock \
+    shows -- for it until you choose another one.";
 const EXTRA_WIDTH_MESSAGE: &str = "Extra width must be between 0 and 200 px.";
 const OFFSET_MESSAGE: &str = "Horizontal offset must be between -200 and 200 px.";
 const VERTICAL_OFFSET_MESSAGE: &str = "Vertical offset must be between -200 and 200 px.";
@@ -65,7 +69,7 @@ pub const FORMAT_PARTS: [(&str, &str); 7] = [
 ];
 
 /// Every token, for the list behind "More…" (a test keeps it in step with the core).
-pub const FORMAT_TOKENS: [(&str, &str); 20] = [
+pub const FORMAT_TOKENS: [(&str, &str); 21] = [
     ("%H", "Hour, 00 to 23"),
     ("%I", "Hour, 01 to 12"),
     ("%p", "AM or PM"),
@@ -86,6 +90,7 @@ pub const FORMAT_TOKENS: [(&str, &str); 20] = [
     ("%g", "Year of the ISO week, two digits"),
     ("%-d", "No leading zero: - after % on a number"),
     ("%%", "Percent sign"),
+    ("%{%H:%M%}", "Time in a second time zone"),
 ];
 
 /// What the status line says after Apply.
@@ -162,6 +167,8 @@ pub struct Draft {
     pub tooltip: bool,
     /// What it says; LF-separated like `format`.
     pub tooltip_format: String,
+    /// The key name of the second zone.
+    pub second_zone: Option<String>,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -198,6 +205,7 @@ impl Draft {
             windows_date_names: preferences.windows_date_names,
             tooltip: preferences.tooltip,
             tooltip_format: preferences.tooltip_format.replace("\r\n", "\n"),
+            second_zone: preferences.second_zone.clone(),
         }
     }
     /// Whether these choices can leave the Windows clock's place without a clock,
@@ -267,6 +275,7 @@ impl Draft {
             } else {
                 TOOLTIP_FORMAT.into()
             },
+            second_zone: self.second_zone.clone(),
         })
     }
     /// The format as the clock would run it, with the names it would write.
@@ -277,6 +286,17 @@ impl Draft {
         } else {
             format
         })
+    }
+    /// The reading at `now`, with the second zone's if it is `wanted`.
+    fn times(&self, layout: &mut dyn LayoutCheck, now: OffsetDateTime, wanted: bool) -> Times {
+        Times {
+            local: now,
+            second: self
+                .second_zone
+                .as_deref()
+                .filter(|_| wanted)
+                .and_then(|zone| layout.second_time(zone, now)),
+        }
     }
     /// Same effective values; "09" and "9" are the same font size.
     fn same_as(&self, other: &Draft) -> bool {
@@ -317,6 +337,7 @@ impl Draft {
             && self.windows_date_names == other.windows_date_names
             && self.tooltip == other.tooltip
             && self.tooltip_format == other.tooltip_format
+            && self.second_zone == other.second_zone
     }
 }
 
@@ -363,12 +384,17 @@ pub trait LayoutCheck {
         style: TextStyle,
         family: Option<&str>,
         query: FitQuery,
-        now: OffsetDateTime,
+        now: Times,
     ) -> Vec<FitProblem>;
     /// The names of the Windows regional format, asked only for a draft that
     /// uses them.
     fn date_names(&mut self) -> Names {
         Names::default()
+    }
+    /// The instant `at` in the zone with this key name, asked only for a draft
+    /// that shows it; `None` if this PC cannot tell.
+    fn second_time(&mut self, _zone: &str, _at: OffsetDateTime) -> Option<OffsetDateTime> {
+        None
     }
     /// Is `family` installed on this machine? Defaults to yes; the real
     /// implementation asks the platform (DWrite system font collection).
@@ -398,6 +424,7 @@ pub struct FormatProblem {
 pub enum Field {
     Format,
     TooltipFormat,
+    SecondZone,
     FontSize,
     FontFamily,
     ClickPath,
@@ -410,6 +437,8 @@ pub struct Problems {
     pub format: Option<FormatProblem>,
     /// Only while the tooltip is on.
     pub tooltip_format: Option<FormatProblem>,
+    /// A format asks for a second zone and none is chosen.
+    pub second_zone: Option<String>,
     pub font: Option<String>,
     /// The typed family is not installed on this machine.
     pub font_family: Option<String>,
@@ -425,6 +454,7 @@ impl Problems {
     pub fn is_empty(&self) -> bool {
         self.format.is_none()
             && self.tooltip_format.is_none()
+            && self.second_zone.is_none()
             && self.font.is_none()
             && self.font_family.is_none()
             && self.click_path.is_none()
@@ -437,6 +467,8 @@ impl Problems {
     pub fn first(&self) -> Option<Field> {
         if self.format.is_some() {
             Some(Field::Format)
+        } else if self.second_zone.is_some() {
+            Some(Field::SecondZone)
         } else if self.font.is_some() {
             Some(Field::FontSize)
         } else if self.font_family.is_some() {
@@ -543,6 +575,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_tooltip_format(&mut self, text: &str) {
         self.draft.tooltip_format = text.replace("\r\n", "\n");
     }
+    pub fn set_second_zone(&mut self, zone: &str) {
+        self.draft.second_zone = Some(zone.to_owned());
+    }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
     }
@@ -614,7 +649,10 @@ impl<S: PreferencesStore> SettingsController<S> {
         now: OffsetDateTime,
     ) -> Option<PreviewClock> {
         let format = self.draft.compile(layout).ok()?;
-        let lines = format.render(now).ok()?.lines;
+        let lines = format
+            .render(self.draft.times(layout, now, format.uses_second_zone()))
+            .ok()?
+            .lines;
         let family = self.draft.font_family.trim();
         Some(PreviewClock {
             lines,
@@ -749,14 +787,26 @@ impl<S: PreferencesStore> SettingsController<S> {
         if let Err(error) = &compiled {
             problems.format = Some(format_problem(&self.draft.format, error));
         }
-        if self.draft.tooltip
-            && let Err(error) = CompiledFormat::parse(&self.draft.tooltip_format)
-        {
-            problems.tooltip_format = Some(format_problem(&self.draft.tooltip_format, &error));
+        let mut tooltip_uses_zone = false;
+        if self.draft.tooltip {
+            match CompiledFormat::parse(&self.draft.tooltip_format) {
+                Ok(tooltip) => tooltip_uses_zone = tooltip.uses_second_zone(),
+                Err(error) => {
+                    problems.tooltip_format =
+                        Some(format_problem(&self.draft.tooltip_format, &error));
+                }
+            }
+        }
+        let format_uses_zone = compiled
+            .as_ref()
+            .is_ok_and(CompiledFormat::uses_second_zone);
+        if self.draft.second_zone.is_none() && (format_uses_zone || tooltip_uses_zone) {
+            problems.second_zone = Some(SECOND_ZONE_MESSAGE.to_owned());
         }
         if let (Ok(format), Ok(font_pt), Ok(extra_width), Ok(x_offset), Ok(y_offset)) =
             (&compiled, &font, &extra_width, &x_offset, &y_offset)
         {
+            let times = self.draft.times(layout, now, format.uses_second_zone());
             let found = layout.check(
                 format,
                 *font_pt,
@@ -773,7 +823,7 @@ impl<S: PreferencesStore> SettingsController<S> {
                     location: self.draft.location,
                     y_offset_dip: *y_offset,
                 },
-                now,
+                times,
             );
             if !found.is_empty() {
                 problems.fit = Some(fit_message(&found));
@@ -880,6 +930,16 @@ fn format_problem(text: &str, error: &FormatError) -> FormatProblem {
         FormatErrorKind::OutputTooLong => {
             "The result would be longer than 512 characters.".to_owned()
         }
+        FormatErrorKind::UnclosedPart => {
+            "A part that starts with %{ needs a %} where it ends.".to_owned()
+        }
+        FormatErrorKind::UnopenedPart => "There is no %{ before this %}.".to_owned(),
+        FormatErrorKind::NestedPart => {
+            "Close the part with %} before you start another with %{.".to_owned()
+        }
+        FormatErrorKind::EmptyPart => {
+            "Put something between %{ and %}, such as %{%H:%M%}.".to_owned()
+        }
     };
     // Whole-input errors have no useful place to select.
     let selection = matches!(
@@ -889,6 +949,10 @@ fn format_problem(text: &str, error: &FormatError) -> FormatProblem {
             | FormatErrorKind::IncompleteDirective
             | FormatErrorKind::UnsupportedDirective
             | FormatErrorKind::InputTooLong
+            | FormatErrorKind::UnclosedPart
+            | FormatErrorKind::UnopenedPart
+            | FormatErrorKind::NestedPart
+            | FormatErrorKind::EmptyPart
     )
     .then(|| edit_selection(text, error.span.clone()));
     FormatProblem { message, selection }
@@ -991,7 +1055,7 @@ mod tests {
             _style: TextStyle,
             family: Option<&str>,
             query: FitQuery,
-            _: OffsetDateTime,
+            _: Times,
         ) -> Vec<FitProblem> {
             let text = format.render(now()).unwrap().lines.join("\n");
             self.families.push(family.map(str::to_owned));

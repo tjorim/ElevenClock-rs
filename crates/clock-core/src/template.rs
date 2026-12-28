@@ -65,6 +65,8 @@ impl ClockTemplate {
                     token = chars.next().ok_or(TemplateError::Invalid)?;
                 }
                 match token {
+                    // The marks of the second zone write nothing.
+                    '{' | '}' => 0,
                     'A' | 'B' => 9,
                     'a' | 'b' | 'j' => 3,
                     'Y' | 'G' => 4,

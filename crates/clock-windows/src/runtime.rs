@@ -37,11 +37,13 @@ use crate::{
         protocol::Inspection,
     },
     theme::{AppearanceTracker, SystemAppearance, TaskbarColors, needs_sample},
+    time_zone::Zone,
 };
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockText, CompiledFormat, DiscoveryStrategy,
     Effect, Event, HiddenReason, Monitors, Names, OverlayState, PhysicalRect, ShellGeneration,
-    State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, ValidatedPreferences, reduce,
+    State, TaskbarKey, TaskbarSnapshot, TaskbarVisibility, TextStyle, Times, ValidatedPreferences,
+    reduce,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -395,6 +397,23 @@ pub trait Platform {
     fn date_names(&mut self) -> Names {
         Names::default()
     }
+    /// The zone of the clock and its tooltip, with its rules read afresh; `None`
+    /// while neither has a part for it. False if this PC does not have the zone.
+    fn set_second_zone(&mut self, _zone: Option<&str>) -> bool {
+        false
+    }
+    /// The instant `at` in that zone, from the rules already read.
+    fn second_time(&mut self, _at: OffsetDateTime) -> Option<OffsetDateTime> {
+        None
+    }
+    /// The instant `at` in any zone, for Settings.
+    fn zone_time(&mut self, _zone: &str, _at: OffsetDateTime) -> Option<OffsetDateTime> {
+        None
+    }
+    /// The zones Windows knows, in its order.
+    fn time_zones(&mut self) -> Vec<Zone> {
+        Vec::new()
+    }
     /// Re-read the system UI font; true if it changed.
     fn refresh_fonts(&mut self) -> bool;
     /// Apply the user's font family override (`None` = system font).
@@ -608,6 +627,20 @@ pub struct Diagnostics {
     pub discovery_pending: bool,
     /// Discovery results processed so far; Support uses it to see a new answer.
     pub discovery_completed: u64,
+    pub second_zone: SecondZone,
+}
+
+/// The second time zone, without saying which.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SecondZone {
+    /// Neither the clock nor its tooltip has a part for it.
+    #[default]
+    Unused,
+    Used,
+    /// A part asks for it, and none is saved.
+    Missing,
+    /// The saved zone is not on this PC.
+    Unknown,
 }
 
 /// The last state written to the log, so that only changes are logged.
@@ -672,6 +705,8 @@ pub struct Runtime<P: Platform> {
     /// Each taskbar's color.
     matching: Matching,
     worst_case: WorstCase,
+    /// Whether this PC has the second zone in use; true when none is.
+    second_zone_known: bool,
     fit_cache: Option<FitCache>,
     /// Windows' names as last read; `None` until something asks for them, and
     /// again once the regional format has changed.
@@ -795,7 +830,11 @@ impl<P: Platform> Runtime<P> {
             None => preferences,
         };
         platform.set_tooltip(preferences.tooltip());
+        let zone = preferences.zone_in_use();
+        let second_zone_known = platform.set_second_zone(zone) || zone.is_none();
+        log_zone(second_zone_known);
         Self {
+            second_zone_known,
             windows_names,
             region_revision: 0,
             worst_case: WorstCase::for_format(preferences.format()),
@@ -846,7 +885,7 @@ impl<P: Platform> Runtime<P> {
         self.shell = self.platform.shell_identity();
         self.platform.shell_changed(self.shell);
         self.platform.restore_tray();
-        let now = self.platform.local_now();
+        let now = self.now();
         self.dispatch(Event::Tick(now));
         self.dispatch(Event::TopologyChanged);
         self.rearm_poll();
@@ -899,7 +938,7 @@ impl<P: Platform> Runtime<P> {
         match input {
             Input::Signal(signal) => self.signal(signal),
             Input::Timer => {
-                let now = self.platform.local_now();
+                let now = self.now();
                 self.dispatch(Event::Tick(now));
             }
             Input::Poll => {
@@ -953,8 +992,39 @@ impl<P: Platform> Runtime<P> {
         if self.state().preferences().tooltip() != preferences.tooltip() {
             self.platform.set_tooltip(preferences.tooltip());
         }
-        self.dispatch(Event::PreferencesApplied(preferences));
+        // Another zone needs its rules and a reading before it is painted.
+        let zone = preferences.zone_in_use();
+        let time = (self.state().preferences().zone_in_use() != zone).then(|| {
+            self.second_zone_known = self.platform.set_second_zone(zone) || zone.is_none();
+            log_zone(self.second_zone_known);
+            let local = self.platform.local_now();
+            Times {
+                local,
+                second: zone.and_then(|_| self.platform.second_time(local)),
+            }
+        });
+        self.dispatch(Event::PreferencesApplied(preferences, time));
         self.reconcile_placement();
+    }
+
+    /// One reading of the local time and, if anything shows it, of the second
+    /// zone at that instant.
+    pub fn now(&mut self) -> Times {
+        let local = self.platform.local_now();
+        let used = self.state().preferences().zone_in_use().is_some();
+        Times {
+            local,
+            second: used.then(|| self.platform.second_time(local)).flatten(),
+        }
+    }
+
+    /// The system time or zone settings changed: read the zone's rules again.
+    fn reload_zone(&mut self) {
+        let Some(zone) = self.state().preferences().zone_in_use().map(str::to_owned) else {
+            return;
+        };
+        self.second_zone_known = self.platform.set_second_zone(Some(&zone));
+        log_zone(self.second_zone_known);
     }
 
     /// Forget the names, and read them again only if the clock writes them.
@@ -1191,7 +1261,17 @@ impl<P: Platform> Runtime<P> {
     pub fn diagnostics(&self) -> Diagnostics {
         let state = self.state();
         let taskbars = self.taskbar_diagnostics();
+        let preferences = state.preferences();
+        let second_zone = match (preferences.zone_in_use(), self.second_zone_known) {
+            (Some(_), true) => SecondZone::Used,
+            (Some(_), false) => SecondZone::Unknown,
+            (None, _) if preferences.second_zone().is_none() && uses_zone(preferences) => {
+                SecondZone::Missing
+            }
+            (None, _) => SecondZone::Unused,
+        };
         Diagnostics {
+            second_zone,
             generation: state.generation(),
             paused: state.is_paused(),
             last_seen: if taskbars.is_empty() {
@@ -1290,7 +1370,8 @@ impl<P: Platform> Runtime<P> {
                 self.appearance_changed();
             }
             Signal::TimeChanged => {
-                let now = self.platform.local_now();
+                self.reload_zone();
+                let now = self.now();
                 self.dispatch(Event::TimeChanged(now));
             }
             Signal::Suspended => self.close_popup(),
@@ -1298,7 +1379,8 @@ impl<P: Platform> Runtime<P> {
                 self.close_popup();
                 // Sleep invalidates everything the runtime inferred: wall time,
                 // the monitor set, Explorer and appearance.
-                let now = self.platform.local_now();
+                self.reload_zone();
+                let now = self.now();
                 self.dispatch(Event::TimeChanged(now));
                 self.check_shell(false);
                 self.announce_backdrop();
@@ -1310,7 +1392,8 @@ impl<P: Platform> Runtime<P> {
                 self.announce_backdrop();
                 self.dispatch(Event::SessionUnlocked);
                 // The reducer asks for discovery; the runtime owes a fresh time.
-                let now = self.platform.local_now();
+                self.reload_zone();
+                let now = self.now();
                 self.dispatch(Event::TimeChanged(now));
                 self.check_shell(false);
             }
@@ -1494,7 +1577,7 @@ impl<P: Platform> Runtime<P> {
             return;
         }
         self.overlay_retry_not_before = now + RECOVERY_POLL;
-        let wall = self.platform.local_now();
+        let wall = self.now();
         if let Ok(text) = self.state().preferences().format().render(wall) {
             for key in keys {
                 if matches!(self.faults.get(&key), Some(Reason::PlacementFailed(_))) {
@@ -2111,6 +2194,20 @@ impl<P: Platform> Runtime<P> {
     }
 }
 
+fn uses_zone(preferences: &ValidatedPreferences) -> bool {
+    preferences.format().uses_second_zone()
+        || preferences
+            .tooltip()
+            .is_some_and(CompiledFormat::uses_second_zone)
+}
+
+/// The name of the zone stays out of the log.
+fn log_zone(known: bool) {
+    if !known {
+        logging::log("the saved second time zone is not on this PC");
+    }
+}
+
 /// Settings asks the runtime, which owns the measured clock slots and the renderer,
 /// whether a draft would fit before it is applied.
 impl<P: Platform> LayoutCheck for Runtime<P> {
@@ -2120,6 +2217,9 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
     fn has_font(&mut self, family: &str) -> bool {
         self.platform.font_family_exists(family)
     }
+    fn second_time(&mut self, zone: &str, at: OffsetDateTime) -> Option<OffsetDateTime> {
+        self.platform.zone_time(zone, at)
+    }
     fn check(
         &mut self,
         format: &CompiledFormat,
@@ -2127,7 +2227,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         style: TextStyle,
         family: Option<&str>,
         query: FitQuery,
-        now: OffsetDateTime,
+        now: Times,
     ) -> Vec<FitProblem> {
         let targets = self.fit_targets(query);
         let Ok(current) = format.render(now) else {

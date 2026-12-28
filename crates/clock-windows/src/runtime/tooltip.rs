@@ -11,8 +11,9 @@ use crate::{
     render::{PixelSize, scale_dip},
     taskbar::probe::physical_rect,
     theme::SystemAppearance,
+    time_zone::native::Rules,
 };
-use clock_core::{CompiledFormat, next_delay};
+use clock_core::{CompiledFormat, Times, next_delay};
 use std::{
     cell::{Cell, RefCell},
     sync::Once,
@@ -29,6 +30,8 @@ const MAX_WIDTH_DIP: i32 = 480;
 thread_local! {
     /// What every clock's tooltip says; `None` while tooltips are off.
     static FORMAT: RefCell<Option<CompiledFormat>> = const { RefCell::new(None) };
+    /// The second zone of that format's parts.
+    static ZONE: Cell<Option<Rules>> = const { Cell::new(None) };
     /// The calendar pop-up is open, which a tooltip would lie over.
     static SUPPRESSED: Cell<bool> = const { Cell::new(false) };
     /// The text the control was last given; it reads it after the callback.
@@ -37,6 +40,18 @@ thread_local! {
 
 pub fn set_format(format: Option<&CompiledFormat>) {
     FORMAT.with(|current| *current.borrow_mut() = format.cloned());
+}
+
+pub fn set_zone(zone: Option<Rules>) {
+    ZONE.set(zone);
+}
+
+fn now() -> Times {
+    let local = clock_time::local_now();
+    Times {
+        local,
+        second: ZONE.get().and_then(|zone| zone.at(local)),
+    }
 }
 
 /// Show no tooltip while `suppressed`.
@@ -192,7 +207,7 @@ fn text() -> String {
         format
             .borrow()
             .as_ref()
-            .and_then(|format| format.render(clock_time::local_now()).ok())
+            .and_then(|format| format.render(now()).ok())
             .map_or_else(String::new, |text| text.lines.join("\r\n"))
     })
 }
@@ -237,7 +252,7 @@ fn arm(tooltip: HWND, owner: HWND) {
         format
             .borrow()
             .as_ref()
-            .map(|format| next_delay(clock_time::local_now(), format.cadence()))
+            .map(|format| next_delay(now(), format.cadence()))
     }) else {
         return;
     };

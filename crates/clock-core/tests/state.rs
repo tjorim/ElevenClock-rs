@@ -40,7 +40,7 @@ fn discovery(snapshots: Vec<TaskbarSnapshot>, generation: u64) -> Event {
 fn ready() -> State {
     let (state, _) = reduce(
         State::new(prefs("%H:%M")),
-        Event::Tick(wall("2026-10-14T12:00:00+00:00")),
+        Event::Tick(wall("2026-10-14T12:00:00+00:00").into()),
     );
     reduce(state, discovery(vec![snapshot(1, 0), snapshot(2, 0)], 0)).0
 }
@@ -80,7 +80,7 @@ fn boundaries_and_clock_jumps_use_fresh_wall_snapshots() {
     ] {
         let snapshot = wall(time);
         let effects;
-        (state, effects) = reduce(state, Event::TimeChanged(snapshot));
+        (state, effects) = reduce(state, Event::TimeChanged(snapshot.into()));
         assert!(
             effects.contains(&Effect::Paint {
                 key: snapshot_key(),
@@ -128,7 +128,7 @@ fn independent_visibility_and_idempotent_events() {
     assert!(effects.contains(&Effect::Discover(ShellGeneration(0))));
     let (state, effects) = reduce(state, discovery(vec![snapshot(1, 0), snapshot(2, 0)], 0));
     assert_eq!(paints(&effects), 0); // no pre-lock wall snapshot
-    let (state, effects) = reduce(state, Event::Tick(wall("2026-10-14T12:01:00+00:00")));
+    let (state, effects) = reduce(state, Event::Tick(wall("2026-10-14T12:01:00+00:00").into()));
     assert_eq!(paints(&effects), 1); // fullscreen persists for second taskbar
     assert_eq!(
         state.overlay_state(snapshot(2, 0).key),
@@ -161,14 +161,14 @@ fn reconcile_geometry_theme_and_preferences_without_duplicate_windows() {
     let (next, effects) = reduce(state, Event::ThemeChanged { revision: 1 });
     state = next;
     assert!(effects.is_empty());
-    let (next, effects) = reduce(state, Event::Tick(wall("2026-10-14T12:00:30+00:00")));
+    let (next, effects) = reduce(state, Event::Tick(wall("2026-10-14T12:00:30+00:00").into()));
     state = next;
     assert_eq!(paints(&effects), 0);
     assert_eq!(effects, vec![Effect::ArmTimer(Duration::from_secs(30))]);
-    let (state, effects) = reduce(state, Event::PreferencesApplied(prefs("%H:%M:%S")));
+    let (state, effects) = reduce(state, Event::PreferencesApplied(prefs("%H:%M:%S"), None));
     assert_eq!(paints(&effects), 1);
     assert!(effects.contains(&Effect::ArmTimer(Duration::from_secs(1))));
-    let (_, effects) = reduce(state, Event::PreferencesApplied(prefs("%H:%M:%S")));
+    let (_, effects) = reduce(state, Event::PreferencesApplied(prefs("%H:%M:%S"), None));
     assert!(effects.is_empty());
 }
 
@@ -188,10 +188,10 @@ fn style_and_color_only_changes_repaint_the_overlays() {
     }
     .validate()
     .unwrap();
-    let (state, effects) = reduce(state, Event::PreferencesApplied(bold.clone()));
+    let (state, effects) = reduce(state, Event::PreferencesApplied(bold.clone(), None));
     assert_eq!(paints(&effects), 2); // one per visible taskbar
     // Identical preferences again: no new work.
-    let (_, effects) = reduce(state, Event::PreferencesApplied(bold));
+    let (_, effects) = reduce(state, Event::PreferencesApplied(bold, None));
     assert!(effects.is_empty());
 }
 
@@ -243,13 +243,13 @@ fn each_font_preference_repaints_on_its_own() {
     ];
     for changed in changes {
         let plain = base().validate().unwrap();
-        let (state, _) = reduce(ready(), Event::PreferencesApplied(plain.clone()));
+        let (state, _) = reduce(ready(), Event::PreferencesApplied(plain.clone(), None));
         let changed = changed.validate().unwrap();
-        let (state, effects) = reduce(state, Event::PreferencesApplied(changed.clone()));
+        let (state, effects) = reduce(state, Event::PreferencesApplied(changed.clone(), None));
         assert_eq!(paints(&effects), 2, "{changed:?}"); // one per visible taskbar
-        let (state, effects) = reduce(state, Event::PreferencesApplied(changed));
+        let (state, effects) = reduce(state, Event::PreferencesApplied(changed, None));
         assert!(effects.is_empty());
-        let (_, effects) = reduce(state, Event::PreferencesApplied(plain));
+        let (_, effects) = reduce(state, Event::PreferencesApplied(plain, None));
         assert_eq!(paints(&effects), 2);
     }
 }
@@ -267,7 +267,7 @@ fn unsafe_or_unknown_discovery_never_creates_overlays() {
         }
         let (state, _) = reduce(
             State::new(prefs("%H:%M")),
-            Event::Tick(wall("2026-10-14T12:00:00+00:00")),
+            Event::Tick(wall("2026-10-14T12:00:00+00:00").into()),
         );
         let (_, effects) = reduce(state, discovery(vec![bar], 0));
         assert!(effects.is_empty());
@@ -371,7 +371,7 @@ proptest::proptest! {
                 3 => Event::SessionLocked,
                 4 => Event::SessionUnlocked,
                 5 => Event::ExplorerLost,
-                6 => Event::Tick(wall("2026-10-14T12:00:00+00:00")),
+                6 => Event::Tick(wall("2026-10-14T12:00:00+00:00").into()),
                 7 => Event::SetPaused(true),
                 8 => Event::SetPaused(false),
                 _ => Event::TopologyChanged,
@@ -400,17 +400,20 @@ fn date_only_rechecks_minutes_and_paints_at_local_midnight() {
         State::new(prefs("%Y-%m-%d")),
         discovery(vec![snapshot(1, 0)], 0),
     );
-    let (state, effects) = reduce(state, Event::Tick(wall("2026-10-14T23:59:59.900+05:30")));
+    let (state, effects) = reduce(
+        state,
+        Event::Tick(wall("2026-10-14T23:59:59.900+05:30").into()),
+    );
     assert_eq!(paints(&effects), 1);
     assert!(effects.contains(&Effect::ArmTimer(Duration::from_millis(100))));
-    let (state, effects) = reduce(state, Event::Tick(wall("2026-10-15T00:00:00+05:30")));
+    let (state, effects) = reduce(state, Event::Tick(wall("2026-10-15T00:00:00+05:30").into()));
     assert!(effects.contains(&Effect::Paint {
         key: snapshot_key(),
         text: ClockText {
             lines: vec!["2026-10-15".into()]
         }
     }));
-    let (_, effects) = reduce(state, Event::Tick(wall("2026-10-15T00:01:00+05:30")));
+    let (_, effects) = reduce(state, Event::Tick(wall("2026-10-15T00:01:00+05:30").into()));
     assert_eq!(effects, vec![Effect::ArmTimer(Duration::from_secs(60))]);
 }
 
@@ -441,7 +444,10 @@ fn hiding_one_monitor_does_not_hide_the_other() {
 #[test]
 fn render_failure_removes_overlay_without_panicking() {
     // 128 month names exceed the rendered-text bound for every date.
-    let (state, effects) = reduce(ready(), Event::PreferencesApplied(prefs(&"%B".repeat(128))));
+    let (state, effects) = reduce(
+        ready(),
+        Event::PreferencesApplied(prefs(&"%B".repeat(128)), None),
+    );
     assert_eq!(
         state.overlay_state(snapshot_key()),
         OverlayState::Unavailable
@@ -458,7 +464,7 @@ fn extreme_local_snapshots_paint_without_panicking() {
             UtcOffset::from_hms(23, 59, 59),
         ] {
             let extreme = local.assume_offset(offset.unwrap());
-            let (state, _) = reduce(ready(), Event::TimeChanged(extreme));
+            let (state, _) = reduce(ready(), Event::TimeChanged(extreme.into()));
             assert_eq!(state.overlay_state(snapshot_key()), OverlayState::Visible);
             assert!(next_delay(extreme, Cadence::Minute) > Duration::ZERO);
         }
@@ -490,7 +496,7 @@ fn pause_hides_every_overlay_and_resume_repaints_without_new_windows() {
     // Pausing twice and ticking while paused neither re-hides nor paints.
     let (state, repeated) = reduce(state, Event::SetPaused(true));
     assert!(repeated.is_empty());
-    let (state, ticked) = reduce(state, Event::Tick(wall("2026-10-14T12:01:00+00:00")));
+    let (state, ticked) = reduce(state, Event::Tick(wall("2026-10-14T12:01:00+00:00").into()));
     assert_eq!(paints(&ticked), 0);
     assert!(!ticked.iter().any(|e| matches!(e, Effect::Hide(_))));
     // Discovery results keep the pause: a rediscovered taskbar stays hidden.
@@ -524,18 +530,18 @@ fn repeated_events_on_four_displays_emit_no_overlay_work_but_changes_emit_exactl
     let displays: Vec<_> = (1..=4).map(|id| snapshot(id, 0)).collect();
     let (state, _) = reduce(
         State::new(prefs("%H:%M")),
-        Event::Tick(wall("2026-10-14T12:00:00+00:00")),
+        Event::Tick(wall("2026-10-14T12:00:00+00:00").into()),
     );
     let (mut state, effects) = reduce(state, discovery(displays.clone(), 0));
     assert_eq!(paints(&effects), 4, "first sight paints each display once");
 
     // Unchanged inputs: only the one-shot timer may be re-armed, and only by a time event.
     let repeats = [
-        Event::Tick(wall("2026-10-14T12:00:40+00:00")),
-        Event::TimeChanged(wall("2026-10-14T12:00:41+00:00")),
+        Event::Tick(wall("2026-10-14T12:00:40+00:00").into()),
+        Event::TimeChanged(wall("2026-10-14T12:00:41+00:00").into()),
         discovery(displays.clone(), 0),
         Event::ThemeChanged { revision: 0 },
-        Event::PreferencesApplied(prefs("%H:%M")),
+        Event::PreferencesApplied(prefs("%H:%M"), None),
     ];
     for event in repeats {
         let effects;
@@ -550,9 +556,9 @@ fn repeated_events_on_four_displays_emit_no_overlay_work_but_changes_emit_exactl
 
     // Changed inputs repaint every display exactly once and create no window.
     for event in [
-        Event::Tick(wall("2026-10-14T12:01:00+00:00")),
+        Event::Tick(wall("2026-10-14T12:01:00+00:00").into()),
         Event::ThemeChanged { revision: 1 },
-        Event::PreferencesApplied(prefs("%H:%M:%S")),
+        Event::PreferencesApplied(prefs("%H:%M:%S"), None),
     ] {
         let effects;
         (state, effects) = reduce(state, event.clone());
@@ -569,15 +575,15 @@ fn repeated_events_on_four_displays_emit_no_overlay_work_but_changes_emit_exactl
 #[test]
 fn other_names_repaint_even_when_today_reads_the_same() {
     use clock_core::{DateName, DateNames};
-    let (state, _) = reduce(ready(), Event::PreferencesApplied(prefs("%H:%M")));
+    let (state, _) = reduce(ready(), Event::PreferencesApplied(prefs("%H:%M"), None));
     let names = DateNames::from_source(|which| match which {
         DateName::Am => Some("fm".into()),
         _ => Some("x".into()),
     })
     .unwrap();
     let named = prefs("%H:%M").with_names(names.into());
-    let (state, effects) = reduce(state, Event::PreferencesApplied(named.clone()));
+    let (state, effects) = reduce(state, Event::PreferencesApplied(named.clone(), None));
     assert_eq!(paints(&effects), 2, "the widest text may have changed");
-    let (_, effects) = reduce(state, Event::PreferencesApplied(named));
+    let (_, effects) = reduce(state, Event::PreferencesApplied(named, None));
     assert!(effects.is_empty());
 }

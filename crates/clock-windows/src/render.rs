@@ -143,10 +143,13 @@ thread_local! {
 /// Every distinct line the format can produce over a window of dates and times
 /// that includes month/day/year boundaries, a leap day and ISO week 53. Fit is
 /// decided against all of them so a format that is fine today cannot spill over
+/// What one line can say: by local time, and by the second zone's.
+type Candidates = [BTreeSet<String>; 2];
+
 /// the notification area in September, on a leap day or at New Year.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorstCase {
-    lines: Vec<BTreeSet<String>>,
+    lines: Vec<Candidates>,
     fingerprint: u64,
 }
 impl WorstCase {
@@ -170,7 +173,7 @@ impl WorstCase {
             Date::from_calendar_date(Self::FIRST_YEAR, Month::January, 1).expect("valid date");
         let last =
             Date::from_calendar_date(Self::LAST_YEAR, Month::December, 31).expect("valid date");
-        let mut lines: Vec<BTreeSet<String>> = Vec::new();
+        let mut lines: Vec<Candidates> = Vec::new();
         let days = std::iter::successors(Some(first), |date| date.next_day());
         for date in days.take_while(|date| *date <= last) {
             for (hour, minute, second) in Self::TIMES {
@@ -178,14 +181,17 @@ impl WorstCase {
                     continue;
                 };
                 let snapshot = date.with_time(time).assume_utc();
-                let Ok(text) = format.render(snapshot) else {
+                let Ok(text) = format.render_by_zone(snapshot) else {
                     continue;
                 };
-                if lines.len() < text.lines.len() {
-                    lines.resize_with(text.lines.len(), BTreeSet::new);
+                if lines.len() < text.len() {
+                    lines.resize_with(text.len(), Default::default);
                 }
-                for (index, line) in text.lines.into_iter().enumerate() {
-                    lines[index].insert(line);
+                for (index, [local, second]) in text.into_iter().enumerate() {
+                    lines[index][0].insert(local);
+                    if !second.is_empty() {
+                        lines[index][1].insert(second);
+                    }
                 }
             }
         }
@@ -200,11 +206,11 @@ impl WorstCase {
         Self::from_sets(
             lines
                 .into_iter()
-                .map(|line| line.into_iter().collect())
+                .map(|line| [line.into_iter().collect(), BTreeSet::new()])
                 .collect(),
         )
     }
-    fn from_sets(lines: Vec<BTreeSet<String>>) -> Self {
+    fn from_sets(lines: Vec<Candidates>) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         lines.hash(&mut hasher);
         Self {
@@ -216,11 +222,18 @@ impl WorstCase {
     pub fn fingerprint(&self) -> u64 {
         self.fingerprint
     }
-    pub fn candidates(&self, line_index: usize) -> impl Iterator<Item = &str> {
+    /// Line `line_index` in the parts whose widest add up to its widest: what
+    /// local time writes, and what the second zone writes.
+    pub fn parts(&self, line_index: usize) -> impl Iterator<Item = impl Iterator<Item = &str>> {
         self.lines
             .get(line_index)
             .into_iter()
-            .flat_map(|set| set.iter().map(String::as_str))
+            .flatten()
+            .map(|set| set.iter().map(String::as_str))
+    }
+    /// The candidates of local time; the whole line without a second zone.
+    pub fn candidates(&self, line_index: usize) -> impl Iterator<Item = &str> {
+        self.parts(line_index).take(1).flatten()
     }
     pub fn line_count(&self) -> usize {
         self.lines.len()
@@ -251,12 +264,22 @@ pub fn required_size<M: TextMeasurer>(
     let (mut width, mut height) = (0i32, 0i32);
     for index in 0..line_count {
         let mut line_height = 0i32;
-        let current_line = current.lines.get(index).map(String::as_str);
-        for line in current_line.into_iter().chain(worst_case.candidates(index)) {
+        if let Some(line) = current.lines.get(index) {
             let extent = measurer.measure_line(line)?;
             width = width.max(ceil_px(extent.width)?);
             line_height = line_height.max(ceil_px(extent.height)?);
         }
+        let mut widest = 0i32;
+        for part in worst_case.parts(index) {
+            let mut wide = 0i32;
+            for text in part {
+                let extent = measurer.measure_line(text)?;
+                wide = wide.max(ceil_px(extent.width)?);
+                line_height = line_height.max(ceil_px(extent.height)?);
+            }
+            widest = widest.saturating_add(wide);
+        }
+        width = width.max(widest);
         height = height.saturating_add(line_height);
     }
     Ok(PixelSize { width, height })
@@ -332,7 +355,7 @@ mod tests {
         let format = clock_core::CompiledFormat::parse("%A %d %B")
             .unwrap()
             .with_names(crate::test_names::dutch());
-        let lines = WorstCase::for_format(&format).lines.remove(0);
+        let [lines, _] = WorstCase::for_format(&format).lines.remove(0);
         assert!(lines.contains("donderdag 17 september"));
         assert!(lines.iter().any(|line| line.starts_with("woensdag ")));
         assert!(lines.iter().all(|line| !line.contains("day ")));
@@ -459,6 +482,19 @@ mod tests {
         let two = worst("%H:%M\n%a");
         assert_eq!(two.line_count(), 2);
         assert_eq!(two.candidates(1).count(), 7);
+    }
+    #[test]
+    fn the_two_zones_add_their_widest_values() {
+        // Wider than the same day could be: any weekday beside any other.
+        let format = clock_core::CompiledFormat::parse("%a %{%A%}").unwrap();
+        let worst = WorstCase::for_format(&format);
+        assert_eq!(
+            worst.parts(0).map(Iterator::count).collect::<Vec<_>>(),
+            [7, 7]
+        );
+        let size = required_size(&mut Fixed, &text(&["--"]), &worst).unwrap();
+        assert_eq!(size.width, 7 * "Mon Wednesday".len() as i32);
+        assert_eq!(size.height, 16);
     }
     #[test]
     fn worst_case_has_the_widest_value_of_every_numeric_token() {
