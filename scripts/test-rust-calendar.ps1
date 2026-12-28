@@ -3,7 +3,11 @@
 # startup is handled earlier by test-rust-taskbar.ps1 -PrepareHostedDesktop.
 param(
     [string]$Executable = 'target/x86_64-pc-windows-msvc/debug/examples/calendar_popup.exe',
-    [string]$OutputDirectory = 'native-evidence/calendar'
+    [string]$OutputDirectory = 'native-evidence/calendar',
+    # Scale: only the views at the display scale that test-rust-calendar-display.ps1
+    # has set, which is $Percent.
+    [ValidateSet('All', 'Scale')][string]$Part = 'All',
+    [int]$Percent = 100
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This sends real keys and clicks; it only runs on ephemeral GitHub runners' }
@@ -175,12 +179,20 @@ function New-Tall([string]$View, [string]$Spacing, [bool]$Bare = $false) {
     $new
 }
 # What a view opens as: itself where it fits above a clock on the taskbar, one month
-# where not.
+# where not. One month takes a smaller spacing where the chosen one does not fit.
 function Get-Expected([string]$View, [string]$Spacing, [bool]$Bare, [double]$Scale) {
-    $parts = if ($View -eq 'side-by-side') { New-Three $Spacing $Bare } else { New-Tall $View $Spacing $Bare }
     $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    if ($parts.width * $scale -le $work.Width -and ($parts.height + 8) * $scale -le $work.Height) { return $parts }
-    New-Layout $Spacing $Bare $Bare $Bare
+    function Test-Fits($Parts) { $Parts.width * $Scale -le $work.Width -and ($Parts.height + 8) * $Scale -le $work.Height }
+    if ($View -ne 'month') {
+        $parts = if ($View -eq 'side-by-side') { New-Three $Spacing $Bare } else { New-Tall $View $Spacing $Bare }
+        if (Test-Fits $parts) { return $parts }
+    }
+    $smaller = @('large', 'comfortable', 'compact')
+    foreach ($next in $smaller[[array]::IndexOf($smaller, $Spacing)..2]) {
+        $parts = New-Layout $next $Bare $Bare $Bare
+        if (Test-Fits $parts) { return $parts }
+    }
+    New-Layout 'compact' $Bare $Bare $Bare
 }
 # A leak of one object per open adds 20 between 2 and 22 opens, so these tolerances still
 # catch it. Kernel handles also move with system thread pools; GDI and USER objects do not.
@@ -553,6 +565,7 @@ function Stop-Terminals {
 
 # Runs one group of checks. An error fails the group by name and the others still run.
 function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
+    if (($Part -eq 'Scale') -ne $Name.StartsWith('scale ')) { return }
     Write-Host "== $Name"
     try { & $Body }
     catch {
@@ -567,6 +580,26 @@ function Invoke-Scenario([string]$Name, [scriptblock]$Body) {
 try {
     $context.results.foregroundBefore = Get-ForegroundName
     $fixture.Show()
+
+    # Month and the other views at the display's real scale. What does not fit above
+    # the clock opens as a smaller view, which Get-Expected works out.
+    foreach ($case in @(@('month', 'comfortable'), @('month', 'large'), @('side-by-side', 'comfortable'),
+            @('continuous', 'comfortable'), @('stacked', 'comfortable'))) {
+        $view, $spacing = $case
+        # Not $name: Invoke-Scenario has a parameter of that name.
+        $id = "$Percent-$view-$spacing"
+        Invoke-Scenario "scale $id" {
+            $scale = $Percent / 100
+            $parts = Get-Expected $view $spacing $false $scale
+            $run = Open-Calendar "scale-$id" @('--no-dismiss', '--view', $view, '--spacing', $spacing)
+            $dpi = [CalendarEvidence]::GetDpiForWindow($run.Window)
+            Assert-Check "$id has the DPI of $Percent%" ($dpi -eq $Percent * 96 / 100) "$dpi"
+            Assert-Placed $run $parts $id
+            Assert-Painted $run 'dark' '' $parts "scale-$id"
+            $rect = Get-WindowRectangle $run.Window
+            $context.results[$id] = [ordered]@{ window = "$($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom)"; expected = "$($parts.width)x$($parts.height) at $scale" }
+        }
+    }
 
     Invoke-Scenario 'window and light theme' {
         $run = Open-Calendar 'light' @('--theme', 'light', '--no-dismiss')
@@ -1244,6 +1277,11 @@ try {
     foreach ($process in $started) { Stop-Calendar $process }
     $fixture.Dispose()
     Save-Context
+}
+
+if ($Part -eq 'Scale') {
+    if ($context.failed.Count) { throw "Calendar checks at $Percent% failed: $($context.failed -join '; ')" }
+    return
 }
 
 $summary = "Calendar pop-up: open median $($context.results.openMilliseconds.median) ms (process start to visible window), " +
