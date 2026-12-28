@@ -46,7 +46,7 @@ function Sample([string]$Version, [string]$State, $Process) {
     $Process.Refresh()
     $private = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess = $($Process.Id)").WorkingSetPrivate
     $row = [ordered]@{ version = $Version; state = $State; privateWS = [math]::Round($private / 1MB, 1); totalWS = [math]::Round($Process.WorkingSet64 / 1MB, 1)
-        commit = [math]::Round($Process.PrivateMemorySize64 / 1MB, 1); threads = $Process.Threads.Count; handles = $Process.HandleCount
+        cpuMs = [int]$Process.TotalProcessorTime.TotalMilliseconds; commit = [math]::Round($Process.PrivateMemorySize64 / 1MB, 1); threads = $Process.Threads.Count; handles = $Process.HandleCount
         clocks = [Mem]::Clocks($Process.Id); modules = $Process.Modules.Count; regions = [Mem]::Regions($Process.Handle) }
     $script:rows += [pscustomobject]$row
     Write-Host ($row | ConvertTo-Json -Compress)
@@ -76,4 +76,4 @@ foreach ($round in 1, 2) {
     }
 }
 $rows | Export-Csv "$out/memory.csv" -NoTypeInformation
-$rows | Format-Table version, state, privateWS, totalWS, commit, threads, handles, clocks, modules -AutoSize | Out-String -Width 200 | Write-Host
+$rows | Format-Table version, state, privateWS, totalWS, cpuMs, commit, threads, handles, clocks, modules -AutoSize | Out-String -Width 200 | Write-Host

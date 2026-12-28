@@ -23,6 +23,10 @@ use crate::bindings::{
 use crate::theme::{Palette, Rgb};
 use clock_core::{ClockText, FontColor, TextAlignment, TextStyle};
 use std::marker::PhantomData;
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 use windows_core::{HRESULT, Interface};
 use windows_numerics::Vector2;
 
@@ -177,11 +181,15 @@ pub fn font_family_exists(family: &str) -> bool {
         && exists.0 != 0
 }
 
+thread_local! {
+    static FACTORY: RefCell<Weak<ID2D1Factory>> = const { RefCell::new(Weak::new()) };
+}
+
 /// Process-wide (per UI thread) factories. Drop every surface before the renderer
 /// is dropped; surfaces keep their own COM references, so order is not unsafe,
 /// only wasteful.
 pub struct Renderer {
-    d2d: ID2D1Factory,
+    d2d: Rc<ID2D1Factory>,
     dwrite: IDWriteFactory,
     family: String,
     family_wide: Vec<u16>,
@@ -193,19 +201,15 @@ pub struct Renderer {
 }
 impl Renderer {
     pub fn new() -> Result<Self, RenderError> {
-        // SAFETY: plain factory creation on the calling thread.
-        let d2d: ID2D1Factory = unsafe {
-            let mut factory = std::ptr::null_mut();
-            D2D1CreateFactory(
-                D2D1_FACTORY_TYPE_SINGLE_THREADED,
-                &ID2D1Factory::IID,
-                None,
-                &mut factory,
-            )
-            .ok()
-            .map(|()| ID2D1Factory::from_raw(factory))
-        }
-        .map_err(native("D2D1CreateFactory"))?;
+        let shared = FACTORY.with_borrow(Weak::upgrade);
+        let d2d = match shared.filter(|_| option_env!("EC_SHARE").is_some()) {
+            Some(factory) => factory,
+            None => {
+                let factory = Rc::new(Self::d2d_factory()?);
+                FACTORY.set(Rc::downgrade(&factory));
+                factory
+            }
+        };
         // SAFETY: as above.
         let dwrite = dwrite_factory().map_err(native("DWriteCreateFactory"))?;
         let family = system_font_family();
@@ -218,6 +222,21 @@ impl Renderer {
             font_generation: 0,
             _ui_thread: PhantomData,
         })
+    }
+    fn d2d_factory() -> Result<ID2D1Factory, RenderError> {
+        // SAFETY: plain factory creation on the calling thread.
+        unsafe {
+            let mut factory = std::ptr::null_mut();
+            D2D1CreateFactory(
+                D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                &ID2D1Factory::IID,
+                None,
+                &mut factory,
+            )
+            .ok()
+            .map(|()| ID2D1Factory::from_raw(factory))
+        }
+        .map_err(native("D2D1CreateFactory"))
     }
     pub fn font_family(&self) -> &str {
         &self.family
@@ -350,7 +369,12 @@ impl Renderer {
         size: PixelSize,
     ) -> Result<ID2D1HwndRenderTarget, RenderError> {
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            // 1 is D2D1_RENDER_TARGET_TYPE_SOFTWARE.
+            r#type: if option_env!("EC_SOFT").is_some() {
+                1
+            } else {
+                D2D1_RENDER_TARGET_TYPE_DEFAULT
+            },
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 // Opaque: keeps ClearType and guarantees nothing shows through.

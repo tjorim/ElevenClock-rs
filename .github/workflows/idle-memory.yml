@@ -31,18 +31,22 @@ jobs:
         shell: pwsh
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'target'
-          $n = 0
-          foreach ($ref in 'v0.5.0', 'e481e7c', 'fcb575b', 'be4ff98', 'ec98797') {
-            $tree = Join-Path $env:RUNNER_TEMP "tree-$ref"
-            git worktree add -q $tree $ref
-            Push-Location $tree
+          git worktree add -q "$env:RUNNER_TEMP/old" v0.5.0
+          foreach ($build in @('1-v0.5.0', "$env:RUNNER_TEMP/old", $null, $null), @('2-now', '.', $null, $null), @('3-shared', '.', '1', $null), @('4-no-graphics-card', '.', '1', '1')) {
+            $env:EC_SHARE = $build[2]; $env:EC_SOFT = $build[3]
+            New-Item -ItemType Directory "versions/$($build[0])" -Force | Out-Null
+            $to = Resolve-Path "versions/$($build[0])"
+            Push-Location $build[1]
             cargo +stable build -p clock-app --bins --release --target ${{ matrix.target }} --locked
-            if ($LASTEXITCODE) { throw "build of $ref" }
+            if ($LASTEXITCODE) { throw "build of $($build[0])" }
             Pop-Location
-            $n++
-            New-Item -ItemType Directory "versions/$n-$ref" -Force | Out-Null
-            Copy-Item "$env:CARGO_TARGET_DIR/${{ matrix.target }}/release/elevenclock-rs.exe" "versions/$n-$ref/"
+            Copy-Item "$env:CARGO_TARGET_DIR/${{ matrix.target }}/release/elevenclock-rs.exe" $to
           }
+          Get-FileHash versions/*/*.exe | Format-Table Hash, Path
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: builds-${{ matrix.runner }}
+          path: versions/
       - if: startsWith(matrix.runner, 'windows-11')
         shell: pwsh
         run: ./scripts/block-wsl-prompt.ps1
