@@ -92,6 +92,9 @@ struct Fake {
     now: OffsetDateTime,
     appearance: SystemAppearance,
     font_changed: bool,
+    /// Windows' names, and how often they were read.
+    date_names: Names,
+    name_reads: u32,
     /// What each taskbar reads as, and every read asked for with whether the
     /// clock could be hidden for it.
     taskbar_colors: BTreeMap<u64, u8>,
@@ -143,6 +146,8 @@ impl Fake {
             now: wall("2026-10-14T12:00:30+00:00"),
             appearance: SystemAppearance::Light,
             font_changed: false,
+            date_names: crate::test_names::dutch(),
+            name_reads: 0,
             taskbar_colors: BTreeMap::new(),
             reads: Vec::new(),
             painted_colors: BTreeMap::new(),
@@ -184,6 +189,10 @@ impl Platform for Fake {
     }
     fn system_appearance(&mut self) -> SystemAppearance {
         self.appearance
+    }
+    fn date_names(&mut self) -> Names {
+        self.name_reads += 1;
+        self.date_names.clone()
     }
     fn refresh_fonts(&mut self) -> bool {
         std::mem::take(&mut self.font_changed)
@@ -4448,4 +4457,94 @@ fn settings_reads_each_monitors_taskbar_from_what_the_clock_measured() {
         TaskbarReading::default()
     );
     assert_eq!(reads(&mut runtime), [], "nothing is read for it");
+}
+
+// ---- Day and month names -------------------------------------------------
+
+fn named(windows_date_names: bool) -> Preferences {
+    Preferences {
+        format: "%A %d %B".into(),
+        windows_date_names,
+        ..all_monitors()
+    }
+}
+fn painted_lines(calls: &[Call]) -> Vec<String> {
+    calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::Paint(_, lines) => Some(lines.join("\n")),
+            _ => None,
+        })
+        .collect()
+}
+fn region_changed(runtime: &mut Runtime<Fake>) {
+    runtime.handle(Input::Signal(Signal::RegionChanged));
+}
+
+#[test]
+fn names_are_not_read_while_the_switch_is_off() {
+    let mut runtime = shown(Monitors::All);
+    apply(&mut runtime, named(false));
+    region_changed(&mut runtime);
+    advance(&mut runtime, Duration::from_secs(5));
+    assert_eq!(runtime.platform.name_reads, 0);
+    assert!(
+        painted_lines(&take(&mut runtime))
+            .iter()
+            .all(|text| text == "Wednesday 14 October")
+    );
+}
+
+#[test]
+fn names_are_read_at_start_and_again_only_when_the_region_changes() {
+    let preferences = named(true).validate().unwrap();
+    let mut runtime = Runtime::new(Fake::new(), preferences);
+    runtime.start();
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    assert_eq!(painted_lines(&take(&mut runtime)), ["woensdag 14 oktober"]);
+    for _ in 0..3 {
+        runtime.handle(Input::Timer);
+    }
+    // Saved preferences never carry names.
+    apply(&mut runtime, named(true));
+    assert_eq!(runtime.platform.name_reads, 1);
+
+    take(&mut runtime);
+    let builds = WorstCase::builds();
+    region_changed(&mut runtime);
+    assert_eq!(runtime.platform.name_reads, 2);
+    assert_eq!(WorstCase::builds(), builds, "the same names");
+
+    runtime.platform.date_names = Names::default();
+    region_changed(&mut runtime);
+    assert_eq!(WorstCase::builds(), builds + 1);
+    assert_eq!(
+        painted_lines(&take(&mut runtime)).last().unwrap(),
+        "Wednesday 14 October"
+    );
+}
+
+#[test]
+fn an_open_popup_follows_the_names() {
+    let mut runtime = popup_open();
+    apply(
+        &mut runtime,
+        Preferences {
+            windows_date_names: true,
+            ..app_calendar()
+        },
+    );
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(*look.format.names(), crate::test_names::dutch());
+
+    runtime.platform.date_names = Names::default();
+    region_changed(&mut runtime);
+    let calls = popup_calls(&take(&mut runtime));
+    let [Call::UpdatePopup(look)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(*look.format.names(), Names::default());
 }

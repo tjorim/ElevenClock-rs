@@ -37,7 +37,7 @@ use crate::{
     update_policy,
 };
 use clock_core::{
-    CompiledFormat, TextStyle, ThemeFileName, ValidatedPreferences, design::SharedDesign,
+    CompiledFormat, Names, TextStyle, ThemeFileName, ValidatedPreferences, design::SharedDesign,
     template::ClockTemplate, theme::CustomTheme,
 };
 use std::{
@@ -62,6 +62,7 @@ struct Shown {
     taskbar: TaskbarReading,
     environment: Environment,
     checking: bool,
+    region: u64,
 }
 
 /// What the app holds for Settings beside the preferences session.
@@ -134,6 +135,9 @@ impl<P: Platform> LayoutCheck for AppHost<'_, P> {
     }
     fn has_font(&mut self, family: &str) -> bool {
         font_family_exists(family)
+    }
+    fn date_names(&mut self) -> Names {
+        self.runtime.windows_date_names()
     }
 }
 
@@ -470,6 +474,7 @@ impl<S: PreferencesStore> Settings<S> {
             }),
             environment: self.side.environment(),
             checking: self.side.update_worker.is_some(),
+            region: runtime.region_revision(),
         };
         if waiting || self.shown.as_ref() != Some(&now) {
             self.shown = Some(now);

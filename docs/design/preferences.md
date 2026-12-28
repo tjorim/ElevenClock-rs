@@ -13,6 +13,9 @@ and environment variables are never consulted. It is private to the app, not a s
 interface for manual edits, and no security boundary against other processes of the same
 user.
 
+Of the [day and month names](settings.md#day-and-month-names) only the choice is saved, so
+a changed regional format needs no new file.
+
 The encoding is versioned JSON. Reading rejects unknown and missing fields, so a new field
 changes what older builds accept. No legacy import is supported.
 

@@ -80,6 +80,8 @@ pub enum Id {
     // Clock
     Format,
     FormatMessage,
+    /// Day and month names follow the Windows regional format.
+    WindowsNames,
     StartFrom,
     /// One of `FORMAT_PARTS`.
     Insert(u8),

@@ -58,6 +58,12 @@ works on a taskbar at the top or side of the screen.
 A clock on the left of the taskbar no longer covers the Windows clock, unless you turn on
 **Cover the Windows clock**. If you already had it on the left, nothing changes.
 
+### Day and month names in your language
+
+Turn on **Use day and month names from Windows** in **Settings > Clock**, and the clock and
+the ElevenClock calendar show the days and months of your regional format. The switch is
+off until you turn it on, and the app itself stays in English.
+
 ### Also new
 
 - **Custom background**: give the clock its own color in **Settings > Clock**.

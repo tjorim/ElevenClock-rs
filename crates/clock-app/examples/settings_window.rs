@@ -9,6 +9,8 @@
 //! --format FORMAT      Start with this format; `\n` starts a new line
 //! --size POINTS        Start with this maximum font size
 //! --saved NAME=FORMAT  Offer this as a saved clock (may be repeated)
+//! --region LOCALE      Read Windows' day and month names for this locale, such
+//!                      as nl-NL, instead of for the user's regional format
 //! --damaged            Act as if the saved preferences were damaged
 //! --page NAME          Open at clock, position, calendar, general or support
 //! --managed            Act as a managed copy
@@ -43,6 +45,7 @@ struct Options {
     size: Option<String>,
     saved: Vec<(String, String)>,
     damaged: bool,
+    region: Option<String>,
     page: Option<String>,
     managed: bool,
     updates_off: bool,
@@ -82,6 +85,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
                     .saved
                     .push((name.to_owned(), format.replace("\\n", "\n")));
             }
+            "--region" => options.region = Some(value()?),
             "--damaged" => options.damaged = true,
             "--page" => options.page = Some(one_of(&value()?, &PAGES)?),
             "--managed" => options.managed = true,
@@ -115,11 +119,12 @@ fn main() {
 mod app {
     use super::Options;
     use clock_core::{
-        CompiledFormat, Preferences, TextStyle, ThemeFileName, ValidatedPreferences,
+        CompiledFormat, Names, Preferences, TextStyle, ThemeFileName, ValidatedPreferences,
         template::ClockTemplate, theme::CustomTheme,
     };
     use clock_windows::{
         calendar::themes::{SavedTheme, Scan, ThemeError},
+        date_names,
         preferences_store::{
             MemoryPreferencesStore, PreferenceSession, PreferencesStore, StoreError,
             StoredPreferences,
@@ -186,6 +191,7 @@ mod app {
         links: Links,
         environment: Environment,
         status_problem: bool,
+        region: Option<String>,
         report: Report,
     }
     impl LayoutCheck for Fake {
@@ -225,6 +231,9 @@ mod app {
         }
         fn has_font(&mut self, family: &str) -> bool {
             font_family_exists(family)
+        }
+        fn date_names(&mut self) -> Names {
+            date_names::read(self.region.as_deref()).map_or_else(Names::default, Names::from)
         }
     }
     /// The example writes no files.
@@ -347,7 +356,7 @@ mod app {
             self.report.line(&format!(
                 "applied format={} size={} family={} bold={} italic={} align={:?} text={} background={} \
                  monitors={:?} left={} second={} cover={} notifications={} location={:?} pin={} \
-                 width={} offset={} vertical={} click={:?} view={:?} updates={}",
+                 width={} offset={} vertical={} click={:?} view={:?} updates={} names={}",
                 p.format.replace('\n', "\\n"),
                 p.font_size_pt,
                 p.font_family.as_deref().unwrap_or("system"),
@@ -369,6 +378,7 @@ mod app {
                 p.click_action,
                 p.calendar_options.view,
                 p.update_check_enabled,
+                p.windows_date_names,
             ));
         }
         fn announcement_ended(&mut self) {
@@ -441,6 +451,7 @@ mod app {
             links: Links::Off,
             environment,
             status_problem: options.status_problem,
+            region: options.region.clone(),
             report: Report(options.result_file.clone()),
         };
         let mut window =
