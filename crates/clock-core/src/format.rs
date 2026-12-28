@@ -1,6 +1,8 @@
-//! Validated, owned datetime formats. Names are English; offsets are snapshots,
-//! not timezone rules. No clock access or expression evaluation is performed.
-use crate::{Cadence, ClockText};
+//! Validated, owned datetime formats. A compiled format carries the day and
+//! month names it writes, English unless others are given; offsets are
+//! snapshots, not timezone rules. No clock access or expression evaluation is
+//! performed.
+use crate::{Cadence, ClockText, Names};
 use std::{fmt, fmt::Write as _, ops::Range};
 use time::{Date, OffsetDateTime};
 
@@ -110,8 +112,15 @@ impl Directive {
         )
     }
 
-    /// `unpadded` is only set where [`Self::can_be_unpadded`] allows it.
-    fn write(self, out: &mut dyn fmt::Write, at: &OffsetDateTime, unpadded: bool) -> fmt::Result {
+    /// `unpadded` is only set where [`Self::can_be_unpadded`] allows it, and
+    /// `genitive` only for a month name.
+    fn write(
+        self,
+        out: &mut dyn fmt::Write,
+        at: &OffsetDateTime,
+        Style { unpadded, genitive }: Style,
+        names: &Names,
+    ) -> fmt::Result {
         let padded = |out: &mut dyn fmt::Write, value: u16, digits: usize| {
             let width = if unpadded { 0 } else { digits };
             write!(out, "{value:0width$}")
@@ -129,13 +138,13 @@ impl Directive {
             Self::Hour12 => two(out, (at.hour() + 11) % 12 + 1),
             Self::Minute => two(out, at.minute()),
             Self::Second => two(out, at.second()),
-            Self::AmPm => out.write_str(if at.hour() < 12 { "AM" } else { "PM" }),
+            Self::AmPm => out.write_str(names.am_pm(at.hour())),
             Self::IsoWeek => two(out, at.iso_week()),
             Self::WeekdayFromMonday => write!(out, "{}", at.weekday().number_from_monday()),
-            Self::WeekdayShort => out.write_str(weekday_abbreviation(at.weekday())),
-            Self::WeekdayLong => out.write_str(WEEKDAYS[weekday_index(at.weekday())]),
-            Self::MonthShort => out.write_str(month_abbreviation(at.month())),
-            Self::MonthLong => out.write_str(MONTHS[at.month() as usize - 1]),
+            Self::WeekdayShort => out.write_str(names.weekday_short(at.weekday())),
+            Self::WeekdayLong => out.write_str(names.weekday(at.weekday())),
+            Self::MonthShort => out.write_str(names.month_short(at.month(), genitive)),
+            Self::MonthLong => out.write_str(names.month(at.month(), genitive)),
         }
     }
 }
@@ -150,56 +159,41 @@ fn write_year(out: &mut dyn fmt::Write, year: i32) -> fmt::Result {
     }
 }
 
-const WEEKDAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-fn weekday_index(weekday: time::Weekday) -> usize {
-    usize::from(weekday.number_days_from_monday())
-}
-/// English three-letter weekday name, as `%a` renders it.
-pub fn weekday_abbreviation(weekday: time::Weekday) -> &'static str {
-    &WEEKDAYS[weekday_index(weekday)][..3]
-}
-/// English full weekday name, as `%A` renders it.
-pub fn weekday_name(weekday: time::Weekday) -> &'static str {
-    WEEKDAYS[weekday_index(weekday)]
-}
-/// English full month name, as `%B` renders it.
-pub fn month_name(month: time::Month) -> &'static str {
-    MONTHS[month as usize - 1]
-}
-/// English three-letter month name, as `%b` renders it.
-pub fn month_abbreviation(month: time::Month) -> &'static str {
-    &MONTHS[month as usize - 1][..3]
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Piece {
     Literal(String),
-    Directive {
-        directive: Directive,
-        unpadded: bool,
-    },
+    Directive { directive: Directive, style: Style },
+}
+
+/// How one directive of a format is written, decided when it is parsed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Style {
+    unpadded: bool,
+    /// A month name on a line that also has `%d`.
+    genitive: bool,
+}
+
+/// Month names beside a day number take their genitive form.
+fn mark_genitive(pieces: &mut [Piece]) {
+    let breaks = |piece: &Piece| matches!(piece, Piece::Literal(text) if text.contains('\n'));
+    for line in pieces.split_mut(breaks) {
+        let dated = line.iter().any(|piece| {
+            matches!(
+                piece,
+                Piece::Directive {
+                    directive: Directive::Day,
+                    ..
+                }
+            )
+        });
+        for piece in line {
+            if let Piece::Directive { directive, style } = piece
+                && matches!(directive, Directive::MonthShort | Directive::MonthLong)
+            {
+                style.genitive = dated;
+            }
+        }
+    }
 }
 
 /// Characters that strftime dialects put between `%` and the directive. Only a
@@ -222,6 +216,7 @@ pub struct CompiledFormat {
     pieces: Vec<Piece>,
     cadence: Cadence,
     input_len: usize,
+    names: Names,
 }
 impl CompiledFormat {
     pub fn parse(input: &str) -> Result<Self, FormatError> {
@@ -277,7 +272,10 @@ impl CompiledFormat {
                         }
                         pieces.push(Piece::Directive {
                             directive,
-                            unpadded,
+                            style: Style {
+                                unpadded,
+                                genitive: false,
+                            },
                         });
                     }
                     None if directive == '%' && modifiers.is_empty() => literal(&mut pieces, '%'),
@@ -296,15 +294,29 @@ impl CompiledFormat {
         if !has_content {
             return Err(fail(FormatErrorKind::EmptyLine, line_start..chars.len()));
         }
+        mark_genitive(&mut pieces);
         Ok(Self {
             pieces,
             cadence,
             input_len: chars.len(),
+            names: Names::default(),
         })
     }
 
     pub const fn cadence(&self) -> Cadence {
         self.cadence
+    }
+
+    /// The same format writing `names`. Formats with other names are unequal,
+    /// so whatever is kept per format is made again.
+    pub fn with_names(mut self, names: Names) -> Self {
+        self.names = names;
+        self
+    }
+
+    /// The names this format writes.
+    pub const fn names(&self) -> &Names {
+        &self.names
     }
 
     /// All lines use exactly this supplied snapshot. Output bounds include the
@@ -316,10 +328,9 @@ impl CompiledFormat {
         for piece in &self.pieces {
             match piece {
                 Piece::Literal(text) => output.write_str(text),
-                Piece::Directive {
-                    directive,
-                    unpadded,
-                } => directive.write(&mut output, &snapshot, *unpadded),
+                Piece::Directive { directive, style } => {
+                    directive.write(&mut output, &snapshot, *style, &self.names)
+                }
             }
             .map_err(|_| FormatError {
                 kind: FormatErrorKind::OutputTooLong,
@@ -358,15 +369,12 @@ impl CompiledFormat {
                         }
                     }
                 }
-                Piece::Directive {
-                    directive,
-                    unpadded,
-                } => {
+                Piece::Directive { directive, style } => {
                     if let Some(line) = lines.last_mut() {
                         line.timed |= directive.is_time();
                         line.dated |= !directive.is_time();
                         // Writing to a String cannot fail.
-                        let _ = directive.write(&mut line.text, &at, *unpadded);
+                        let _ = directive.write(&mut line.text, &at, *style, &self.names);
                     }
                 }
             }

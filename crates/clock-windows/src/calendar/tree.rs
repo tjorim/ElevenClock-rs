@@ -32,11 +32,10 @@ use super::{
     CalendarLayout, ClientRect, DayLine, Focus, HitTarget, PopupOutcome, handle_click, header_title,
 };
 use clock_core::{
-    CalendarOptions, CalendarView,
+    CalendarOptions, CalendarView, DateNames,
     calendar::{
         CalendarDay, CalendarState, DAYS_PER_WEEK, MAX_YEAR, MIN_YEAR, MonthSpan, YearMonth,
     },
-    format::{month_name, weekday_name},
 };
 use time::{Date, Month};
 
@@ -93,12 +92,17 @@ pub enum Kind {
 
 /// The day's full date and, where week numbers are shown, its ISO week, for
 /// example `"Tuesday 13 October 2026, week 42"`.
-pub fn day_name(state: &CalendarState, date: Date, options: CalendarOptions) -> String {
+pub fn day_name(
+    state: &CalendarState,
+    date: Date,
+    options: CalendarOptions,
+    names: &DateNames,
+) -> String {
     let mut name = format!(
         "{} {} {} {}",
-        weekday_name(date.weekday()),
+        names.weekday(date.weekday()),
         date.day(),
-        month_name(date.month()),
+        names.month(date.month(), true),
         date.year(),
     );
     if !options.hide_week_numbers {
@@ -320,9 +324,9 @@ impl Element {
         match self {
             Self::Root => ROOT_NAME.into(),
             Self::Title(key) | Self::Grid(key) => {
-                header_title(key.unwrap_or_else(|| state.shown()))
+                header_title(snapshot.day.names(), key.unwrap_or_else(|| state.shown()))
             }
-            Self::MonthSpan(month) => header_title(month),
+            Self::MonthSpan(month) => header_title(snapshot.day.names(), month),
             Self::PreviousMonth => "Previous month".into(),
             Self::NextMonth => "Next month".into(),
             Self::Today => "Today".into(),
@@ -334,11 +338,11 @@ impl Element {
                 .rule()
                 .weekdays()
                 .get(usize::from(col))
-                .map_or_else(String::new, |day| weekday_name(*day).into()),
+                .map_or_else(String::new, |day| snapshot.day.names().weekday(*day).into()),
             Self::WeekHeader(first) => format!("Week {}", state.rule().week_number(first).week),
             // Today is only marked visually otherwise.
             Self::Day(date) => {
-                let name = day_name(state, date, snapshot.layout.options);
+                let name = day_name(state, date, snapshot.layout.options, snapshot.day.names());
                 if date == state.today() {
                     format!("{name}, today")
                 } else {
@@ -748,13 +752,13 @@ mod tests {
             (d(2025, 12, 29), "Monday 29 December 2025, week 1"),
         ] {
             let options = CalendarOptions::default();
-            assert_eq!(day_name(&state, date, options), name);
+            assert_eq!(day_name(&state, date, options, &DateNames::ENGLISH), name);
             let hidden = CalendarOptions {
                 hide_week_numbers: true,
                 ..options
             };
             assert_eq!(
-                day_name(&state, date, hidden),
+                day_name(&state, date, hidden, &DateNames::ENGLISH),
                 name.split_once(", week").unwrap().0
             );
         }
@@ -1254,6 +1258,7 @@ mod tests {
                     assert_eq!(
                         grid.name(&snapshot),
                         header_title(
+                            &DateNames::ENGLISH,
                             snapshot
                                 .state
                                 .month_at(slot)

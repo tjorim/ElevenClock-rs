@@ -1,5 +1,5 @@
 //! Editable Settings drafts and immutable, validated runtime preferences.
-use crate::{CompiledFormat, FormatError};
+use crate::{CompiledFormat, FormatError, Names};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -325,6 +325,9 @@ pub struct Preferences {
     pub y_offset_dip: i16,
     /// Keep a clock that is off the taskbar behind other windows.
     pub pin_to_desktop: bool,
+    /// Write day, month and AM/PM names as the Windows regional format does.
+    /// Off, they are English.
+    pub windows_date_names: bool,
 }
 
 /// Inclusive bounds for extra clock width, in 96-DPI pixels.
@@ -356,6 +359,7 @@ impl Default for Preferences {
             location: ClockLocation::default(),
             y_offset_dip: 0,
             pin_to_desktop: false,
+            windows_date_names: false,
         }
     }
 }
@@ -473,6 +477,16 @@ impl ValidatedPreferences {
     pub fn format(&self) -> &CompiledFormat {
         &self.compiled
     }
+    /// The same preferences writing `names`. They are not part of the saved
+    /// value: whoever runs the clock adds them, when
+    /// [`Self::windows_date_names`] asks for them.
+    pub fn with_names(mut self, names: Names) -> Self {
+        self.compiled = self.compiled.with_names(names);
+        self
+    }
+    pub fn windows_date_names(&self) -> bool {
+        self.draft.windows_date_names
+    }
     pub fn format_source(&self) -> &str {
         &self.draft.format
     }
@@ -568,7 +582,7 @@ impl std::str::FromStr for ClockLocation {
 }
 impl PartialEq for ValidatedPreferences {
     fn eq(&self, other: &Self) -> bool {
-        self.draft == other.draft
+        self.draft == other.draft && self.compiled.names() == other.compiled.names()
     }
 }
 impl Eq for ValidatedPreferences {}

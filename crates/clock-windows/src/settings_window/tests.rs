@@ -478,6 +478,7 @@ fn tab_goes_through_every_control_once_and_comes_back() {
         [
             Nav(Page::Clock),
             Format,
+            WindowsNames,
             StartFrom,
             Insert(0),
             Font,

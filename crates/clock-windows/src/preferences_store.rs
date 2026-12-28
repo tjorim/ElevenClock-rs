@@ -450,6 +450,10 @@ struct Document {
     // "continuous", "stacked" or "side_by_side"; read like the spacing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calendar_view: Option<serde_json::Value>,
+    // Also version 14: day and month names follow the Windows regional format.
+    // Stored only when so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    windows_date_names: Option<bool>,
     // Also version 14: the user declined template links. Stored only when so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template_links_declined: Option<bool>,
@@ -567,6 +571,7 @@ fn decode(bytes: &[u8]) -> Result<StoredPreferences, StoreError> {
                 .unwrap_or_default(),
             y_offset_dip: doc.y_offset_dip.unwrap_or(0),
             pin_to_desktop: doc.pin_to_desktop.unwrap_or(false),
+            windows_date_names: doc.windows_date_names.unwrap_or(false),
         }
         .validate()
     })()
@@ -633,6 +638,7 @@ fn encode(value: &StoredPreferences) -> Result<Vec<u8>, StoreError> {
         },
         y_offset_dip: (p.y_offset_dip() != 0).then_some(p.y_offset_dip()),
         pin_to_desktop: p.pin_to_desktop().then_some(true),
+        windows_date_names: p.windows_date_names().then_some(true),
         app_calendar: (*p.click_action() == ClickAction::AppCalendar).then_some(true),
         calendar_theme: p.calendar_theme().stored().map(Into::into),
         calendar_spacing: p.calendar_options().spacing.stored().map(Into::into),

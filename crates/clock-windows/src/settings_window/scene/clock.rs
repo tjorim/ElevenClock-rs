@@ -1,6 +1,7 @@
 //! The Clock page: the format, how it looks, and saving and sharing it.
 use super::{
-    Builder, Kind, Press, button_width, buttons, close_card, edit, heading, message, open_card, row,
+    Builder, Kind, Press, button_width, buttons, close_card, edit, heading, message, open_card,
+    row, switch_row,
 };
 use crate::{
     settings_model::FORMAT_PARTS,
@@ -15,6 +16,8 @@ use clock_core::TextAlignment;
 pub struct ClockData {
     /// The format editor's text, LF separated.
     pub format: String,
+    /// Day and month names follow the Windows regional format.
+    pub windows_names: bool,
     pub size: String,
     /// What "Start from" shows.
     pub start: String,
@@ -90,6 +93,18 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     b.widgets[card].rect.bottom = y;
     debug_assert!(y > top);
     y += b.px(4);
+
+    switch_row(
+        b,
+        (x, &mut y, width),
+        Id::WindowsNames,
+        (
+            "Use day and month names from Windows",
+            "Those of your regional format. Off: English.",
+            'm',
+        ),
+        (data.windows_names, editable),
+    );
 
     let drop_width = b.px(230).min(inner);
     let button = b.px(32);

@@ -32,7 +32,7 @@ use clock_core::{
     theme::CustomTheme,
 };
 use std::{ops::Range, time::Instant};
-use time::OffsetDateTime;
+use time::{Month, OffsetDateTime, Weekday};
 
 /// The taskbar of the monitor the window is on, as its clock would see it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -365,6 +365,14 @@ impl<S: PreferencesStore> Session<S> {
     /// The runtime has moved on: a taskbar answered, a check ran, a policy
     /// changed. Cheap for a page that does not show any of it.
     pub fn runtime_changed(&mut self, host: &mut dyn Host) {
+        // The regional format can change while the window is open.
+        if self.controller.draft().windows_date_names
+            && self
+                .preview_clock()
+                .is_some_and(|clock| *clock.format.names() != host.date_names())
+        {
+            self.evaluate(host);
+        }
         if self.page == Page::Support {
             self.environment = host.environment();
             self.write_support(host);
@@ -391,7 +399,7 @@ impl<S: PreferencesStore> Session<S> {
     pub fn evaluate(&mut self, host: &mut dyn Host) {
         let now = host.now();
         self.problems = self.controller.evaluate(host, now);
-        match self.controller.preview_clock(now) {
+        match self.controller.preview_clock(host, now) {
             Some(clock) => {
                 self.shown = Some(Shown {
                     clock,
@@ -548,13 +556,7 @@ impl<S: PreferencesStore> Session<S> {
         Some(match owner {
             Id::StartFrom => self.start(),
             Id::Font => self.fonts(),
-            Id::More => (
-                FORMAT_TOKENS
-                    .iter()
-                    .map(|(token, what)| format!("{token}  {what}"))
-                    .collect(),
-                None,
-            ),
+            Id::More => (self.tokens(), None),
             Id::SavedList => self.saved_choices(),
             Id::Displays => (names(&DISPLAYS), at(&DISPLAYS, &draft.monitors)),
             Id::Location => (names(&LOCATIONS), at(&LOCATIONS, &draft.location)),
@@ -571,6 +573,34 @@ impl<S: PreferencesStore> Session<S> {
             }
             _ => return None,
         })
+    }
+
+    /// The list behind "More\u{2026}". With Windows' names on, the tokens that
+    /// write a name show one.
+    fn tokens(&self) -> Vec<String> {
+        let names = self
+            .shown
+            .as_ref()
+            .filter(|_| self.controller.draft().windows_date_names)
+            .map(|shown| shown.clock.format.names());
+        FORMAT_TOKENS
+            .iter()
+            .map(|(token, what)| {
+                let example = names.map_or("", |names| match *token {
+                    "%a" => names.weekday_short(Weekday::Monday),
+                    "%A" => names.weekday(Weekday::Monday),
+                    "%b" => names.month_short(Month::January, false),
+                    "%B" => names.month(Month::January, false),
+                    "%p" => names.am_pm(13),
+                    _ => "",
+                });
+                if example.is_empty() {
+                    format!("{token}  {what}")
+                } else {
+                    format!("{token}  {what}: {example}")
+                }
+            })
+            .collect()
     }
 
     fn choose(&mut self, host: &mut dyn Host, owner: Id, index: usize) -> Vec<Effect> {
@@ -789,8 +819,10 @@ impl<S: PreferencesStore> Session<S> {
             draft.pin_to_desktop,
             draft.update_check_enabled,
         );
+        let windows_names = draft.windows_date_names;
         let controller = &mut self.controller;
         match id {
+            Id::WindowsNames => controller.set_windows_date_names(!windows_names),
             Id::Bold => controller.set_bold(!style.bold),
             Id::Italic => controller.set_italic(!style.italic),
             // Turning a color on asks for it; cancelling leaves it off.
@@ -1237,6 +1269,7 @@ impl<S: PreferencesStore> Session<S> {
         };
         ClockData {
             format: draft.format.clone(),
+            windows_names: draft.windows_date_names,
             size: draft.font_size.clone(),
             start,
             font: if family.is_empty() {

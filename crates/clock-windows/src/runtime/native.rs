@@ -22,7 +22,7 @@ use crate::{
         CalendarPopup, CloseCause,
         themes::{self, CalendarStyle, OpeningTheme},
     },
-    clock_time,
+    clock_time, date_names,
     events::{self, Notifications, WM_WAKE},
     instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
     interaction::{
@@ -43,8 +43,8 @@ use crate::{
     ui_guard, whats_new,
 };
 use clock_core::{
-    ClickAction, ClockText, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot, TextStyle,
-    ValidatedPreferences,
+    ClickAction, ClockText, Names, PhysicalRect, ShellGeneration, TaskbarKey, TaskbarSnapshot,
+    TextStyle, ValidatedPreferences,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -192,6 +192,8 @@ pub struct NativePlatform {
     popup: Option<CalendarPopup>,
     /// The menu offers the changes of an update.
     update_announced: bool,
+    /// Reading Windows' names failed once, which the log already says.
+    date_names_failed: bool,
     /// The open pop-up's theme, so that its file is read once.
     popup_theme: OpeningTheme,
 }
@@ -603,6 +605,15 @@ impl Platform for NativePlatform {
     }
     fn system_appearance(&mut self) -> SystemAppearance {
         theme::system_appearance()
+    }
+    fn date_names(&mut self) -> Names {
+        if let Some(names) = date_names::read(None) {
+            return names.into();
+        }
+        if !std::mem::replace(&mut self.date_names_failed, true) {
+            logging::log("Windows gave no day and month names; English ones are shown");
+        }
+        Names::default()
     }
     fn refresh_fonts(&mut self) -> bool {
         self.renderer.refresh_system_font()
@@ -1336,6 +1347,7 @@ pub fn run<S: PreferencesStore>(
         placements: HashMap::new(),
         popup: None,
         update_announced: false,
+        date_names_failed: false,
         popup_theme: OpeningTheme::default(),
         repaint_epoch: REPAINT_EPOCH.load(Ordering::Relaxed),
     };

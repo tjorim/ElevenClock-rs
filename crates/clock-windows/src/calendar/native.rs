@@ -12,8 +12,8 @@ use super::{
     provider::{CalendarAccessible, WM_POPUP_AUTOMATION},
     span_labels,
     themes::CalendarStyle,
+    title_labels,
     tree::{Action, Snapshot, notices},
-    weekday_header_label,
 };
 use crate::{
     accessibility::{is_root_object, return_object},
@@ -31,8 +31,8 @@ use crate::{
     },
 };
 use clock_core::{
-    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, PhysicalRect, TextAlignment,
-    TextStyle,
+    CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, Names, PhysicalRect,
+    TextAlignment, TextStyle,
     calendar::{CalendarState, DAYS_PER_WEEK, TALL_WEEKS, YearMonth},
 };
 use std::{
@@ -191,10 +191,11 @@ impl CalendarFormats {
         let value = make(fonts.day, false, TextAlignment::Left)?;
         renderer.trim_with_ellipsis(&value)?;
         let header = make(fonts.header, true, TextAlignment::Left)?;
-        // A theme's font may be wider than the fonts the layout was made for.
-        if family.is_some() {
-            renderer.trim_with_ellipsis(&header)?;
-        }
+        // Month names of other languages, and a theme's font, may be wider than
+        // what the layout was made for. Cut, they stay clear of the buttons.
+        renderer.trim_with_ellipsis(&header)?;
+        let caption = make(fonts.caption, false, TextAlignment::Center)?;
+        renderer.trim_with_ellipsis(&caption)?;
         // Cut with an ellipsis where even the short name is too wide, as in a
         // theme's font.
         let label = |pt: u8, bold: bool, alignment: TextAlignment| {
@@ -224,7 +225,7 @@ impl CalendarFormats {
             font_generation: renderer.font_generation(),
             header,
             button: make(fonts.button, false, TextAlignment::Center)?,
-            caption: make(fonts.caption, false, TextAlignment::Center)?,
+            caption,
             day: make(fonts.day, false, TextAlignment::Center)?,
             day_bold: make(fonts.day, true, TextAlignment::Center)?,
             family,
@@ -422,6 +423,7 @@ impl CalendarSurface {
             focus,
         } = input;
         let (target, brush) = self.ensure_target(renderer, layout.size)?;
+        let names = day_line.names();
         let formats = self.formats.as_ref().expect("formats ensured above");
         let radius = layout.corner_radius_px as f32;
         let border_w = layout.border_px as f32;
@@ -457,12 +459,15 @@ impl CalendarSurface {
             } else {
                 &formats.header
             };
-            title_layouts.push(renderer.text_layout(
-                format,
-                &failure.map_or_else(|| header_title(month).into(), Cow::Borrowed),
+            let (width, height) = (
                 layout.header_title.width() as f32,
                 layout.header_title.height() as f32,
-            )?);
+            );
+            let title = match failure {
+                Some(failure) => Cow::Borrowed(failure),
+                None => fitting(renderer, format, title_labels(names, month), width)?.into(),
+            };
+            title_layouts.push(renderer.text_layout(format, &title, width, height)?);
         }
         let prev_layout = renderer.text_layout(
             &formats.button,
@@ -512,7 +517,8 @@ impl CalendarSurface {
                         bottom: rect.bottom - inset,
                         ..rect
                     };
-                    let text = strip_label(renderer, format(span.month), span.month, rect)?;
+                    let month = span.month;
+                    let text = strip_label(renderer, format(month), names, month, rect)?;
                     spans.push((span.month == state.shown(), rect, text));
                 }
             } else {
@@ -525,7 +531,7 @@ impl CalendarSurface {
                     };
                     let text = renderer.text_layout(
                         format(grid.month),
-                        &header_title(grid.month),
+                        &header_title(names, grid.month),
                         rect.width() as f32,
                         rect.height() as f32,
                     )?;
@@ -593,7 +599,7 @@ impl CalendarSurface {
                 rect,
                 renderer.text_layout(
                     &formats.caption,
-                    weekday_header_label(weekday),
+                    names.weekday_shortest(weekday),
                     rect.width() as f32,
                     rect.height() as f32,
                 )?,
@@ -1030,19 +1036,29 @@ fn text_width(layout: &IDWriteTextLayout) -> Result<f32, RenderError> {
 fn strip_label(
     renderer: &Renderer,
     format: &IDWriteTextFormat,
+    names: &Names,
     month: YearMonth,
     rect: ClientRect,
 ) -> Result<IDWriteTextLayout, RenderError> {
     let (length, width) = (rect.height() as f32, rect.width() as f32);
-    let [full, short] = span_labels(month);
+    let text = fitting(renderer, format, span_labels(names, month), length)?;
+    renderer.text_layout(format, &text, length, width)
+}
+
+/// `full` where it fits in `length`, else `short`.
+fn fitting(
+    renderer: &Renderer,
+    format: &IDWriteTextFormat,
+    [full, short]: [String; 2],
+    length: f32,
+) -> Result<String, RenderError> {
     // Measured in a box with room to spare, where nothing is cut.
-    let measured = renderer.text_layout(format, &full, MEASURE_LENGTH, width)?;
-    let text = if text_width(&measured)? <= length {
+    let measured = renderer.text_layout(format, &full, MEASURE_LENGTH, MEASURE_LENGTH)?;
+    Ok(if text_width(&measured)? <= length {
         full
     } else {
         short
-    };
-    renderer.text_layout(format, &text, length, width)
+    })
 }
 
 /// Turns a layout made as long as `rect` is high, and as high as it is wide, to
@@ -2158,7 +2174,9 @@ mod tests {
                                     bottom: rect.bottom - 4 * layout.border_px,
                                     ..rect
                                 };
-                                let text = strip_label(&renderer, format, month, rect).unwrap();
+                                let text =
+                                    strip_label(&renderer, format, &Names::default(), month, rect)
+                                        .unwrap();
                                 let mut metrics = DWRITE_TEXT_METRICS::default();
                                 // SAFETY: `metrics` is writable.
                                 unsafe { text.GetMetrics(&mut metrics) }.ok().unwrap();
@@ -2169,7 +2187,7 @@ mod tests {
                                     "dpi={dpi} {spacing:?} {month:?} {rows}"
                                 );
                                 // Nothing is cut in the usual font.
-                                let [_, short] = span_labels(month);
+                                let [_, short] = span_labels(&Names::default(), month);
                                 let whole = renderer
                                     .text_layout(format, &short, MEASURE_LENGTH, 100.0)
                                     .unwrap();
@@ -2179,7 +2197,7 @@ mod tests {
                                 );
                             }
                         } else {
-                            let title = header_title(month);
+                            let title = header_title(&Names::default(), month);
                             let text = renderer
                                 .text_layout(format, &title, MEASURE_LENGTH, 100.0)
                                 .unwrap();
@@ -2310,7 +2328,7 @@ mod tests {
             let titles: Vec<String> = (1..=12)
                 .map(|month| {
                     let month = time::Month::try_from(month).unwrap();
-                    format!("{} 9998", clock_core::format::month_name(month))
+                    format!("{} 9998", Names::default().month(month, false))
                 })
                 .collect();
             for title in &titles {

@@ -8,6 +8,8 @@ pub mod bindings;
 #[cfg(windows)]
 mod apartment;
 #[cfg(windows)]
+pub mod date_names;
+#[cfg(windows)]
 mod platform_error;
 #[cfg(windows)]
 #[doc(hidden)]

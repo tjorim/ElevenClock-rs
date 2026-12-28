@@ -1305,6 +1305,7 @@ fn code(id: Id) -> u32 {
         Id::SupportMessage => (83, 0),
         Id::IncludeCalendar => (84, 0),
         Id::LinkChanges => (85, 0),
+        Id::WindowsNames => (86, 0),
     };
     kind << 16 | value
 }

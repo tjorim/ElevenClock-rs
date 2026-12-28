@@ -23,7 +23,7 @@ use crate::{
 };
 use clock_core::{
     CalendarOptions, CalendarTheme, ClickAction, ClockLocation, CompiledFormat, EXTRA_WIDTH_MAX,
-    FontColor, FormatError, FormatErrorKind, Monitors, Preferences, PreferencesError,
+    FontColor, FormatError, FormatErrorKind, Monitors, Names, Preferences, PreferencesError,
     TextAlignment, TextStyle, ThemeFileName, ValidatedPreferences, X_OFFSET_MAX, Y_OFFSET_MAX,
     design::SharedDesign, format::PRESETS, theme::CustomTheme,
 };
@@ -156,6 +156,8 @@ pub struct Draft {
     pub y_offset: String,
     /// Keep a clock that is off the taskbar behind other windows.
     pub pin_to_desktop: bool,
+    /// Write day and month names as the Windows regional format does.
+    pub windows_date_names: bool,
 }
 impl Draft {
     pub fn from_preferences(preferences: &Preferences) -> Self {
@@ -189,6 +191,7 @@ impl Draft {
             location: preferences.location,
             y_offset: preferences.y_offset_dip.to_string(),
             pin_to_desktop: preferences.pin_to_desktop,
+            windows_date_names: preferences.windows_date_names,
         }
     }
     /// Whether these choices can leave the Windows clock's place without a clock,
@@ -249,9 +252,19 @@ impl Draft {
             location: self.location,
             y_offset_dip: self.y_offset().ok()?,
             pin_to_desktop: self.pin_to_desktop,
+            windows_date_names: self.windows_date_names,
         })
     }
     /// Same effective values; "09" and "9" are the same font size.
+    /// The format as the clock would run it, with the names it would write.
+    fn compile(&self, layout: &mut dyn LayoutCheck) -> Result<CompiledFormat, FormatError> {
+        let format = CompiledFormat::parse(&self.format)?;
+        Ok(if self.windows_date_names {
+            format.with_names(layout.date_names())
+        } else {
+            format
+        })
+    }
     fn same_as(&self, other: &Draft) -> bool {
         self.update_check_enabled == other.update_check_enabled
             && self.format == other.format
@@ -287,6 +300,7 @@ impl Draft {
                 _ => self.y_offset == other.y_offset,
             }
             && self.pin_to_desktop == other.pin_to_desktop
+            && self.windows_date_names == other.windows_date_names
     }
 }
 
@@ -335,6 +349,11 @@ pub trait LayoutCheck {
         query: FitQuery,
         now: OffsetDateTime,
     ) -> Vec<FitProblem>;
+    /// The names of the Windows regional format, asked only for a draft that
+    /// uses them.
+    fn date_names(&mut self) -> Names {
+        Names::default()
+    }
     /// Is `family` installed on this machine? Defaults to yes; the real
     /// implementation asks the platform (DWrite system font collection).
     fn has_font(&mut self, family: &str) -> bool {
@@ -493,6 +512,9 @@ impl<S: PreferencesStore> SettingsController<S> {
     pub fn set_pin_to_desktop(&mut self, enabled: bool) {
         self.draft.pin_to_desktop = enabled;
     }
+    pub fn set_windows_date_names(&mut self, enabled: bool) {
+        self.draft.windows_date_names = enabled;
+    }
     pub fn set_monitors(&mut self, monitors: Monitors) {
         self.draft.monitors = monitors;
     }
@@ -558,8 +580,12 @@ impl<S: PreferencesStore> SettingsController<S> {
     /// The draft as a clock at `now`; `None` while its format or size is not valid,
     /// so that a preview can keep showing the last one that was. Half-typed
     /// offsets count as none.
-    pub fn preview_clock(&self, now: OffsetDateTime) -> Option<PreviewClock> {
-        let format = CompiledFormat::parse(&self.draft.format).ok()?;
+    pub fn preview_clock(
+        &self,
+        layout: &mut dyn LayoutCheck,
+        now: OffsetDateTime,
+    ) -> Option<PreviewClock> {
+        let format = self.draft.compile(layout).ok()?;
         let lines = format.render(now).ok()?.lines;
         let family = self.draft.font_family.trim();
         Some(PreviewClock {
@@ -691,7 +717,7 @@ impl<S: PreferencesStore> SettingsController<S> {
         if let Err(message) = &y_offset {
             problems.y_offset = Some(message.clone());
         }
-        let compiled = CompiledFormat::parse(&self.draft.format);
+        let compiled = self.draft.compile(layout);
         if let Err(error) = &compiled {
             problems.format = Some(format_problem(&self.draft.format, error));
         }
@@ -1042,14 +1068,24 @@ mod tests {
     #[test]
     fn a_preview_exists_only_for_a_readable_format_and_size() {
         let (mut c, _) = fresh();
-        assert_eq!(c.preview_clock(now()).unwrap().lines, ["09:15", "2642.2"]);
+        assert_eq!(
+            c.preview_clock(&mut FakeLayout::default(), now())
+                .unwrap()
+                .lines,
+            ["09:15", "2642.2"]
+        );
         c.set_extra_width("wide");
-        assert_eq!(c.preview_clock(now()).unwrap().extra_width_dip, 0);
+        assert_eq!(
+            c.preview_clock(&mut FakeLayout::default(), now())
+                .unwrap()
+                .extra_width_dip,
+            0
+        );
         c.set_format("%Q");
-        assert!(c.preview_clock(now()).is_none());
+        assert!(c.preview_clock(&mut FakeLayout::default(), now()).is_none());
         c.set_format("%H");
         c.set_font_size("99");
-        assert!(c.preview_clock(now()).is_none());
+        assert!(c.preview_clock(&mut FakeLayout::default(), now()).is_none());
     }
 
     #[test]
@@ -1251,7 +1287,12 @@ mod tests {
         c.set_format("%H:%M\r\n%g%V.%u");
         assert_eq!(c.draft().format, "%H:%M\n%g%V.%u");
         assert!(!c.is_dirty(), "CRLF from the edit control is not a change");
-        assert_eq!(c.preview_clock(now()).unwrap().lines, ["09:15", "2642.2"]);
+        assert_eq!(
+            c.preview_clock(&mut FakeLayout::default(), now())
+                .unwrap()
+                .lines,
+            ["09:15", "2642.2"]
+        );
     }
 
     #[test]
@@ -1259,7 +1300,13 @@ mod tests {
         let (mut c, _) = fresh();
         c.set_format("%H:%M\r\n%a\r\n%g%V.%u");
         assert!(c.evaluate(&mut FakeLayout::default(), now()).is_empty());
-        assert_eq!(c.preview_clock(now()).unwrap().lines.len(), 3);
+        assert_eq!(
+            c.preview_clock(&mut FakeLayout::default(), now())
+                .unwrap()
+                .lines
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -1287,7 +1334,7 @@ mod tests {
                 assert_eq!(problem.selection, Some(selection), "{text:?}");
             }
             assert_eq!(eval.first(), Some(Field::Format));
-            assert!(c.preview_clock(now()).is_none());
+            assert!(c.preview_clock(&mut FakeLayout::default(), now()).is_none());
         }
         assert!(
             layout.calls.is_empty(),
