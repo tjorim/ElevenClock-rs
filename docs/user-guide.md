@@ -117,8 +117,9 @@ for it until you choose another one.
 Point at your clock and a tooltip shows the full date, such as *Tuesday 13 October 2026*.
 
 In Settings, on the **Clock** page, you can change what it says under **Tooltip format**.
-Write it like the format above; press **Enter** for a second line. To have no tooltip, turn
-off **Show a tooltip**. A share link does not change the tooltip.
+Write it like the format above; press **Enter** for a second line. While you edit it, the
+preview shows the tooltip above the clock. To have no tooltip, turn off **Show a tooltip**.
+A share link does not change the tooltip.
 
 ## Change the look
 

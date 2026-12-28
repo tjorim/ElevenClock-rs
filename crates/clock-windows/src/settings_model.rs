@@ -280,7 +280,15 @@ impl Draft {
     }
     /// The format as the clock would run it, with the names it would write.
     fn compile(&self, layout: &mut dyn LayoutCheck) -> Result<CompiledFormat, FormatError> {
-        let format = CompiledFormat::parse(&self.format)?;
+        self.compiled(&self.format, layout)
+    }
+    /// `format`, with the names this draft chooses.
+    fn compiled(
+        &self,
+        format: &str,
+        layout: &mut dyn LayoutCheck,
+    ) -> Result<CompiledFormat, FormatError> {
+        let format = CompiledFormat::parse(format)?;
         Ok(if self.windows_date_names {
             format.with_names(layout.date_names())
         } else {
@@ -665,6 +673,17 @@ impl<S: PreferencesStore> SettingsController<S> {
             extra_width_dip: self.draft.extra_width().unwrap_or(0),
             clock_on_left: self.draft.clock_on_left,
         })
+    }
+    /// What the tooltip would say, or `None` while its format is not valid.
+    pub fn preview_tooltip(
+        &self,
+        layout: &mut dyn LayoutCheck,
+        now: OffsetDateTime,
+    ) -> Option<String> {
+        let draft = &self.draft;
+        let format = draft.compiled(&draft.tooltip_format, layout).ok()?;
+        let times = draft.times(layout, now, format.uses_second_zone());
+        Some(format.render(times).ok()?.lines.join("\n"))
     }
     /// The font size one step up or down, kept in range; unreadable input starts
     /// from the default.
