@@ -510,7 +510,8 @@ function Test-Zone {
             (@(Get-Applied $window).Count -eq $count -and (Get-Focused) -eq $picker) (Get-Focused)
         Capture $window 'second-zone-refused' | Out-Null
         Click-Element $window $picker
-        Type-Text 'Chennai'
+        # Lists listen to keys, not to the characters that Type-Text sends.
+        foreach ($letter in 'Chennai'.ToCharArray()) { Press "$letter" }
         Press 'Enter'
         $chosen = Get-Value $window $picker
         Assert-Check 'typing a city chooses its zone' ($chosen -like '(UTC+05:30) *Chennai*') $chosen
