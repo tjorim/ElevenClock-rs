@@ -201,7 +201,7 @@ use, but does hear of later ones. To turn off the notification for every user of
 
 ## Login startup
 
-Users turn this on themselves in **Settings > Startup**, as with the normal app. It is off
+Users turn this on themselves in **Settings > General > Start with Windows**, as with the normal app. It is off
 until they do, and there is no admin switch or Group Policy. A user who never enables it
 has no clock after a reboot until they start it, and gets no update at sign-in. Tell users
 to turn it on, or deploy the shortcut so that starting it is easy.
@@ -216,8 +216,8 @@ The details are in [Startup](design/startup.md#managed-mode-the-launcher-is-the-
 The website's **Open in ElevenClock-rs** button needs the `elevenclock:` links to be
 registered. The launcher registers them for the user's local copy the first time it sets
 that copy up, and once for a copy that was deployed earlier. It does this only once: a
-user who turns them off in **Settings > Templates** keeps them off, also after updates.
-It leaves another copy's or program's registration as it is. A failure is logged, does
+user who turns **Open template links** off, on the **General** page of Settings, keeps them
+off, also after updates. It leaves another copy's or program's registration as it is. A failure is logged, does
 not stop the clock and is tried again at the next start. Only the user's own registry
 (`HKCU`) is written. There is no setting to turn the default off. The details are in
 [Templates](design/templates.md#windows-link-registration).

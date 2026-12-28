@@ -121,7 +121,7 @@ pub enum HiddenReason {
     SessionLocked,
     /// The user paused replacement.
     Paused,
-    /// This display is not selected in Settings (Appearance).
+    /// This display is not selected in Settings (Position).
     NotSelected,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

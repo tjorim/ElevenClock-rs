@@ -352,7 +352,7 @@ pub fn taskbar_summary(bar: &TaskbarDiagnostic) -> String {
         Outcome::Waiting(why) => format!("clock hidden for now: {why}"),
         Outcome::Native(why) => format!("Windows clock in use: {why}"),
         Outcome::Unselected => {
-            "not used: this display is not selected in Settings (Appearance)".to_owned()
+            "not used: this display is not selected in Settings (Position page)".to_owned()
         }
     }
 }
