@@ -67,7 +67,7 @@ choose **Apply** or **OK**. Closing the window leaves your clock running.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** change the page.
 - Press **Alt** with the underlined letter of a setting to go to it.
 - **Enter** presses the button or opens the list that you are on; elsewhere it is **OK**.
-  In the **Format** box it starts a second line.
+  In the **Format** box it starts a new line.
 - **Esc** is **Cancel**.
 
 ## Set the format
@@ -77,7 +77,8 @@ The format says what your clock shows. It is on the **Clock** page.
 1. Under **Start from a preset**, pick one, for example *ISO week date*, which shows
    `2642.2` for Tuesday of week 42 in 2026.
 2. Or type your own under **Format**. `%H:%M` is the hour and minute. Press **Enter** for a
-   second line. The **Insert** buttons add a part for you; **More…** lists all of them.
+   new line. The **Insert** buttons add a part for you, and **Date** adds a date such as
+   `13/10/2026` on a line of its own; **More…** lists all the parts.
 3. Check the preview, then choose **Apply**.
 
 A format that has a mistake, or that does not fit the taskbar, is explained below the

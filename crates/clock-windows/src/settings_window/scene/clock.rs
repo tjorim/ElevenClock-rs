@@ -77,11 +77,13 @@ pub(super) fn page(b: &mut Builder<'_>, data: &ClockData, x: i32, mut y: i32, wi
     y += b.label(
         (x + pad_x, y, inner),
         "Format",
-        "Press Enter for a second line.",
+        "Press Enter for a new line.",
         Some(('F', Id::Format)),
     );
     y += b.px(8);
-    let tall = b.measure.line(Font::Mono) * 2 + b.px(16);
+    // Every line in view, between two and eight; a longer format scrolls.
+    let lines = data.format.split('\n').count().clamp(2, 8) as i32;
+    let tall = b.measure.line(Font::Mono) * lines + b.px(16);
     let editor = b.add(
         Id::Format,
         Kind::Edit { multiline: true },

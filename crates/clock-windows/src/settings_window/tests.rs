@@ -18,8 +18,8 @@ use crate::{
     render::scale_dip,
     runtime::Diagnostics,
     settings_model::{
-        ApplyHost, ApplyOutcome, FitProblem, FitQuery, LayoutCheck, SettingsController,
-        StartupAction, UNKNOWN_ZONE_MESSAGE,
+        ApplyHost, ApplyOutcome, DATE_PART, FORMAT_PARTS, FitProblem, FitQuery, LayoutCheck,
+        SettingsController, StartupAction, UNKNOWN_ZONE_MESSAGE,
     },
     startup::{Stale, StartupError, StartupState},
     support::{ClipboardError, Environment},
@@ -573,6 +573,21 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     assert_eq!(w.view.focus, Id::Tooltip, "the parts are one stop");
     w.key_with(Key::Tab, SHIFT);
     assert_eq!(w.view.focus, Id::More, "which Tab comes back to");
+    // Forward as well, and from the last button as from "More…".
+    let last = Id::Insert(u8::try_from(FORMAT_PARTS.len() - 1).unwrap());
+    for left in [Id::More, last] {
+        let scene = w.scene();
+        w.view.set_focus(&scene, left);
+        w.key_with(Key::Tab, SHIFT);
+        w.key(Key::Tab);
+        assert_eq!(w.view.focus, left);
+        let scene = w.scene();
+        let stops = w.view.tab_stops(&scene);
+        let parts = stops
+            .iter()
+            .filter(|id| matches!(id, Id::Insert(_) | Id::More));
+        assert_eq!(parts.count(), 1, "one stop after {left:?}");
+    }
 
     let scene = w.scene();
     w.view
@@ -583,6 +598,8 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     let scene = w.scene();
     w.view.set_focus(&scene, Id::StartFrom);
     assert_eq!(w.clock().start, "Time + ISO week date");
+    assert_eq!(w.key(Key::Down), [Effect::Reload]);
+    assert_eq!(w.clock().start, "Time + ISO week date + date");
     assert_eq!(w.key(Key::Down), [Effect::Reload]);
     assert_eq!(w.clock().start, "Work");
     assert_eq!(
@@ -762,6 +779,40 @@ fn an_open_list_takes_the_keys_until_it_closes() {
     assert_eq!(w.clock().font, "Cambria");
     w.key_with(Key::Down, ALT);
     assert!(w.view.popup.is_some());
+}
+
+#[test]
+fn the_date_button_adds_the_date_on_a_line_of_its_own() {
+    let date = FORMAT_PARTS
+        .iter()
+        .position(|&(_, token)| token == DATE_PART)
+        .unwrap();
+    let id = Id::Insert(u8::try_from(date).unwrap());
+    let mut w = Window::new();
+    for (format, added) in [
+        ("%H:%M", "\r\n%d/%m/%Y"),
+        ("%H:%M\r\n%g%V.%u", "\r\n%d/%m/%Y"),
+        ("%H:%M\r\n", "%d/%m/%Y"),
+        ("", "%d/%m/%Y"),
+    ] {
+        w.session.set_field(&mut w.host, Id::Format, format);
+        assert_eq!(w.click(id), [Effect::Append(added.into())], "{format:?}");
+    }
+}
+
+#[test]
+fn the_format_box_grows_with_its_lines() {
+    let mut w = Window::new();
+    let mut tall = |format: &str| {
+        w.session.set_field(&mut w.host, Id::Format, format);
+        w.scene().widget(Id::Format).unwrap().rect.height()
+    };
+    let two = tall("a\r\nb");
+    assert_eq!(tall("a"), two);
+    let three = tall("a\r\nb\r\nc");
+    assert!(three > two);
+    assert_eq!(tall(&["a"; 8].join("\r\n")), two + (three - two) * 6);
+    assert_eq!(tall(&["a"; 12].join("\r\n")), two + (three - two) * 6);
 }
 
 #[test]

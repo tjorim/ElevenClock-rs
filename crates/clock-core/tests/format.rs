@@ -29,6 +29,8 @@ fn iso_and_calendar_presets_at_year_boundaries() {
         assert_eq!(render(PRESETS[0].format, &time), [iso]);
         assert_eq!(render(PRESETS[1].format, &time), [calendar]);
         assert_eq!(render(PRESETS[2].format, &time), ["23:59", iso]);
+        let date = format!("{}/{}/{}", &date[8..], &date[5..7], &date[..4]);
+        assert_eq!(render(PRESETS[3].format, &time), ["23:59", iso, &date]);
     }
 }
 
@@ -478,9 +480,14 @@ fn an_escaped_percent_is_not_a_time_token() {
 }
 
 #[test]
-fn every_preset_gives_one_line_for_a_day() {
+fn every_preset_gives_its_date_lines_for_a_day() {
     for preset in clock_core::format::PRESETS {
-        assert_eq!(day_lines(preset.format), ["2642.2"], "{}", preset.name);
+        let expected: &[&str] = if preset.format.contains("%d/") {
+            &["2642.2", "13/10/2026"]
+        } else {
+            &["2642.2"]
+        };
+        assert_eq!(day_lines(preset.format), expected, "{}", preset.name);
     }
 }
 

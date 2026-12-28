@@ -57,8 +57,12 @@ fn offset(text: &str, max: i16) -> Option<i16> {
         .filter(|offset| (-max..=max).contains(offset))
 }
 
+/// A whole date. Unlike the other parts it goes on a line of its own, below the
+/// format, and not at the caret.
+pub const DATE_PART: &str = "%d/%m/%Y";
+
 /// The parts of a format offered as buttons, with the token each inserts.
-pub const FORMAT_PARTS: [(&str, &str); 7] = [
+pub const FORMAT_PARTS: [(&str, &str); 8] = [
     ("Hour", "%H"),
     ("Minute", "%M"),
     ("Weekday", "%a"),
@@ -66,6 +70,7 @@ pub const FORMAT_PARTS: [(&str, &str); 7] = [
     ("Month", "%b"),
     ("ISO week", "%V"),
     ("Year", "%Y"),
+    ("Date", DATE_PART),
 ];
 
 /// Every token, for the list behind "More…" (a test keeps it in step with the core).

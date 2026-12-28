@@ -650,6 +650,8 @@ Windows.Win32.COLOR_HIGHLIGHTTEXT
 Windows.Win32.COLOR_GRAYTEXT
 Windows.Win32.RRF_RT_REG_BINARY
 Windows.Win32.EM_SETREADONLY
+Windows.Win32.EM_LINESCROLL
+Windows.Win32.EM_SCROLLCARET
 Windows.Win32.IToggleProvider::{Toggle, get_ToggleState}
 Windows.Win32.IExpandCollapseProvider::{Expand, Collapse, get_ExpandCollapseState}
 Windows.Win32.IValueProvider::{SetValue, get_Value, get_IsReadOnly}

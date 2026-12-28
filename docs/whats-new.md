@@ -82,6 +82,8 @@ off, in **Settings > Clock**; the preview there shows it while you edit it.
 - **Custom background**: give the clock its own color in **Settings > Clock**.
 - **Formats**: `%-d`, `%-H` and others leave out the leading zero, so 09:05 becomes 9:05.
   `%j` is the day of the year. See [format strings](../crates/clock-core/FORMAT.md).
+- **The date in one click**: the preset **Time + ISO week date + date** and the **Date** button
+  on the Clock page add a date such as 13/10/2026. The format box grows with its lines.
 - **Longer formats**: a share link and the website editor now take a format of more than two
   lines. Version 0.5.0 cannot open such a link.
 - **Template links**: **Open in ElevenClock-rs** on the website now works by default in the

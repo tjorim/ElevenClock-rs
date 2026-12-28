@@ -34,7 +34,7 @@ tokens above is an error, which Settings points out.
 | 2025-12-29 | 2601.1 | 2501.1 |
 
 The preset **Time + ISO week date** shows `%H:%M` on the first line and `%g%V.%u` on the
-second.
+second. **Time + ISO week date + date** adds `%d/%m/%Y` on a third.
 
 The [tooltip](../../docs/user-guide.md#the-tooltip) has a format of its own, written the
 same way and with the same names and second time zone as the clock.
