@@ -636,3 +636,85 @@ mod shared_examples {
         }
     }
 }
+
+fn custom(name: &str) -> CustomTheme {
+    let colors = ["#112233"; 7];
+    CustomTheme::new(
+        name.into(),
+        colors,
+        Some("A \"quoted\" \\ font".into()),
+        Some(3),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_file_name_from_a_link_is_plain_and_bounded() {
+    for (name, stem) in [
+        ("Ocean", "ocean"),
+        ("My Harbor!", "my-harbor"),
+        ("../../Windows\\System32", "windows-system32"),
+        ("C:\\x:stream", "c-x-stream"),
+        ("trailing. . .", "trailing"),
+        (".hidden", "hidden"),
+        ("..", "theme"),
+        ("<>|?*\"", "theme"),
+        ("CON", "con-theme"),
+        ("nul", "nul-theme"),
+        ("com1", "com1-theme"),
+        ("LPT\u{b9}", "lpt\u{b9}-theme"),
+        ("Ab\u{202e}nosj", "ab-nosj"),
+        ("\u{65e5}\u{672c}", "\u{65e5}\u{672c}"),
+    ] {
+        assert_eq!(file_stem(name), stem, "{name:?}");
+    }
+    for name in ["x".repeat(48), "\u{130}".repeat(48), "a ".repeat(24)] {
+        let stem = file_stem(&name);
+        assert!(
+            stem.chars().count() <= STEM_MAX && !stem.ends_with('-'),
+            "{stem}"
+        );
+        assert!(ThemeFileName::new(&format!("{stem}-99.json")).is_some());
+    }
+}
+
+#[test]
+fn saving_never_overwrites_and_reuses_what_says_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("themes");
+    let theme = custom("Ocean");
+    let first = save(&folder, &theme).unwrap();
+    assert_eq!((first.file.as_str(), first.created), ("ocean.json", true));
+    assert_eq!(load(&folder, &first.file).unwrap(), theme.clone().into());
+    let again = save(&folder, &theme).unwrap();
+    assert_eq!((again.file.as_str(), again.created), ("ocean.json", false));
+
+    // A taken name, whatever is in it, stays as it is.
+    fs::write(folder.join("plain.json"), "mine").unwrap();
+    fs::create_dir(folder.join("plain-2.json")).unwrap();
+    let other = save(&folder, &custom("Plain")).unwrap();
+    assert_eq!((other.file.as_str(), other.created), ("plain-3.json", true));
+    assert_eq!(
+        fs::read_to_string(folder.join("plain.json")).unwrap(),
+        "mine"
+    );
+
+    // The same theme under the user's own file name is found.
+    fs::rename(folder.join("ocean.json"), folder.join("Favourite.json")).unwrap();
+    assert_eq!(
+        save(&folder, &theme).unwrap().file.as_str(),
+        "Favourite.json"
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_hold_a_theme_is_said_without_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("themes");
+    fs::write(&folder, "a file").unwrap();
+    let error = save(&folder, &custom("Ocean")).unwrap_err();
+    let message = save_message(error);
+    assert!(message.starts_with("The theme file could not be written ("));
+    assert!(!message.contains("themes/") && !message.contains("ocean"));
+    assert_eq!(fs::read_to_string(&folder).unwrap(), "a file");
+}

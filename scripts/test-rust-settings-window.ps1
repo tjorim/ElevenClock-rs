@@ -183,7 +183,7 @@ function Test-Keyboard {
         $before = @((Get-EditText $edits.Format), (Get-EditText $edits.Size))
         $order = @(Get-TabOrder)
         $context.observed.tabOrder = $order
-        foreach ($expected in 'Format', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
+        foreach ($expected in 'Format', 'Start from a preset', 'Insert hour', 'Font family', 'Maximum font size in points', 'Bold', 'Italic', 'Center', 'Custom text color', 'Custom background', 'Name to save this clock under', 'Save', 'Saved clocks', 'Delete', 'Include the calendar', 'Copy share link', 'Website editor', 'Template link', 'Review template', 'Reset to defaults', 'OK', 'Cancel', 'Clock', 'Exit ElevenClock-rs') {
             Assert-Check "Tab reaches $expected" ($order -contains $expected) ($order -join ' > ')
         }
         Assert-ExitLast $window $order 'Clock'

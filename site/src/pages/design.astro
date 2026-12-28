@@ -47,12 +47,13 @@ const presets = [
             <p id="preview-taskbar-help">Only for this preview. In Windows, the clock takes the color of your taskbar.</p>
           </fieldset>
           <div class="share-bar">
+            <label class="share-include"><input id="include-calendar" type="checkbox" aria-describedby="share-help" /> Include the calendar</label>
             <div class="editor-actions">
               <a id="template-open">Open in ElevenClock-rs</a>
               <button id="copy-template" type="button">Copy share link</button>
             </div>
-            <p id="share-help">A link carries the clock only: its format and size. Set the calendar’s
-              layout in the app’s Settings; your own colors travel in the theme file.</p>
+            <p id="share-help">A link carries the clock: its format and size. With the calendar, it also carries
+              the view, spacing, parts and colors, and ElevenClock-rs 0.5.0 cannot open it.</p>
             <p id="share-unavailable"></p>
             <p id="template-status" role="status"></p>
           </div>
@@ -244,7 +245,7 @@ const presets = [
       <div class="design-link">
         <label class="share-label" for="template-share">Template link</label>
         <input id="template-share" class="template-share" readonly aria-describedby="share-help share-privacy" />
-        <p id="share-privacy">Sharing includes any personal text you put in the format. Templates stay in the link;
+        <p id="share-privacy">Sharing includes any personal text you put in the format or a theme’s name. Templates stay in the link;
           there is no upload. After opening one in the app, review and apply it there to change your clock; browser
           previews cannot check your taskbar’s available space.</p>
         <p class="open-help"><strong>Open in ElevenClock-rs does nothing?</strong> Choose <strong>Enable template links</strong>

@@ -16,8 +16,8 @@ use crate::{
     render::{font_families, font_family_exists},
     runtime::{Diagnostics, Input, Platform, Runtime, TaskbarReading},
     settings_model::{
-        self, CHECK_FAILED_STATUS, FitProblem, FitQuery, LayoutCheck, SettingsController,
-        StartupAction,
+        self, ApplyHost, CHECK_FAILED_STATUS, FitProblem, FitQuery, LayoutCheck,
+        SettingsController, StartupAction,
     },
     settings_window::{
         SettingsWindow, copy_to_clipboard, open_in_windows, preview_taskbar,
@@ -36,7 +36,10 @@ use crate::{
     },
     update_policy,
 };
-use clock_core::{CompiledFormat, TextStyle, ValidatedPreferences, template::ClockTemplate};
+use clock_core::{
+    CompiledFormat, TextStyle, ThemeFileName, ValidatedPreferences, design::SharedDesign,
+    template::ClockTemplate, theme::CustomTheme,
+};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     time::Duration,
@@ -131,6 +134,26 @@ impl<P: Platform> LayoutCheck for AppHost<'_, P> {
     }
     fn has_font(&mut self, family: &str) -> bool {
         font_family_exists(family)
+    }
+}
+
+impl<P: Platform> ApplyHost for AppHost<'_, P> {
+    fn save_theme(
+        &mut self,
+        theme: &CustomTheme,
+    ) -> Result<themes::SavedTheme, themes::ThemeError> {
+        let folder =
+            themes::folder().map_err(|error| themes::ThemeError::Unreadable(error.kind()))?;
+        themes::save(&folder, theme)
+    }
+    fn remove_theme(&mut self, file: &ThemeFileName) {
+        // Only ever the file that was made a moment ago.
+        if themes::folder()
+            .and_then(|folder| std::fs::remove_file(folder.join(file.as_str())))
+            .is_err()
+        {
+            logging::log("a theme file that is not used could not be removed");
+        }
     }
 }
 
@@ -359,11 +382,11 @@ impl<S: PreferencesStore> Settings<S> {
     pub(crate) fn receive_template<P: Platform>(
         &mut self,
         runtime: &mut Runtime<P>,
-        template: &ClockTemplate,
+        design: &SharedDesign,
     ) {
         self.show_or_focus(runtime);
         self.with_window(runtime, |window, host| {
-            window.receive_template(host, template);
+            window.receive_template(host, design);
         });
         self.finish_call(runtime);
     }

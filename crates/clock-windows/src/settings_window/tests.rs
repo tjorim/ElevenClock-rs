@@ -10,11 +10,16 @@ use super::{
     *,
 };
 use crate::{
-    calendar::{CalendarLayout, themes::Scan},
+    calendar::{
+        CalendarLayout,
+        themes::{self, SavedTheme, Scan, ThemeError},
+    },
     preferences_store::{MemoryPreferencesStore, PreferenceSession},
     render::scale_dip,
     runtime::Diagnostics,
-    settings_model::{FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction},
+    settings_model::{
+        ApplyHost, FitProblem, FitQuery, LayoutCheck, SettingsController, StartupAction,
+    },
     startup::{Stale, StartupError, StartupState},
     support::{ClipboardError, Environment},
     template_protocol::Links,
@@ -23,8 +28,11 @@ use crate::{
     ui::ClientRect,
 };
 use clock_core::{
-    CompiledFormat, FontColor, ShellGeneration, TextStyle, ValidatedPreferences,
+    BuiltInTheme, CalendarOptions, CalendarTheme, CalendarView, CompiledFormat, FontColor,
+    ShellGeneration, TextStyle, ThemeFileName, ValidatedPreferences,
+    design::{SharedCalendar, SharedDesign, SharedTheme},
     template::ClockTemplate,
+    theme::CustomTheme,
 };
 use std::fmt::Write as _;
 use time::OffsetDateTime;
@@ -103,6 +111,37 @@ struct FakeHost {
     asked: Vec<String>,
     /// What Windows refuses to open.
     refuse: bool,
+    /// The themes folder, made when first needed.
+    themes: Option<tempfile::TempDir>,
+    /// Stands for a themes folder that cannot be written to.
+    theme_error: bool,
+}
+impl FakeHost {
+    fn theme_folder(&mut self) -> &std::path::Path {
+        self.themes
+            .get_or_insert_with(|| tempfile::tempdir().unwrap())
+            .path()
+    }
+    /// The files in the themes folder, by name.
+    fn theme_files(&mut self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.theme_folder())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+}
+impl ApplyHost for FakeHost {
+    fn save_theme(&mut self, theme: &CustomTheme) -> Result<SavedTheme, ThemeError> {
+        if self.theme_error {
+            return Err(ThemeError::NotAFile);
+        }
+        themes::save(self.theme_folder(), theme)
+    }
+    fn remove_theme(&mut self, file: &ThemeFileName) {
+        std::fs::remove_file(self.theme_folder().join(file.as_str())).unwrap();
+    }
 }
 impl Default for FakeHost {
     fn default() -> Self {
@@ -140,6 +179,8 @@ impl Default for FakeHost {
             checking: false,
             asked: Vec::new(),
             refuse: false,
+            themes: None,
+            theme_error: false,
         }
     }
 }
@@ -206,7 +247,7 @@ impl Host for FakeHost {
     }
     fn themes(&mut self) -> Scan {
         self.asked.push("themes".into());
-        Scan::default()
+        themes::scan(self.theme_folder())
     }
     fn startup_state(&mut self) -> Option<Result<StartupState, StartupError>> {
         self.asked.push("startup state".into());
@@ -450,6 +491,7 @@ fn tab_goes_through_every_control_once_and_comes_back() {
             Save,
             SavedList,
             Delete,
+            IncludeCalendar,
             Share,
             Website,
             Link,
@@ -532,6 +574,9 @@ fn states() -> Vec<(&'static str, Window)> {
     w.session
         .set_color(&mut w.host, Id::Background, FontColor::new(20, 0, 0));
     all.push(("clock colors", w));
+    let mut w = Window::new();
+    w.set(Id::Link, &design(colors_called("Ocean")).share_link());
+    all.push(("clock link", w));
     all.push(("position", Window::at(Page::Position)));
     let mut w = Window::at(Page::Position);
     w.click(Id::SecondClock);
@@ -767,7 +812,8 @@ fn a_link_is_copied_reviewed_and_offered_to_the_website() {
     );
     assert!(w.data().status.starts_with("Template staged."));
 
-    let effects = w.session.receive_template(&mut w.host, &other);
+    let design = SharedDesign::new(other.clone(), None).unwrap();
+    let effects = w.session.receive_template(&mut w.host, &design);
     assert_eq!(
         effects,
         [Effect::Focus {
@@ -782,6 +828,149 @@ fn a_link_is_copied_reviewed_and_offered_to_the_website() {
     assert_eq!(w.click(Id::Website), [Effect::Reload], "asked only once");
     assert_eq!(w.host.links, Links::Off);
     assert!(w.host.asked.last().unwrap().starts_with("open Website"));
+}
+
+fn design(theme: SharedTheme) -> SharedDesign {
+    let options = CalendarOptions {
+        view: CalendarView::Stacked,
+        hide_today: true,
+        ..CalendarOptions::default()
+    };
+    SharedDesign::new(
+        ClockTemplate::new("%d", 7).unwrap(),
+        Some(SharedCalendar { options, theme }),
+    )
+    .unwrap()
+}
+/// A link may call its colors anything.
+fn colors_called(name: &str) -> SharedTheme {
+    let colors = [
+        "#0B1D2A", "#EEF6FB", "#9FB6C6", "#6FD6C9", "#FFC15E", "#1F4E73", "#2C4356",
+    ];
+    SharedTheme::Custom(CustomTheme::new(name.into(), colors, None, Some(8)).unwrap())
+}
+
+#[test]
+fn a_design_is_listed_reviewed_and_written_only_on_apply() {
+    let mut w = Window::new();
+    let ocean = design(colors_called("../Ocean"));
+    w.session.receive_template(&mut w.host, &ocean);
+    let changes = w.clock().link_changes;
+    assert!(
+        changes.contains("Calendar view: One month becomes Months, stacked."),
+        "{changes}"
+    );
+    assert!(
+        changes.contains("Today button: shown becomes hidden."),
+        "{changes}"
+    );
+    assert!(changes.contains("\u{201c}../Ocean\u{201d}"), "{changes}");
+    let scene = w.scene();
+    assert!(scene.widget(Id::LinkChanges).is_some());
+
+    w.click(Id::Review);
+    assert_eq!(w.clock().link_changes, "", "listed before review only");
+    assert!(
+        w.data()
+            .status
+            .starts_with("Template staged, with its calendar.")
+    );
+    assert!(w.host.theme_files().is_empty(), "Review writes nothing");
+    w.show(Page::Calendar);
+    w.choose(Id::Click, 1);
+    assert_eq!(w.calendar().theme, "../Ocean (from the link)");
+    assert!(w.calendar().theme_notice.contains("new theme file"));
+    assert!(w.data().preview.calendar.is_some());
+    w.session.close();
+    assert!(w.host.theme_files().is_empty(), "Cancel leaves no file");
+
+    w.show(Page::Clock);
+    w.set(Id::Link, "");
+    w.set(Id::Link, &ocean.share_link());
+    w.click(Id::Review);
+    w.perform(vec![Act::Apply]);
+    assert_eq!(w.host.theme_files(), ["ocean.json"]);
+    let file = CalendarTheme::File(ThemeFileName::new("ocean.json").unwrap());
+    assert_eq!(*w.host.applied[0].calendar_theme(), file);
+
+    // The same link again: nothing to change, and no second file.
+    w.session.receive_template(&mut w.host, &ocean);
+    assert_eq!(w.clock().link_changes, "This link changes nothing.");
+    w.click(Id::Review);
+    assert!(!w.data().can_apply);
+
+    // From another theme, the same colors find their file again.
+    w.show(Page::Calendar);
+    w.choose(Id::Theme, 1);
+    w.show(Page::Clock);
+    w.session.receive_template(&mut w.host, &ocean);
+    w.click(Id::Review);
+    w.perform(vec![Act::Apply]);
+    assert_eq!(w.host.theme_files(), ["ocean.json"]);
+    assert_eq!(*w.host.applied.last().unwrap().calendar_theme(), file);
+}
+
+#[test]
+fn a_theme_that_cannot_be_written_applies_nothing_and_says_why() {
+    let mut w = Window::new();
+    w.host.theme_error = true;
+    w.set(Id::Link, &design(colors_called("Ocean")).share_link());
+    w.click(Id::Review);
+    w.perform(vec![Act::Apply]);
+    assert!(w.host.applied.is_empty());
+    let status = w.data().status;
+    assert!(
+        status.contains("The theme file could not be written"),
+        "{status}"
+    );
+    assert!(w.data().can_apply);
+}
+
+#[test]
+fn a_copied_link_carries_the_calendar_only_when_asked() {
+    let mut w = Window::new();
+    w.click(Id::Share);
+    assert!(w.clock().link.contains("template=1&"));
+    w.click(Id::IncludeCalendar);
+    assert!(w.clock().include_calendar);
+    assert!(!w.data().can_apply, "not a setting");
+    w.click(Id::Share);
+    let link = w.clock().link;
+    assert!(link.contains("template=2&"), "{link}");
+    assert!(link.ends_with("&calendar=follow"), "{link}");
+    assert!(w.data().status.contains("0.5.0 cannot open it"));
+    assert_eq!(w.clock().link_changes, "", "its own link");
+
+    // A theme file travels as its colors.
+    w.host
+        .save_theme(match &colors_called("Mine") {
+            SharedTheme::Custom(theme) => theme,
+            _ => unreachable!(),
+        })
+        .unwrap();
+    w.show(Page::Calendar);
+    w.choose(Id::Click, 1);
+    w.choose(Id::Theme, 1 + BuiltInTheme::ALL.len());
+    w.show(Page::Clock);
+    w.click(Id::Share);
+    let link = w.clock().link;
+    assert!(
+        link.contains("&calendar=custom&name=Mine&background=%230B1D2A&"),
+        "{link}"
+    );
+
+    // One whose file has gone cannot travel.
+    w.perform(vec![Act::Apply]);
+    std::fs::remove_file(w.host.theme_folder().join("mine.json")).unwrap();
+    let mut gone = Window::with(w.host, w.session.controller);
+    gone.click(Id::IncludeCalendar);
+    gone.click(Id::Share);
+    assert!(
+        gone.data()
+            .status
+            .starts_with("The chosen theme file cannot be used")
+    );
+    assert_eq!(gone.clock().link, "");
 }
 
 #[test]

@@ -60,8 +60,7 @@ function splitPrefix(link) {
   else throw Error('Use an ElevenClock template link.');
   return { query, version };
 }
-// The links that reach the website. It opens version 1 only, until the design
-// page can take over a calendar; parseSharedLink reads both.
+// Read a version 1 link; parseSharedLink reads both versions.
 export function parseTemplateLink(link) {
   if (byteLength(link) > MAX_LINK_BYTES) throw Error('This template link is too long.');
   const { query, version } = splitPrefix(link);
@@ -184,14 +183,21 @@ export function parseSharedLink(link) {
 }
 
 // A shared link may replace only an unchanged draft or one the user agrees to
-// discard. Validate before prompting or touching the current controls.
+// discard. Validate before prompting or touching the current controls. `read`
+// gives { format, font } and, where the page has one, the state of its
+// `calendar`, which only a link with a calendar replaces.
 export function createTemplateLoader(read, apply, confirm) {
-  let baseline = JSON.stringify(read());
+  const clockOf = ({ format, font }) => JSON.stringify({ format, font });
+  const calendarOf = value => JSON.stringify(value.calendar ?? null);
+  let clock = clockOf(read()), calendar = calendarOf(read());
   return link => {
-    const template = parseTemplateLink(link);
-    if (JSON.stringify(read()) !== baseline && !confirm()) return false;
+    const template = parseSharedLink(link);
+    const now = read();
+    const edited = clockOf(now) !== clock || (template.calendar && calendarOf(now) !== calendar);
+    if (edited && !confirm()) return false;
     apply(template);
-    baseline = JSON.stringify(read());
+    clock = clockOf(read());
+    if (template.calendar) calendar = calendarOf(read());
     return true;
   };
 }

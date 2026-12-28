@@ -83,11 +83,25 @@ test('website and app agree on version 2 links', () => {
   }
 });
 
-test('the website neither opens nor offers version 2 yet', () => {
-  for (const { about, link, design } of designs.accept) {
-    assert.throws(() => parseTemplateLink(link), about);
-    assert.match(designLinks({ clock: design, calendar: design.calendar }).web, /#template=1&/, about);
+test('the design page offers the calendar only when it is given', () => {
+  for (const { about, design } of designs.accept) {
+    const { calendar, ...clock } = design;
+    assert.deepEqual(designLinks({ clock, calendar }), sharedLinks(design), about);
+    assert.match(designLinks({ clock }).web, /#template=1&/, about);
   }
+});
+
+test('a link with a calendar asks before replacing calendar edits, a version 1 link does not', () => {
+  let draft = { format: '%H', font: 9, calendar: 'as started' }, prompts = 0;
+  const load = createTemplateLoader(() => draft,
+    template => { draft = { ...draft, format: template.format, calendar: template.calendar?.view ?? draft.calendar }; },
+    () => { prompts++; return false; });
+  draft.calendar = 'edited';
+  const clock = { format: '%H', font: 9 };
+  assert.equal(load(sharedLinks(clock).web), true);
+  const calendar = { view: 'stacked', spacing: 'compact', hide: [], theme: 'plum' };
+  assert.equal(load(sharedLinks({ ...clock, calendar }).web), false);
+  assert.equal(prompts, 1);
 });
 
 test('without a calendar a design is a version 1 link', () => {

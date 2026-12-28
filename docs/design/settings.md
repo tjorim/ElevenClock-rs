@@ -11,7 +11,7 @@ a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |
 | --- | --- |
-| Clock | Format editor with buttons that insert its parts and a list of every token; a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links ([details](templates.md)) |
+| Clock | Format editor with buttons that insert its parts and a list of every token; a list to start from a preset or a saved clock; font family (the installed ones), maximum size, bold, italic, alignment, text colour and [background colour](#custom-background-colour); saved clocks and template links, with or without the calendar ([details](templates.md)) |
 | Position | Where the clock goes ([details](#position-page)) |
 | Calendar | What a left click opens: the Windows calendar (default), the [ElevenClock calendar](interaction.md#elevenclock-calendar) or a program or document. With the ElevenClock calendar, its [layout](interaction.md#layout), [view](interaction.md#views) and [theme](../calendar-themes.md), and a picture of it in the preview |
 | General | Login startup ([details](startup.md)), template links, [What's new](#whats-new-after-an-update) and the [automatic update check](#version-and-update-checks) |
@@ -77,7 +77,7 @@ display.
 | Saved data from a newer version | Everything is disabled and the notice says saving is turned off; the data is never overwritten |
 | First launch | Welcome text; first-run completion is stored internally when the window is dismissed. Later launches show the normal text. A login-style start never opens Settings |
 | Launch while running / tray or clock menu **Settings** | The running instance shows or focuses the one window. An already-open window keeps its unsaved edits |
-| A [template link](templates.md) is opened | It opens or focuses the window and waits in the link field for **Review template** |
+| A [template link](templates.md) is opened | It opens or focuses the window and waits in the link field, with a list of what it would change, for **Review template** |
 | **Exit ElevenClock-rs** | Explicit: removes the overlay, tray icon and helper. Closing never exits |
 | The window fails or cannot be opened | It is logged and closed; the clock keeps running |
 
@@ -197,6 +197,9 @@ later overflow, and Settings shows that in its status line when it is open.
   OS with a fake store and a fake layout.
 * `settings_window` is split the same way: layout, focus, keys, drawing commands and the
   page logic (`session`) are portable; the window and UI Automation are Windows code.
+* Apply asks its host for one thing besides the fit check: the
+  [theme file](templates.md#colors-of-a-link-become-a-theme-file) for colors that came with a
+  link. It is written before the preferences that name it.
 * The app side is `settings_app`. It owns the `PreferenceSession` while no window is open,
   the update checks and their notification, and lends the open window a `session::Host`
   for each call. Nothing is kept from it between calls.

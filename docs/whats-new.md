@@ -37,6 +37,10 @@ It works with the mouse, the wheel and the keyboard, and with screen readers.
 The website has one page to [design your clock](https://tjorim.github.io/ElevenClock-rs/design/):
 the format, the calendar's views and spacing, and your own colors, with a live preview.
 
+A share link can now take the calendar along: choose **Include the calendar**, on the page or
+beside **Copy share link** in Settings. Before you review a link, Settings lists what it would
+change. Version 0.5.0 cannot open a link with a calendar.
+
 ### More places for the clock
 
 The new **Settings > Position** page can put the clock at the top or bottom of the screen,
