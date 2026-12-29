@@ -5,7 +5,6 @@ version = 4
 [[package]]
 name = "blurt"
 version = "0.2.0"
-source = "git+ssh://git@github.com/tjorim/blurt.git?rev=56d785dafb190bc51064c48f6dac73807d18394a#56d785dafb190bc51064c48f6dac73807d18394a"
 dependencies = [
  "embed-manifest",
  "windows-sys",

@@ -1,0 +1,81 @@
+BLURT
+
+Type a word, press Enter, and it happens. A word can open a program, a
+folder, a file or a web page. Anything that is not one of your words is
+tried as a web address or a program.
+
+COMMANDS
+  add       make a word              setup    edit words and options
+  jot       notes, saved as you go   help     this page
+  import    bring in a word pack     export   save your words to a file
+  corner    go to the near corner    savepos  make a word for this spot
+  hide      leave only the tray icon reload   re-read the options file
+  quit      close Blurt
+
+SUMS
+  Start with = to calculate:  =12*34   =sqrt(2)^2   =hex(255)   =0xFF+1
+  + - * / % ^ ( )  pi e  sqrt abs ln log log2 exp sin cos tan asin acos
+  atan round floor ceil int hex bin dec
+  log is base 10. Angles are in radians. Ctrl+C copies the answer.
+
+KEYS
+  Tab, Shift+Tab     next / previous / \ or space
+  Up, Down           earlier and later commands that start with your text
+  Shift+Enter        run without remembering it
+  Ctrl+Enter         open www.(text).com
+  Ctrl+Shift+Enter   run as administrator
+  Alt+Enter          give the text to your _a word
+  Alt+F              list matches            Shift+Alt+F  match anywhere
+  Alt+M              list words              Alt+S        search Start Menu
+  Ctrl+F, Ctrl+I     insert a file name      Ctrl+K       expand %NAME%
+  Ctrl+T             swap the last two terms
+  Ctrl+/  Ctrl+\     turn slashes that way
+  Ctrl+Delete        forget this command
+  Ctrl+Shift+Delete  forget all of them
+  Esc                clear, then go away
+  Drag the coloured stripe to move the bar and its right edge to resize.
+
+IMPORTING
+  If a pack has names you already use, Blurt asks once whether to keep
+  yours, use the imported ones, or keep both. words.bak is the library
+  as it was before the last change.
+
+DROPPING
+  A file or web link on the bar   makes a word for it
+  Other text on the bar           goes to the end of your notes
+  Anything on Jot                 goes in at the cursor
+
+FROM ANOTHER PROGRAM
+  blurt.exe np c:\x.txt    runs that line, as if you had typed it
+
+OPTIONS (setup, then Options file)
+  suggest=history, words, commands, files
+      what Blurt suggests while you type; remove any you do not want
+  jot=0                 turns Jot off; your notes stay where they are
+
+IN A WORD
+  $W$        your input, encoded for a web address
+  $I$        your input exactly as typed
+  $C$        the clipboard           %NAME%    an environment variable
+  $D$        Blurt's drive           $SRPATH$  Blurt's folder
+  Two words with the same name both run.
+
+MACROS (put these in the Opens box)
+  @multi@       run several: Parameters  mail@news@@music
+                each extra @ waits one second
+  @copy@        copy Parameters, or the text in file:C:\path.txt
+  @setpos@      move the bar: x,y or x,y,width
+  @calendar@  @screensave@  @standby@  @hibernate@  @shutdown@
+
+SPECIAL WORDS
+  _startup         runs when Blurt starts
+  _displaychange   runs when the screen size changes
+  _default         gets any line nothing else could open
+  _a               gets the line when you press Alt+Enter
+
+IN JOT
+  Ctrl+F find, F3 next, Ctrl+D insert date and time, Esc close
+
+FILES
+  Everything is in %APPDATA%\Blurt. To carry Blurt on a USB drive, put a
+  blurt.ini next to blurt.exe and it keeps its files there instead.

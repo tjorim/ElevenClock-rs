@@ -2,7 +2,7 @@
 
 ## Rules
 
-- Fix and improve the clock in ElevenClock-rs and the bar in Blurt. SlickClock only joins them.
+- Fix and improve the clock in ElevenClock-rs and the bar in `crates/blurt`. SlickClock only joins them.
 - Both programs keep working on their own.
 
 ## 1. Safe to use every day
@@ -11,7 +11,7 @@
 - [x] Start at sign-in once, from the settings window
 - [x] Turn off the clock's update check, which looks for ElevenClock-rs releases
 - [ ] Decide whether settings, words and notes stay shared or move to SlickClock's own folder
-- [ ] Build on GitHub, which needs access to the private Blurt repository
+- [ ] Build on GitHub. The workflow is there; GitHub refuses to start it until the account's billing is fixed.
 
 ## 2. One program
 
