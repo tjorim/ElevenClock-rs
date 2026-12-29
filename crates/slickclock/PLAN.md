@@ -15,8 +15,10 @@
 
 ## 2. One program
 
-- [ ] One tray icon and menu instead of two
-- [ ] SlickClock's own name and icon; both parts still show theirs
+- [x] One tray icon and menu instead of two
+- [x] Switches for the clock and the command bar
+- [ ] Tell people about the clock's problems and updates, which its own tray icon used to do
+- [ ] SlickClock's own name and icon in the settings windows and on `slickclock.exe`
 - [ ] Clicking the clock can open the command bar
 - [ ] Words for the clock, such as opening its calendar and settings
 - [ ] Hide the bar's own clock when the taskbar clock is showing
@@ -24,8 +26,8 @@
 ## 3. Shared parts
 
 - [ ] Blurt uses `clock-core` for dates, week numbers and time zones
-- [ ] One settings window
-- [ ] A choice of clock only, bar only or both
+- [ ] One settings window, with all the switches: clock, bar, notes, calendar, and the bar's own clock
+- [ ] Words, notes and bar options as pages in it
 
 ## Before sharing it
 

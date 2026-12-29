@@ -2,7 +2,9 @@
 #[cfg(windows)]
 mod app;
 #[cfg_attr(not(windows), allow(dead_code))]
-mod start;
+mod icon;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod model;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

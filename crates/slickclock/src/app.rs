@@ -1,35 +1,93 @@
-//! Runs the clock on the main thread and the command bar on a second one, and stops them together.
-use crate::start::{Start, decide};
+//! Owns the tray icon and runs each feature on a thread of its own, which is new every time the feature
+//! is turned on. Never call Windows while `MODEL` is borrowed: Windows may call straight back in here.
+use crate::{
+    icon,
+    model::{Do, End, Feature, Model, Switches},
+};
+use blurt::win::{self as bar, BAR_CLASS};
 use clock_windows::{
-    PlatformError,
-    instance::{self, Acquired, InstanceGuard, LaunchMode, Role},
+    instance::{self, Acquired, LaunchMode, Role},
     preferences_store::{LocalPreferencesStore, PreferenceSession, UnavailableStore},
-    runtime::native::{self as clock, ExitAction},
+    runtime::native::{self as clock, ExitAction, RunOptions},
     taskbar::helper,
 };
 use std::{
+    cell::{Cell, RefCell},
+    io,
+    panic::catch_unwind,
+    path::PathBuf,
     process::ExitCode,
-    sync::atomic::{AtomicBool, Ordering},
+    ptr::{null, null_mut},
+    sync::Mutex,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW, PostMessageW, WM_CLOSE,
+use windows_sys::Win32::{
+    Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
+    System::{
+        DataExchange::COPYDATASTRUCT,
+        LibraryLoader::GetModuleHandleW,
+        Threading::{CreateMutexW, GetCurrentProcessId},
+    },
+    UI::{Shell::*, WindowsAndMessaging::*},
 };
 
-const PAUSE: Duration = Duration::from_millis(100);
+const HOST_CLASS: &str = "SlickClockHost";
+const TRAY: u32 = WM_APP + 1;
+/// Something is waiting in `INBOX`.
+const NEWS: u32 = WM_APP + 2;
+const RETRY: usize = 1;
+const RETRY_MS: u32 = 100;
+/// Enter or Space on the tray icon. Missing from windows-sys.
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+/// Marks a WM_COPYDATA message as the command line of another copy.
+const LINE: usize = 0x534C_434B;
+
+enum News {
+    Ended(Feature, End),
+    /// Another copy was started with this line, which may be empty.
+    Launched(String),
+}
+
+/// News from the features' threads, and from other copies that must not be kept waiting.
+static INBOX: Mutex<Vec<News>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static MODEL: RefCell<Model> = RefCell::new(Model::new(Switches::default()));
+    static HOST: Cell<HWND> = const { Cell::new(null_mut()) };
+    static ICON: Cell<HICON> = const { Cell::new(null_mut()) };
+    static TASKBAR: Cell<u32> = const { Cell::new(0) };
+    /// Things to say to a feature whose window may not be there yet.
+    static LATER: RefCell<Vec<Later>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Clone)]
+enum Later {
+    Stop(Feature),
+    Line(String),
+}
 
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let line = match Role::from_args(args) {
+    let (line, quiet) = match Role::from_args(args) {
         // The clock starts this same program again, as a helper that finds the taskbar.
         Role::DiscoveryHelper { generation } => {
             return ExitCode::from(u8::try_from(helper::run(generation)).unwrap_or(1));
         }
-        Role::Application(LaunchMode::Startup) => String::new(),
-        Role::Application(LaunchMode::Interactive) => blurt::win::command_line(),
+        Role::Application(LaunchMode::Startup) => (String::new(), true),
+        Role::Application(LaunchMode::Interactive) => (bar::command_line(), false),
     };
-    match start(&line) {
+    // SAFETY: the name ends in a zero and outlives the call. The handle stays open until we exit.
+    let running = unsafe {
+        CreateMutexW(null(), 0, wide("SlickClockSingleInstance").as_ptr());
+        GetLastError() == ERROR_ALREADY_EXISTS
+    };
+    let done = match running {
+        true if quiet => Ok(()),
+        true => hand_over(&line),
+        false => host(line),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             show(&e);
@@ -38,60 +96,399 @@ pub fn main() -> ExitCode {
     }
 }
 
-fn start(line: &str) -> Result<(), String> {
-    let guard = match instance::acquire().map_err(|e| e.to_string())? {
-        Acquired::Primary(guard) => Some(guard),
-        Acquired::Existing(_) => None,
-    };
-    let guard = match (decide(guard.is_none(), blurt::win::is_running()), guard) {
-        (Start::Both, Some(guard)) => guard,
-        (Start::Blocked(name), _) => {
-            return Err(format!("{name} is already running. Close it first, then start SlickClock."));
-        }
-        _ => {
-            blurt::win::hand_over(line);
+/// Give the line to the copy that is already running.
+fn hand_over(line: &str) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let class = wide(HOST_CLASS);
+    let text = wide(line);
+    let data = COPYDATASTRUCT { dwData: LINE, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
+    while Instant::now() < deadline {
+        // SAFETY: the strings and `data` outlive these calls, which do not return before the message is read.
+        let taken = unsafe {
+            let host = FindWindowW(class.as_ptr(), null());
+            let mut answer = 0;
+            !host.is_null() && {
+                AllowSetForegroundWindow(ASFW_ANY);
+                SendMessageTimeoutW(host, WM_COPYDATA, 0, &raw const data as LPARAM, SMTO_ABORTIFHUNG, 3000, &mut answer) != 0
+                    && answer == 1
+            }
+        };
+        if taken {
             return Ok(());
         }
-    };
+        thread::sleep(Duration::from_millis(RETRY_MS.into()));
+    }
+    Err("SlickClock is already running, but did not respond.".into())
+}
 
-    let exit = both(line, &guard);
-    drop(guard);
-    if exit.map_err(|e| e.to_string())? == ExitAction::Restart {
-        let again = std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe).arg(instance::STARTUP_MARKER).spawn()
-        });
-        again.map_err(|e| format!("SlickClock could not restart itself. Please start it again.\n{e}"))?;
+fn host(line: String) -> Result<(), String> {
+    let switches = load().unwrap_or_default();
+    let (class, title, taskbar) = (wide(HOST_CLASS), wide("SlickClock"), wide("TaskbarCreated"));
+    // SAFETY: the strings outlive the calls that read them, and this thread owns every window it makes here.
+    unsafe {
+        let module = GetModuleHandleW(null());
+        let size = icon::SIZE as i32;
+        let pixels = icon::pixels();
+        // The opacity in the pixels decides what shows; the mask is only read by older code.
+        let mask = [0u8; icon::SIZE * icon::SIZE / 8];
+        ICON.set(CreateIcon(module, size, size, 1, 32, mask.as_ptr(), pixels.as_ptr()));
+        TASKBAR.set(RegisterWindowMessageW(taskbar.as_ptr()));
+        let mut c: WNDCLASSW = std::mem::zeroed();
+        c.lpfnWndProc = Some(host_proc);
+        c.hInstance = module;
+        c.hIcon = ICON.get();
+        c.lpszClassName = class.as_ptr();
+        RegisterClassW(&c);
+        // Never shown. It is a normal window because Windows does not tell message-only ones that the taskbar restarted.
+        let host = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), module, null());
+        if host.is_null() {
+            return Err(format!("SlickClock could not start.\n{}", io::Error::last_os_error()));
+        }
+        HOST.set(host);
+        tray(true);
+        MODEL.set(Model::new(switches));
+        act(MODEL.with_borrow_mut(Model::launch));
+        if !line.is_empty() {
+            open(line);
+        }
+
+        let mut m: MSG = std::mem::zeroed();
+        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
     }
     Ok(())
 }
 
-fn both(line: &str, guard: &InstanceGuard) -> Result<ExitAction, PlatformError> {
-    let clock_done = AtomicBool::new(false);
-    let title = guard.names().window_title.clone();
-    thread::scope(|s| {
-        let bar = s.spawn(|| {
-            blurt::win::run(line);
-            // `quit` in the bar ends the clock too. Its window may not exist yet, so keep looking.
-            while !clock_done.load(Ordering::Acquire) && !close_clock(&title) {
-                thread::sleep(PAUSE);
+fn act(steps: Vec<Do>) {
+    for step in steps {
+        match step {
+            Do::Save(s) => {
+                if let Err(e) = save(s) {
+                    show(&format!("SlickClock could not save this choice, so it will not be remembered.\n{e}"));
+                }
             }
-        });
-        let exit = run_clock(guard);
-        clock_done.store(true, Ordering::Release);
-        // Ask once: the bar may stop to ask about notes it could not save.
-        while !bar.is_finished() && !blurt::win::close() {
-            thread::sleep(PAUSE);
+            Do::Start(f) => start(f),
+            Do::Stop(f) => later(Later::Stop(f)),
+            Do::Tell(why) => show(&why),
+            // SAFETY: our own window, on its own thread.
+            Do::Exit => unsafe {
+                DestroyWindow(HOST.get());
+            },
         }
-        exit
-    })
+    }
 }
 
-fn run_clock(guard: &InstanceGuard) -> Result<ExitAction, PlatformError> {
-    // Start quietly: opening the clock's settings on every launch would cover the bar.
-    match LocalPreferencesStore::new() {
-        Ok(store) => clock::run(PreferenceSession::open(store), LaunchMode::Startup, guard),
-        Err(_) => clock::run(PreferenceSession::open(UnavailableStore), LaunchMode::Startup, guard),
+// ---- features ----
+
+fn start(f: Feature) {
+    // A request to stop that is still waiting was meant for the previous run.
+    LATER.with_borrow_mut(|l| l.retain(|x| !matches!(x, Later::Stop(g) if *g == f)));
+    let host = HOST.get() as usize;
+    let spawned = thread::Builder::new().spawn(move || {
+        let end = catch_unwind(|| match f {
+            Feature::Clock => run_clock(),
+            Feature::Bar => run_bar(),
+        });
+        let end = end.unwrap_or_else(|_| End::Failed(format!("The {} stopped because of an error in the program.", name(f))));
+        tell(host, News::Ended(f, end));
+    });
+    if let Err(e) = spawned {
+        tell(host, News::Ended(f, End::Failed(format!("The {} could not start.\n{e}", name(f)))));
     }
+}
+
+fn run_clock() -> End {
+    let guard = match instance::acquire() {
+        Ok(Acquired::Primary(guard)) => guard,
+        Ok(Acquired::Existing(_)) => return End::Failed(taken(Feature::Clock)),
+        Err(e) => return End::Failed(e.to_string()),
+    };
+    // Start quietly: opening the clock's settings every time would be in the way.
+    let (launch, options) = (LaunchMode::Startup, RunOptions { tray_icon: false });
+    let exit = match LocalPreferencesStore::new() {
+        Ok(store) => clock::run_with(PreferenceSession::open(store), launch, &guard, options),
+        Err(_) => clock::run_with(PreferenceSession::open(UnavailableStore), launch, &guard, options),
+    };
+    match exit {
+        Ok(ExitAction::Stop) => End::Quit,
+        Ok(ExitAction::Restart) => End::Restart,
+        Err(e) => End::Failed(e.to_string()),
+    }
+}
+
+fn run_bar() -> End {
+    match bar::run("", false) {
+        bar::End::Quit => End::Quit,
+        bar::End::Taken => End::Failed(taken(Feature::Bar)),
+        // It has shown its own message.
+        bar::End::Failed => End::Failed(String::new()),
+    }
+}
+
+fn name(f: Feature) -> &'static str {
+    match f {
+        Feature::Clock => "taskbar clock",
+        Feature::Bar => "command bar",
+    }
+}
+
+fn taken(f: Feature) -> String {
+    let program = match f {
+        Feature::Clock => "ElevenClock-rs",
+        Feature::Bar => "Blurt",
+    };
+    format!("{program} is already running. Close it, then turn on the {} in SlickClock's menu.", name(f))
+}
+
+fn tell(host: usize, news: News) {
+    INBOX.lock().unwrap_or_else(|e| e.into_inner()).push(news);
+    // SAFETY: posting is allowed from any thread, and a window that is gone only makes it fail.
+    unsafe {
+        PostMessageW(host as HWND, NEWS, 0, 0);
+    }
+}
+
+/// The feature's main window, if it is open in this program and not in the separate one.
+fn window_of(f: Feature) -> Option<HWND> {
+    let class = wide(match f {
+        Feature::Clock => instance::HOST_CLASS,
+        Feature::Bar => BAR_CLASS,
+    });
+    let mut at = null_mut();
+    loop {
+        // SAFETY: the class name outlives the call; a window that closes meanwhile only ends the search.
+        unsafe {
+            at = FindWindowExW(null_mut(), at, class.as_ptr(), null());
+            if at.is_null() {
+                return None;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(at, &mut owner);
+            if owner == GetCurrentProcessId() {
+                return Some(at);
+            }
+        }
+    }
+}
+
+fn is_running(f: Feature) -> bool {
+    MODEL.with_borrow(|m| m.is_running(f))
+}
+
+fn later(what: Later) {
+    LATER.with_borrow_mut(|l| l.push(what));
+    deliver();
+}
+
+/// Try everything in `LATER`, and come back soon for what is left.
+fn deliver() {
+    let mut left = Vec::new();
+    for item in LATER.take() {
+        let f = match &item {
+            Later::Stop(f) => *f,
+            Later::Line(_) => Feature::Bar,
+        };
+        if !is_running(f) {
+            continue;
+        }
+        let Some(window) = window_of(f) else {
+            left.push(item);
+            continue;
+        };
+        match &item {
+            // SAFETY: posting to a window that has just closed only fails.
+            Later::Stop(_) => unsafe {
+                PostMessageW(window, WM_CLOSE, 0, 0);
+            },
+            Later::Line(line) => {
+                bar::hand_over(line);
+            }
+        }
+    }
+    let waiting = LATER.with_borrow_mut(|l| {
+        left.append(l);
+        *l = left;
+        !l.is_empty()
+    });
+    // SAFETY: a timer on our own window.
+    unsafe {
+        if waiting {
+            SetTimer(HOST.get(), RETRY, RETRY_MS, None);
+        } else {
+            KillTimer(HOST.get(), RETRY);
+        }
+    }
+}
+
+/// SlickClock was started again, or its icon clicked: bring up whatever is on.
+fn open(line: String) {
+    if is_running(Feature::Bar) {
+        later(Later::Line(line));
+    } else if !line.is_empty() {
+        show("The command bar is off. Turn it on in SlickClock's menu, then try again.");
+    } else if is_running(Feature::Clock) {
+        clock_settings();
+    } else {
+        menu(None);
+    }
+}
+
+fn clock_settings() {
+    if let Some(window) = window_of(Feature::Clock) {
+        // SAFETY: posting to a window that has just closed only fails.
+        unsafe {
+            PostMessageW(window, instance::WM_SHOW_SETTINGS, 0, 0);
+        }
+    }
+}
+
+// ---- tray icon and menu ----
+
+fn tray(show: bool) {
+    // SAFETY: `n` is filled in for the size it states, and the icon lives until we exit.
+    unsafe {
+        let mut n: NOTIFYICONDATAW = std::mem::zeroed();
+        n.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        n.hWnd = HOST.get();
+        n.uID = 1;
+        if !show {
+            Shell_NotifyIconW(NIM_DELETE, &n);
+            return;
+        }
+        n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        n.uCallbackMessage = TRAY;
+        n.hIcon = ICON.get();
+        for (to, from) in n.szTip.iter_mut().zip("SlickClock".encode_utf16()) {
+            *to = from;
+        }
+        Shell_NotifyIconW(NIM_ADD, &n);
+        // Version 4 also reports the keyboard, and where the icon is.
+        n.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &n);
+    }
+}
+
+fn menu(at: Option<POINT>) {
+    const CLOCK: usize = 1;
+    const BAR: usize = 2;
+    const TYPE: usize = 3;
+    const WORDS: usize = 4;
+    const JOT: usize = 5;
+    const SETTINGS: usize = 6;
+    const QUIT: usize = 7;
+    let (clock_on, bar_on) = (is_running(Feature::Clock), is_running(Feature::Bar));
+    let tick = |on| if on { MF_CHECKED } else { 0 };
+    let need = |on| if on { 0 } else { MF_GRAYED };
+    let items = [
+        (CLOCK, "Taskbar &clock", tick(clock_on)),
+        (BAR, "Command &bar", tick(bar_on)),
+        (0, "", 0),
+        (TYPE, "&Type a command", need(bar_on)),
+        (WORDS, "&Words and setup...", need(bar_on)),
+        (JOT, "&Jot", need(bar_on)),
+        (SETTINGS, "Clock &settings...", need(clock_on)),
+        (0, "", 0),
+        (QUIT, "&Quit SlickClock", 0),
+    ];
+    // SAFETY: the labels outlive the calls that copy them, and the menu is destroyed after use.
+    let pick = unsafe {
+        let menu = CreatePopupMenu();
+        for (id, label, flags) in items {
+            if id == 0 {
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            } else {
+                AppendMenuW(menu, MF_STRING | flags, id, wide(label).as_ptr());
+            }
+        }
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        let p = at.unwrap_or(p);
+        // Both needed so that the menu closes when someone clicks elsewhere.
+        SetForegroundWindow(HOST.get());
+        // Above the pointer, and for the left button only: a double right-click would otherwise land on Quit.
+        let pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, p.x, p.y, 0, HOST.get(), null());
+        PostMessageW(HOST.get(), WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        pick as usize
+    };
+    match pick {
+        CLOCK => act(MODEL.with_borrow_mut(|m| m.toggle(Feature::Clock))),
+        BAR => act(MODEL.with_borrow_mut(|m| m.toggle(Feature::Bar))),
+        TYPE => open(String::new()),
+        WORDS => open("setup".into()),
+        JOT => open("jot".into()),
+        SETTINGS => clock_settings(),
+        QUIT => act(MODEL.with_borrow_mut(Model::quit)),
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        NEWS => {
+            let news = std::mem::take(&mut *INBOX.lock().unwrap_or_else(|e| e.into_inner()));
+            for n in news {
+                match n {
+                    News::Ended(f, how) => act(MODEL.with_borrow_mut(|m| m.ended(f, how))),
+                    News::Launched(line) => open(line),
+                }
+            }
+        }
+        WM_COPYDATA => {
+            // SAFETY: Windows copies the block into this process and keeps it for the length of this call.
+            let line = unsafe {
+                let d = &*(l as *const COPYDATASTRUCT);
+                if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 {
+                    return 0;
+                }
+                std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)
+            };
+            let units: Vec<u16> = line.as_chunks().0.iter().map(|b| u16::from_ne_bytes(*b)).take_while(|u| *u != 0).collect();
+            tell(h as usize, News::Launched(String::from_utf16_lossy(&units)));
+            return 1;
+        }
+        TRAY => {
+            let at = POINT { x: (w & 0xFFFF) as i16 as i32, y: (w >> 16 & 0xFFFF) as i16 as i32 };
+            match l as u32 & 0xFFFF {
+                WM_CONTEXTMENU => menu(Some(at)),
+                NIN_SELECT | NIN_KEYSELECT => open(String::new()),
+                _ => {}
+            }
+        }
+        WM_TIMER if w == RETRY => deliver(),
+        WM_CLOSE => act(MODEL.with_borrow_mut(Model::quit)),
+        WM_DESTROY => {
+            tray(false);
+            // SAFETY: ends this thread's own message loop.
+            unsafe { PostQuitMessage(0) }
+        }
+        _ if m == TASKBAR.get() && m != 0 => tray(true),
+        // SAFETY: the default handling of a message we were given.
+        _ => return unsafe { DefWindowProcW(h, m, w, l) },
+    }
+    0
+}
+
+// ---- files and messages ----
+
+fn file() -> io::Result<PathBuf> {
+    let base = std::env::var_os("APPDATA").ok_or_else(|| io::Error::other("Windows did not say where settings belong."))?;
+    Ok(PathBuf::from(base).join("SlickClock").join("slickclock.ini"))
+}
+
+fn load() -> io::Result<Switches> {
+    Ok(Switches::parse(&String::from_utf8_lossy(&std::fs::read(file()?)?)))
+}
+
+fn save(s: Switches) -> io::Result<()> {
+    let path = file()?;
+    std::fs::create_dir_all(path.with_file_name(""))?;
+    // Swap in a finished file, so that a crash cannot leave half of one.
+    let new = path.with_extension("new");
+    std::fs::write(&new, s.text())?;
+    std::fs::rename(&new, &path)
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -102,15 +499,6 @@ fn show(message: &str) {
     let (text, title) = (wide(message), wide("SlickClock"));
     // SAFETY: both strings end in a zero and outlive this call, which waits for the person.
     unsafe {
-        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
-    }
-}
-
-fn close_clock(title: &str) -> bool {
-    let (class, title) = (wide(instance::HOST_CLASS), wide(title));
-    // SAFETY: both strings end in a zero and outlive the calls; a stale window only makes the post fail.
-    unsafe {
-        let host = FindWindowW(class.as_ptr(), title.as_ptr());
-        !host.is_null() && PostMessageW(host, WM_CLOSE, 0, 0) != 0
+        MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
     }
 }
