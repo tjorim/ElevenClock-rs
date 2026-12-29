@@ -195,6 +195,18 @@ pub fn is_url(s: &str) -> bool {
     }
 }
 
+/// A short name for a web address: `https://www.bbc.co.uk/news` gives `bbc`.
+pub fn link_name(url: &str) -> String {
+    let host = url.split_once("://").map_or(url, |p| p.1).split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
+    let mut parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty() && *p != "www").collect();
+    if parts.iter().all(|p| p.parse::<u8>().is_ok()) { return host }
+    if parts.len() > 1 { parts.pop(); }
+    // The `co` in `co.uk`.
+    if parts.len() > 1 && parts[parts.len() - 1].len() <= 3 { parts.pop(); }
+    parts.last().unwrap_or(&"").to_string()
+}
+
 /// Percent-encode everything except RFC 3986 unreserved characters.
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| match b {
@@ -270,6 +282,16 @@ mod tests {
         for p in ["", "@@"] {
             assert!(matches!(run(&format!("[m]\nFilename=@multi@\nParams={p}"), "m")[0].action, Action::Fail(_)));
         }
+    }
+    #[test]
+    fn names_for_links() {
+        for (url, name) in [("https://www.bbc.co.uk/news", "bbc"), ("https://en.wikipedia.org/wiki/A.B", "wikipedia"), ("http://localhost:80/x", "localhost"),
+            ("https://u:p@GitHub.com", "github"), ("http://10.0.0.1/", "10.0.0.1"), ("https://", "")] { assert_eq!(link_name(url), name, "{url}") }
+    }
+    #[test]
+    fn the_command_line_keeps_its_quotes() {
+        assert_eq!(split_command(r#""C:\a b\blurt.exe"  np "c d.txt""#).1, r#"np "c d.txt""#);
+        assert_eq!(split_command(r"C:\blurt.exe").1, "");
     }
     #[test]
     fn unknown_lines() {

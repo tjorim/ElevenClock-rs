@@ -1,5 +1,6 @@
 //! The bar itself. Rule for this file: never call Windows from inside `app(..)`, because Windows may
 //! call straight back into our window procedures, which borrow the same state.
+mod drop;
 mod exec;
 mod forms;
 mod jot;
@@ -10,12 +11,16 @@ use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{nul
 use util::*;
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
-    System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+    System::{DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*, LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
     UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
+/// Things that arrive from other programs, handled once those programs are no longer waiting for us.
+enum Mail { Line(String), File(String), Text(String), JotText(String) }
+
 #[derive(Default)]
 struct App {
+    mail: VecDeque<Mail>,
     cfg: Config,
     words: Vec<Word>,
     history: History,
@@ -47,22 +52,34 @@ fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 
 const TRAY: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
+const MAIL: u32 = WM_APP + 3;
+/// Marks a WM_COPYDATA message as a command line from another copy of Blurt.
+const LINE: usize = 0x424C_5254;
 const TICK: usize = 1;
 const QUEUE: usize = 2;
 const STRIPE: i32 = 9;
 
 pub fn main() {
     unsafe {
+        // Whatever follows the program name, quotes and all, is a line to run.
+        let raw = GetCommandLineW();
+        let raw = std::slice::from_raw_parts(raw, (0..).take_while(|i| *raw.add(*i) != 0).count());
+        let line = split_command(&String::from_utf16_lossy(raw)).1;
+
         CreateMutexW(null(), 0, wide("BlurtSingleInstance").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let other = FindWindowW(wide("BlurtBar").as_ptr(), null());
             if !other.is_null() {
                 AllowSetForegroundWindow(ASFW_ANY);
-                PostMessageW(other, WAKE, 0, 0);
+                if line.is_empty() { PostMessageW(other, WAKE, 0, 0); } else {
+                    let w = wide(&line);
+                    let d = COPYDATASTRUCT { dwData: LINE, cbData: (w.len() * 2) as u32, lpData: w.as_ptr() as *mut _ };
+                    SendMessageTimeoutW(other, WM_COPYDATA, 0, &d as *const _ as isize, SMTO_ABORTIFHUNG, 5000, null_mut());
+                }
             }
             return;
         }
-        CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        OleInitialize(null_mut());
         InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_DATE_CLASSES | ICC_STANDARD_CLASSES });
         ICON.set(make_icon());
 
@@ -83,10 +100,12 @@ pub fn main() {
         restore_place(&dir);
         apply_config();
         tray(NIM_ADD);
+        drop::accept(bar, false);
         SetTimer(bar, TICK, 1000, None);
         ShowWindow(bar, SW_SHOWNOACTIVATE);
         stack();
         run_hook("_startup", "");
+        if !line.is_empty() { post(Mail::Line(line)) }
 
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -307,6 +326,38 @@ fn engine<R>(f: impl FnOnce(&Engine) -> R) -> R {
 fn run_word(w: &Word, args: &str, admin: bool) { enqueue(engine(|e| e.word(w, args, admin))) }
 fn run_hook(name: &str, args: &str) { if let Some(s) = engine(|e| e.named(name, args)) { enqueue(s) } }
 
+fn post(m: Mail) {
+    app(|a| a.mail.push_back(m));
+    unsafe { PostMessageW(BAR.get(), MAIL, 0, 0); }
+}
+fn open_mail() {
+    while let Some(m) = app(|a| a.mail.pop_front()) {
+        match m {
+            Mail::Line(s) => {
+                let steps = engine(|e| e.run(&s, false));
+                // An answer is shown in the bar, so bring it up.
+                if steps.iter().any(|s| matches!(s.action, Action::Answer(_))) { activate() }
+                enqueue(steps);
+            }
+            Mail::File(f) => new_word_for(&f),
+            Mail::JotText(s) => jot::insert(&s),
+            Mail::Text(s) => {
+                let s = s.trim();
+                if is_url(s) && !s.contains(char::is_whitespace) {
+                    forms::editor(Some(Word { name: link_name(s), target: s.into(), ..Default::default() }));
+                } else {
+                    match jot::append(s) { Ok(()) => flash("Added to Jot"), Err(e) => flash(&format!("Could not add that to Jot: {e}")) }
+                }
+            }
+        }
+    }
+}
+fn new_word_for(path: &str) {
+    let name: String = PathBuf::from(path).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+        .chars().filter(|c| !c.is_whitespace() && !"[],".contains(*c)).collect();
+    forms::editor(Some(Word { name, target: path.into(), ..Default::default() }));
+}
+
 fn submit(line: &str, remember: bool, admin: bool) {
     let line = line.trim().to_owned();
     unflash();
@@ -412,9 +463,48 @@ fn import(owner: HWND) {
     let Some(p) = pick_file(owner, PACKS, theirs.as_deref(), None) else { return };
     let found = match read(&p) { Ok(t) => words::parse(&t.unwrap_or_default()), Err(e) => return complain(owner, &format!("Could not read that file.\n{e}")) };
     if found.is_empty() { return complain(owner, "There are no words in that file.") }
-    let (total, mut list) = (found.len(), words());
-    let (added, updated) = words::merge(&mut list, found);
-    if added + updated == 0 || set_words(list) { forms::refresh(); flash(&format!("Of {total} words: {added} added, {updated} updated")) }
+    let names = words::clashes(&words(), &found);
+    let keep = if names.is_empty() { words::Keep::Mine } else { match ask_clash(owner, &names) { Some(k) => k, None => return } };
+    // The editor remembers a position in the list, which is about to change.
+    if !forms::settle() { return }
+    let r = words::merge(&words(), found, keep);
+    if r.added + r.replaced == 0 || set_words(r.words) {
+        forms::refresh();
+        let parts = [(r.added, "added"), (r.replaced, "replaced"), (r.kept, "left as yours"), (r.same, "already here")];
+        flash(&format!("Import: {}", parts.iter().filter(|p| p.0 > 0).map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(", ")));
+    }
+}
+fn ask_clash(owner: HWND, names: &[String]) -> Option<words::Keep> {
+    let n = names.len();
+    let mut list = names.iter().take(12).map(String::as_str).collect::<Vec<_>>().join("\n");
+    if n > 12 { list += &format!("\n...and {} more", n - 12) }
+    let title = wide("Import words");
+    let head = wide(&if n == 1 { "1 imported word clashes with yours".into() } else { format!("{n} imported words clash with yours") });
+    let body = wide(&format!("They share a name, or are another version of a word you have:\n\n{list}"));
+    let labels = [
+        "Keep mine\nAdd only the words that do not clash.",
+        "Use the imported ones\nThey take over those names. Your other names for a word stay.",
+        "Keep both\nTyping a shared name will run both words.",
+    ].map(wide);
+    let buttons: Vec<TASKDIALOG_BUTTON> = labels.iter().enumerate().map(|(i, l)| TASKDIALOG_BUTTON { nButtonID: 101 + i as i32, pszButtonText: l.as_ptr() }).collect();
+    unsafe {
+        let mut c: TASKDIALOGCONFIG = std::mem::zeroed();
+        c.cbSize = size_of::<TASKDIALOGCONFIG>() as u32;
+        c.hwndParent = owner;
+        c.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+        c.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+        c.pszWindowTitle = title.as_ptr();
+        c.pszMainInstruction = head.as_ptr();
+        c.pszContent = body.as_ptr();
+        c.cButtons = buttons.len() as u32;
+        c.pButtons = buttons.as_ptr();
+        c.nDefaultButton = 101;
+        let mut pick = 0;
+        if TaskDialogIndirect(&c, &mut pick, null_mut(), null_mut()) < 0 {
+            complain(owner, "Blurt could not ask about clashing words, so nothing was imported.");
+        }
+        match pick { 101 => Some(words::Keep::Mine), 102 => Some(words::Keep::Theirs), 103 => Some(words::Keep::Both), _ => None }
+    }
 }
 fn export(owner: HWND) {
     let Some(p) = pick_file(owner, PACKS, None, Some("words.qrs")) else { return };
@@ -494,6 +584,14 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_HOTKEY if w == 1 => if ACTIVE.get() && GetForegroundWindow() == h { dismiss() } else { activate() },
         WM_HOTKEY => jot::show(),
         WAKE => activate(),
+        MAIL => open_mail(),
+        WM_COPYDATA => {
+            let d = &*(l as *const COPYDATASTRUCT);
+            if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 { return 0 }
+            let s = unwide(std::slice::from_raw_parts(d.lpData as *const u16, d.cbData as usize / 2));
+            post(Mail::Line(s));
+            return 1;
+        }
         TRAY => match l as u32 { WM_LBUTTONUP => activate(), WM_RBUTTONUP => main_menu(), _ => {} },
         WM_ACTIVATE => if w & 0xFFFF == 0 { rest() } else { wake_edit() },
         WM_LBUTTONDOWN => activate(),
@@ -526,9 +624,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             let mut b = [0u16; 4096];
             DragQueryFileW(w as HDROP, 0, b.as_mut_ptr(), b.len() as u32);
             DragFinish(w as HDROP);
-            let p = PathBuf::from(unwide(&b));
-            let name: String = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default().chars().filter(|c| !c.is_whitespace() && !"[],".contains(*c)).collect();
-            forms::editor(Some(Word { name, target: p.to_string_lossy().into_owned(), ..Default::default() }));
+            new_word_for(&unwide(&b));
         }
         // Tapping Alt would open a menu we do not have, leaving the bar deaf until the next key.
         WM_SYSCOMMAND if w & 0xFFF0 == SC_KEYMENU as usize => {}
@@ -540,7 +636,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             if l != 0 && wide("Environment").iter().enumerate().all(|(i, c)| *(l as *const u16).add(i) == *c) { exec::refresh_environment() }
         }
         WM_ENDSESSION if w != 0 => { jot::save(); save_place() }
-        WM_DESTROY => { tray(NIM_DELETE); PostQuitMessage(0) }
+        WM_DESTROY => { RevokeDragDrop(h); tray(NIM_DELETE); PostQuitMessage(0) }
         _ if m == TASKBAR.get() && m != 0 => tray(NIM_ADD),
         _ => return DefWindowProcW(h, m, w, l),
     }
@@ -571,7 +667,7 @@ fn autocomplete() {
     let typed = text(EDIT.get());
     let n = typed.chars().count();
     if caret(&typed) != (n, n) { return }
-    if let Some(full) = app(|a| complete::suggest(&typed, &a.history, &a.words, exec::complete_path)) { put(&full, n, full.chars().count()) }
+    if let Some(full) = app(|a| complete::suggest(&typed, a.cfg.suggest, &a.history, &a.words, exec::complete_path)) { put(&full, n, full.chars().count()) }
 }
 
 /// Returns true if the key was ours.

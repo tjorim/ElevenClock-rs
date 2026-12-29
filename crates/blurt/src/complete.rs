@@ -14,18 +14,31 @@ pub fn names(words: &[Word]) -> Vec<&str> {
     v
 }
 
+/// Where suggestions may come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sources { pub history: bool, pub words: bool, pub commands: bool, pub files: bool }
+
+impl Sources {
+    pub const ALL: Self = Sources { history: true, words: true, commands: true, files: true };
+    /// Reads `history, words, commands, files`. An empty list turns suggestions off.
+    pub fn parse(list: &str) -> Self {
+        let has = |name: &str| list.split(',').any(|s| s.trim().eq_ignore_ascii_case(name));
+        Sources { history: has("history"), words: has("words"), commands: has("commands"), files: has("files") }
+    }
+}
+
 /// The best full line starting with `typed`: history, then words, then built-ins, then files.
-pub fn suggest(typed: &str, history: &History, words: &[Word], files: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+pub fn suggest(typed: &str, from: Sources, history: &History, words: &[Word], files: impl FnOnce(&str) -> Option<String>) -> Option<String> {
     if typed.trim().is_empty() || typed.starts_with('=') { return None }
     // A complete name must run as typed: `cal` should not turn into `calc`.
     let exact = |s: &str| s.to_lowercase() == typed.to_lowercase();
     if words.iter().flat_map(Word::aliases).any(exact) || BUILTINS.iter().any(|b| exact(b.0)) { return None }
     let longer = |s: &&str| s.len() > typed.len() && starts_with_ci(s, typed);
-    let found = history.newest_first().find(longer)
-        .or_else(|| names(words).into_iter().find(longer))
-        .or_else(|| BUILTINS.iter().map(|b| b.0).find(longer))
+    let found = from.history.then(|| history.newest_first().find(longer)).flatten()
+        .or_else(|| names(words).into_iter().find(longer).filter(|_| from.words))
+        .or_else(|| BUILTINS.iter().map(|b| b.0).find(longer).filter(|_| from.commands))
         .map(str::to_owned)
-        .or_else(|| files(typed))?;
+        .or_else(|| if from.files { files(typed) } else { None })?;
     // Keep what was typed, in the case it was typed.
     let tail: String = found.chars().skip(typed.chars().count()).collect();
     (!tail.is_empty()).then(|| format!("{typed}{tail}"))
@@ -80,7 +93,7 @@ mod tests {
     #[test]
     fn order_and_case() {
         let h = History::load("docs/zeta\n");
-        let s = |t: &str| suggest(t, &h, &lib(), |_| None);
+        let s = |t: &str| suggest(t, Sources::ALL, &h, &lib(), |_| None);
         assert_eq!(s("DO").as_deref(), Some("DOcs/zeta"));
         assert_eq!(s("docs/a").as_deref(), Some("docs/api"));
         assert_eq!(s("jo").as_deref(), Some("jotter"));
@@ -88,13 +101,13 @@ mod tests {
         assert_eq!(s("_s"), None);
         assert_eq!(s("=1"), None);
         assert_eq!(s("jotter"), None);
-        assert_eq!(suggest(r"c:\w", &h, &[], |_| Some(r"C:\Windows".into())).as_deref(), Some(r"c:\windows"));
+        assert_eq!(suggest(r"c:\w", Sources::ALL, &h, &[], |_| Some(r"C:\Windows".into())).as_deref(), Some(r"c:\windows"));
     }
     #[test]
     fn complete_names_are_left_alone() {
         let w = parse("[cal]\nFilename=a\n[calc]\nFilename=b");
         let h = History::load("cal 2027\njot x\n");
-        let s = |t: &str| suggest(t, &h, &w, |_| None);
+        let s = |t: &str| suggest(t, Sources::ALL, &h, &w, |_| None);
         assert_eq!(s("cal"), None);
         assert_eq!(s("Jot"), None);
         assert_eq!(s("cal ").as_deref(), Some("cal 2027"));
@@ -105,6 +118,17 @@ mod tests {
         assert_eq!(path_start(r"np c:\a b\w"), Some(3));
         assert_eq!(path_start(r#"copy c:\a "d:\é"#), Some(11));
         for no in ["", "c:\\", "abc:\\x", "http://x", "é"] { assert_eq!(path_start(no), None, "{no}") }
+    }
+    #[test]
+    fn sources_can_be_turned_off() {
+        let (h, w) = (History::load("jot down\n"), parse("[jolly]\nFilename=a"));
+        let s = |list: &str| suggest("jo", Sources::parse(list), &h, &w, |_| Some("joined".into()));
+        assert_eq!(s("history, words, commands, files").as_deref(), Some("jot down"));
+        assert_eq!(s("Words,files").as_deref(), Some("jolly"));
+        assert_eq!(s("commands").as_deref(), Some("jot"));
+        assert_eq!(s("files").as_deref(), Some("joined"));
+        assert_eq!(s(""), None);
+        assert_eq!(Sources::parse("history,words,commands,files"), Sources::ALL);
     }
     #[test]
     fn lists() {

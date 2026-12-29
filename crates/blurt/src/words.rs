@@ -133,26 +133,59 @@ pub fn serialize(words: &[Word]) -> String {
     o
 }
 
-/// Add imported words. One with the same GUID as a word we have replaces it, so importing a newer
-/// pack updates; exact duplicates are skipped. Returns how many were added and updated.
-pub fn merge(library: &mut Vec<Word>, incoming: Vec<Word>) -> (usize, usize) {
-    let (before, mut updated) = (library.len(), 0);
-    for w in incoming {
-        if let Some(old) = w.guid().and_then(|g| library.iter_mut().find(|l| l.guid() == Some(g))) {
-            if *old != w {
-                *old = w;
-                updated += 1;
-            }
+/// What to do with imported words that clash with ones we have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep { Mine, Theirs, Both }
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Merged { pub words: Vec<Word>, pub added: usize, pub replaced: usize, pub kept: usize, pub same: usize }
+
+/// Nothing worth asking about: they do the same thing under the same name.
+fn same(a: &Word, b: &Word) -> bool {
+    a.name.to_lowercase() == b.name.to_lowercase() && a.target == b.target && a.params == b.params && a.dir == b.dir
+}
+/// They answer to a common name, or one is another version of the other.
+fn clash(a: &Word, b: &Word) -> bool {
+    (a.guid().is_some() && a.guid() == b.guid()) || b.aliases().any(|n| a.answers_to(n))
+}
+
+/// Names of the imported words that need a decision.
+pub fn clashes(mine: &[Word], incoming: &[Word]) -> Vec<String> {
+    incoming.iter().filter(|w| !mine.iter().any(|m| same(m, w)) && mine.iter().any(|m| clash(m, w))).map(|w| w.name.clone()).collect()
+}
+
+/// Clashes are judged against `mine` only: a pack may hold two words of one name on purpose.
+pub fn merge(mine: &[Word], incoming: Vec<Word>, keep: Keep) -> Merged {
+    let mut r = Merged { words: mine.to_vec(), ..Default::default() };
+    let mut new: Vec<Word> = Vec::new();
+    for mut w in incoming {
+        if mine.iter().chain(&new).any(|m| same(m, &w)) {
+            r.same += 1;
             continue;
         }
-        let dup = library.iter().any(|l| {
-            l.name.eq_ignore_ascii_case(&w.name) && l.target == w.target && l.params == w.params && l.dir == w.dir
-        });
-        if !dup {
-            library.push(w);
+        match (mine.iter().any(|m| clash(m, &w)), keep) {
+            (false, _) => r.added += 1,
+            (true, Keep::Mine) => { r.kept += 1; continue }
+            (true, Keep::Both) => {
+                // Two words with one ID would confuse the next import.
+                w.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("guid"));
+                r.added += 1;
+            }
+            (true, Keep::Theirs) => {
+                r.replaced += 1;
+                for m in &mut r.words {
+                    let version = m.guid().is_some() && m.guid() == w.guid();
+                    // Give up only the names the new word takes: `np,notepad` still answers to `np`.
+                    let left: Vec<&str> = m.aliases().filter(|a| !version && !w.answers_to(a)).collect();
+                    if left.len() < m.aliases().count() { m.name = left.join(",") }
+                }
+            }
         }
+        new.push(w);
     }
-    (library.len() - before, updated)
+    r.words.retain(|m| m.aliases().next().is_some());
+    r.words.extend(new);
+    r
 }
 
 pub const STARTER: &str = r#"[g]
@@ -212,15 +245,44 @@ mod tests {
         assert_eq!(decode("é".as_bytes()), "é");
         assert_eq!(decode(&[0x80, 0xE9]), "€é");
     }
+    fn pack(items: &[(&str, &str, &str)]) -> Vec<Word> {
+        parse(&items.iter().map(|(n, f, g)| format!("[{n}]\nFilename={f}\nGUID={g}\n")).collect::<String>())
+    }
+    fn show(w: &[Word]) -> Vec<String> { w.iter().map(|w| format!("{}={}", w.name, w.target)).collect() }
+
     #[test]
-    fn merge_skips_duplicates() {
-        let mut lib = parse(STARTER);
-        assert_eq!(lib.len(), 6);
-        assert_eq!(merge(&mut lib, parse(STARTER)), (0, 0));
-        assert_eq!(merge(&mut lib, parse("[g]\nFilename=other")), (1, 0));
-        let old = parse("[a]\nFilename=1\nGUID={X}\n[b]\nFilename=1\nGUID=");
-        let mut lib = old.clone();
-        assert_eq!(merge(&mut lib, parse("[a2]\nFilename=2\nGUID={X}\n[c]\nFilename=3\nGUID=")), (1, 1));
-        assert_eq!(lib.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["a2", "b", "c"]);
+    fn importing_the_same_pack_changes_nothing() {
+        let lib = parse(STARTER);
+        assert!(clashes(&lib, &lib).is_empty());
+        let r = merge(&lib, lib.clone(), Keep::Theirs);
+        assert_eq!((r.words.len(), r.same, r.added), (6, 6, 0));
+    }
+    #[test]
+    fn clashes_by_name_alias_and_id() {
+        let mine = pack(&[("np,Notepad", "n", ""), ("g", "1", ""), ("mine", "x", "{A}"), ("same", "s", "")]);
+        let inc = pack(&[("notepad", "m", ""), ("G", "2", ""), ("renamed", "y", "{A}"), ("same", "s", ""), ("new", "z", "")]);
+        assert_eq!(clashes(&mine, &inc), ["notepad", "G", "renamed"]);
+        let go = |k| merge(&mine, inc.clone(), k);
+
+        let r = go(Keep::Mine);
+        assert_eq!(show(&r.words), ["np,Notepad=n", "g=1", "mine=x", "same=s", "new=z"]);
+        assert_eq!((r.added, r.replaced, r.kept, r.same), (1, 0, 3, 1));
+
+        let r = go(Keep::Theirs);
+        assert_eq!(show(&r.words), ["np=n", "same=s", "notepad=m", "G=2", "renamed=y", "new=z"]);
+        assert_eq!((r.added, r.replaced, r.kept, r.same), (1, 3, 0, 1));
+        assert!(clashes(&r.words, &inc).is_empty());
+
+        let r = go(Keep::Both);
+        assert_eq!((r.words.len(), r.added), (8, 4));
+        assert_eq!(r.words.iter().filter(|w| w.guid() == Some("{A}")).count(), 1);
+        // Importing once more finds nothing new to ask or add.
+        assert!(clashes(&r.words, &inc).is_empty());
+        assert_eq!(merge(&r.words, inc.clone(), Keep::Both).words.len(), 8);
+    }
+    #[test]
+    fn a_pack_may_repeat_a_name() {
+        let r = merge(&pack(&[("a", "0", "")]), pack(&[("a", "1", ""), ("a", "2", "")]), Keep::Theirs);
+        assert_eq!(show(&r.words), ["a=1", "a=2"]);
     }
 }

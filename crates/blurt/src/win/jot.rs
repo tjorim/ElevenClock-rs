@@ -2,7 +2,7 @@
 use super::{icon, util::*};
 use std::{cell::{Cell, RefCell}, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
-use windows_sys::Win32::UI::Controls::*;
+use windows_sys::Win32::{System::Ole::RevokeDragDrop, UI::Controls::*};
 
 thread_local! {
     static WIN: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -52,6 +52,7 @@ pub fn show() {
             let old = SetWindowLongPtrW(c, GWLP_WNDPROC, keys as *const () as isize);
             OLD.set(std::mem::transmute::<isize, WNDPROC>(old));
         }
+        super::drop::accept(h, true);
         SetTimer(h, 1, 2000, None);
         ShowWindow(h, SW_SHOW);
         SetForegroundWindow(h);
@@ -60,6 +61,26 @@ pub fn show() {
         send(pad, EM_SETSEL, n, n as isize);
         send(pad, EM_SCROLLCARET, 0, 0);
     }
+}
+
+/// Put dropped text in the open window, at the cursor.
+pub fn insert(s: &str) {
+    if WIN.get().is_null() { return }
+    let s = s.replace("\r\n", "\n").replace('\n', "\r\n");
+    send(PAD.get(), EM_REPLACESEL, 1, wide(&s).as_ptr() as isize);
+    unsafe { SetForegroundWindow(WIN.get()); SetFocus(PAD.get()); }
+}
+/// Add text on a line of its own at the end, whether or not the window is open.
+pub fn append(s: &str) -> std::io::Result<()> {
+    let open = !WIN.get().is_null();
+    let old = if open { text(PAD.get()) } else { read(&path())?.unwrap_or_default() };
+    let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" };
+    let new = format!("{gap}{}\r\n", s.trim().replace("\r\n", "\n").replace('\n', "\r\n"));
+    if !open { return write(&path(), &(old + &new)) }
+    let n = old.encode_utf16().count();
+    send(PAD.get(), EM_SETSEL, n, n as isize);
+    send(PAD.get(), EM_REPLACESEL, 1, wide(&new).as_ptr() as isize);
+    if save() { Ok(()) } else { Err(std::io::Error::other("the notes file could not be written")) }
 }
 
 pub fn save() -> bool {
@@ -140,7 +161,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 DestroyWindow(h);
             }
         }
-        WM_DESTROY => WIN.set(null_mut()),
+        WM_DESTROY => { RevokeDragDrop(h); WIN.set(null_mut()) }
         _ => return DefWindowProcW(h, m, w, l),
     }
     0

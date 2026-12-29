@@ -1,5 +1,7 @@
 //! `blurt.ini`: read by Blurt, edited by the user. Blurt never rewrites it.
 
+use crate::complete::Sources;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub hotkey: String,
@@ -17,6 +19,7 @@ pub struct Config {
     pub locked: bool,
     pub chase_cursor: bool,
     pub web_extensions: Vec<String>,
+    pub suggest: Sources,
 }
 
 pub const DEFAULT: &str = "\
@@ -43,6 +46,9 @@ stay_on_top=1
 locked=0
 chase_cursor=0
 
+; What to suggest while typing. Remove any you do not want.
+suggest=history, words, commands, files
+
 ; Typing name.ext opens a browser for these endings
 web_extensions=.com,.net,.org,.edu,.gov,.io,.co,.dev,.app,.ai,.ly,.ms,.de,.uk,.nl,.eu,.fr,.jp
 ";
@@ -52,7 +58,7 @@ impl Default for Config {
         Config {
             hotkey: String::new(), jot_hotkey: String::new(), font: String::new(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: String::new(), auto_hide: false,
-            stay_on_top: true, locked: false, chase_cursor: false, web_extensions: vec![],
+            stay_on_top: true, locked: false, chase_cursor: false, web_extensions: vec![], suggest: Sources::ALL,
         }
         .with(DEFAULT)
     }
@@ -81,6 +87,7 @@ impl Config {
                 "stay_on_top" => self.stay_on_top = on(),
                 "locked" => self.locked = on(),
                 "chase_cursor" => self.chase_cursor = on(),
+                "suggest" => self.suggest = Sources::parse(v),
                 "web_extensions" => {
                     self.web_extensions = v.split(',').map(|s| s.trim().to_lowercase()).filter(|s| s.len() > 1 && s.starts_with('.')).collect()
                 }
@@ -128,6 +135,8 @@ mod tests {
         let c = Config::parse("opacity=5\n;font=No\nfont_size=x\naccent=#00ff00\nauto_hide=yes\ntext=zz\nidle=a=b");
         assert_eq!((c.opacity, c.font.as_str(), c.font_size, c.accent, c.auto_hide), (20, "Segoe UI", 13, 0xFF00, true));
         assert_eq!((c.text, c.idle.as_str()), (0xF3EEE3, "a=b"));
+        assert_eq!(c.suggest, Sources::ALL);
+        assert!(!Config::parse("suggest=words").suggest.history);
         assert!(c.web_extensions.contains(&".dev".to_string()));
     }
     #[test]

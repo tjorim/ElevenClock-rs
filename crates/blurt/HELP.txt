@@ -35,6 +35,23 @@ KEYS
   Esc                clear, then go away
   Drag the coloured stripe to move the bar and its right edge to resize.
 
+IMPORTING
+  If a pack has names you already use, Blurt asks once whether to keep
+  yours, use the imported ones, or keep both. words.bak is the library
+  as it was before the last change.
+
+DROPPING
+  A file or web link on the bar   makes a word for it
+  Other text on the bar           goes to the end of your notes
+  Anything on Jot                 goes in at the cursor
+
+FROM ANOTHER PROGRAM
+  blurt.exe np c:\x.txt    runs that line, as if you had typed it
+
+OPTIONS (setup, then Options file)
+  suggest=history, words, commands, files
+      what Blurt suggests while you type; remove any you do not want
+
 IN A WORD
   $W$        your input, encoded for a web address
   $I$        your input exactly as typed

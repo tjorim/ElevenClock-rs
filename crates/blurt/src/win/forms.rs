@@ -105,6 +105,15 @@ fn build_editor() {
     load(&Word::default());
 }
 
+/// Let go of the word being edited. False if the person would rather keep editing.
+pub fn settle() -> bool {
+    if EDITOR.get().is_null() { return true }
+    if !may_leave() { return false }
+    CURRENT.set(None);
+    load(&Word::default());
+    true
+}
+
 pub fn refresh() { if !EDITOR.get().is_null() { fill_list() } }
 
 fn fill_list() {
@@ -186,8 +195,7 @@ unsafe extern "system" fn editor_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             }
             (TEST, _) => { let x = form(); if !x.target.is_empty() { super::run_word(&x, "", false) } }
             (BROWSE, _) => if let Some(p) = pick_file(h, "All files|*.*", None, None) { set_text(item(TARGET), &p.to_string_lossy()) },
-            // The list may shift under an unsaved edit, so settle that first.
-            (IMPORT, _) => if may_leave() { CURRENT.set(None); load(&Word::default()); super::import(h) },
+            (IMPORT, _) => super::import(h),
             (EXPORT, _) => super::export(h),
             (OPTIONS, _) => super::edit_options(),
             (STARTUP, _) => {
