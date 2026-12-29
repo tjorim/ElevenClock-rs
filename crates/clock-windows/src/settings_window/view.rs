@@ -337,7 +337,7 @@ impl View {
             (Id::SizeDown, _) => Act::StepSize(false),
             (_, Kind::Check | Kind::Switch) => Act::Toggle(id),
             (Id::Align(alignment), _) => Act::Align(alignment),
-            (Id::TextColor | Id::Background, _) => Act::PickColor(id),
+            (_, Kind::Swatch(_)) => Act::PickColor(id),
             (Id::Reset, _) => Act::Reset,
             (Id::Ok, _) => Act::Ok,
             (Id::Cancel, _) => Act::Cancel,
@@ -531,6 +531,8 @@ impl View {
             // Enter in these fields does what their button does.
             Key::Enter if self.focus == Id::SaveName => used(self.activate(scene, Id::Save)),
             Key::Enter if self.focus == Id::Link => used(self.activate(scene, Id::Review)),
+            // These act on their own; closing the window would be a surprise.
+            Key::Enter if matches!(self.focus, Id::ContainerText(_)) => used(Vec::new()),
             Key::Enter => match kind {
                 // Enter on a button presses it; elsewhere it is OK.
                 Some(

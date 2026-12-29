@@ -1333,6 +1333,8 @@ fn code(id: Id) -> u32 {
         Id::SecondZone => (90, 0),
         Id::ZoneMessage => (91, 0),
         Id::Container(n) => (92, u32::from(n)),
+        Id::ContainerText(n) => (93, u32::from(n)),
+        Id::ContainerMessage(n) => (94, u32::from(n)),
     };
     kind << 16 | value
 }
@@ -1564,8 +1566,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     /// The runtime handled something that the window may show.
     pub fn runtime_changed(&mut self, host: &mut dyn Host) {
-        self.session.runtime_changed(host);
-        self.refresh(host, false, false);
+        let reload = self.session.runtime_changed(host);
+        self.refresh(host, false, reload);
     }
 
     /// An update check ended, with what to say about it.
