@@ -1,6 +1,6 @@
 //! The parts that act on the system.
 use super::util::*;
-use blurt::{engine::{Host, System}, words::Show};
+use crate::{engine::{Host, System}, words::Show};
 use std::{path::Path, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Security::*,
@@ -149,11 +149,11 @@ pub fn fact(name: &str, cpu: u64) -> Option<String> {
 
 /// First file on a local drive that continues what was typed.
 pub fn complete_path(typed: &str) -> Option<String> {
-    let start = blurt::complete::path_start(typed)?;
+    let start = crate::complete::path_start(typed)?;
     let cut = typed.rfind('\\')? + 1;
     let mut hits: Vec<String> = std::fs::read_dir(&typed[start..cut]).ok()?.flatten().take(5000)
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| blurt::complete::starts_with_ci(n, &typed[cut..])).collect();
+        .filter(|n| crate::complete::starts_with_ci(n, &typed[cut..])).collect();
     // Programs first: they are what a command line usually wants.
     hits.sort_by_key(|h| { let h = h.to_lowercase(); (!h.ends_with(".exe"), h) });
     Some(format!("{}{}", &typed[..cut], hits.first()?))

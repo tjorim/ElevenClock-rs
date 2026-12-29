@@ -1,6 +1,6 @@
 //! The word editor, the input prompt and the calendar.
 use super::{exec, icon, util::*};
-use blurt::words::{Show, Word};
+use crate::words::{Show, Word};
 use std::{cell::{Cell, RefCell}, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Controls::*, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*}};
 
@@ -158,7 +158,7 @@ fn save() {
     if w.aliases().any(|a| a.contains(char::is_whitespace)) || w.name.contains(['[', ']']) || w.name.starts_with('=') {
         return complain(h, "Names cannot contain spaces or square brackets, or start with =.");
     }
-    if let Some(a) = w.aliases().find(|a| blurt::engine::BUILTINS.iter().any(|b| b.0.eq_ignore_ascii_case(a))) {
+    if let Some(a) = w.aliases().find(|a| crate::engine::BUILTINS.iter().any(|b| b.0.eq_ignore_ascii_case(a))) {
         return complain(h, &format!("\"{a}\" is one of Blurt's own commands. Pick another name."));
     }
     let mut words = super::words();

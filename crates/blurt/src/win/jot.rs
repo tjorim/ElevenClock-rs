@@ -121,7 +121,7 @@ unsafe extern "system" fn keys(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             VK_F if ctrl => { SetFocus(FIND.get()); send(FIND.get(), EM_SETSEL, 0, -1); return 0 }
             VK_A if ctrl => { send(h, EM_SETSEL, 0, -1); return 0 }
             VK_D if ctrl && h == PAD.get() => {
-                let s = wide(&blurt::idle::render("{isodate} {time}", &now(), |_| None));
+                let s = wide(&crate::idle::render("{isodate} {time}", &now(), |_| None));
                 send(h, EM_REPLACESEL, 1, s.as_ptr() as isize);
                 return 0;
             }

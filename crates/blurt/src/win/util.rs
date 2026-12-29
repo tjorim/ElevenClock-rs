@@ -87,15 +87,15 @@ pub fn centred(w: i32, h: i32) -> [i32; 4] {
     let mut bar = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     let shown = unsafe { IsWindowVisible(super::BAR.get()) != 0 && GetWindowRect(super::BAR.get(), &mut bar) != 0 };
     let beside = bar.right <= x || bar.left >= x + w;
-    let y = if shown && !beside { blurt::place::clear_of(y, h, (bar.top, bar.bottom), (a.top, a.bottom), px(8)) } else { y };
+    let y = if shown && !beside { crate::place::clear_of(y, h, (bar.top, bar.bottom), (a.top, a.bottom), px(8)) } else { y };
     [x, y, w, h]
 }
 
-pub fn now() -> blurt::idle::Now {
+pub fn now() -> crate::idle::Now {
     unsafe {
         let mut t = std::mem::zeroed();
         GetLocalTime(&mut t);
-        blurt::idle::Now { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, hour: t.wHour as u32, minute: t.wMinute as u32, second: t.wSecond as u32 }
+        crate::idle::Now { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, hour: t.wHour as u32, minute: t.wMinute as u32, second: t.wSecond as u32 }
     }
 }
 
@@ -174,7 +174,7 @@ pub fn data_dir() -> PathBuf {
 /// None if the file does not exist. Other errors matter: we must not overwrite a file we failed to read.
 pub fn read(path: &Path) -> io::Result<Option<String>> {
     match std::fs::read(path) {
-        Ok(b) => Ok(Some(blurt::words::decode(&b))),
+        Ok(b) => Ok(Some(crate::words::decode(&b))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }

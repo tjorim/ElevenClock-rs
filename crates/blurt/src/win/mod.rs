@@ -6,12 +6,12 @@ mod forms;
 mod jot;
 mod util;
 
-use blurt::{complete, config::{self, Config}, engine::*, history::History, idle, words::{self, Word}};
-use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, time::{Duration, Instant}};
+use crate::{complete, config::{self, Config}, engine::*, history::History, idle, words::{self, Word}};
+use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, sync::OnceLock, time::{Duration, Instant}};
 use util::*;
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
-    System::{DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*, LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+    System::{DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*, LibraryLoader::GetModuleHandleW, Threading::{CreateMutexW, GetCurrentThreadId}},
     UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -44,6 +44,7 @@ thread_local! {
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
+    static OWN_TRAY: Cell<bool> = const { Cell::new(true) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
@@ -53,43 +54,96 @@ fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 const TRAY: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
 const MAIL: u32 = WM_APP + 3;
+/// The bar's window class, for programs that need to find it.
+pub const BAR_CLASS: &str = "BlurtBar";
 /// Marks a WM_COPYDATA message as a command line from another copy of Blurt.
 const LINE: usize = 0x424C_5254;
 const TICK: usize = 1;
 const QUEUE: usize = 2;
 const STRIPE: i32 = 9;
 
-pub fn main() {
+/// Whatever follows the program name, quotes and all.
+pub fn command_line() -> String {
     unsafe {
-        // Whatever follows the program name, quotes and all, is a line to run.
         let raw = GetCommandLineW();
         let raw = std::slice::from_raw_parts(raw, (0..).take_while(|i| *raw.add(*i) != 0).count());
-        let line = split_command(&String::from_utf16_lossy(raw)).1;
+        split_command(&String::from_utf16_lossy(raw)).1
+    }
+}
 
-        CreateMutexW(null(), 0, wide("BlurtSingleInstance").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            let other = FindWindowW(wide("BlurtBar").as_ptr(), null());
-            if !other.is_null() {
-                AllowSetForegroundWindow(ASFW_ANY);
-                if line.is_empty() { PostMessageW(other, WAKE, 0, 0); } else {
-                    let w = wide(&line);
-                    let d = COPYDATASTRUCT { dwData: LINE, cbData: (w.len() * 2) as u32, lpData: w.as_ptr() as *mut _ };
-                    SendMessageTimeoutW(other, WM_COPYDATA, 0, &d as *const _ as isize, SMTO_ABORTIFHUNG, 5000, null_mut());
-                }
-            }
-            return;
+fn other_bar() -> HWND { unsafe { FindWindowW(wide(BAR_CLASS).as_ptr(), null()) } }
+
+/// Is a bar open, here or in another program?
+pub fn is_running() -> bool { !other_bar().is_null() }
+
+/// Give the line to a bar that is already open, or bring that bar up if the line is empty.
+/// False if there is none.
+pub fn hand_over(line: &str) -> bool {
+    let other = other_bar();
+    if other.is_null() { return false }
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+        if line.is_empty() { PostMessageW(other, WAKE, 0, 0); } else {
+            let w = wide(line);
+            let d = COPYDATASTRUCT { dwData: LINE, cbData: (w.len() * 2) as u32, lpData: w.as_ptr() as *mut _ };
+            SendMessageTimeoutW(other, WM_COPYDATA, 0, &d as *const _ as isize, SMTO_ABORTIFHUNG, 5000, null_mut());
         }
-        OleInitialize(null_mut());
+    }
+    true
+}
+
+/// Ask the open bar to quit, as `quit` does. False if there is none.
+pub fn close() -> bool {
+    let bar = other_bar();
+    !bar.is_null() && unsafe { PostMessageW(bar, WM_CLOSE, 0, 0) != 0 }
+}
+
+/// How a run came to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// It was asked to quit.
+    Quit,
+    /// Another copy is open or starting, so this one did nothing.
+    Taken,
+    /// It could not read its files, and has said so.
+    Failed,
+}
+
+/// Run Blurt on this thread until it quits, starting with a line if one is given. The program needs a
+/// manifest that asks for version 6 of the common controls. A program with a tray icon of its own can
+/// leave Blurt's out. To run Blurt again later, use a new thread: its state belongs to the thread.
+pub fn run(line: &str, tray_icon: bool) -> End {
+    unsafe {
+        let once = CreateMutexW(null(), 0, wide("BlurtSingleInstance").as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(once);
+            return End::Taken;
+        }
+        let ole = OleInitialize(null_mut()) >= 0;
+        OWN_TRAY.set(tray_icon);
+        let end = session(line);
+        for h in [FONT.replace(null_mut()), BRUSH.replace(null_mut())] { if !h.is_null() { DeleteObject(h); } }
+        if ole { OleUninitialize() }
+        CloseHandle(once);
+        end
+    }
+}
+
+fn session(line: &str) -> End {
+    unsafe {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_DATE_CLASSES | ICC_STANDARD_CLASSES });
-        ICON.set(make_icon());
+        // Window classes last as long as the program and keep using this icon, so there is only ever one.
+        static SHARED: OnceLock<usize> = OnceLock::new();
+        ICON.set(*SHARED.get_or_init(|| make_icon() as usize) as HICON);
 
         let dir = data_dir();
         if let Err(e) = load(&dir) {
-            return complain(null_mut(), &format!("Blurt could not read its files in {}, so it stopped rather than overwrite them.\n\n{e}", dir.display()));
+            complain(null_mut(), &format!("Blurt could not read its files in {}, so it stopped rather than overwrite them.\n\n{e}", dir.display()));
+            return End::Failed;
         }
         TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
-        register("BlurtBar", Some(bar_proc), icon(), null_mut());
-        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, "BlurtBar", "Blurt", WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
+        register(BAR_CLASS, Some(bar_proc), icon(), null_mut());
+        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, "Blurt", WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
         let edit = create(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL as u32, [0; 4], bar, 1);
         send(edit, EM_SETLIMITTEXT, 8000, 0);
         BAR.set(bar);
@@ -105,7 +159,7 @@ pub fn main() {
         ShowWindow(bar, SW_SHOWNOACTIVATE);
         stack();
         run_hook("_startup", "");
-        if !line.is_empty() { post(Mail::Line(line)) }
+        if !line.is_empty() { post(Mail::Line(line.to_owned())) }
 
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -114,7 +168,23 @@ pub fn main() {
                 DispatchMessageW(&m);
             }
         }
+        // The program may live on without us, so take the other windows along while OLE is still there.
+        for h in our_windows() { DestroyWindow(h); }
     }
+    End::Quit
+}
+
+/// Jot, the word editor and the like: every window of ours on this thread.
+fn our_windows() -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
+        let mut c = [0u16; 32];
+        GetClassNameW(h, c.as_mut_ptr(), 32);
+        if unwide(&c).starts_with("Blurt") { (*(list as *mut Vec<HWND>)).push(h) }
+        1
+    }
+    let mut list = Vec::new();
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), &mut list as *mut _ as isize); }
+    list
 }
 
 fn load(dir: &std::path::Path) -> std::io::Result<()> {
@@ -249,6 +319,7 @@ fn make_icon() -> HICON {
     unsafe { CreateIcon(GetModuleHandleW(null()), N, N, 1, 32, mask.as_ptr(), bits.as_ptr()) }
 }
 fn tray(what: u32) {
+    if !OWN_TRAY.get() { return }
     let tip = app(|a| a.keys.clone());
     unsafe {
         let mut n: NOTIFYICONDATAW = std::mem::zeroed();
@@ -433,7 +504,7 @@ fn builtin(b: Builtin) {
         Builtin::Import => import(BAR.get()),
         Builtin::Export => export(BAR.get()),
         Builtin::Hide => { dismiss(); unsafe { ShowWindow(BAR.get(), SW_HIDE); } }
-        Builtin::Quit => if jot::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?") { save_place(); unsafe { DestroyWindow(BAR.get()); } },
+        Builtin::Quit => if forms::settle() && (jot::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?")) { save_place(); unsafe { DestroyWindow(BAR.get()); } },
         Builtin::Corner => {
             let r = rect();
             let a = work_area(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
