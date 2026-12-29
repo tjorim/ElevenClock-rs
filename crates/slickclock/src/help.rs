@@ -129,6 +129,7 @@ pub const TOPICS: [Topic; 17] = [
             ("$D$", "The drive that SlickClock is on."),
             ("$SRPATH$", "The folder that SlickClock is in."),
             ("", "A word asks for input if it has $W$ or $I$. Two words with the same name both run."),
+            ("", "The list on the Words page says which words share a name. Type same name in Find a word to see only those."),
         ],
     ),
     topic(

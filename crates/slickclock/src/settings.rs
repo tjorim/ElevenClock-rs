@@ -7,7 +7,7 @@
 use crate::{
     help::{self, TOPICS},
     model::Place,
-    words::{Draft, matching},
+    words::{Draft, marks, matching, taken},
 };
 use blurt::{
     complete::Sources,
@@ -116,6 +116,8 @@ struct State {
     /// Options as typed or chosen, until the file says the same.
     typed: BTreeMap<&'static str, String>,
     words: Vec<Word>,
+    /// What the list says about those that share a name.
+    marks: Vec<String>,
     /// When the words file was last written, as of the last time it was read.
     stamp: Option<SystemTime>,
     draft: Draft,
@@ -201,7 +203,7 @@ pub fn delete() {
             Err(e) if e.kind() != io::ErrorKind::NotFound => s.trouble = format!("The word could not be removed. {e}"),
             _ => {
                 // On to the one after it in the list, or else the one before.
-                let listed = matching(&s.words, &s.find);
+                let listed = matching(&s.words, &s.marks, &s.find);
                 let at = listed.iter().position(|i| s.selected() == Some(*i));
                 let next = at.and_then(|at| listed.get(at + 1).or_else(|| listed.get(at.checked_sub(1)?)));
                 s.draft = next.map_or_else(Draft::default, |i| Draft::of(s.words[*i].clone()));
@@ -260,11 +262,12 @@ impl State {
             && let Ok(words) = files::read_words()
         {
             self.stamp = stamp;
+            self.marks = marks(&words);
             self.words = words;
             self.draft.check(&self.words);
         }
         if self.blank()
-            && let Some(first) = matching(&self.words, "").first()
+            && let Some(first) = matching(&self.words, &self.marks, "").first()
         {
             self.draft = Draft::of(self.words[*first].clone());
         }
@@ -403,7 +406,7 @@ impl State {
 
     fn list(&self) -> List {
         let bar = self.on.bar;
-        let found = matching(&self.words, &self.find);
+        let found = matching(&self.words, &self.marks, &self.find);
         let (n, all) = (found.len(), self.words.len());
         let note = match n {
             // A narrow window has no other place for it.
@@ -413,12 +416,20 @@ impl State {
             _ if n > MOST => format!("The first {MOST} of {n} words"),
             _ if n < all => format!("{n} of {all} words"),
             1 => "1 word".into(),
-            _ => format!("{all} words"),
+            _ => match self.marks.iter().filter(|m| !m.is_empty()).count() {
+                0 => format!("{all} words"),
+                same => format!("{all} words, {same} share a name"),
+            },
         };
         let entry = |at: usize| {
             let w = &self.words[at];
             // Notes say what a web address with codes in it is for.
-            Some(set(number(at)?, &w.name, if w.notes.is_empty() { &w.target } else { &w.notes }, None))
+            let about = if w.notes.is_empty() { &w.target } else { &w.notes };
+            let hint = match &self.marks[at] {
+                mark if mark.is_empty() => about.clone(),
+                mark => format!("{mark} \u{b7} {about}"),
+            };
+            Some(set(number(at)?, &w.name, &hint, None))
         };
         List {
             search: set(FIND, "Find a word", "", Some('f')),
@@ -443,9 +454,11 @@ impl State {
         let w = &self.draft.now;
         let saved = self.draft.old().is_some();
         let problem = self.draft.problem();
+        let this = self.selected();
+        let others = self.words.iter().enumerate().filter(|(at, _)| Some(*at) != this).map(|(_, w)| w);
         let unfinished = w.target.trim().is_empty();
         let field = |id, title: &str, hint: &str, key, now: &str| text(set(id, title, hint, key), now.into(), true);
-        vec![
+        let mut rows = vec![
             Row::Text {
                 of: set(NAME, "Name", "What you type in the bar. Put commas between several names. Changes are saved as you type.", Some('m')),
                 text: w.name.clone(),
@@ -469,7 +482,13 @@ impl State {
                 Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('y')) },
                 Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
             ]),
-        ]
+        ];
+        let taken = taken(w, others);
+        if !taken.is_empty() {
+            // Below the name, and not as its message: that is for what is wrong, and this is allowed.
+            rows.insert(1, Row::Facts(vec![(String::new(), taken)]));
+        }
+        rows
     }
 
     fn notes_page(&self) -> Vec<Row> {
@@ -1116,6 +1135,30 @@ mod tests {
         typed(&mut s, TARGET, "write");
         assert!(s.flush());
         assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe w=wordpad w=write");
+    }
+
+    #[test]
+    fn words_that_share_a_name_are_marked() {
+        let mut s = state("", TWO);
+        let said = |s: &State| if let Row::Facts(f) = &s.word_page()[1] { f[0].1.clone() } else { String::new() };
+        assert_eq!((s.list().note.as_str(), said(&s).as_str()), ("2 words", ""));
+        s.changed(Change::Press { id: NEW });
+        typed(&mut s, NAME, "Calc");
+        // Said while there is still a choice, and it does not stop anyone.
+        assert!(said(&s).starts_with("Another word is called"));
+        typed(&mut s, TARGET, "sums");
+        assert!(s.flush());
+        again(&mut s);
+        assert!(said(&s).contains("opens calc.exe"));
+        assert_eq!(field(&s, NAME).1, "");
+        let list = s.list();
+        assert_eq!(list.note, "3 words, 2 share a name");
+        assert_eq!(list.entries.iter().filter(|e| e.hint.starts_with("Same name: calc \u{b7} ")).count(), 2);
+        typed(&mut s, NAME, "sums");
+        assert_eq!(said(&s), "");
+        assert!(s.flush());
+        again(&mut s);
+        assert_eq!(s.list().note, "3 words");
     }
 
     #[test]

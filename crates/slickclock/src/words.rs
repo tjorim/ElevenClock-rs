@@ -64,12 +64,39 @@ impl Draft {
     }
 }
 
-/// Positions in `words` of those with `text` in them, by name. Names that start with it come first.
-pub fn matching(words: &[Word], text: &str) -> Vec<usize> {
+/// What the list says about each word that shares a name with another. Empty for the rest.
+pub fn marks(words: &[Word]) -> Vec<String> {
+    let mark = |names: Vec<String>| {
+        if names.is_empty() { String::new() } else { format!("Same name: {}", names.join(", ")) }
+    };
+    words::shared(words).into_iter().map(mark).collect()
+}
+
+/// What to know about the first name of `word` that one of the `others` has too. Empty if there is none.
+pub fn taken<'a>(word: &Word, others: impl Iterator<Item = &'a Word> + Clone) -> String {
+    for name in word.aliases() {
+        let mut same = others.clone().filter(|w| w.answers_to(name));
+        let Some(first) = same.next() else { continue };
+        return match same.count() {
+            0 => {
+                let mut target: String = first.target.chars().take(60).collect();
+                if target.len() < first.target.len() {
+                    target.push('\u{2026}');
+                }
+                format!("Another word is called \"{name}\" too, and opens {target}. Typing \"{name}\" runs both.")
+            }
+            more => format!("{} other words are called \"{name}\" too. Typing \"{name}\" runs them all.", more + 1),
+        };
+    }
+    String::new()
+}
+
+/// Positions in `words` of those with `text` in them or their mark, by name. Names that start with it come first.
+pub fn matching(words: &[Word], marks: &[String], text: &str) -> Vec<usize> {
     let text = text.trim().to_lowercase();
     let has = |s: &str| s.to_lowercase().contains(&text);
     let mut found: Vec<usize> =
-        (0..words.len()).filter(|i| [&words[*i].name, &words[*i].notes, &words[*i].target].into_iter().any(|s| has(s))).collect();
+        (0..words.len()).filter(|i| [&words[*i].name, &words[*i].notes, &words[*i].target, &marks[*i]].into_iter().any(|s| has(s))).collect();
     found.sort_by_key(|i| {
         let w = &words[*i];
         (!w.aliases().any(|a| a.to_lowercase().starts_with(&text)), w.name.to_lowercase())
@@ -126,8 +153,22 @@ mod tests {
     #[test]
     fn words_are_listed_by_name_and_found_by_any_part() {
         let words = [word("b", "1"), word("C", "2"), word("a", "3b"), word("x,Bee", "4")];
-        assert_eq!(matching(&words, ""), [2, 0, 1, 3]);
-        assert_eq!(matching(&words, " B"), [0, 3, 2]);
-        assert!(matching(&words, "zz").is_empty());
+        let find = |text| matching(&words, &marks(&words), text);
+        assert_eq!(find(""), [2, 0, 1, 3]);
+        assert_eq!(find(" B"), [0, 3, 2]);
+        assert!(find("zz").is_empty());
+    }
+
+    #[test]
+    fn a_name_that_is_taken_is_pointed_out() {
+        let words = [word("np,pad", "notepad.exe"), word("PAD", "wordpad.exe"), word("c", "calc")];
+        assert_eq!(marks(&words), ["Same name: pad", "Same name: pad", ""]);
+        assert_eq!(matching(&words, &marks(&words), "same name"), [0, 1]);
+        let say = |name: &str| taken(&word(name, "x"), words.iter());
+        assert_eq!((say("new"), say("")), (String::new(), String::new()));
+        assert_eq!(say("new, C"), "Another word is called \"C\" too, and opens calc. Typing \"C\" runs both.");
+        assert_eq!(say("pad"), "2 other words are called \"pad\" too. Typing \"pad\" runs them all.");
+        let long = [word("l", &"é".repeat(61))];
+        assert!(taken(&word("l", "x"), long.iter()).contains(&format!("opens {}\u{2026}.", "é".repeat(60))));
     }
 }

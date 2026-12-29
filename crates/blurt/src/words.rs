@@ -50,6 +50,14 @@ pub fn problem(w: &Word) -> Option<String> {
         .map(|a| format!("\"{a}\" is one of the bar's own commands. Pick another name."))
 }
 
+/// For each word, its names that another word has too. That is allowed: typing such a name runs them all.
+pub fn shared(words: &[Word]) -> Vec<Vec<String>> {
+    let names = |w: &Word| w.aliases().map(str::to_lowercase).collect::<std::collections::BTreeSet<_>>();
+    let mut users = std::collections::HashMap::new();
+    for name in words.iter().flat_map(names) { *users.entry(name).or_insert(0) += 1 }
+    words.iter().map(|w| names(w).into_iter().filter(|n| users[n] > 1).collect()).collect()
+}
+
 /// Put `new` in the place of `old`. Without `old` it is added; without `new`, `old` goes.
 /// None if `old` is not there any more.
 pub fn change(mut words: Vec<Word>, old: Option<&Word>, new: Option<Word>) -> Option<Vec<Word>> {
@@ -243,6 +251,12 @@ mod tests {
         assert_eq!(names(change(mine.clone(), Some(&mine[1]), None)).as_deref(), Some("a c"));
         assert_eq!(names(change(mine.clone(), None, Some(d.clone()))).as_deref(), Some("a b c d"));
         assert_eq!(change(mine, Some(&d), None), None);
+    }
+    #[test]
+    fn names_that_several_words_have() {
+        let words = parse("[np,Notepad]\nFilename=1\n[b,b]\nFilename=2\n[NOTEPAD, x]\nFilename=3\n[np]\nFilename=4");
+        assert_eq!(shared(&words), [vec!["notepad", "np"], vec![], vec!["notepad"], vec!["np"]]);
+        assert!(shared(&parse(STARTER)).iter().all(Vec::is_empty));
     }
     #[test]
     fn a_word_that_could_not_be_typed_is_refused() {
