@@ -32,8 +32,8 @@ use crate::{
         scale_dip,
     },
     settings_model::{
-        GUIDE_QUESTION, LINKS_QUESTION, PROBLEM_URL, PreviewClock, RECOVERY_QUESTION,
-        SettingsController, delete_question,
+        LINKS_QUESTION, PROBLEM_URL, PreviewClock, RECOVERY_QUESTION, SettingsController,
+        delete_question,
     },
     support::{Clipboard, ClipboardError, WindowsClipboard},
     theme::{self, Rgb, SystemAppearance, TaskbarColors, clock_palette},
@@ -1881,7 +1881,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     }
                 }
                 Effect::OpenInstead { page, ask } => {
-                    if !ask || self.confirm(hwnd, GUIDE_QUESTION) {
+                    if !ask || self.confirm(hwnd, crate::settings_model::GUIDE_QUESTION) {
                         self.session.leave_guide(host);
                         self.open = false;
                         self.next = Some(page);
