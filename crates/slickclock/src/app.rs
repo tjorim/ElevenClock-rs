@@ -13,7 +13,9 @@ use std::{
     thread,
     time::Duration,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW, PostMessageW, WM_CLOSE,
+};
 
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -30,24 +32,21 @@ pub fn main() -> ExitCode {
     match start(&line) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            e.show();
+            show(&e);
             ExitCode::FAILURE
         }
     }
 }
 
-fn start(line: &str) -> Result<(), PlatformError> {
-    let guard = match instance::acquire()? {
+fn start(line: &str) -> Result<(), String> {
+    let guard = match instance::acquire().map_err(|e| e.to_string())? {
         Acquired::Primary(guard) => Some(guard),
         Acquired::Existing(_) => None,
     };
     let guard = match (decide(guard.is_none(), blurt::win::is_running()), guard) {
         (Start::Both, Some(guard)) => guard,
         (Start::Blocked(name), _) => {
-            return Err(PlatformError::message(match name {
-                "Blurt" => "Blurt is already running. Quit it first, then start SlickClock.",
-                _ => "ElevenClock-rs is already running. Exit it first, then start SlickClock.",
-            }));
+            return Err(format!("{name} is already running. Close it first, then start SlickClock."));
         }
         _ => {
             blurt::win::hand_over(line);
@@ -57,11 +56,11 @@ fn start(line: &str) -> Result<(), PlatformError> {
 
     let exit = both(line, &guard);
     drop(guard);
-    if exit? == ExitAction::Restart {
+    if exit.map_err(|e| e.to_string())? == ExitAction::Restart {
         let again = std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe).arg(instance::STARTUP_MARKER).spawn()
         });
-        again.map_err(|_| PlatformError::message("SlickClock could not restart itself. Please start it again."))?;
+        again.map_err(|e| format!("SlickClock could not restart itself. Please start it again.\n{e}"))?;
     }
     Ok(())
 }
@@ -95,8 +94,19 @@ fn run_clock(guard: &InstanceGuard) -> Result<ExitAction, PlatformError> {
     }
 }
 
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn show(message: &str) {
+    let (text, title) = (wide(message), wide("SlickClock"));
+    // SAFETY: both strings end in a zero and outlive this call, which waits for the person.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    }
+}
+
 fn close_clock(title: &str) -> bool {
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (class, title) = (wide(instance::HOST_CLASS), wide(title));
     // SAFETY: both strings end in a zero and outlive the calls; a stale window only makes the post fail.
     unsafe {
