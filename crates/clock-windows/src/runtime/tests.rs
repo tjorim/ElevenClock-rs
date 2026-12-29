@@ -1854,6 +1854,20 @@ fn pause_hides_every_overlay_so_the_native_clock_shows_and_resume_restores_them(
 }
 
 #[test]
+fn a_clock_switched_off_before_the_start_shows_once_it_is_switched_on() {
+    let mut runtime = Runtime::new(Fake::new(), prefs(Monitors::All));
+    runtime.show_clock(false);
+    runtime.start();
+    discover(&mut runtime, 0, vec![bar(0, 1, true), bar(0, 2, true)]);
+    assert_eq!(paints(&take(&mut runtime)), 0);
+    runtime.show_clock(true);
+    assert_eq!(paints(&take(&mut runtime)), 2);
+    runtime.show_clock(false);
+    assert!(take(&mut runtime).contains(&Call::Hide(key(0, 1))));
+    assert!(!runtime.is_finished());
+}
+
+#[test]
 fn exit_from_the_menu_quits_like_any_other_exit() {
     let mut runtime = shown(Monitors::All);
     runtime.platform.menu_choice = Some(MenuCommand::Exit);

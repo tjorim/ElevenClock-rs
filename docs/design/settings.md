@@ -232,6 +232,22 @@ later overflow, and Settings shows that in its status line when it is open.
   resolved: the clock runs on defaults, and every save fails visibly instead of being
   lost at the next start.
 
+## Inside another program
+
+A program that contains the clock (`runtime::native::RunOptions`) can use this window as its
+own, so that people see one window for one program (`container::Container`):
+
+* Its pages come first in the page list, and the window opens on the first of them. It
+  describes them as plain rows (switch, choice, button); layout, keys, themes and the screen
+  reader are the window's.
+* Those rows act at once. The program keeps its own settings, so Apply, Cancel and Reset stay
+  the clock's. The window asks for the rows again after each change and shows what it gets.
+* The title and Exit carry the program's name, and **Start with Windows** uses its `Run` value.
+* Update checks, template links and the banners are left out, because they are about
+  ElevenClock-rs as a program. So is Pause in the clock's menu: the program has a switch.
+* `WM_SHOW_CLOCK` turns the clock off and on while the window stays open. Settings also opens
+  with the clock off; the run then ends (`ExitAction::Idle`) when the window closes.
+
 ## Fit-check caching
 
 Settings retains one draft format's sampled worst-case candidates. Repeated fit

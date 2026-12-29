@@ -95,7 +95,7 @@ fn application(
             logging::stopped();
             drop(guard);
             match result? {
-                ExitAction::Stop => Ok(()),
+                ExitAction::Stop | ExitAction::Idle => Ok(()),
                 ExitAction::Restart => restart_self(),
             }
         }

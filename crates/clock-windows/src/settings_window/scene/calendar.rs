@@ -34,6 +34,12 @@ pub(super) fn page(
     width: i32,
 ) -> i32 {
     let editable = b.editable;
+    // Without the clock's own tray icon nothing tells of a failure.
+    let hint = if b.contained {
+        "The same for every clock."
+    } else {
+        "The same for every clock. If a program cannot be opened, the tray icon tells you."
+    };
     let pad = b.px(14);
     let inner = width - pad * 2;
 
@@ -41,11 +47,7 @@ pub(super) fn page(
         b,
         (x, &mut y, width),
         Id::Click,
-        (
-            "When you click the clock",
-            "The same for every clock. If a program cannot be opened, the tray icon tells you.",
-            'l',
-        ),
+        ("When you click the clock", hint, 'l'),
         (&data.click, editable),
     );
     if data.calendar {

@@ -174,6 +174,11 @@ impl Painter<'_> {
         let mut lines: Vec<[i32; 4]> = Vec::new();
         let mut rings: Vec<(ClientRect, i32)> = Vec::new();
         match icon {
+            Icon::Program => {
+                for [x, y] in [[25, 25], [90, 25], [25, 90], [90, 90]] {
+                    rings.push((rect(x, y, 45, 45), self.px(2)));
+                }
+            }
             Icon::Clock => {
                 rings.push((rect(20, 20, 120, 120), self.px(6)));
                 lines.extend([[80, 45, 80, 80], [80, 80, 105, 95]]);

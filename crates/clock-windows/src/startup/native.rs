@@ -163,6 +163,10 @@ impl RegistryRunKey {
     pub fn new() -> Self {
         Self::with_keys(RUN_SUBKEY, APPROVED_SUBKEY, VALUE_NAME)
     }
+    /// The value of a program that contains the clock.
+    pub fn named(name: &str) -> Self {
+        Self::with_keys(RUN_SUBKEY, APPROVED_SUBKEY, name)
+    }
     /// Different keys let the tests run against a temporary location.
     pub fn with_keys(run: &str, approved: &str, name: &str) -> Self {
         Self {

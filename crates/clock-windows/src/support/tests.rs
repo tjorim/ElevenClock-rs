@@ -12,6 +12,7 @@ fn environment() -> Environment {
         os_architecture: "x64".into(),
         app_architecture: "x64".into(),
         managed: false,
+        contained: false,
         update_policy: false,
         update_automatic: false,
         update_result: crate::update_check::ResultKind::NotChecked,
