@@ -1,7 +1,7 @@
 use std::{cell::Cell, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
-    System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, SystemInformation::GetLocalTime},
+    System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, SystemInformation::{GetLocalTime, GetSystemTime}},
     UI::{Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -45,6 +45,16 @@ pub fn font(name: &str, points: i32) -> HFONT {
     unsafe {
         CreateFontW(-(points * SCALE.get() as i32 / 72), 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as _,
             OUT_DEFAULT_PRECIS as _, CLIP_DEFAULT_PRECIS as _, CLEARTYPE_QUALITY as _, 0, wide(name).as_ptr())
+    }
+}
+
+/// A copy of a font without the colored edges that only suit a background we know.
+pub fn plain(font: HFONT) -> HFONT {
+    unsafe {
+        let mut f: LOGFONTW = std::mem::zeroed();
+        GetObjectW(font, size_of::<LOGFONTW>() as i32, (&raw mut f).cast());
+        f.lfQuality = ANTIALIASED_QUALITY as _;
+        CreateFontIndirectW(&f)
     }
 }
 
@@ -113,9 +123,11 @@ pub fn centred(w: i32, h: i32) -> [i32; 4] {
 
 pub fn now() -> crate::idle::Now {
     unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        crate::idle::Now { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, hour: t.wHour as u32, minute: t.wMinute as u32, second: t.wSecond as u32 }
+        let (mut here, mut utc) = std::mem::zeroed();
+        GetSystemTime(&mut utc);
+        GetLocalTime(&mut here);
+        let now = |t: SYSTEMTIME| crate::idle::Now { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, hour: t.wHour as u32, minute: t.wMinute as u32, second: t.wSecond as u32, ahead: 0 };
+        now(here).local(now(utc))
     }
 }
 

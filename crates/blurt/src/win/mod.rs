@@ -315,9 +315,13 @@ fn apply_config() {
     }
     layout();
 }
+/// Only the text shows. Not while there is a message or question.
+fn text_only() -> bool { !ACTIVE.get() && app(|a| a.cfg.text_only && a.flash.is_none() && a.questions.is_empty()) }
 fn opacity() {
-    let c = app(|a| if ACTIVE.get() { a.cfg.opacity } else { a.cfg.idle_opacity });
-    unsafe { SetLayeredWindowAttributes(BAR.get(), 0, (c as u32 * 255 / 100) as u8, LWA_ALPHA); }
+    let (c, back) = app(|a| (if ACTIVE.get() { a.cfg.opacity } else { a.cfg.idle_opacity }, a.cfg.background));
+    // Windows leaves out every pixel of this color, and clicks there go to what is behind.
+    let how = if text_only() { LWA_ALPHA | LWA_COLORKEY } else { LWA_ALPHA };
+    unsafe { SetLayeredWindowAttributes(BAR.get(), bgr(back), (c as u32 * 255 / 100) as u8, how); }
 }
 fn line_height() -> i32 {
     unsafe {
@@ -343,6 +347,8 @@ fn layout() {
         if r.bottom - r.top != h { SetWindowPos(BAR.get(), null_mut(), 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
         InvalidateRect(BAR.get(), null(), 0);
     }
+    // A message or question may have come or gone.
+    opacity();
 }
 /// What the line below the bar says, if it is there: a message, or else what the word is for.
 fn note() -> Option<String> {
@@ -765,11 +771,15 @@ fn paint() {
         let (cfg, cpu, message) = app(|a| (a.cfg.clone(), a.cpu, a.flash.is_some()));
         let (note, prompt, room) = (note(), prompt(), prompt_width());
         FillRect(dc, &r, BRUSH.get());
-        let accent = CreateSolidBrush(bgr(cfg.accent));
-        FillRect(dc, &RECT { right: px(STRIPE), ..r }, accent);
-        DeleteObject(accent);
+        let bare = text_only();
+        if !bare {
+            let accent = CreateSolidBrush(bgr(cfg.accent));
+            FillRect(dc, &RECT { right: px(STRIPE), ..r }, accent);
+            DeleteObject(accent);
+        }
         SetBkMode(dc, TRANSPARENT as _);
-        let old = SelectObject(dc, FONT.get());
+        let font = if bare { plain(FONT.get()) } else { FONT.get() };
+        let old = SelectObject(dc, font);
         let line = line_height();
         let draw = |s: &str, left: i32, top: i32, right: i32, color: u32| {
             SetTextColor(dc, bgr(color));
@@ -785,6 +795,7 @@ fn paint() {
         }
         if let Some(s) = note { draw(&s, left, line + px(10), right, if message { cfg.accent } else { cfg.text }) }
         SelectObject(dc, old);
+        if bare { DeleteObject(font); }
         EndPaint(bar, &ps);
     }
 }

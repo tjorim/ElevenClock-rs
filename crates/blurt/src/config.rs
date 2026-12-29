@@ -19,6 +19,8 @@ pub struct Config {
     pub opacity: u8,
     pub idle_opacity: u8,
     pub idle: String,
+    /// No background and stripe between commands.
+    pub text_only: bool,
     pub auto_hide: bool,
     pub stay_on_top: bool,
     pub locked: bool,
@@ -33,7 +35,7 @@ impl Default for Config {
         Config {
             hotkey: "Win+Q".into(), jot: true, jot_hotkey: "Win+J".into(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: "{time}   {date}   cpu {cpu}   mem {mem}".into(),
-            auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false,
+            text_only: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false,
             web_extensions: endings.split(',').map(str::to_owned).collect(), suggest: Sources::ALL,
         }
     }
@@ -62,6 +64,7 @@ impl Config {
             "opacity" => self.opacity = v.parse().unwrap_or(self.opacity),
             "idle_opacity" => self.idle_opacity = v.parse().unwrap_or(self.idle_opacity),
             "idle" => self.idle = v.into(),
+            "text_only" => self.text_only = on(),
             "auto_hide" => self.auto_hide = on(),
             "stay_on_top" => self.stay_on_top = on(),
             "locked" => self.locked = on(),

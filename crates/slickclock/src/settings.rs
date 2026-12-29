@@ -68,6 +68,7 @@ const IMPORT: u16 = 125;
 const EXPORT: u16 = 126;
 const BROWSE: u16 = 127;
 const ALL_HELP: u16 = 128;
+const TEXT_ONLY: u16 = 129;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -375,9 +376,16 @@ impl State {
             Row::Heading("Between commands".into()),
             switch(set(STAY, "Show the time and CPU", "When off, the bar is hidden until you press its hotkey.", Some('s')), !o.auto_hide),
             text(
-                set(IDLE, "What it shows", "{time} {time12} {seconds} {date} {isodate} {week} {dayofyear} {days:MM/DD} {cpu} {mem} {battery} {host} {user}", Some('w')),
+                set(IDLE, "What it shows", "{time} {time:+5:30} {time12} {seconds} {date} {isodate} {week} {dayofyear} {days:MM/DD} {cpu} {mem} {battery} {host} {user}", Some('w')),
                 self.text("idle", &o.idle),
                 true,
+            ),
+            switch(
+                Setting {
+                    enabled: !o.auto_hide,
+                    ..set(TEXT_ONLY, "Only the text", "No background until you use the bar. Clicks beside the letters go to what is behind.", Some('n'))
+                },
+                o.text_only,
             ),
             Row::Heading("Place".into()),
             switch(set(TOP, "Stay on top", "Above other windows.", Some('t')), o.stay_on_top),
@@ -654,6 +662,7 @@ impl State {
                 STAY => ("auto_hide", flag(!on)),
                 TOP => ("stay_on_top", flag(on)),
                 LOCKED => ("locked", flag(on)),
+                TEXT_ONLY => ("text_only", flag(on)),
                 POINTER => ("chase_cursor", flag(on)),
                 JOT => ("jot", flag(on)),
                 HISTORY => ("suggest", sources(Sources { history: on, ..o.suggest })),
@@ -770,6 +779,7 @@ fn values(o: &Config) -> Vec<(&'static str, String)> {
         ("opacity", o.opacity.to_string()),
         ("idle_opacity", o.idle_opacity.to_string()),
         ("idle", o.idle.clone()),
+        ("text_only", flag(o.text_only)),
         ("auto_hide", flag(o.auto_hide)),
         ("stay_on_top", flag(o.stay_on_top)),
         ("locked", flag(o.locked)),

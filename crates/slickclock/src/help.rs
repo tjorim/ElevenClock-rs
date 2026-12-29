@@ -10,7 +10,7 @@ const fn topic(title: &'static str, facts: &'static [(&'static str, &'static str
     Topic { title, facts }
 }
 
-pub const TOPICS: [Topic; 17] = [
+pub const TOPICS: [Topic; 18] = [
     topic(
         "Start here",
         &[
@@ -69,6 +69,21 @@ pub const TOPICS: [Topic; 17] = [
             ("", "Type a word in the command bar and press Enter. A word can open a program, a folder, a file or a web page."),
             ("", "Anything that is not one of your words is tried as a web address or a program."),
             ("", "Some words need input, such as what to search for. Type it after the word, or press Enter and the bar asks for it."),
+        ],
+    ),
+    topic(
+        "Between commands",
+        &[
+            ("", "The bar can show these while you are not using it. Put them in What it shows, with any text around them."),
+            ("{time} {time12}", "The time, as 15:04 or 3:04 pm. {seconds} is separate."),
+            ("{time:+5:30}", "The time somewhere else, by how far it is ahead of UTC (+) or behind it (-). Also for {time12}, {date} and {isodate}."),
+            ("", "Such a time does not follow summer time. Change the number when the clocks change there."),
+            ("{date} {isodate}", "The date, as Tue 29 Dec or 2026-12-29."),
+            ("{week} {dayofyear}", "The number of the week and of the day in the year."),
+            ("{days:12/25}", "Days until that date, month first. With a year, such as {days:2026/12/25}, it can also be in the past."),
+            ("{cpu} {mem} {battery}", "How busy the processor is, how full the memory is, and the battery."),
+            ("{host} {user}", "The name of this computer and of your account."),
+            ("Only the text", "Leaves out the background and the stripe. To move the bar, press its hotkey first."),
         ],
     ),
     topic(
@@ -236,6 +251,14 @@ mod tests {
             assert!(names.contains(&name), "{name}");
         }
         assert_eq!(names.len(), blurt::engine::BUILTINS.len());
+    }
+
+    #[test]
+    fn every_field_of_the_bar_is_explained() {
+        let text: String = TOPICS.iter().find(|t| t.title == "Between commands").unwrap().facts.iter().map(|(name, what)| format!("{name} {what} ")).collect();
+        for field in ["time", "time12", "seconds", "date", "isodate", "week", "dayofyear", "days:12/25", "cpu", "mem", "battery", "host", "user"] {
+            assert!(text.contains(&format!("{{{field}}}")), "{field}");
+        }
     }
 
     #[test]
