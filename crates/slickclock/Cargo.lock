@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "blurt"
 version = "0.2.0"
-source = "git+ssh://git@github.com/tjorim/blurt.git?rev=b73b16f8202ee3848c0687b8f8c4a60edd8e05cc#b73b16f8202ee3848c0687b8f8c4a60edd8e05cc"
+source = "git+ssh://git@github.com/tjorim/blurt.git?rev=0a4289e6856b99d82553e9e2723870b6e8055b5e#0a4289e6856b99d82553e9e2723870b6e8055b5e"
 dependencies = [
  "embed-manifest",
  "windows-sys",
@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "clock-core"
 version = "0.6.0"
-source = "git+https://github.com/tjorim/ElevenClock-rs.git?rev=debb24f89a88de52d002e143aad6535acbfa041d#debb24f89a88de52d002e143aad6535acbfa041d"
+source = "git+https://github.com/tjorim/ElevenClock-rs.git?rev=5f8e4a84fd7cea9186731e167a32dd5c5f802e74#5f8e4a84fd7cea9186731e167a32dd5c5f802e74"
 dependencies = [
  "time",
 ]
@@ -22,7 +22,7 @@ dependencies = [
 [[package]]
 name = "clock-windows"
 version = "0.6.0"
-source = "git+https://github.com/tjorim/ElevenClock-rs.git?rev=debb24f89a88de52d002e143aad6535acbfa041d#debb24f89a88de52d002e143aad6535acbfa041d"
+source = "git+https://github.com/tjorim/ElevenClock-rs.git?rev=5f8e4a84fd7cea9186731e167a32dd5c5f802e74#5f8e4a84fd7cea9186731e167a32dd5c5f802e74"
 dependencies = [
  "clock-core",
  "libc",
