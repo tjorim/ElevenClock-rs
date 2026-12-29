@@ -718,6 +718,8 @@ fn chime() {
     if CHIMING.with_borrow_mut(|c| c.1.due(now, u32::from(local.wMinute), c.0)) {
         // SAFETY: plays the sound the person chose in Windows for this, and returns at once.
         unsafe { MessageBeep(MB_ICONASTERISK) };
+        // The bar shows it too, so a muted computer still has the hour.
+        bar::chime();
     }
 }
 

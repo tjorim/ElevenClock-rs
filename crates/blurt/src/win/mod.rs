@@ -13,7 +13,8 @@ pub use util::set_clipboard;
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
     System::{
-        DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*,
+        DataExchange::{AddClipboardFormatListener, GetClipboardOwner, RemoveClipboardFormatListener, COPYDATASTRUCT},
+        Environment::GetCommandLineW, Ole::*,
         LibraryLoader::GetModuleHandleW,
         Threading::{CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
     },
@@ -35,6 +36,8 @@ struct App {
     broken: Option<(Word, String)>,
     /// A message under the bar, and when to take it down.
     flash: Option<(String, Instant)>,
+    /// Until when the stripe and background stay highlighted.
+    glow: Option<Instant>,
     /// Words that need input, who to run them as, and their line in the history. The bar asks for
     /// the first one.
     questions: VecDeque<(Word, RunAs, Option<String>)>,
@@ -63,6 +66,8 @@ thread_local! {
     static HOOK_NOTES: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
     /// The key the hook took and that is still down, so that holding it does not repeat.
     static HELD: Cell<u32> = const { Cell::new(0) };
+    /// The clipboard text last seen, so that a format-only update does not flash.
+    static CLIP: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
@@ -80,6 +85,7 @@ const RELOAD: u32 = WM_APP + 4;
 const MOVE_NOTES: u32 = WM_APP + 5;
 const BROKEN: u32 = WM_APP + 6;
 const CLEAR_HISTORY: u32 = WM_APP + 7;
+const CHIME: u32 = WM_APP + 8;
 /// The bar's window class, for programs that need to find it.
 pub const BAR_CLASS: &str = "BlurtBar";
 /// Marks a WM_COPYDATA message as a command line from another thread.
@@ -87,6 +93,9 @@ const LINE: usize = 0x424C_5254;
 const TICK: usize = 1;
 const QUEUE: usize = 2;
 const STRIPE: i32 = 9;
+const PULSE: usize = 5;
+/// How long the bar stays highlighted after the chime or a clipboard change.
+const PULSE_MS: u32 = 700;
 
 /// Whatever follows the program name, quotes and all.
 pub fn command_line() -> String {
@@ -277,6 +286,13 @@ pub fn move_notes(owner: HWND, usual: bool) {
     if !bar.is_null() { unsafe { PostMessageW(bar, MOVE_NOTES, usual as usize, owner as isize); } }
 }
 
+/// Have the open bar show that the hourly chime sounded. False if there is none.
+pub fn chime() -> bool {
+    let bar = other_bar();
+    if bar.is_null() { return false }
+    unsafe { PostMessageW(bar, CHIME, 0, 0) != 0 }
+}
+
 /// Forget what was typed. The open bar, if there is one, holds the history in memory and has to drop it too.
 pub fn clear_history() -> std::io::Result<()> {
     store().save_history("")?;
@@ -339,6 +355,8 @@ fn session() -> End {
         restore_place(at);
         apply_config();
         drop::accept(bar, false);
+        AddClipboardFormatListener(bar);
+        CLIP.with_borrow_mut(|c| *c = clipboard());
         SetTimer(bar, TICK, 1000, None);
         exec::refresh_ip();
         // A message shows it by itself.
@@ -425,8 +443,8 @@ fn apply_config() {
     }
     layout();
 }
-/// Only the text shows. Not while there is a message or question.
-fn text_only() -> bool { !ACTIVE.get() && app(|a| a.cfg.text_only && a.flash.is_none() && a.questions.is_empty()) }
+/// Only the text shows. Not while there is a message, question, or highlight.
+fn text_only() -> bool { !ACTIVE.get() && app(|a| a.cfg.text_only && a.flash.is_none() && a.questions.is_empty() && a.glow.is_none()) }
 fn opacity() {
     let (c, back) = app(|a| (if ACTIVE.get() { a.cfg.opacity } else { a.cfg.idle_opacity }, a.cfg.background));
     // Windows leaves out every pixel of this color, and clicks there go to what is behind.
@@ -488,12 +506,56 @@ fn prompt_width() -> i32 {
 }
 fn asking() -> bool { app(|a| !a.questions.is_empty()) }
 
-fn flash(s: &str) {
-    app(|a| a.flash = Some((s.to_owned(), Instant::now() + Duration::from_secs(5))));
+fn flash(s: &str) { flash_for(s, Duration::from_secs(5)) }
+fn flash_for(s: &str, how_long: Duration) {
+    app(|a| a.flash = Some((s.to_owned(), Instant::now() + how_long)));
     unsafe { ShowWindow(BAR.get(), SW_SHOWNOACTIVATE); }
     layout();
 }
 fn unflash() { if app(|a| a.flash.take().is_some()) { layout() } }
+
+/// Mix two `0xRRGGBB` colors, half each.
+fn mix(a: u32, b: u32) -> u32 {
+    let c = |s: u32| (((a >> s) & 0xFF) + ((b >> s) & 0xFF)) / 2;
+    c(16) << 16 | c(8) << 8 | c(0)
+}
+/// Highlight the stripe and background, without taking the keyboard.
+fn pulse() {
+    app(|a| a.glow = Some(Instant::now() + Duration::from_millis(PULSE_MS.into())));
+    unsafe { SetTimer(BAR.get(), PULSE, PULSE_MS, None); }
+    layout();
+}
+fn unpulse() {
+    if app(|a| a.glow.take().is_some()) {
+        unsafe { KillTimer(BAR.get(), PULSE); }
+        layout();
+    }
+}
+/// The hourly chime: always a highlight, and a short message when the bar is idle.
+fn heard_chime() {
+    pulse();
+    if !ACTIVE.get() && app(|a| a.flash.is_none() && a.questions.is_empty()) {
+        flash_for("Hourly chime", Duration::from_secs(2));
+    }
+}
+/// Whether this program put the current clipboard there.
+fn our_clipboard() -> bool {
+    unsafe {
+        let owner = GetClipboardOwner();
+        if owner.is_null() { return false }
+        let mut pid = 0;
+        GetWindowThreadProcessId(owner, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+/// Flash when someone else changed the clipboard text, and the bar is idle and showing.
+fn clipboard_changed() {
+    let now = clipboard();
+    let before = CLIP.with_borrow_mut(|c| std::mem::replace(c, now.clone()));
+    if now == before || ACTIVE.get() || our_clipboard() { return }
+    if unsafe { IsWindowVisible(BAR.get()) } == 0 { return }
+    pulse();
+}
 
 /// Make the font and the height for a screen with this scaling.
 fn fit(dpi: u32) {
@@ -1032,9 +1094,11 @@ fn paint() {
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(bar, &mut r);
         let n = now();
-        let (cfg, cpu, message) = app(|a| (a.cfg.clone(), a.cpu, a.flash.is_some()));
+        let (cfg, cpu, message, glowing) = app(|a| (a.cfg.clone(), a.cpu, a.flash.is_some(), a.glow.is_some()));
         let (note, prompt, room) = (note(), prompt(), prompt_width());
-        FillRect(dc, &r, BRUSH.get());
+        let back = if glowing { CreateSolidBrush(bgr(mix(cfg.background, cfg.accent))) } else { BRUSH.get() };
+        FillRect(dc, &r, back);
+        if glowing { DeleteObject(back); }
         let bare = text_only();
         if !bare {
             let accent = CreateSolidBrush(bgr(cfg.accent));
@@ -1088,6 +1152,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         MOVE_NOTES => move_notes_now(l as HWND, w == 1),
         BROKEN => offer_fix(),
         CLEAR_HISTORY => { app(|a| a.history.clear()); save_history(); }
+        CHIME => heard_chime(),
+        WM_CLIPBOARDUPDATE => clipboard_changed(),
         WM_COPYDATA => {
             let d = &*(l as *const COPYDATASTRUCT);
             if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 { return 0 }
@@ -1100,15 +1166,21 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_RBUTTONUP | WM_NCRBUTTONUP | WM_CONTEXTMENU => main_menu(),
         WM_KEYDOWN if w as u16 == VK_APPS || w as u16 == VK_F10 && down(VK_SHIFT) => main_menu(),
         WM_TIMER if w == QUEUE => pump(),
+        WM_TIMER if w == PULSE => unpulse(),
         WM_TIMER => {
             let mut last = app(|a| a.cpu_last);
             let busy = exec::cpu(&mut last);
             exec::refresh_ip();
-            let over = app(|a| { a.cpu_last = last; a.cpu = busy; a.flash.as_ref().is_some_and(|f| f.1 <= Instant::now()) });
+            let (over, pulse_over) = app(|a| {
+                a.cpu_last = last;
+                a.cpu = busy;
+                (a.flash.as_ref().is_some_and(|f| f.1 <= Instant::now()), a.glow.is_some_and(|t| t <= Instant::now()))
+            });
             if over {
                 unflash();
                 if !ACTIVE.get() && app(|a| a.cfg.auto_hide && a.questions.is_empty()) { ShowWindow(h, SW_HIDE); }
             }
+            if pulse_over { unpulse(); }
             if app(|a| a.cfg.stay_on_top) { above_taskbar() }
             if !ACTIVE.get() { InvalidateRect(h, null(), 0); }
         }
@@ -1142,7 +1214,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         // Alt+F4 puts the bar away; `quit` closes the program.
         WM_SYSCOMMAND if w & 0xFFF0 == SC_CLOSE as usize => dismiss(),
         WM_CLOSE => builtin(Builtin::Quit),
-        WM_DESTROY => { watch_keys(false); RevokeDragDrop(h); PostQuitMessage(0) }
+        WM_DESTROY => { RemoveClipboardFormatListener(h); watch_keys(false); RevokeDragDrop(h); PostQuitMessage(0) }
         WM_SETTINGCHANGE => {
             // Compare up to the first difference, so that a shorter name is never read past its end.
             if l != 0 && wide("Environment").iter().enumerate().all(|(i, c)| *(l as *const u16).add(i) == *c) { exec::refresh_environment() }
