@@ -3,7 +3,7 @@ members = ["crates/blurt"]
 
 [package]
 name = "slickclock"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "A taskbar clock and a command bar in one Windows program"
 publish = false
@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 blurt = { path = "crates/blurt" }
 # Pinned to an exact commit. To take a newer one, change `rev`.
-clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "38c14df34fb9632329abc3296f81600220df9f59" }
+clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "e282be19452f186ee8418afb330b22e4b9959c8d" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
