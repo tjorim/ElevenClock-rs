@@ -506,6 +506,11 @@ impl Container for FakeContainer {
                             message: String::new(),
                         },
                         Row::Buttons(vec![of(10, "Delete", Some('d'), true)]),
+                        Row::Facts(vec![
+                            (String::new(), "What a word can hold.".into()),
+                            ("$W$".into(), "What was typed after it.".into()),
+                            ("$C$".into(), "The clipboard.".into()),
+                        ]),
                     ],
                 )
             },
@@ -1147,6 +1152,36 @@ fn a_list_shows_beside_what_is_selected_in_it_and_keeps_its_own_place() {
     w.view.focus = Id::Entry(103);
     w.view.settle(&scene);
     assert_eq!(w.view.focus, Id::Nav(Page::Container(2)));
+}
+
+#[test]
+fn facts_line_up_beside_their_names_and_are_only_text() {
+    let mut w = contained();
+    w.show(Page::Container(2));
+    let place = |w: &mut Window, text: &str| {
+        let scene = w.scene();
+        let of = scene.widgets.iter().find(|of| of.text == text).unwrap();
+        assert!(!of.focusable() && !of.clickable() && of.access.is_none());
+        of.rect
+    };
+    w.size = (1200, 900);
+    let (name, what) = (
+        place(&mut w, "$W$"),
+        place(&mut w, "What was typed after it."),
+    );
+    assert!(what.left >= name.right && what.top < name.bottom && name.top < what.bottom);
+    let (next, other) = (place(&mut w, "$C$"), place(&mut w, "The clipboard."));
+    assert_eq!((next.left, other.left), (name.left, what.left));
+    assert!(next.top >= name.bottom.max(what.bottom));
+    assert!(place(&mut w, "What a word can hold.").bottom <= name.top);
+    // Too narrow for two columns: each explanation is below its name.
+    w.size = (780, 640);
+    let (name, what) = (
+        place(&mut w, "$W$"),
+        place(&mut w, "What was typed after it."),
+    );
+    assert_eq!(name.left, what.left);
+    assert!(what.top >= name.bottom);
 }
 
 #[test]
@@ -1799,6 +1834,12 @@ fn crowded(data: &mut PageData) {
             for row in &mut page.rows {
                 match row {
                     Row::Heading(_) | Row::Buttons(_) => {}
+                    Row::Facts(all) => {
+                        for (name, what) in all.iter_mut().skip(1) {
+                            *name = LONG.into();
+                            *what = message();
+                        }
+                    }
                     Row::Switch { of, .. } | Row::Button { of, .. } | Row::Color { of, .. } => {
                         of.hint = message();
                     }
