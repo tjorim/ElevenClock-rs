@@ -1541,6 +1541,12 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     /// Show `page`, with the keyboard on it in the page list.
+    /// Ask in the name of the program that people started.
+    fn confirm(&self, owner: HWND, question: &str) -> bool {
+        let title = self.session.named("ElevenClock-rs");
+        dialogs::confirm(owner, &title, &self.session.named(question))
+    }
+
     pub fn show_page(&mut self, host: &mut dyn Host, page: Page, at: Option<Id>) {
         self.pull_edits(host);
         self.session.enter(host, page);
@@ -1764,7 +1770,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     }
                 }
                 Effect::ConfirmRecovery { close } => {
-                    let yes = dialogs::confirm(hwnd, RECOVERY_QUESTION);
+                    let yes = self.confirm(hwnd, RECOVERY_QUESTION);
                     let Some(view) = with_surface(|s| s.view.clone()) else {
                         continue;
                     };
@@ -1772,7 +1778,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.apply(host, effects);
                 }
                 Effect::ConfirmDelete(name) => {
-                    if dialogs::confirm(hwnd, &delete_question(&name)) {
+                    if self.confirm(hwnd, &delete_question(&name)) {
                         self.session.delete(host, &name);
                         self.refresh(host, false, true);
                     }

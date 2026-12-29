@@ -12,7 +12,6 @@ use super::{
 use crate::{
     calendar::themes::{self, OpeningTheme, Scan, ThemeError},
     container::{Change, Container, ContainerPage, Row},
-    managed,
     preferences_store::PreferencesStore,
     render::scale_dip,
     runtime::{Diagnostics, Reason},
@@ -190,7 +189,9 @@ struct Shown {
 
 /// What the program that contains the clock last said.
 struct Program {
-    name: String,
+    it: support::Program,
+    problem_url: String,
+    opens_calendar: bool,
     pages: Vec<ContainerPage>,
     clock_switch: Option<Row>,
 }
@@ -320,7 +321,12 @@ impl<S: PreferencesStore> Session<S> {
 
     fn read_container(&mut self, host: &mut dyn Host) {
         self.container = host.container().map(|container| Program {
-            name: container.name(),
+            it: support::Program {
+                name: container.name(),
+                version: container.version(),
+            },
+            problem_url: container.problem_url(),
+            opens_calendar: container.opens_calendar(),
             pages: container.pages(),
             clock_switch: container.clock_switch(),
         });
@@ -338,9 +344,9 @@ impl<S: PreferencesStore> Session<S> {
     }
 
     /// `text` with the name of the program people started.
-    fn named(&self, text: &str) -> String {
+    pub fn named(&self, text: &str) -> String {
         match &self.container {
-            Some(program) => text.replace("ElevenClock-rs", &program.name),
+            Some(program) => program.it.say(text),
             None => text.to_owned(),
         }
     }
@@ -1170,8 +1176,11 @@ impl<S: PreferencesStore> Session<S> {
                 }
             }
             Id::Problem => {
-                let opened = host.open(Open::ProblemForm);
-                self.support_feedback = problem_form_status(opened).into();
+                let opened = host.open(match &self.container {
+                    Some(program) => Open::Website(program.problem_url.clone()),
+                    None => Open::ProblemForm,
+                });
+                self.support_feedback = self.named(problem_form_status(opened));
             }
             Id::LogFolder => {
                 let opened = host.open(Open::LogFolder);
@@ -1489,7 +1498,7 @@ impl<S: PreferencesStore> Session<S> {
             banner,
             content,
             container: self.container.as_ref().map(|program| ContainerData {
-                name: program.name.clone(),
+                name: program.it.name.clone(),
                 clock_switch: program.clock_switch.clone(),
                 pages: program
                     .pages
@@ -1609,7 +1618,7 @@ impl<S: PreferencesStore> Session<S> {
         CalendarData {
             click: label_of(&CLICKS, &draft.click),
             launch: draft.path_applies(),
-            calendar: draft.calendar_applies(),
+            calendar: self.calendar_applies(),
             path: draft.click_path.clone(),
             path_message: self.problems.click_path.clone().unwrap_or_default(),
             view: label_of(&VIEWS, &options.view),
@@ -1647,10 +1656,8 @@ impl<S: PreferencesStore> Session<S> {
             report: shown.map_or_else(String::new, |s| s.report.clone()),
             restart: shown.is_some_and(|s| s.diagnostics.discovery_disabled),
             feedback: self.support_feedback.clone(),
-            version: format!(
-                "ElevenClock-rs {}",
-                managed::version_text(&self.environment.app_version, managed)
-            ),
+            version: self.named(&format!("ElevenClock-rs {}", self.environment.version())),
+            restart_label: self.named("Restart ElevenClock-rs"),
             managed,
             updates: self.environment.update_access(),
             checking: host.checking_for_updates(),
@@ -1700,6 +1707,15 @@ impl<S: PreferencesStore> Session<S> {
         }
     }
 
+    /// Whether anything opens the ElevenClock calendar.
+    fn calendar_applies(&self) -> bool {
+        self.controller.draft().calendar_applies()
+            || self
+                .container
+                .as_ref()
+                .is_some_and(|program| program.opens_calendar)
+    }
+
     /// The ElevenClock calendar as the draft would open it.
     fn picture(
         &self,
@@ -1707,7 +1723,7 @@ impl<S: PreferencesStore> Session<S> {
         system: SystemAppearance,
     ) -> Option<Box<CalendarPicture>> {
         let draft = self.controller.draft();
-        if self.page != Page::Calendar || !draft.calendar_applies() {
+        if self.page != Page::Calendar || !self.calendar_applies() {
             return None;
         }
         let format = self.shown.as_ref()?.clock.format.clone();

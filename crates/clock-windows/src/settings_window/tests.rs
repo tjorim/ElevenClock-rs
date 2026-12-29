@@ -397,6 +397,15 @@ impl Container for FakeContainer {
     fn name(&self) -> String {
         "Desk".into()
     }
+    fn version(&self) -> String {
+        "7.8.9".into()
+    }
+    fn problem_url(&self) -> String {
+        "https://example.org/desk".into()
+    }
+    fn opens_calendar(&self) -> bool {
+        true
+    }
     fn startup_value(&self) -> String {
         "Desk".into()
     }
@@ -994,6 +1003,28 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
         panic!("not General")
     };
     assert!(!general.startup.text.contains("ElevenClock"));
+
+    w.host.environment.program = Some(crate::support::Program {
+        name: "Desk".into(),
+        version: "7.8.9".into(),
+    });
+    w.show(Page::Support);
+    let Content::Support(support) = w.data().content else {
+        panic!("not Support")
+    };
+    assert_eq!(support.version, "Desk 7.8.9");
+    assert!(support.status.starts_with("Desk version 7.8.9"));
+    w.click(Id::Problem);
+    assert_eq!(
+        w.host.asked.last().unwrap(),
+        "open Website(\"https://example.org/desk\")"
+    );
+
+    // The program opens the calendar itself, so its settings are never idle.
+    w.show(Page::Calendar);
+    assert!(w.scene().widget(Id::View).unwrap().enabled);
+    w.click(Id::WeekNumbers);
+    assert!(w.data().can_apply);
 }
 
 #[test]

@@ -109,7 +109,10 @@ impl Side {
         let facts = self.facts.get_or_insert_with(support::detect_environment);
         Environment {
             managed: self.managed,
-            contained: self.container.is_some(),
+            program: self.container.as_ref().map(|container| support::Program {
+                name: container.name(),
+                version: container.version(),
+            }),
             update_policy: self.update_policy,
             update_automatic: self.update_automatic,
             update_result: self.update_result.unwrap_or(facts.update_result),
