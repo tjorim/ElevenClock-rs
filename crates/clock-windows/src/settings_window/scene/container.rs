@@ -19,7 +19,8 @@ pub(super) fn page<'a>(
     for (at, item) in (0..).zip(rows) {
         let added = b.widgets.len();
         match item {
-            Row::Heading(text) => heading(b, at, x, &mut y, width, text),
+            // The Clock page has two headings of its own above a program's rows.
+            Row::Heading(text) => heading(b, at + 2, x, &mut y, width, text),
             Row::Switch { of, on } => switch_row(
                 b,
                 (x, &mut y, width),
