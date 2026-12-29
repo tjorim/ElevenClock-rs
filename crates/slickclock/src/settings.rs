@@ -14,7 +14,7 @@ use blurt::{
     words::{Show, Word},
 };
 use clock_windows::{
-    container::{Change, Container, ContainerPage, Row, Setting},
+    container::{Change, Container, ContainerPage, List, Row, Setting},
     settings_window::scene::Icon,
     theme::Rgb,
 };
@@ -65,10 +65,10 @@ const NEW: u16 = 124;
 const IMPORT: u16 = 125;
 const EXPORT: u16 = 126;
 const BROWSE: u16 = 127;
-/// The first word in the list. The others follow.
+/// The first of the words. The others follow, in the order of the file.
 const ITEM: u16 = 1000;
 /// More than this is quicker to find by typing, and slow to draw.
-const MOST: usize = 60;
+const MOST: usize = 1000;
 
 /// Where the Words page is among ours.
 const WORDS_PAGE: u8 = 1;
@@ -107,8 +107,10 @@ struct State {
     /// When the words file was last written, as of the last time it was read.
     stamp: Option<SystemTime>,
     draft: Draft,
-    /// Whether the Words page shows that word. Otherwise it shows the list.
-    editing: bool,
+    /// That word is a new one, which may still be empty.
+    new: bool,
+    /// Whether that word shows in a window too narrow for the list as well.
+    open: bool,
     /// What to look for in the list.
     find: String,
     /// Why the last change could not be saved.
@@ -143,7 +145,7 @@ pub fn all_words() -> Place {
 pub fn new_word(word: Word) -> Place {
     with(|s| {
         s.flush();
-        s.edit(Draft::new(word))
+        s.add(Draft::new(word))
     })
 }
 
@@ -162,7 +164,14 @@ pub fn delete() {
         match result {
             // Not there any more, which is what was asked for.
             Err(e) if e.kind() != io::ErrorKind::NotFound => s.trouble = format!("The word could not be removed. {e}"),
-            _ => s.draft = Draft::default(),
+            _ => {
+                // On to the one after it in the list, or else the one before.
+                let listed = matching(&s.words, &s.find);
+                let at = listed.iter().position(|i| s.selected() == Some(*i));
+                let next = at.and_then(|at| listed.get(at + 1).or_else(|| listed.get(at.checked_sub(1)?)));
+                s.draft = next.map_or_else(Draft::default, |i| Draft::of(s.words[*i].clone()));
+                (s.new, s.open) = (false, false);
+            }
         }
         s.read = None;
     });
@@ -171,14 +180,26 @@ pub fn delete() {
 impl State {
     fn all_words(&mut self) -> Place {
         self.flush();
-        self.editing = false;
+        self.open = false;
         self.find.clear();
         Place { page: WORDS_PAGE, field: FIND }
     }
 
-    fn edit(&mut self, draft: Draft) -> Place {
+    /// Where the word being changed is in `words`.
+    fn selected(&self) -> Option<usize> {
+        let old = self.draft.old()?;
+        self.words.iter().position(|w| w == old)
+    }
+
+    /// There is no word to show.
+    fn blank(&self) -> bool {
+        !self.new && self.draft.old().is_none() && self.draft.now == Word::default()
+    }
+
+    fn add(&mut self, draft: Draft) -> Place {
         self.draft = draft;
-        self.editing = true;
+        self.new = true;
+        self.open = true;
         Place { page: WORDS_PAGE, field: NAME }
     }
 
@@ -206,6 +227,11 @@ impl State {
             self.stamp = stamp;
             self.words = words;
             self.draft.check(&self.words);
+        }
+        if self.blank()
+            && let Some(first) = matching(&self.words, "").first()
+        {
+            self.draft = Draft::of(self.words[*first].clone());
         }
         if self.fonts.is_empty() {
             self.fonts = files::fonts();
@@ -258,9 +284,10 @@ impl State {
             if !self.trouble.is_empty() {
                 rows.insert(0, Row::Heading(self.trouble.clone()));
             }
-            ContainerPage { title: title.into(), icon: Icon::Program, rows }
+            ContainerPage { title: title.into(), icon: Icon::Program, list: None, rows }
         };
-        vec![page("Command bar", self.bar_page()), page("Words", if self.editing { self.word_page() } else { self.list_page() }), page("Notes", self.notes_page())]
+        let words = ContainerPage { list: Some(self.list()), ..page("Words", self.word_page()) };
+        vec![page("Command bar", self.bar_page()), words, page("Notes", self.notes_page())]
     }
 
     fn bar_page(&self) -> Vec<Row> {
@@ -309,47 +336,53 @@ impl State {
         ]
     }
 
-    fn list_page(&self) -> Vec<Row> {
+    fn list(&self) -> List {
         let bar = self.on.bar;
         let found = matching(&self.words, &self.find);
         let (n, all) = (found.len(), self.words.len());
-        let count = match n {
+        let note = match n {
+            // A narrow window has no other place for it.
+            _ if !self.trouble.is_empty() => self.trouble.clone(),
             0 if all == 0 => "No words yet".into(),
             0 => "No word matches".into(),
+            _ if n > MOST => format!("The first {MOST} of {n} words"),
             _ if n < all => format!("{n} of {all} words"),
             1 => "1 word".into(),
             _ => format!("{all} words"),
         };
-        let mut rows = vec![
-            text(set(FIND, "Find a word", "By its name, notes or what it opens.", Some('f')), self.find.clone(), true),
-            Row::Buttons(vec![
+        let entry = |at: usize| {
+            let w = &self.words[at];
+            // Notes say what a web address with codes in it is for.
+            Some(set(number(at)?, &w.name, if w.notes.is_empty() { &w.target } else { &w.notes }, None))
+        };
+        List {
+            search: set(FIND, "Find a word", "", Some('f')),
+            text: self.find.clone(),
+            buttons: vec![
                 set(NEW, "New word", "", Some('n')),
                 Setting { enabled: bar, ..set(IMPORT, "Import\u{2026}", "", Some('i')) },
                 Setting { enabled: bar, ..set(EXPORT, "Export\u{2026}", "", Some('e')) },
-            ]),
-            Row::Heading(count),
-        ];
-        rows.extend((ITEM..).zip(found.iter().take(MOST)).map(|(id, at)| {
-            let w = &self.words[*at];
-            // Notes say what a web address with codes in it is for.
-            Row::Item(set(id, &w.name, if w.notes.is_empty() { &w.target } else { &w.notes }, None))
-        }));
-        if n > MOST {
-            rows.push(Row::Heading(format!("And {} more. Type a few letters above to find them.", n - MOST)));
+            ],
+            note,
+            entries: found.into_iter().take(MOST).filter_map(entry).collect(),
+            selected: self.selected().and_then(number),
+            open: self.open,
+            back: set(ALL, "Back to all words", "", Some('w')),
         }
-        rows
     }
 
     fn word_page(&self) -> Vec<Row> {
+        if self.blank() {
+            return vec![Row::Heading("Choose New word to make your first one.".into())];
+        }
         let w = &self.draft.now;
         let saved = self.draft.old().is_some();
         let problem = self.draft.problem();
         let unfinished = w.target.trim().is_empty();
         let field = |id, title: &str, hint: &str, key, now: &str| text(set(id, title, hint, key), now.into(), true);
         vec![
-            Row::Buttons(vec![set(ALL, "Back to all words", "", Some('w'))]),
             Row::Text {
-                of: set(NAME, "Name", "What you type in the bar. Put commas between several names. Changes are saved as you type.", Some('n')),
+                of: set(NAME, "Name", "What you type in the bar. Put commas between several names. Changes are saved as you type.", Some('m')),
                 text: w.name.clone(),
                 wide: true,
                 message: if unfinished { String::new() } else { problem.clone() },
@@ -363,12 +396,12 @@ impl State {
             },
             Row::Buttons(vec![set(BROWSE, "Browse\u{2026}", "", Some('b'))]),
             field(PARAMS, "Parameters", "$W$ and $I$ ask for input. $W$ suits web addresses.", Some('p'), &w.params),
-            field(DIR, "Start in folder", "", Some('f'), &w.dir),
+            field(DIR, "Start in folder", "", Some('t'), &w.dir),
             field(NOTE, "Notes", "Shown in the list, and when the word asks for input.", Some('s'), &w.notes),
             choice(set(WINDOW, "Window", "", Some('d')), &[Show::Normal, Show::Minimized, Show::Maximized], &w.show, |s| format!("{s:?}")),
             switch(set(ADMIN, "Run as administrator", "", Some('u')), w.admin),
             Row::Buttons(vec![
-                Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('t')) },
+                Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('y')) },
                 Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
             ]),
         ]
@@ -488,11 +521,16 @@ impl State {
             Change::Press { id } => {
                 let name = self.draft.old().and_then(|w| w.aliases().next().map(str::to_owned));
                 return Some(match id {
-                    ALL => Ask::Go(self.all_words()),
-                    NEW => Ask::Go(self.edit(Draft::default())),
+                    ALL => {
+                        self.open = false;
+                        return None;
+                    }
+                    NEW => Ask::Go(self.add(Draft::default())),
                     ITEM.. => {
-                        let at = *matching(&self.words, &self.find).get(usize::from(id - ITEM))?;
-                        Ask::Go(self.edit(Draft::of(self.words[at].clone())))
+                        self.draft = Draft::of(self.words.get(usize::from(id - ITEM))?.clone());
+                        self.new = false;
+                        self.open = true;
+                        return None;
                     }
                     BROWSE => Ask::Browse,
                     TRY => Ask::Line(name?),
@@ -545,6 +583,11 @@ fn sources(s: Sources) -> String {
 }
 
 // ---- rows ----
+
+/// The row of the word at `at`.
+fn number(at: usize) -> Option<u16> {
+    u16::try_from(at).ok()?.checked_add(ITEM)
+}
 
 fn set(id: u16, title: &str, hint: &str, key: Option<char>) -> Setting {
     Setting { id, title: title.into(), hint: hint.into(), key, enabled: true }
@@ -705,14 +748,18 @@ mod tests {
 
     #[test]
     fn rows_have_their_own_numbers_and_letters() {
-        let mut s = state("", TWO);
-        let mut pages = s.pages();
-        s.editing = true;
-        pages.push(s.pages().swap_remove(WORDS_PAGE.into()));
+        let pages = state("", TWO).pages();
         let mut ids = vec![CLOCK];
         for page in pages {
             // The window's own: Reset, Cancel, Apply and Exit.
             let mut keys = vec!['r', 'c', 'a', 'x'];
+            for of in page.list.iter().flat_map(|l| [&l.search, &l.back].into_iter().chain(&l.buttons).chain(&l.entries)) {
+                assert!(!ids.contains(&of.id), "{}", of.id);
+                ids.push(of.id);
+                let Some(key) = of.key else { continue };
+                assert!(!keys.contains(&key) && of.title.to_lowercase().contains(key), "{key} in {}", of.title);
+                keys.push(key);
+            }
             for row in &page.rows {
                 for of in row.settings() {
                     assert!(!ids.contains(&of.id), "{}", of.id);
@@ -785,17 +832,25 @@ mod tests {
         let mut s = state("", TWO);
         let names = || FILE.with_borrow(|w| w.iter().map(|w| format!("{}={}", w.name, w.target)).collect::<Vec<_>>().join(" "));
         let name = Some(Ask::Go(Place { page: WORDS_PAGE, field: NAME }));
-        // They are listed by name, so this is `np`.
-        assert_eq!(s.changed(Change::Press { id: ITEM + 1 }), name);
+        // The first by name shows from the start.
+        let selected = |s: &State| (s.list().selected, field(s, NAME).0);
+        assert_eq!(selected(&s), (Some(ITEM + 1), "calc".into()));
+        assert_eq!(s.changed(Change::Press { id: ITEM }), None);
+        assert!(s.list().open);
         assert_eq!(field(&s, TARGET).0, "notepad.exe");
         typed(&mut s, NAME, "np,pad");
         // Leaving the word saves it first.
-        assert_eq!(s.changed(Change::Press { id: ALL }), Some(Ask::Go(Place { page: WORDS_PAGE, field: FIND })));
+        assert_eq!(s.changed(Change::Press { id: ALL }), None);
+        assert!(!s.list().open);
         assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe");
         again(&mut s);
-        assert!(matches!(find(&s, ITEM + 1), Row::Item(of) if of.title == "np,pad" && of.hint == "notepad.exe"));
+        assert_eq!(selected(&s), (Some(ITEM), "np,pad".into()));
+        let list = s.list().entries;
+        assert_eq!((list[1].title.as_str(), list[1].hint.as_str()), ("np,pad", "notepad.exe"));
         assert_eq!(s.changed(Change::Press { id: NEW }), name);
+        again(&mut s);
         assert_eq!(field(&s, NAME), (String::new(), String::new()));
+        assert_eq!(s.list().selected, None);
         typed(&mut s, NAME, "w");
         assert!(s.flush() && !field(&s, TARGET).1.is_empty() && field(&s, NAME).1.is_empty());
         typed(&mut s, TARGET, "wordpad");
@@ -814,29 +869,39 @@ mod tests {
 
     #[test]
     fn typing_narrows_the_list_and_a_long_one_is_cut_short() {
-        let many: String = (0..100).map(|i| format!("[w{i:02}]\nFilename=x{i}\n")).collect();
+        let many: String = (0..MOST + 100).map(|i| format!("[w{i:04}]\nFilename=x{i}\n")).collect();
         let mut s = state("", &many);
-        let listed = |s: &State| s.list_page().iter().filter(|r| matches!(r, Row::Item(_))).count();
-        assert_eq!(listed(&s), MOST);
-        assert!(matches!(s.list_page().last(), Some(Row::Heading(t)) if t.starts_with("And 40 more.")));
-        assert_eq!(s.changed(Change::Text { id: FIND, text: "W9".into() }), None);
-        assert_eq!(listed(&s), 10);
-        // What is chosen is what is shown.
-        s.changed(Change::Press { id: ITEM + 3 });
-        assert_eq!(field(&s, NAME).0, "w93");
+        assert_eq!((s.list().entries.len(), s.list().note.as_str()), (MOST, "The first 1000 of 1100 words"));
+        assert_eq!(s.changed(Change::Text { id: FIND, text: "W109".into() }), None);
+        assert_eq!((s.list().entries.len(), s.list().note.as_str()), (10, "10 of 1100 words"));
+        // What is chosen is what is shown, and stays when the list no longer has it.
+        s.changed(Change::Press { id: s.list().entries[3].id });
+        assert_eq!(field(&s, NAME).0, "w1093");
+        s.changed(Change::Text { id: FIND, text: "zz".into() });
+        assert_eq!((field(&s, NAME).0.as_str(), s.list().note.as_str()), ("w1093", "No word matches"));
         s.all_words();
-        assert_eq!((listed(&s), field(&s, FIND).0.as_str()), (MOST, ""));
+        assert_eq!((s.list().entries.len(), s.list().text.as_str()), (MOST, ""));
+    }
+
+    #[test]
+    fn no_words_and_the_first_one() {
+        let mut s = state("", "");
+        assert!(matches!(s.word_page().as_slice(), [Row::Heading(_)]));
+        s.changed(Change::Press { id: NEW });
+        again(&mut s);
+        assert_eq!(field(&s, NAME).0, "");
     }
 
     #[test]
     fn a_failure_is_shown_and_tried_again() {
         let mut s = state("", TWO);
         BROKEN.set(true);
-        s.changed(Change::Press { id: ITEM });
+        s.changed(Change::Press { id: ITEM + 1 });
         typed(&mut s, NAME, "sum");
         s.changed(Change::Switch { id: TOP, on: false });
         assert!(!s.flush());
         assert!(matches!(&s.pages()[1].rows[0], Row::Heading(t) if t.contains("Disk full")));
+        assert!(s.list().note.contains("Disk full"));
         BROKEN.set(false);
         assert!(s.flush());
         assert!(!files::options().unwrap().stay_on_top);

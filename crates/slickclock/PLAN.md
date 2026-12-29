@@ -38,6 +38,7 @@
 Blurt's own windows go, one round at a time. Blurt keeps them when it runs alone.
 
 - [x] Setup, new words and the word list are the Words page. `cal` opens the clock's calendar.
+- [x] The Words page has the list beside the selected word, as Blurt's own window does
 - [ ] A word that needs input asks in the bar itself, not in a window
 - [ ] Help is a page in Settings
 - [ ] Jot looks like Settings, light and dark. Its options are on the Notes page; the notes keep their own window.
