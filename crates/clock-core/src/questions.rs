@@ -40,15 +40,16 @@ pub enum DateStyle {
 /// How the clock shows the week.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WeekStyle {
-    #[default]
     Hidden,
     /// W42
     Number,
     /// 2642.2: year, week and day
+    #[default]
     IsoDate,
 }
 
-/// The answers. The default is a plain time and date, as Windows shows them.
+/// The answers. The default has the week, which the Windows clock cannot
+/// show, and is the preset "Time + ISO week date + date".
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Answers {
     pub time: TimeStyle,
@@ -91,7 +92,7 @@ impl DateStyle {
     }
 }
 impl WeekStyle {
-    pub const ALL: [Self; 3] = [Self::Hidden, Self::Number, Self::IsoDate];
+    pub const ALL: [Self; 3] = [Self::IsoDate, Self::Number, Self::Hidden];
     const fn code(self) -> &'static str {
         match self {
             Self::Hidden => "",
@@ -183,7 +184,13 @@ mod tests {
 
     #[test]
     fn each_part_has_a_line_of_its_own() {
-        let plain = Answers::default();
+        let first = Answers::default();
+        assert_eq!(first.format().unwrap(), PRESETS[3].format);
+        assert_eq!(shown(first), ["21:05", "2642.2", "13/10/2026"]);
+        let plain = Answers {
+            week: WeekStyle::Hidden,
+            ..first
+        };
         assert_eq!(shown(plain), ["21:05", "13/10/2026"]);
         let full = Answers {
             time: TimeStyle::Hours12,
