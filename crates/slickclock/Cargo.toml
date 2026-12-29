@@ -7,8 +7,8 @@ publish = false
 
 # Both are pinned to an exact commit. To take a newer one, change `rev` and run `cargo update`.
 [target.'cfg(windows)'.dependencies]
-blurt = { git = "ssh://git@github.com/tjorim/blurt.git", rev = "0a4289e6856b99d82553e9e2723870b6e8055b5e" }
-clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "5f8e4a84fd7cea9186731e167a32dd5c5f802e74" }
+blurt = { git = "ssh://git@github.com/tjorim/blurt.git", rev = "20cb8325cc61676b8c871ddfc110aac0bf60544f" }
+clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "a6b7d2bc80825a8f9aa7c248721aa6c5114c6f84" }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_DataExchange", "Win32_System_LibraryLoader",
     "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",

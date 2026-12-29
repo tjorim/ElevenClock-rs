@@ -14,13 +14,19 @@ Its tray icon has one menu for both, with a switch for each:
 
 A switch works at once and is remembered. A feature that is off is not running.
 
-**Early days:** each part still has its own settings, under its own name. It has only been tried under Wine,
-where the taskbar clock cannot be seen. See [PLAN.md](PLAN.md).
+**Settings** in that menu opens one window, also when the clock is off. Its first page has the same switches,
+one for notes and one for showing the time and CPU in the bar. The other pages are the clock's, and
+**General** has the switch to start SlickClock at sign-in.
+
+**Early days:** words and the other bar options still open in Blurt's own window. SlickClock has only been
+tried under Wine, where the taskbar clock cannot be seen. See [PLAN.md](PLAN.md).
 
 ## How it works
 
 `src/app.rs` owns the tray icon and runs each part on a thread of its own, new every time it is turned on.
 `src/model.rs` decides what starts and stops. Quitting from inside either part quits SlickClock.
+`src/settings.rs` is SlickClock's page in the settings window. The window itself is the clock's, and runs on the
+clock's thread, so that thread also runs while Settings is open with the clock off.
 
 Starting SlickClock again passes the line to the bar of the copy that is running:
 `slickclock.exe np C:\notes.txt`. The switches are kept in `%APPDATA%\SlickClock\slickclock.ini`.

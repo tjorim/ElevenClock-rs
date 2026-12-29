@@ -5,6 +5,8 @@ mod app;
 mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod model;
+#[cfg(windows)]
+mod settings;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

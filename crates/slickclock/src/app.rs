@@ -3,6 +3,7 @@
 use crate::{
     icon,
     model::{Do, End, Feature, Model, Switches},
+    settings::{self, Pages, Shown},
 };
 use blurt::win::{self as bar, BAR_CLASS};
 use clock_windows::{
@@ -38,15 +39,23 @@ const TRAY: u32 = WM_APP + 1;
 const NEWS: u32 = WM_APP + 2;
 const RETRY: usize = 1;
 const RETRY_MS: u32 = 100;
+const SETTLE: usize = 2;
+/// How long the command bar usually needs to close. After that it is probably asking something.
+const SETTLE_MS: u32 = 600;
 /// Enter or Space on the tray icon. Missing from windows-sys.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 /// Marks a WM_COPYDATA message as the command line of another copy.
 const LINE: usize = 0x534C_434B;
 
-enum News {
+pub enum News {
     Ended(Feature, End),
     /// Another copy was started with this line, which may be empty.
     Launched(String),
+    /// Switches in the settings window.
+    Clock(bool),
+    Bar(bool),
+    /// An option in the command bar's file.
+    Option(&'static str, bool),
 }
 
 /// News from the features' threads, and from other copies that must not be kept waiting.
@@ -64,6 +73,8 @@ thread_local! {
 #[derive(Clone)]
 enum Later {
     Stop(Feature),
+    ShowClock(bool),
+    ShowSettings,
     Line(String),
 }
 
@@ -171,11 +182,37 @@ fn act(steps: Vec<Do>) {
             }
             Do::Start(f) => start(f),
             Do::Stop(f) => later(Later::Stop(f)),
-            Do::Tell(why) => show(&why),
+            Do::ShowClock(on) => later(Later::ShowClock(on)),
+            Do::ShowSettings => later(Later::ShowSettings),
+            Do::Tell(why) => {
+                // The message stays up until it is read, and the switches should be right meanwhile.
+                publish(false);
+                show(&why);
+            }
             // SAFETY: our own window, on its own thread.
             Do::Exit => unsafe {
                 DestroyWindow(HOST.get());
             },
+        }
+    }
+    publish(false);
+}
+
+/// Bring the switches in the settings window up to date. A bar that was asked to close counts as closed,
+/// until it is `settled` that it is staying open.
+fn publish(settled: bool) {
+    let (clock, bar, stopping) =
+        MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar), m.is_stopping(Feature::Bar)));
+    settings::show(Shown { clock, bar: bar && (settled || !stopping) });
+    // SAFETY: a timer on our own window, and an empty message that makes the settings window look again.
+    unsafe {
+        if stopping && !settled {
+            SetTimer(HOST.get(), SETTLE, SETTLE_MS, None);
+        } else {
+            KillTimer(HOST.get(), SETTLE);
+        }
+        if let Some(window) = window_of(Feature::Clock) {
+            PostMessageW(window, WM_NULL, 0, 0);
         }
     }
 }
@@ -183,12 +220,19 @@ fn act(steps: Vec<Do>) {
 // ---- features ----
 
 fn start(f: Feature) {
-    // A request to stop that is still waiting was meant for the previous run.
-    LATER.with_borrow_mut(|l| l.retain(|x| !matches!(x, Later::Stop(g) if *g == f)));
+    // These were meant for the previous run, and the new one starts with the switch as it is now.
+    LATER.with_borrow_mut(|l| {
+        l.retain(|x| match x {
+            Later::Stop(g) => *g != f,
+            Later::ShowClock(_) => f != Feature::Clock,
+            _ => true,
+        })
+    });
     let host = HOST.get() as usize;
+    let clock_on = MODEL.with_borrow(|m| m.is_on(Feature::Clock));
     let spawned = thread::Builder::new().spawn(move || {
         let end = catch_unwind(|| match f {
-            Feature::Clock => run_clock(),
+            Feature::Clock => run_clock(host, clock_on),
             Feature::Bar => run_bar(),
         });
         let end = end.unwrap_or_else(|_| End::Failed(format!("The {} stopped because of an error in the program.", name(f))));
@@ -199,20 +243,22 @@ fn start(f: Feature) {
     }
 }
 
-fn run_clock() -> End {
+fn run_clock(host: usize, on: bool) -> End {
     let guard = match instance::acquire() {
         Ok(Acquired::Primary(guard)) => guard,
         Ok(Acquired::Existing(_)) => return End::Failed(taken(Feature::Clock)),
         Err(e) => return End::Failed(e.to_string()),
     };
-    // Start quietly: opening the clock's settings every time would be in the way.
-    let (launch, options) = (LaunchMode::Startup, RunOptions { tray_icon: false });
+    // Start quietly: opening the settings every time would be in the way.
+    let launch = LaunchMode::Startup;
+    let options = RunOptions { tray_icon: false, clock: on, container: Some(Box::new(Pages::new(host))) };
     let exit = match LocalPreferencesStore::new() {
         Ok(store) => clock::run_with(PreferenceSession::open(store), launch, &guard, options),
         Err(_) => clock::run_with(PreferenceSession::open(UnavailableStore), launch, &guard, options),
     };
     match exit {
         Ok(ExitAction::Stop) => End::Quit,
+        Ok(ExitAction::Idle) => End::Idle,
         Ok(ExitAction::Restart) => End::Restart,
         Err(e) => End::Failed(e.to_string()),
     }
@@ -239,10 +285,14 @@ fn taken(f: Feature) -> String {
         Feature::Clock => "ElevenClock-rs",
         Feature::Bar => "Blurt",
     };
-    format!("{program} is already running. Close it, then turn on the {} in SlickClock's menu.", name(f))
+    match f {
+        // Settings needs the clock's part of the program too.
+        Feature::Clock => format!("{program} is already running. Close it, then try again."),
+        Feature::Bar => format!("{program} is already running. Close it, then turn on the {} in SlickClock.", name(f)),
+    }
 }
 
-fn tell(host: usize, news: News) {
+pub fn tell(host: usize, news: News) {
     INBOX.lock().unwrap_or_else(|e| e.into_inner()).push(news);
     // SAFETY: posting is allowed from any thread, and a window that is gone only makes it fail.
     unsafe {
@@ -288,6 +338,7 @@ fn deliver() {
     for item in LATER.take() {
         let f = match &item {
             Later::Stop(f) => *f,
+            Later::ShowClock(_) | Later::ShowSettings => Feature::Clock,
             Later::Line(_) => Feature::Bar,
         };
         if !is_running(f) {
@@ -301,6 +352,14 @@ fn deliver() {
             // SAFETY: posting to a window that has just closed only fails.
             Later::Stop(_) => unsafe {
                 PostMessageW(window, WM_CLOSE, 0, 0);
+            },
+            // SAFETY: as above.
+            Later::ShowClock(on) => unsafe {
+                PostMessageW(window, instance::WM_SHOW_CLOCK, usize::from(*on), 0);
+            },
+            // SAFETY: as above.
+            Later::ShowSettings => unsafe {
+                PostMessageW(window, instance::WM_SHOW_SETTINGS, 0, 0);
             },
             Later::Line(line) => {
                 bar::hand_over(line);
@@ -322,25 +381,23 @@ fn deliver() {
     }
 }
 
-/// SlickClock was started again, or its icon clicked: bring up whatever is on.
+/// SlickClock was started again, or its icon clicked: bring up the bar, or else the settings.
 fn open(line: String) {
     if is_running(Feature::Bar) {
         later(Later::Line(line));
     } else if !line.is_empty() {
-        show("The command bar is off. Turn it on in SlickClock's menu, then try again.");
-    } else if is_running(Feature::Clock) {
-        clock_settings();
+        show("The command bar is off. Turn it on in SlickClock's settings, then try again.");
     } else {
-        menu(None);
+        act(MODEL.with_borrow_mut(Model::settings));
     }
 }
 
-fn clock_settings() {
-    if let Some(window) = window_of(Feature::Clock) {
-        // SAFETY: posting to a window that has just closed only fails.
-        unsafe {
-            PostMessageW(window, instance::WM_SHOW_SETTINGS, 0, 0);
-        }
+/// Turn a feature on or off, unless it is already that way.
+fn switch(f: Feature, on: bool) {
+    if MODEL.with_borrow(|m| m.is_on(f)) != on {
+        act(MODEL.with_borrow_mut(|m| m.toggle(f)));
+    } else {
+        publish(false);
     }
 }
 
@@ -370,7 +427,7 @@ fn tray(show: bool) {
     }
 }
 
-fn menu(at: Option<POINT>) {
+fn menu(at: POINT) {
     const CLOCK: usize = 1;
     const BAR: usize = 2;
     const TYPE: usize = 3;
@@ -378,7 +435,8 @@ fn menu(at: Option<POINT>) {
     const JOT: usize = 5;
     const SETTINGS: usize = 6;
     const QUIT: usize = 7;
-    let (clock_on, bar_on) = (is_running(Feature::Clock), is_running(Feature::Bar));
+    let (clock_on, bar_on) = MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar)));
+    let jot_on = bar_on && bar::options().is_ok_and(|o| o.jot);
     let tick = |on| if on { MF_CHECKED } else { 0 };
     let need = |on| if on { 0 } else { MF_GRAYED };
     let items = [
@@ -387,8 +445,8 @@ fn menu(at: Option<POINT>) {
         (0, "", 0),
         (TYPE, "&Type a command", need(bar_on)),
         (WORDS, "&Words and setup...", need(bar_on)),
-        (JOT, "&Jot", need(bar_on)),
-        (SETTINGS, "Clock &settings...", need(clock_on)),
+        (JOT, "&Jot", need(jot_on)),
+        (SETTINGS, "&Settings...", 0),
         (0, "", 0),
         (QUIT, "&Quit SlickClock", 0),
     ];
@@ -402,13 +460,10 @@ fn menu(at: Option<POINT>) {
                 AppendMenuW(menu, MF_STRING | flags, id, wide(label).as_ptr());
             }
         }
-        let mut p = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut p);
-        let p = at.unwrap_or(p);
         // Both needed so that the menu closes when someone clicks elsewhere.
         SetForegroundWindow(HOST.get());
         // Above the pointer, and for the left button only: a double right-click would otherwise land on Quit.
-        let pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, p.x, p.y, 0, HOST.get(), null());
+        let pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.x, at.y, 0, HOST.get(), null());
         PostMessageW(HOST.get(), WM_NULL, 0, 0);
         DestroyMenu(menu);
         pick as usize
@@ -419,7 +474,7 @@ fn menu(at: Option<POINT>) {
         TYPE => open(String::new()),
         WORDS => open("setup".into()),
         JOT => open("jot".into()),
-        SETTINGS => clock_settings(),
+        SETTINGS => act(MODEL.with_borrow_mut(Model::settings)),
         QUIT => act(MODEL.with_borrow_mut(Model::quit)),
         _ => {}
     }
@@ -433,6 +488,13 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                 match n {
                     News::Ended(f, how) => act(MODEL.with_borrow_mut(|m| m.ended(f, how))),
                     News::Launched(line) => open(line),
+                    News::Clock(on) => switch(Feature::Clock, on),
+                    News::Bar(on) => switch(Feature::Bar, on),
+                    News::Option(key, on) => {
+                        if let Err(e) = bar::set_option(key, if on { "1" } else { "0" }) {
+                            show(&format!("SlickClock could not save this choice.\n{e}"));
+                        }
+                    }
                 }
             }
         }
@@ -452,12 +514,13 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         TRAY => {
             let at = POINT { x: (w & 0xFFFF) as i16 as i32, y: (w >> 16 & 0xFFFF) as i16 as i32 };
             match l as u32 & 0xFFFF {
-                WM_CONTEXTMENU => menu(Some(at)),
+                WM_CONTEXTMENU => menu(at),
                 NIN_SELECT | NIN_KEYSELECT => open(String::new()),
                 _ => {}
             }
         }
         WM_TIMER if w == RETRY => deliver(),
+        WM_TIMER if w == SETTLE => publish(true),
         WM_CLOSE => act(MODEL.with_borrow_mut(Model::quit)),
         WM_DESTROY => {
             tray(false);

@@ -45,6 +45,8 @@ impl Switches {
 pub enum End {
     /// It was closed, by us or from its own menu.
     Quit,
+    /// The clock was off and its thread only showed Settings, which has been closed.
+    Idle,
     /// It asked to be started afresh.
     Restart,
     /// It could not run. Empty if the person has already been told why.
@@ -56,6 +58,9 @@ pub enum Do {
     Save(Switches),
     Start(Feature),
     Stop(Feature),
+    /// Show or hide the clock, whose thread keeps running because Settings may be open on it.
+    ShowClock(bool),
+    ShowSettings,
     Tell(String),
     Exit,
 }
@@ -71,6 +76,7 @@ enum Phase {
 #[derive(Debug)]
 pub struct Model {
     switches: Switches,
+    /// Of the clock's thread, which also runs Settings and so may be on while the clock is off.
     clock: Phase,
     bar: Phase,
     quitting: bool,
@@ -88,12 +94,26 @@ impl Model {
         }
     }
 
+    fn now(&self, f: Feature) -> Phase {
+        match f {
+            Feature::Clock => self.clock,
+            Feature::Bar => self.bar,
+        }
+    }
+
+    /// Whether its thread is there.
     pub fn is_running(&self, f: Feature) -> bool {
-        Phase::Off
-            != match f {
-                Feature::Clock => self.clock,
-                Feature::Bar => self.bar,
-            }
+        self.now(f) != Phase::Off
+    }
+
+    /// Whether people can use it.
+    pub fn is_on(&self, f: Feature) -> bool {
+        self.is_running(f) && (f == Feature::Bar || self.switches.clock)
+    }
+
+    /// Whether it has been asked to stop and is still there.
+    pub fn is_stopping(&self, f: Feature) -> bool {
+        self.now(f) == Phase::Stopping
     }
 
     pub fn launch(&mut self) -> Vec<Do> {
@@ -110,13 +130,35 @@ impl Model {
     pub fn toggle(&mut self, f: Feature) -> Vec<Do> {
         // Someone who is still flipping switches has changed their mind about quitting.
         self.quitting = false;
-        let start = !self.is_running(f);
+        let on = !self.is_on(f);
         match f {
-            Feature::Clock => self.switches.clock = start,
-            Feature::Bar => self.switches.bar = start,
+            Feature::Clock => self.switches.clock = on,
+            Feature::Bar => self.switches.bar = on,
         }
-        *self.phase(f) = if start { Phase::On } else { Phase::Stopping };
-        vec![Do::Save(self.switches), if start { Do::Start(f) } else { Do::Stop(f) }]
+        let step = match f {
+            Feature::Clock if self.is_running(f) => Do::ShowClock(on),
+            _ if on => {
+                *self.phase(f) = Phase::On;
+                Do::Start(f)
+            }
+            _ => {
+                *self.phase(f) = Phase::Stopping;
+                Do::Stop(f)
+            }
+        };
+        vec![Do::Save(self.switches), step]
+    }
+
+    /// The clock's thread runs Settings, also while the clock is off.
+    pub fn settings(&mut self) -> Vec<Do> {
+        self.quitting = false;
+        let mut steps = Vec::new();
+        if !self.is_running(Feature::Clock) {
+            self.clock = Phase::On;
+            steps.push(Do::Start(Feature::Clock));
+        }
+        steps.push(Do::ShowSettings);
+        steps
     }
 
     /// The bar goes first: it is the one that can refuse, and then the clock should still be there.
@@ -137,6 +179,11 @@ impl Model {
             return self.quit();
         }
         match how {
+            // The clock was turned on while its thread was already leaving, or a quit was dropped too late.
+            End::Idle | End::Quit if f == Feature::Clock && self.switches.clock && (how == End::Idle || was == Phase::Stopping) => {
+                self.clock = Phase::On;
+                vec![Do::Start(f)]
+            }
             End::Restart if was == Phase::On => {
                 *self.phase(f) = Phase::On;
                 vec![Do::Start(f)]
@@ -214,8 +261,41 @@ mod tests {
         m.quit();
         // The bar stayed open over unsaved notes. Turning the clock off must not quit the program.
         m.toggle(Clock);
-        assert_eq!(m.ended(Clock, End::Quit), []);
+        assert_eq!(m.ended(Clock, End::Idle), []);
         assert!(m.is_running(Bar));
+    }
+
+    #[test]
+    fn the_clocks_thread_outlives_its_switch() {
+        let mut m = both();
+        let off = Switches { clock: false, bar: true };
+        assert_eq!(m.toggle(Clock), [Do::Save(off), Do::ShowClock(false)]);
+        assert!(m.is_running(Clock) && !m.is_on(Clock));
+        // Settings is open, so turning it on again needs no new thread.
+        assert_eq!(m.toggle(Clock), [Do::Save(Switches::default()), Do::ShowClock(true)]);
+        assert!(m.is_on(Clock));
+        m.toggle(Clock);
+        assert_eq!(m.ended(Clock, End::Idle), []);
+        assert!(!m.is_running(Clock));
+        assert_eq!(m.toggle(Clock), [Do::Save(Switches::default()), Do::Start(Clock)]);
+        // Turned off, and on again before the thread was gone.
+        m.toggle(Clock);
+        m.toggle(Clock);
+        assert_eq!(m.ended(Clock, End::Idle), [Do::Start(Clock)]);
+        assert!(m.is_on(Clock));
+    }
+
+    #[test]
+    fn settings_opens_with_the_clock_on_or_off() {
+        let mut m = both();
+        assert_eq!(m.settings(), [Do::ShowSettings]);
+        let mut m = Model::new(Switches { clock: false, bar: false });
+        m.launch();
+        assert_eq!(m.settings(), [Do::Start(Clock), Do::ShowSettings]);
+        assert!(!m.is_on(Clock));
+        // Its Exit closes the program, and so does the menu's Quit while it is open.
+        assert_eq!(m.quit(), [Do::Stop(Clock)]);
+        assert_eq!(m.ended(Clock, End::Quit), [Do::Exit]);
     }
 
     #[test]
