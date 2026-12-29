@@ -112,8 +112,34 @@ pub fn set_option(key: &str, value: &str) -> std::io::Result<()> {
     let ini = dir.join("blurt.ini");
     let old = read(&ini)?.unwrap_or_else(|| config::DEFAULT.replace('\n', "\r\n"));
     write(&ini, &config::set(&old, key, value))?;
+    refresh(0);
+    Ok(())
+}
+/// Have the open bar read its options (0) or words (1) again.
+fn refresh(what: WPARAM) {
     let bar = other_bar();
-    if !bar.is_null() { unsafe { PostMessageW(bar, RELOAD, 0, 0); } }
+    if !bar.is_null() { unsafe { PostMessageW(bar, RELOAD, what, 0); } }
+}
+
+/// Where the words are. The file is not there until they are first changed.
+pub fn words_file() -> PathBuf { data_dir().join("words.qrs") }
+
+/// The words as they are in the file, or the first ones if there is no file yet.
+pub fn read_words() -> std::io::Result<Vec<Word>> {
+    Ok(words::parse(&read(&words_file())?.unwrap_or_else(|| words::STARTER.into())))
+}
+
+/// Change, add or remove one word in the file, as `words::change` does, and have the open bar use it at
+/// once. An error of the kind `NotFound` means that `old` is not there any more.
+pub fn change_word(old: Option<&Word>, new: Option<Word>) -> std::io::Result<()> {
+    let path = words_file();
+    let list = words::change(read_words()?, old, new).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "The word was changed elsewhere."))?;
+    std::fs::create_dir_all(data_dir())?;
+    // Such changes come a few letters at a time, so keep the words as they were before the first.
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(|| if path.exists() { let _ = std::fs::copy(&path, path.with_extension("bak")); });
+    write(&path, &words::serialize(&list))?;
+    refresh(1);
     Ok(())
 }
 
@@ -210,14 +236,14 @@ fn load(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let ini = dir.join("blurt.ini");
     let cfg = match read(&ini)? { Some(t) => Config::parse(&t), None => { write(&ini, &config::DEFAULT.replace('\n', "\r\n"))?; Config::default() } };
-    let words = words::parse(&read(&dir.join("words.qrs"))?.unwrap_or_else(|| words::STARTER.into()));
+    let words = read_words()?;
     let history = History::load(&read(&dir.join("history.txt"))?.unwrap_or_default());
     app(|a| { a.cfg = cfg; a.words = words; a.history = history });
     Ok(())
 }
 
 fn set_words(list: Vec<Word>) -> bool {
-    let path = data_dir().join("words.qrs");
+    let path = words_file();
     if path.exists() { let _ = std::fs::copy(&path, path.with_extension("bak")); }
     match write(&path, &words::serialize(&list)) {
         Ok(()) => { app(|a| a.words = list); true }
@@ -696,6 +722,10 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_HOTKEY => jot::show(),
         WAKE => activate(),
         MAIL => open_mail(),
+        RELOAD if w == 1 => match read_words() {
+            Ok(list) => { app(|a| a.words = list); forms::words_changed() }
+            Err(e) => flash(&format!("Could not read the words: {e}")),
+        },
         RELOAD => reload(),
         WM_COPYDATA => {
             let d = &*(l as *const COPYDATASTRUCT);

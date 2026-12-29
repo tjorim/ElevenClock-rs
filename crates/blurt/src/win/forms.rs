@@ -129,6 +129,18 @@ pub fn show_question() {
     }
 }
 
+/// Another part of the program changed the words: find the one in the form again.
+pub fn words_changed() {
+    if EDITOR.get().is_null() { return }
+    if CURRENT.get().is_some() {
+        let loaded = LOADED.with_borrow(Word::clone);
+        CURRENT.set(super::words().iter().position(|w| *w == loaded));
+        // Gone or changed. Keep what was typed over it, which is then saved as a new word.
+        if CURRENT.get().is_none() && form() == loaded { load(&Word::default()) }
+    }
+    fill_list();
+}
+
 pub fn refresh() { if !EDITOR.get().is_null() { fill_list() } }
 
 fn fill_list() {
@@ -167,13 +179,7 @@ fn may_leave() -> bool {
 fn save() {
     let h = EDITOR.get();
     let w = form();
-    if w.aliases().next().is_none() || w.target.is_empty() { return complain(h, "A word needs a name and something to open.") }
-    if w.aliases().any(|a| a.contains(char::is_whitespace)) || w.name.contains(['[', ']']) || w.name.starts_with('=') {
-        return complain(h, "Names cannot contain spaces or square brackets, or start with =.");
-    }
-    if let Some(a) = w.aliases().find(|a| crate::engine::BUILTINS.iter().any(|b| b.0.eq_ignore_ascii_case(a))) {
-        return complain(h, &format!("\"{a}\" is one of Blurt's own commands. Pick another name."));
-    }
+    if let Some(why) = crate::words::problem(&w) { return complain(h, &why) }
     let mut words = super::words();
     let at = match CURRENT.get().filter(|i| *i < words.len()) {
         Some(i) => { words[i] = w.clone(); i }

@@ -38,6 +38,25 @@ impl Word {
     }
 }
 
+/// Why this word cannot be saved, if it cannot.
+pub fn problem(w: &Word) -> Option<String> {
+    if w.aliases().next().is_none() || w.target.is_empty() { return Some("A word needs a name and something to open.".into()) }
+    if w.aliases().any(|a| a.contains(char::is_whitespace)) || w.name.contains(['[', ']']) || w.name.starts_with('=') {
+        return Some("Names cannot contain spaces or square brackets, or start with =.".into());
+    }
+    w.aliases().find(|a| crate::engine::BUILTINS.iter().any(|b| b.0.eq_ignore_ascii_case(a)))
+        .map(|a| format!("\"{a}\" is one of Blurt's own commands. Pick another name."))
+}
+
+/// Put `new` in the place of `old`. Without `old` it is added; without `new`, `old` goes.
+/// None if `old` is not there any more.
+pub fn change(mut words: Vec<Word>, old: Option<&Word>, new: Option<Word>) -> Option<Vec<Word>> {
+    let Some(old) = old else { words.extend(new); return Some(words) };
+    let at = words.iter().position(|w| w == old)?;
+    match new { Some(w) => words[at] = w, None => { words.remove(at); } }
+    Some(words)
+}
+
 /// Decode a text file: UTF-16 or UTF-8 with BOM, plain UTF-8, else Windows-1252.
 pub fn decode(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], f: fn([u8; 2]) -> u16| {
@@ -212,6 +231,25 @@ Notes="Month view"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_word_changes_and_the_order_stays() {
+        let mine = parse("[a]\nFilename=1\n[b]\nFilename=2\n[c]\nFilename=3");
+        let names = |w: Option<Vec<Word>>| w.map(|w| w.iter().map(|w| w.name.clone()).collect::<Vec<_>>().join(" "));
+        let d = Word { name: "d".into(), target: "4".into(), ..Default::default() };
+        assert_eq!(names(change(mine.clone(), Some(&mine[1]), Some(d.clone()))).as_deref(), Some("a d c"));
+        assert_eq!(names(change(mine.clone(), Some(&mine[1]), None)).as_deref(), Some("a c"));
+        assert_eq!(names(change(mine.clone(), None, Some(d.clone()))).as_deref(), Some("a b c d"));
+        assert_eq!(change(mine, Some(&d), None), None);
+    }
+    #[test]
+    fn a_word_that_could_not_be_typed_is_refused() {
+        let word = |name: &str, target: &str| Word { name: name.into(), target: target.into(), ..Default::default() };
+        assert_eq!(problem(&word("np,notepad", "notepad.exe")), None);
+        for w in [word("", "x"), word(" , ", "x"), word("a", ""), word("a b", "x"), word("a]", "x"), word("=a", "x"), word("a,Quit", "x")] {
+            assert!(problem(&w).is_some(), "{w:?}");
+        }
+    }
 
     #[test]
     fn round_trip_keeps_everything() {
