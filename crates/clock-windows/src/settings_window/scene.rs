@@ -854,8 +854,11 @@ pub fn layout(
     let content_x = nav;
     let content_width = width - nav - b.px(18);
     let placement = data.preview.placement;
-    // The clock is not what a containing program's page is about.
-    let previewed = !matches!(data.content, Content::Container(..));
+    // Only above the settings that change what it shows.
+    let previewed = matches!(
+        data.content,
+        Content::Clock(_) | Content::Position(_) | Content::Calendar(_)
+    );
     let preview_height = b.px(if !previewed {
         0
     } else if data.preview.calendar.is_some() {
@@ -889,9 +892,10 @@ pub fn layout(
         >= b.px(PINNED_PREVIEW_HEIGHT)
             .max(preview_height + b.px(BELOW_PINNED));
 
-    // The banner is above the preview and pinned or scrolling with it.
+    // The banner is above the preview and pinned or scrolling with it. Without a preview
+    // it scrolls with the settings.
     let start = b.widgets.len();
-    b.scrolls = !pinned;
+    b.scrolls = !pinned || !previewed;
     let top = b.px(6);
     let banner_height = banner(&mut b, data, content_x, top, content_width);
     let preview_top = top + banner_height;
@@ -924,7 +928,7 @@ pub fn layout(
     });
     b.scrolls = true;
     let y = if !previewed {
-        viewport_top + b.px(6)
+        preview_top
     } else if pinned {
         viewport_top
     } else {
@@ -987,8 +991,8 @@ pub fn layout(
         "Reset to defaults",
     );
     widget.access = Some(('R', Id::Reset));
-    // It resets the clock, so not where the clock is out of sight.
-    widget.enabled = data.editable && previewed;
+    // It resets the clock, and not the settings of a program that contains it.
+    widget.enabled = data.editable && !matches!(data.content, Content::Container(..));
     let mut x = width - pad - right;
     for (id, kind, label, wide, key, enabled) in [
         (Id::Ok, Kind::Primary, "OK", ok, None, true),

@@ -8,7 +8,7 @@ follows the Windows mode for apps, the accent colour and high contrast.
 ![The Settings window on the Clock page](images/settings/clock.png)
 
 One window with a page list on the left (`Ctrl+Tab`, `Ctrl+Shift+Tab` and
-`Ctrl+PageUp/PageDown` also switch pages) and, above each page, a preview of the clock on
+`Ctrl+PageUp/PageDown` also switch pages) and, above the first three, a preview of the clock on
 a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |

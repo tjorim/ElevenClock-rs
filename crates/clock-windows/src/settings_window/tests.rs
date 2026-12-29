@@ -1991,6 +1991,18 @@ fn text_lines(
     }
 }
 
+#[test]
+fn only_the_pages_that_change_the_clock_have_a_preview_of_it() {
+    let mut w = Window::new();
+    for page in Page::ALL {
+        w.show(page);
+        let scene = w.scene();
+        let clock = matches!(page, Page::Clock | Page::Position | Page::Calendar);
+        assert_eq!(scene.widget(Id::Preview).is_some(), clock, "{page:?}");
+        assert!(scene.widget(Id::Reset).unwrap().enabled, "{page:?}");
+    }
+}
+
 /// The preview's clocks, which the window draws with the clock's own code.
 fn clock_svg(out: &mut String, scene: &Scene, data: &PageData, dpi: u32) {
     let p = &data.preview;
