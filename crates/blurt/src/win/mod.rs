@@ -740,8 +740,8 @@ fn failed(line: Option<&str>) {
     app(|a| a.history.fail(line));
     save_history();
 }
-/// Not typed by anyone, so nobody is waiting for it.
-fn runs_by_itself(w: &Word) -> bool { w.answers_to("_startup") || w.answers_to("_displaychange") }
+/// A screen-size change happens on its own, so a failure only flashes. `_startup` still asks: a flash at sign-in is easy to miss.
+fn runs_by_itself(w: &Word) -> bool { w.answers_to("_displaychange") }
 /// Ask about it once what is waiting to be done is under way.
 fn broken(word: Word, why: String) {
     if FIXING.get() { return flash(&why) }
@@ -1341,4 +1341,17 @@ unsafe fn edit_message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         _ => {}
     }
     CallWindowProcW(EDIT_PROC.get(), h, m, w, l)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_startup_word_is_asked_about() {
+        let word = |name: &str| Word { name: name.into(), target: "x".into(), ..Default::default() };
+        assert!(!runs_by_itself(&word("_startup")));
+        assert!(runs_by_itself(&word("_displaychange")));
+        assert!(!runs_by_itself(&word("np")));
+    }
 }
