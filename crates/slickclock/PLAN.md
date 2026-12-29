@@ -29,6 +29,19 @@
 - [ ] One settings window, with all the switches: clock, bar, notes, calendar, and the bar's own clock
 - [ ] Words, notes and bar options as pages in it
 
+## 4. Welcome wizard
+
+Modelled on Worktime's. It comes after the settings window, because it shows the same controls one page at a time.
+
+- [ ] Five pages: welcome, taskbar clock, command bar, notes, finish
+- [ ] Each page says what the part is for, has its switch and one or two choices, and says where to change it later
+- [ ] The command bar page offers to import words if it finds a SlickRun library
+- [ ] The finish page offers to start SlickClock at sign-in, and shows where the tray icon is
+- [ ] Back on every page, and a fixed "Step 2 of 5"
+- [ ] "Maybe later" asks again at the next start. A start at sign-in never opens it.
+- [ ] It starts from the settings that ElevenClock-rs and Blurt already have
+- [ ] It replaces the clock's own welcome text, and can be opened again from the settings
+
 ## Before sharing it
 
 - [ ] Choose a licence. ElevenClock-rs is Apache-2.0; Blurt has none yet.
