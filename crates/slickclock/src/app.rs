@@ -493,6 +493,7 @@ fn asked(ask: Ask) {
             }
         }
         Ask::Go(place) => show_settings(Some(place)),
+        Ask::MoveNotes { usual } => bar::move_notes(settings_window(), usual),
         Ask::Browse => {
             if let Some(path) = bar::pick_target(settings_window()) {
                 settings::set_target(&path.to_string_lossy());
@@ -543,11 +544,11 @@ fn menu(at: POINT) {
     const BAR: usize = 2;
     const TYPE: usize = 3;
     const WORDS: usize = 4;
-    const JOT: usize = 5;
+    const NOTES: usize = 5;
     const SETTINGS: usize = 6;
     const QUIT: usize = 7;
     let (clock_on, bar_on) = MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar)));
-    let jot_on = bar_on && bar::options().is_ok_and(|o| o.jot);
+    let notes_on = bar_on && bar::options().is_ok_and(|o| o.notes);
     let tick = |on| if on { MF_CHECKED } else { 0 };
     let need = |on| if on { 0 } else { MF_GRAYED };
     let items = [
@@ -556,7 +557,7 @@ fn menu(at: POINT) {
         (0, "", 0),
         (TYPE, "&Type a command", need(bar_on)),
         (WORDS, "&Words...", 0),
-        (JOT, "&Notes", need(jot_on)),
+        (NOTES, "&Notes", need(notes_on)),
         (SETTINGS, "&Settings...", 0),
         (0, "", 0),
         (QUIT, "&Quit SlickClock", 0),
@@ -584,7 +585,7 @@ fn menu(at: POINT) {
         BAR => act(MODEL.with_borrow_mut(|m| m.toggle(Feature::Bar))),
         TYPE => open(String::new()),
         WORDS => wanted(Open::Words),
-        JOT => open("jot".into()),
+        NOTES => open("jot".into()),
         SETTINGS => show_settings(None),
         QUIT => act(MODEL.with_borrow_mut(Model::quit)),
         _ => {}

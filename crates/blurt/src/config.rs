@@ -6,8 +6,13 @@ use crate::complete::Sources;
 #[serde(default)]
 pub struct Config {
     pub hotkey: String,
-    pub jot: bool,
-    pub jot_hotkey: String,
+    /// In the file this and its hotkey are still called `jot`, as in older versions.
+    #[serde(rename = "jot")]
+    pub notes: bool,
+    #[serde(rename = "jot_hotkey")]
+    pub notes_hotkey: String,
+    /// Where the notes are. Empty for the usual file.
+    pub notes_file: String,
     pub font: String,
     pub font_size: i32,
     #[serde(with = "hex")]
@@ -33,7 +38,7 @@ impl Default for Config {
     fn default() -> Self {
         let endings = ".com,.net,.org,.edu,.gov,.io,.co,.dev,.app,.ai,.ly,.ms,.de,.uk,.nl,.eu,.fr,.jp";
         Config {
-            hotkey: "Win+Q".into(), jot: true, jot_hotkey: "Win+J".into(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
+            hotkey: "Win+Q".into(), notes: true, notes_hotkey: "Win+J".into(), notes_file: String::new(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: "{time}   {date}   cpu {cpu}   mem {mem}".into(),
             text_only: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false,
             web_extensions: endings.split(',').map(str::to_owned).collect(), suggest: Sources::ALL,
@@ -54,8 +59,9 @@ impl Config {
         let on = || matches!(v.to_lowercase().as_str(), "1" | "yes" | "true" | "on");
         match key {
             "hotkey" => self.hotkey = v.into(),
-            "jot" => self.jot = on(),
-            "jot_hotkey" => self.jot_hotkey = v.into(),
+            "jot" => self.notes = on(),
+            "jot_hotkey" => self.notes_hotkey = v.into(),
+            "notes_file" => self.notes_file = v.into(),
             "font" => self.font = v.into(),
             "font_size" => self.font_size = v.parse().unwrap_or(self.font_size),
             "background" => self.background = color(v).unwrap_or(self.background),
@@ -141,6 +147,15 @@ mod tests {
         assert_eq!(c.suggest, Sources::ALL);
         assert!(!Config::parse("suggest=words").suggest.history);
         assert!(c.web_extensions.contains(&".dev".to_string()));
+    }
+    #[test]
+    fn notes_keep_their_old_name_in_the_file() {
+        let c: Config = serde_json::from_str(r#"{"jot":false,"jot_hotkey":"Alt+N"}"#).unwrap();
+        assert_eq!((c.notes, c.notes_hotkey.as_str()), (false, "Alt+N"));
+        let text = serde_json::to_string(&c).unwrap();
+        assert!(text.contains(r#""jot":false,"jot_hotkey":"Alt+N""#), "{text}");
+        let old = Config::parse("jot=0\njot_hotkey=Alt+N");
+        assert_eq!((old.notes, old.notes_hotkey.as_str()), (false, "Alt+N"));
     }
     #[test]
     fn hotkeys() {

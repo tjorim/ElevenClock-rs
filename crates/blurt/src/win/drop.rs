@@ -14,7 +14,7 @@ type This = *mut Target;
 type Object = *mut *const [*const c_void; 6];
 
 #[repr(C)]
-struct Target { table: *const Table, jot: bool }
+struct Target { table: *const Table, notes: bool }
 
 #[repr(C)]
 struct Table {
@@ -29,9 +29,9 @@ struct Table {
 static TABLE: Table = Table { query, add_ref: count, release: count, enter, over, leave, drop: dropped };
 
 /// Accept drops on a window and its children. Call `RevokeDragDrop` when the window goes.
-pub fn accept(h: HWND, jot: bool) {
+pub fn accept(h: HWND, notes: bool) {
     // Never freed: it is a few bytes, and Windows may hold it until the window is gone.
-    let t = Box::leak(Box::new(Target { table: &TABLE, jot }));
+    let t = Box::leak(Box::new(Target { table: &TABLE, notes }));
     unsafe { RegisterDragDrop(h, (t as This).cast()); }
 }
 
@@ -56,9 +56,9 @@ unsafe extern "system" fn dropped(this: This, data: Object, _: u32, _: POINTL, e
     offer(effect);
     // The other program waits for us, so only note what arrived and act on it afterwards.
     let mail = match (file(data), text(data)) {
-        (Some(f), _) if !(*this).jot => Some(Mail::File(f)),
-        (Some(f), _) => Some(Mail::JotText(f)),
-        (None, Some(t)) if (*this).jot => Some(Mail::JotText(t)),
+        (Some(f), _) if !(*this).notes => Some(Mail::File(f)),
+        (Some(f), _) => Some(Mail::ForNotes(f)),
+        (None, Some(t)) if (*this).notes => Some(Mail::ForNotes(t)),
         (None, Some(t)) => Some(Mail::Text(t)),
         _ => None,
     };

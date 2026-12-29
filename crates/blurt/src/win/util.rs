@@ -167,13 +167,17 @@ pub fn set_clipboard(owner: HWND, s: &str) -> bool {
 }
 
 /// `filter` is `Label|*.ext|Label|*.ext`.
-pub fn pick_file(owner: HWND, filter: &str, start: Option<&Path>, save_as: Option<&str>) -> Option<PathBuf> {
+pub fn pick_file(owner: HWND, filter: &str, start: Option<&Path>, save_as: Option<&str>) -> Option<PathBuf> { pick(owner, filter, start, save_as, None) }
+/// Pick a new file or one that exists, which will not be replaced.
+pub fn pick_place(owner: HWND, filter: &str, name: &str, title: &str) -> Option<PathBuf> { pick(owner, filter, None, Some(name), Some(title)) }
+fn pick(owner: HWND, filter: &str, start: Option<&Path>, save_as: Option<&str>, title: Option<&str>) -> Option<PathBuf> {
     unsafe {
         let mut buf = [0u16; 4096];
         if let Some(n) = save_as { let w = wide(n); buf[..w.len()].copy_from_slice(&w) }
         let filter: Vec<u16> = filter.encode_utf16().map(|c| if c == b'|' as u16 { 0 } else { c }).chain([0, 0]).collect();
         let dir = start.map(|p| wide(&p.to_string_lossy()));
-        let ext = wide("qrs");
+        let ext = wide(save_as.and_then(|n| n.rsplit_once('.')).map_or("", |n| n.1));
+        let title = title.map(wide);
         let mut o: OPENFILENAMEW = std::mem::zeroed();
         o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
         o.hwndOwner = owner;
@@ -184,7 +188,8 @@ pub fn pick_file(owner: HWND, filter: &str, start: Option<&Path>, save_as: Optio
         o.Flags = OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
         let ok = if save_as.is_some() {
             o.lpstrDefExt = ext.as_ptr();
-            o.Flags |= OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+            o.Flags |= OFN_PATHMUSTEXIST;
+            match &title { Some(t) => o.lpstrTitle = t.as_ptr(), None => o.Flags |= OFN_OVERWRITEPROMPT }
             GetSaveFileNameW(&mut o)
         } else {
             o.Flags |= OFN_FILEMUSTEXIST;

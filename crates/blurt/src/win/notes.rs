@@ -1,7 +1,7 @@
 //! The notes window: a line to search with, a button and the notes, in the colors of Settings.
-use crate::store::Frame;
+use crate::{notes::{merge, patch}, store::Frame};
 use super::{bgr, icon, util::*, Looks};
-use std::{cell::{Cell, RefCell}, ptr::{null, null_mut}};
+use std::{cell::{Cell, RefCell}, ptr::{null, null_mut}, time::SystemTime};
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 use windows_sys::Win32::{System::Ole::RevokeDragDrop, UI::{Controls::*, Shell::{DefSubclassProc, SetWindowSubclass}}};
 
@@ -13,7 +13,9 @@ thread_local! {
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
     static OPENED_AS: RefCell<String> = const { RefCell::new(String::new()) };
+    /// What is in the file, as far as we know, and its stamp then.
     static SAVED: RefCell<String> = const { RefCell::new(String::new()) };
+    static STAMP: Cell<Option<(SystemTime, u64)>> = const { Cell::new(None) };
     static LOOKS: Cell<Looks> = const { Cell::new(Looks::NONE) };
     /// Behind the line to search with, and behind the notes.
     static BRUSHES: Cell<[HBRUSH; 2]> = const { Cell::new([null_mut(); 2]) };
@@ -38,14 +40,15 @@ pub fn show() {
             SetForegroundWindow(WIN.get());
             return;
         }
+        let stamp = super::store().notes_stamp();
         let content = match super::store().notes() {
             Ok(t) => t,
             Err(e) => return complain(null_mut(), &format!("Could not read your notes, so they will not open.\n{e}")),
         };
-        register("BlurtJot", Some(proc), icon(), null_mut());
+        register("BlurtNotes", Some(proc), icon(), null_mut());
         let last = super::store().settings().ok().and_then(|s| s.notes_window);
         let at = last.and_then(|f| still_there([f.x, f.y, f.width, f.height])).unwrap_or_else(|| centred(620, 480));
-        let h = create(0, "BlurtJot", "Notes", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, at, null_mut(), 0);
+        let h = create(0, "BlurtNotes", "Notes", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, at, null_mut(), 0);
         WIN.set(h);
         let find = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, [0; 4], h, FIND_ID);
         let undo = create(0, "BUTTON", "Undo changes", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32, [0; 4], h, UNDO_ID);
@@ -57,10 +60,11 @@ pub fn show() {
         BAR_SHOWS.set(true);
         dress();
         fit();
-        let content = content.replace("\r\n", "\n").replace('\n', "\r\n");
+        let content = lines(&content);
         set_text(pad, &content);
         OPENED_AS.set(content.clone());
         SAVED.set(content);
+        STAMP.set(stamp);
         for c in [find, undo, pad] { SetWindowSubclass(c, Some(keys), 1, 0); }
         super::drop::accept(h, true);
         SetTimer(h, 1, 2000, None);
@@ -210,7 +214,7 @@ fn paint_button(d: &DRAWITEMSTRUCT) {
 /// Put dropped text in the open window, at the cursor.
 pub fn insert(s: &str) {
     if WIN.get().is_null() { return }
-    let s = s.replace("\r\n", "\n").replace('\n', "\r\n");
+    let s = lines(s);
     send(PAD.get(), EM_REPLACESEL, 1, wide(&s).as_ptr() as isize);
     unsafe { SetForegroundWindow(WIN.get()); SetFocus(PAD.get()); }
 }
@@ -219,7 +223,7 @@ pub fn append(s: &str) -> std::io::Result<()> {
     let open = !WIN.get().is_null();
     let old = if open { text(PAD.get()) } else { super::store().notes()? };
     let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" };
-    let new = format!("{gap}{}\r\n", s.trim().replace("\r\n", "\n").replace('\n', "\r\n"));
+    let new = format!("{gap}{}\r\n", lines(s.trim()));
     if !open { return super::store().save_notes(&(old + &new)) }
     let n = old.encode_utf16().count();
     send(PAD.get(), EM_SETSEL, n, n as isize);
@@ -257,14 +261,80 @@ pub fn shut() -> bool {
     true
 }
 
+/// Save what was typed, and show what changed in the file. Another computer or program may have written it.
 pub fn save() -> bool {
     if WIN.get().is_null() { return true }
-    let t = text(PAD.get());
-    if SAVED.with_borrow(|s| *s == t) { return true }
-    match super::store().save_notes(&t) {
-        Ok(()) => { SAVED.set(t); true }
-        Err(_) => { set_text(WIN.get(), "Notes - NOT SAVED, will keep trying"); false }
+    let (ours, base, store) = (text(PAD.get()), SAVED.with_borrow(String::clone), super::store());
+    let typed = ours != base;
+    // Before reading, so that a change right after it is seen the next time.
+    let stamp = store.notes_stamp();
+    if !typed && stamp == STAMP.get() { return true }
+    let theirs = match store.notes_now() {
+        Ok(Some(t)) => lines(&t),
+        // It is gone. What is here goes back only once there is something to save.
+        Ok(None) if !typed => { STAMP.set(stamp); return true }
+        Ok(None) => base.clone(),
+        Err(_) => { if typed { unsaved() } return !typed }
+    };
+    let new = merge(&base, &ours, &theirs);
+    if theirs != base {
+        change_to(&ours, &new);
+        OPENED_AS.set(theirs.clone());
+        SAVED.set(theirs.clone());
     }
+    if !typed || new == theirs && theirs != base { STAMP.set(stamp); return true }
+    match store.save_notes(&new) {
+        Ok(()) => { SAVED.set(new); STAMP.set(store.notes_stamp()); true }
+        Err(_) => { unsaved(); false }
+    }
+}
+fn unsaved() { set_text(WIN.get(), "Notes - NOT SAVED, will keep trying") }
+fn lines(s: &str) -> String { s.replace("\r\n", "\n").replace('\n', "\r\n") }
+
+/// Show other text, but leave the cursor and what is on the screen where they are.
+fn change_to(old: &str, new: &str) {
+    if old == new { return }
+    let (pad, p, (from, to)) = (PAD.get(), patch(old, new), selection());
+    let top = send(pad, EM_GETFIRSTVISIBLELINE, 0, 0);
+    send(pad, WM_SETREDRAW, 0, 0);
+    send(pad, EM_SETSEL, p.start, p.end as isize);
+    let text: Vec<u16> = p.text.iter().copied().chain([0]).collect();
+    send(pad, EM_REPLACESEL, 1, text.as_ptr() as isize);
+    send(pad, EM_SETSEL, p.moved(from as usize), p.moved(to as usize) as isize);
+    send(pad, EM_LINESCROLL, 0, top - send(pad, EM_GETFIRSTVISIBLELINE, 0, 0));
+    send(pad, WM_SETREDRAW, 1, 0);
+    unsafe { InvalidateRect(pad, null(), 1); }
+    scroll_bar();
+}
+/// The notes are in another file now. Show what is in it.
+pub fn reread() {
+    if WIN.get().is_null() { return }
+    let stamp = super::store().notes_stamp();
+    match super::store().notes() {
+        Ok(t) => {
+            let (t, ours) = (lines(&t), text(PAD.get()));
+            // What could not be saved is in no file, so it comes along.
+            let unsaved = SAVED.with_borrow(|s| *s != ours);
+            change_to(&ours, &if unsaved { merge("", &ours, &t) } else { t.clone() });
+            OPENED_AS.set(t.clone());
+            SAVED.set(t);
+            STAMP.set(stamp);
+        }
+        Err(e) => complain(WIN.get(), &format!("Could not read your notes.\n{e}")),
+    }
+}
+
+/// Write the selected text in capitals or in small letters, and leave it selected.
+fn change_case(capitals: bool) {
+    let (from, to) = selection();
+    if from == to { return }
+    let all: Vec<u16> = text(PAD.get()).encode_utf16().collect();
+    let Some(part) = all.get(from as usize..to as usize).map(String::from_utf16_lossy) else { return };
+    let new = if capitals { part.to_uppercase() } else { part.to_lowercase() };
+    if new == part { return }
+    let new = wide(&new);
+    send(PAD.get(), EM_REPLACESEL, 1, new.as_ptr() as isize);
+    send(PAD.get(), EM_SETSEL, from as usize, from as isize + new.len() as isize - 1);
 }
 
 /// Search forward from `from` (UTF-16 units), wrapping round.
@@ -300,6 +370,7 @@ unsafe extern "system" fn keys(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
                 send(h, EM_REPLACESEL, 1, s.as_ptr() as isize);
                 return 0;
             }
+            VK_U if ctrl && h == pad => { change_case(down(VK_SHIFT)); return 0 }
             VK_F3 => { find(selection().1 as usize); return 0 }
             VK_RETURN if h == find_box => { find(selection().1 as usize); return 0 }
             VK_RETURN if h == undo => { send(h, BM_CLICK, 0, 0); return 0 }
@@ -312,7 +383,7 @@ unsafe extern "system" fn keys(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
             _ => {}
         },
         // The matching character messages, which would otherwise beep.
-        WM_CHAR if matches!(w, 1 | 4 | 6 | 27) || (h != pad && matches!(w, 9 | 13)) => return 0,
+        WM_CHAR if matches!(w, 1 | 4 | 6 | 21 | 27) || (h != pad && matches!(w, 9 | 13)) => return 0,
         // The hint of an edit control has one gray, which is hard to read when dark.
         WM_PAINT if h == find_box && GetWindowTextLengthW(h) == 0 => {
             let done = DefSubclassProc(h, m, w, l);

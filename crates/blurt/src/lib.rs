@@ -6,6 +6,7 @@ pub mod engine;
 pub mod history;
 pub mod idle;
 pub mod math;
+pub mod notes;
 pub mod place;
 pub mod store;
 #[cfg(windows)]

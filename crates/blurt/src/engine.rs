@@ -2,11 +2,11 @@
 use crate::{math, words::{Show, Word}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Builtin { Add, Corner, Export, Help, Hide, Import, Jot, Quit, SavePos, Setup }
+pub enum Builtin { Add, Corner, Export, Help, Hide, Import, Notes, Quit, SavePos, Setup }
 
 pub const BUILTINS: [(&str, Builtin); 10] = [
     ("add", Builtin::Add), ("corner", Builtin::Corner), ("export", Builtin::Export), ("help", Builtin::Help),
-    ("hide", Builtin::Hide), ("import", Builtin::Import), ("jot", Builtin::Jot), ("quit", Builtin::Quit),
+    ("hide", Builtin::Hide), ("import", Builtin::Import), ("jot", Builtin::Notes), ("quit", Builtin::Quit),
     ("savepos", Builtin::SavePos), ("setup", Builtin::Setup),
 ];
 
@@ -314,7 +314,7 @@ mod tests {
     fn macros_and_builtins() {
         let act = |l: &str, t: &str| run(l, t).remove(0).action;
         assert_eq!(act("", "=2*3"), Action::Answer("=6".into()));
-        assert_eq!(act("[jot]\nFilename=x", "JOT"), Action::Builtin(Builtin::Jot));
+        assert_eq!(act("[jot]\nFilename=x", "JOT"), Action::Builtin(Builtin::Notes));
         assert_eq!(act("[c]\nFilename=@Copy@\nParams=$I$", "c hi  there"), Action::Copy("hi  there".into()));
         assert_eq!(act("[c]\nFilename=@copy@\nParams=file:%temp%\\a.txt", "c"), Action::CopyFile(r"C:\T\a.txt".into()));
         assert_eq!(act("[p]\nFilename=@setpos@\nParams=-5, 10,300", "p"), Action::SetPos(-5, 10, Some(300)));

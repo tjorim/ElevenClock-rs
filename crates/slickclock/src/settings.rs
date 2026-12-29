@@ -30,7 +30,7 @@ use std::{
 const BAR_KEY: u16 = 0;
 const IDLE: u16 = 1;
 const ENDINGS: u16 = 2;
-const JOT_KEY: u16 = 3;
+const NOTES_KEY: u16 = 3;
 const NAME: u16 = 4;
 const TARGET: u16 = 5;
 const PARAMS: u16 = 6;
@@ -56,8 +56,8 @@ const HISTORY: u16 = 113;
 const WORDS: u16 = 114;
 const COMMANDS: u16 = 115;
 const FILES: u16 = 116;
-const JOT: u16 = 117;
-const OPEN_JOT: u16 = 118;
+const NOTES: u16 = 117;
+const OPEN_NOTES: u16 = 118;
 const ALL: u16 = 119;
 const WINDOW: u16 = 120;
 const ADMIN: u16 = 121;
@@ -69,6 +69,8 @@ const EXPORT: u16 = 126;
 const BROWSE: u16 = 127;
 const ALL_HELP: u16 = 128;
 const TEXT_ONLY: u16 = 129;
+const NOTES_FILE: u16 = 130;
+const USUAL_FILE: u16 = 131;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -97,6 +99,8 @@ pub enum Ask {
     Browse,
     /// Ask whether the word with this name may go, and then call `delete`.
     Delete(String),
+    /// Have the bar ask where to keep the notes, or without asking put them in the usual place again.
+    MoveNotes { usual: bool },
     /// Remember that the welcome guide is done.
     Welcomed,
 }
@@ -507,14 +511,28 @@ impl State {
         } else {
             "A notepad that saves as you type. It needs the command bar, which is off."
         };
-        vec![
-            switch(Setting { enabled: bar, ..set(JOT, "Notes", hint, Some('n')) }, o.jot),
-            self.hotkey(JOT_KEY, "Hotkey", "Such as Win+J or Ctrl+Alt+N.", "jot_hotkey", &o.jot_hotkey, bar && o.jot),
+        let on = bar && o.notes;
+        let usual = o.notes_file.is_empty();
+        let place = if usual { "On this computer. Choose a file in a synced folder to have them on your other computers too." } else { &o.notes_file };
+        let mut rows = vec![
+            switch(Setting { enabled: bar, ..set(NOTES, "Notes", hint, Some('n')) }, o.notes),
+            self.hotkey(NOTES_KEY, "Hotkey", "Such as Win+J or Ctrl+Alt+N.", "jot_hotkey", &o.notes_hotkey, on),
             Row::Button {
-                of: Setting { enabled: bar && o.jot, ..set(OPEN_JOT, "Your notes", "", Some('o')) },
+                of: Setting { enabled: on, ..set(OPEN_NOTES, "Your notes", "", Some('o')) },
                 label: "Open\u{2026}".into(),
             },
-        ]
+            Row::Button {
+                of: Setting { enabled: on, ..set(NOTES_FILE, "Where they are kept", place, Some('s')) },
+                label: "Choose\u{2026}".into(),
+            },
+        ];
+        if !usual {
+            rows.push(Row::Button {
+                of: Setting { enabled: on, ..set(USUAL_FILE, "Only on this computer", "Bring your notes back to this computer. The file above stays.", Some('m')) },
+                label: "Move back".into(),
+            });
+        }
+        rows
     }
 
     /// The welcome guide. Its rows are those of the pages, with fewer words.
@@ -603,8 +621,8 @@ impl State {
         };
         let mut parts = vec![Part::Tips(tips)];
         if bar {
-            let hint = format!("A notepad that saves as you type. Press {} to open it.", o.jot_hotkey);
-            parts.push(Part::Row(switch(set(JOT, "Notes", &hint, Some('o')), o.jot)));
+            let hint = format!("A notepad that saves as you type. Press {} to open it.", o.notes_hotkey);
+            parts.push(Part::Row(switch(set(NOTES, "Notes", &hint, Some('o')), o.notes)));
         }
         step(4, "Also nice to know", about, parts);
 
@@ -664,7 +682,7 @@ impl State {
                 LOCKED => ("locked", flag(on)),
                 TEXT_ONLY => ("text_only", flag(on)),
                 POINTER => ("chase_cursor", flag(on)),
-                JOT => ("jot", flag(on)),
+                NOTES => ("jot", flag(on)),
                 HISTORY => ("suggest", sources(Sources { history: on, ..o.suggest })),
                 WORDS => ("suggest", sources(Sources { words: on, ..o.suggest })),
                 COMMANDS => ("suggest", sources(Sources { commands: on, ..o.suggest })),
@@ -701,7 +719,7 @@ impl State {
             }
             Change::Text { id, text } => match id {
                 BAR_KEY => ("hotkey", text),
-                JOT_KEY => ("jot_hotkey", text),
+                NOTES_KEY => ("jot_hotkey", text),
                 IDLE => ("idle", text),
                 ENDINGS => ("web_extensions", text),
                 FIND => {
@@ -751,7 +769,9 @@ impl State {
                     BROWSE => Ask::Browse,
                     TRY => Ask::Line(name?),
                     DELETE => Ask::Delete(name?),
-                    OPEN_JOT => Ask::Line("jot".into()),
+                    OPEN_NOTES => Ask::Line("jot".into()),
+                    NOTES_FILE => Ask::MoveNotes { usual: false },
+                    USUAL_FILE => Ask::MoveNotes { usual: true },
                     IMPORT => Ask::Line("import".into()),
                     EXPORT => Ask::Line("export".into()),
                     _ => return None,
@@ -769,8 +789,8 @@ fn values(o: &Config) -> Vec<(&'static str, String)> {
     let color = |c: u32| format!("#{c:06X}");
     vec![
         ("hotkey", o.hotkey.clone()),
-        ("jot", flag(o.jot)),
-        ("jot_hotkey", o.jot_hotkey.clone()),
+        ("jot", flag(o.notes)),
+        ("jot_hotkey", o.notes_hotkey.clone()),
         ("font", o.font.clone()),
         ("font_size", o.font_size.to_string()),
         ("background", color(o.background)),
@@ -1047,8 +1067,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(s.changed(Change::Switch { id: JOT, on: true }), Some(Ask::SaveSoon));
-        assert!(s.wanted().jot);
+        assert_eq!(s.changed(Change::Switch { id: NOTES, on: true }), Some(Ask::SaveSoon));
+        assert!(s.wanted().notes);
         s.on = Shown { clock: false, bar: false };
         assert_eq!(titles(&s).len(), 5);
         assert_eq!(links(&s), [Page::Container(3)]);
@@ -1103,7 +1123,7 @@ mod tests {
             }
         }
         let after = files::options().unwrap();
-        assert!(after.auto_hide && !after.jot && after.background == 0x010203);
+        assert!(after.auto_hide && !after.notes && after.background == 0x010203);
         assert_eq!((after.hotkey, after.idle), (before.hotkey, before.idle));
     }
 
@@ -1169,6 +1189,19 @@ mod tests {
         assert!(s.flush());
         again(&mut s);
         assert_eq!(s.list().note, "3 words");
+    }
+
+    #[test]
+    fn notes_can_be_kept_elsewhere() {
+        let mut s = state("", "");
+        let buttons = |s: &State| s.notes_page().iter().filter_map(|r| if let Row::Button { of, .. } = r { Some((of.id, of.hint.clone())) } else { None }).collect::<Vec<_>>();
+        assert_eq!(buttons(&s).len(), 2);
+        assert_eq!(s.changed(Change::Press { id: NOTES_FILE }), Some(Ask::MoveNotes { usual: false }));
+        files::set_option("notes_file", "D:\\Sync\\notes.txt").unwrap();
+        again(&mut s);
+        assert_eq!(buttons(&s)[1], (NOTES_FILE, "D:\\Sync\\notes.txt".into()));
+        assert_eq!(buttons(&s)[2].0, USUAL_FILE);
+        assert_eq!(s.changed(Change::Press { id: USUAL_FILE }), Some(Ask::MoveNotes { usual: true }));
     }
 
     #[test]

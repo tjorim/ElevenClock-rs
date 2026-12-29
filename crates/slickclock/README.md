@@ -46,7 +46,7 @@ Everything except the clock's settings is in `%APPDATA%\SlickClock`:
 | `settings.json` | The switches, the options of the command bar and notes, and where the bar and the notes window are |
 | `words.json` | Your words |
 | `words-backup.qrs` | Your words before the last import, or before the first change since SlickClock started. You can import it. |
-| `notes.txt` | Your notes |
+| `notes.txt` | Your notes, unless you chose another file, such as one in a synced folder |
 | `history.txt` | What you typed in the bar |
 
 Change them in the program, not by hand. Words can be exported to and imported from `.qrs` word packs.

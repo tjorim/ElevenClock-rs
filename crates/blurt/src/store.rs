@@ -1,7 +1,8 @@
 //! The files SlickClock keeps, all in one folder: `settings.json`, `words.json`, `notes.txt` and `history.txt`.
 //!
 //! Several threads change them, so every change reads, changes and writes under one lock. A file that cannot be
-//! read or understood is an error and is never overwritten.
+//! read or understood is an error and is never overwritten. The notes can be in another folder, where another
+//! computer may change them too.
 use crate::{config::{pairs, Config}, words::{self, Word}};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
@@ -101,8 +102,65 @@ impl Store {
         self.save(&self.words_file(), &json(&WordFile { version: VERSION, words: list.to_vec() })?)
     }
 
-    pub fn notes(&self) -> io::Result<String> { Ok(read(&self.file("notes.txt"))?.unwrap_or_default()) }
-    pub fn save_notes(&self, text: &str) -> io::Result<()> { self.save(&self.file("notes.txt"), text) }
+    pub fn usual_notes_file(&self) -> PathBuf { self.file("notes.txt") }
+    pub fn notes_file(&self) -> io::Result<PathBuf> {
+        let chosen = self.settings()?.options.notes_file;
+        Ok(if chosen.is_empty() { self.usual_notes_file() } else { chosen.into() })
+    }
+    /// The notes. A file that someone chose and that is not there is an error: it may only be out of reach, and
+    /// empty notes would then be saved over it later.
+    pub fn notes(&self) -> io::Result<String> {
+        let path = self.notes_file()?;
+        match read_text(&path)? {
+            Some(t) => Ok(t),
+            None if path == self.usual_notes_file() => Ok(String::new()),
+            None => Err(about(&path, io::Error::new(io::ErrorKind::NotFound, "The file is not there now. You can choose another on the Notes page of Settings."))),
+        }
+    }
+    /// The notes as they are in the file. None if it is not there.
+    pub fn notes_now(&self) -> io::Result<Option<String>> { read_text(&self.notes_file()?) }
+    /// Changes when the file does. None if it is not there.
+    pub fn notes_stamp(&self) -> Option<(SystemTime, u64)> {
+        let m = fs::metadata(self.notes_file().ok()?).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    }
+    pub fn save_notes(&self, text: &str) -> io::Result<()> {
+        let path = self.notes_file()?;
+        // Never make the folder of a chosen file: it may be on a disk that is not there now.
+        if path == self.usual_notes_file() { self.save(&path, text) } else { write(&path, text) }
+    }
+
+    /// The file that notes would move to, and what is in it. An error if it cannot be used.
+    pub fn look_at(&self, to: &Path) -> io::Result<(PathBuf, String)> {
+        let folder = |p: &Path| p.parent().and_then(|p| fs::canonicalize(p).ok());
+        let usual = self.usual_notes_file();
+        let ours = folder(to).is_some() && folder(to) == folder(&usual);
+        let is_usual = to == usual || ours && to.file_name().is_some_and(|n| n.eq_ignore_ascii_case("notes.txt"));
+        if ours && !is_usual { return Err(io::Error::other("SlickClock keeps other things in that folder. Choose another folder.")) }
+        let to = if is_usual { usual } else { to.to_owned() };
+        let there = read_text(&to)?.unwrap_or_default();
+        Ok((to, there))
+    }
+    /// Keep the notes in another file from now on. The file they were in stays as it is.
+    pub fn move_notes(&self, to: &Path, take: Take) -> io::Result<()> {
+        let (to, there) = self.look_at(to)?;
+        let name = to.to_str().ok_or_else(|| io::Error::other("That name has characters that cannot be saved."))?;
+        let mine = if take == Take::Theirs { there.clone() } else { self.notes()? };
+        let new = match take {
+            Take::Mine => {
+                if !there.trim().is_empty() && !same_text(&there, &mine) { write(&to.with_file_name("notes-backup.txt"), &there)? }
+                mine
+            }
+            Take::Both if there.trim().is_empty() => mine,
+            Take::Both if !mine.trim().is_empty() && !same_text(&there, &mine) => {
+                format!("{there}{}{mine}", if there.ends_with('\n') { "" } else { "\r\n" })
+            }
+            Take::Both | Take::Theirs => there.clone(),
+        };
+        if new != there || !to.try_exists()? { write(&to, &new)? }
+        let name = if to == self.usual_notes_file() { "" } else { name };
+        self.change_settings(|s| s.options.notes_file = name.into())
+    }
     pub fn history(&self) -> io::Result<String> { Ok(read(&self.file("history.txt"))?.unwrap_or_default()) }
     pub fn save_history(&self, text: &str) -> io::Result<()> { self.save(&self.file("history.txt"), text) }
 
@@ -126,7 +184,7 @@ impl Store {
             }
             let mut s = Settings::default();
             // Someone new gets the two main things. The clock already shows the time, and notes can wait.
-            if new { (s.options.auto_hide, s.options.jot) = (true, false) }
+            if new { (s.options.auto_hide, s.options.notes) = (true, false) }
             if let Some(t) = old(blurt.join("blurt.ini"))? { s.options = Config::parse(&t) }
             if let Some(t) = old(blurt.join("place.ini"))? {
                 let get = |key: &str| pairs(&t).find(|p| p.0 == key).and_then(|p| p.1.parse().ok());
@@ -141,6 +199,25 @@ impl Store {
             self.save(&self.settings_file(), &json(&s)?)
         })
     }
+}
+
+/// What to do with notes that are already in the file that ours move to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Take {
+    /// Ours take their place, and they go to `notes-backup.txt`.
+    Mine,
+    Theirs,
+    /// Ours are added at the end.
+    Both,
+}
+/// They only differ in how lines end.
+pub fn same_text(a: &str, b: &str) -> bool { a.replace("\r\n", "\n") == b.replace("\r\n", "\n") }
+
+/// A text file that someone chose. None if it does not exist.
+fn read_text(path: &Path) -> io::Result<Option<String>> {
+    let text = read(path).map_err(|e| about(path, e))?;
+    if text.as_ref().is_some_and(|t| t.contains('\0')) { return Err(about(path, io::Error::other("This is not a text file."))) }
+    Ok(text)
 }
 
 fn about(path: &Path, e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("{}: {e}", path.display())) }
@@ -167,7 +244,9 @@ pub fn read(path: &Path) -> io::Result<Option<String>> {
 /// Write beside the file, then swap it in, so a crash cannot leave half a file.
 pub fn write(path: &Path, s: &str) -> io::Result<()> {
     use io::Write;
-    let tmp = path.with_extension("tmp");
+    // With the whole name, because in a chosen folder `notes.tmp` could be someone's own file.
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
     let mut f = fs::File::create(&tmp)?;
     f.write_all(s.as_bytes())?;
     f.sync_all()?;
@@ -264,8 +343,8 @@ mod tests {
 
         s.bring_over(&blurt).unwrap();
         let now = s.settings().unwrap();
-        assert!(!now.clock && now.command_bar && !now.options.jot && !now.options.auto_hide && !now.welcomed);
-        assert_eq!((now.options.hotkey.as_str(), now.options.jot_hotkey.as_str()), ("Alt+K", "Win+J"));
+        assert!(!now.clock && now.command_bar && !now.options.notes && !now.options.auto_hide && !now.welcomed);
+        assert_eq!((now.options.hotkey.as_str(), now.options.notes_hotkey.as_str()), ("Alt+K", "Win+J"));
         assert_eq!(now.place, Some(Place { x: 1, y: 2, width: 300 }));
         assert_eq!(s.words().unwrap(), words::parse(files[1].1));
         assert_eq!((s.notes().unwrap().as_str(), s.history().unwrap().as_str()), ("a\r\nb", "np\r\n"));
@@ -291,7 +370,73 @@ mod tests {
         fs::write(blurt.join("jot.txt"), "notes").unwrap();
         s.bring_over(&blurt).unwrap();
         assert_eq!((s.notes().unwrap().as_str(), s.words().unwrap().len()), ("notes", 1));
-        assert!(s.settings().unwrap().options.jot);
+        assert!(s.settings().unwrap().options.notes);
+    }
+
+    #[test]
+    fn notes_move_without_losing_any() {
+        let t = Temp::new("move");
+        let s = t.store();
+        let (cloud, usual) = (t.0.join("cloud"), s.usual_notes_file());
+        fs::create_dir_all(&cloud).unwrap();
+        let there = cloud.join("notes.txt");
+        let disk = |p: &Path| fs::read_to_string(p).unwrap();
+
+        // To a new file: it gets a copy, and the old one stays.
+        s.save_notes("mine").unwrap();
+        assert_eq!(s.look_at(&there).unwrap(), (there.clone(), String::new()));
+        s.move_notes(&there, Take::Both).unwrap();
+        assert_eq!((s.notes_file().unwrap(), s.notes().unwrap().as_str()), (there.clone(), "mine"));
+        s.save_notes("more").unwrap();
+        assert_eq!((disk(&there).as_str(), disk(&usual).as_str()), ("more", "mine"));
+
+        // Back: ours are the newest, and what was there is kept.
+        s.move_notes(&usual, Take::Mine).unwrap();
+        assert_eq!((s.settings().unwrap().options.notes_file.as_str(), s.notes().unwrap().as_str()), ("", "more"));
+        assert_eq!((disk(&s.file("notes-backup.txt")).as_str(), disk(&there).as_str()), ("mine", "more"));
+
+        // A second computer finds notes there.
+        s.save_notes("second").unwrap();
+        s.move_notes(&there, Take::Both).unwrap();
+        assert_eq!(s.notes().unwrap(), "more\r\nsecond");
+        s.move_notes(&usual, Take::Theirs).unwrap();
+        assert_eq!((s.notes().unwrap().as_str(), disk(&there).as_str()), ("second", "more\r\nsecond"));
+        // The same text is not added again.
+        fs::write(&there, "second").unwrap();
+        s.move_notes(&there, Take::Both).unwrap();
+        assert_eq!(disk(&there), "second");
+    }
+
+    #[test]
+    fn chosen_notes_that_are_out_of_reach_are_not_empty() {
+        let t = Temp::new("reach");
+        let s = t.store();
+        let cloud = t.0.join("cloud");
+        fs::create_dir_all(&cloud).unwrap();
+        s.save_notes("mine").unwrap();
+        s.move_notes(&cloud.join("n.txt"), Take::Both).unwrap();
+        fs::rename(&cloud, t.0.join("away")).unwrap();
+        assert!(s.notes().is_err() && s.save_notes("x").is_err() && !cloud.exists());
+        assert_eq!((s.notes_now().unwrap(), s.notes_stamp()), (None, None));
+        // They cannot be taken along, and then nothing changes.
+        assert!(s.move_notes(&s.usual_notes_file(), Take::Mine).is_err());
+        assert!(!s.settings().unwrap().options.notes_file.is_empty());
+        s.move_notes(&s.usual_notes_file(), Take::Theirs).unwrap();
+        assert_eq!(s.notes().unwrap(), "mine");
+    }
+
+    #[test]
+    fn files_that_are_no_place_for_notes() {
+        let t = Temp::new("place");
+        let s = t.store();
+        s.save_notes("mine").unwrap();
+        s.save_history("np").unwrap();
+        assert!(s.move_notes(&s.file("history.txt"), Take::Both).is_err());
+        assert_eq!(s.look_at(&s.file("NOTES.TXT")).unwrap().0, s.usual_notes_file());
+        let odd = t.0.join("odd.txt");
+        fs::write(&odd, "PK\0\u{1}").unwrap();
+        assert!(s.move_notes(&odd, Take::Both).unwrap_err().to_string().contains("not a text file"));
+        assert_eq!((fs::read(&odd).unwrap().len(), s.notes().unwrap().as_str()), (4, "mine"));
     }
 
     #[test]
@@ -300,7 +445,7 @@ mod tests {
         let s = t.store();
         s.bring_over(&t.blurt()).unwrap();
         let mut new = Settings::default();
-        (new.options.auto_hide, new.options.jot) = (true, false);
+        (new.options.auto_hide, new.options.notes) = (true, false);
         assert_eq!(s.settings().unwrap(), new);
         assert!(!new.welcomed && s.settings_file().exists() && s.words_stamp().is_none());
         assert_eq!(s.words().unwrap().len(), 6);
