@@ -10,7 +10,11 @@ use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{nul
 use util::*;
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
-    System::{DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*, Threading::{CreateMutexW, GetCurrentThreadId}},
+    System::{
+        DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*,
+        LibraryLoader::GetModuleHandleW,
+        Threading::{CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
+    },
     UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -23,11 +27,15 @@ struct App {
     cfg: Config,
     words: Vec<Word>,
     history: History,
-    queue: VecDeque<(Instant, Action)>,
+    /// What is still to be done, and the line in the history that asked for it.
+    queue: VecDeque<(Instant, Action, Option<String>)>,
+    /// A word that could not open its target, and why, until it has been asked about.
+    broken: Option<(Word, String)>,
     /// A message under the bar, and when to take it down.
     flash: Option<(String, Instant)>,
-    /// Words that need input, and whether to run them as administrator. The bar asks for the first one.
-    questions: VecDeque<(Word, bool)>,
+    /// Words that need input, whether to run them as administrator, and their line in the history. The bar asks for
+    /// the first one.
+    questions: VecDeque<(Word, bool, Option<String>)>,
     cpu_last: (u64, u64),
     cpu: u64,
 }
@@ -45,6 +53,14 @@ thread_local! {
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
     static WITHIN: RefCell<Option<Within>> = const { RefCell::new(None) };
     static QUITTING: Cell<bool> = const { Cell::new(false) };
+    /// The question about a broken word is open.
+    static FIXING: Cell<bool> = const { Cell::new(false) };
+    static HOOK: Cell<HHOOK> = const { Cell::new(null_mut()) };
+    /// Hotkeys the hook is watching: modifiers and virtual key. None if RegisterHotKey has them.
+    static HOOK_BAR: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    static HOOK_NOTES: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    /// The key the hook took and that is still down, so that holding it does not repeat.
+    static HELD: Cell<u32> = const { Cell::new(0) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
@@ -60,6 +76,8 @@ const WAKE: u32 = WM_APP + 2;
 const MAIL: u32 = WM_APP + 3;
 const RELOAD: u32 = WM_APP + 4;
 const MOVE_NOTES: u32 = WM_APP + 5;
+const BROKEN: u32 = WM_APP + 6;
+const CLEAR_HISTORY: u32 = WM_APP + 7;
 /// The bar's window class, for programs that need to find it.
 pub const BAR_CLASS: &str = "BlurtBar";
 /// Marks a WM_COPYDATA message as a command line from another thread.
@@ -176,17 +194,93 @@ pub enum Open {
     Help,
     /// A new word, with what is already known about it.
     NewWord(Word),
+    /// A word that is there already, to change it.
+    EditWord(Word),
     Calendar,
 }
 
 /// Let someone pick a program or document for a word. `owner` cannot be used meanwhile.
 pub fn pick_target(owner: HWND) -> Option<PathBuf> { pick_file(owner, "All files|*.*", None, None) }
 
+/// Pick an open window and give back the program's path. The menu works with the keyboard.
+pub fn pick_running(owner: HWND) -> Result<Option<PathBuf>, String> {
+    let list = open_programs();
+    if list.is_empty() { return Err("There are no open programs to pick.".into()) }
+    let labels: Vec<String> = list.iter().map(|(title, path)| {
+        let name = path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "path unknown".into());
+        format!("{} ({name})", title.replace('&', "&&"))
+    }).collect();
+    let items: Vec<(usize, &str)> = labels.iter().enumerate().map(|(i, s)| (i + 1, s.as_str())).collect();
+    let Some(i) = menu_at(owner, &items).checked_sub(1) else { return Ok(None) };
+    match &list[i].1 {
+        Some(path) => Ok(Some(path.clone())),
+        None => Err("That program's path cannot be read. It may be running as administrator, or it may be a Store app.".into()),
+    }
+}
+
+fn open_programs() -> Vec<(String, Option<PathBuf>)> {
+    unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
+        if IsWindowVisible(h) == 0 { return 1 }
+        let mut title = [0u16; 256];
+        let n = GetWindowTextW(h, title.as_mut_ptr(), title.len() as i32);
+        if n == 0 { return 1 }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() { return 1 }
+        let path = program_path(pid);
+        (*(list as *mut Vec<(String, Option<PathBuf>)>)).push((unwide(&title), path));
+        1
+    }
+    let mut list = Vec::new();
+    unsafe { EnumWindows(Some(each), &mut list as *mut _ as isize); }
+    list.sort_by_key(|a: &(String, Option<PathBuf>)| a.0.to_lowercase());
+    list.dedup_by(|a, b| a.1.is_some() && a.1 == b.1);
+    list
+}
+
+fn program_path(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return None }
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(process);
+        let path = PathBuf::from(unwide(&buf[..n as usize]));
+        // Store apps show in a shared host, which would not start them again.
+        let host = path.file_name().is_some_and(|f| f.eq_ignore_ascii_case("ApplicationFrameHost.exe"));
+        (ok != 0 && !host).then_some(path)
+    }
+}
+
+fn menu_at(owner: HWND, items: &[(usize, &str)]) -> usize {
+    unsafe {
+        let m = CreatePopupMenu();
+        for (id, s) in items {
+            AppendMenuW(m, MF_STRING, *id, wide(s).as_ptr());
+        }
+        SetForegroundWindow(owner);
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        let pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, owner, null());
+        DestroyMenu(m);
+        pick as usize
+    }
+}
+
 /// Have the open bar ask where to keep the notes, or put them in the usual place again. `owner` cannot be used while
 /// it asks something.
 pub fn move_notes(owner: HWND, usual: bool) {
     let bar = other_bar();
     if !bar.is_null() { unsafe { PostMessageW(bar, MOVE_NOTES, usual as usize, owner as isize); } }
+}
+
+/// Forget what was typed. The open bar, if there is one, holds the history in memory and has to drop it too.
+pub fn clear_history() -> std::io::Result<()> {
+    store().save_history("")?;
+    let bar = other_bar();
+    if !bar.is_null() { unsafe { PostMessageW(bar, CLEAR_HISTORY, 0, 0); } }
+    Ok(())
 }
 
 /// How a run came to its end.
@@ -311,14 +405,19 @@ fn apply_config() {
             UnregisterHotKey(bar, id);
             let (mods, key) = config::hotkey(wanted)?;
             if RegisterHotKey(bar, id, mods | MOD_NOREPEAT, key) != 0 { return Some(wanted.into()) }
+            if c.take_hotkey { return None }
             [spare(mods), mods | config::SHIFT].into_iter().find(|m| RegisterHotKey(bar, id, m | MOD_NOREPEAT, key) != 0).map(|m| {
                 let names = [(config::WIN, "Win+"), (config::CTRL, "Ctrl+"), (config::ALT, "Alt+"), (config::SHIFT, "Shift+")];
                 names.iter().filter(|n| m & n.0 != 0).map(|n| n.1).collect::<String>() + wanted.rsplit('+').next().unwrap_or("").trim()
             })
         };
         let main = bind(1, &c.hotkey, &|_| config::ALT);
-        bind(2, if c.notes { &c.notes_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
-        if main.is_none() { flash(&format!("Hotkey {} is not available; change it in setup", c.hotkey)) }
+        let notes = bind(2, if c.notes { &c.notes_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
+        HOOK_BAR.set(hook_hotkey(c.take_hotkey, main.is_none(), &c.hotkey));
+        HOOK_NOTES.set(hook_hotkey(c.take_hotkey && c.notes, notes.is_none() && c.notes, &c.notes_hotkey));
+        watch_keys(HOOK_BAR.get().is_some() || HOOK_NOTES.get().is_some());
+        if HOOK_BAR.get().is_some() { flash(&format!("Watching for {}", c.hotkey)) }
+        else if main.is_none() { flash(&format!("Hotkey {} is not available; change it in setup", c.hotkey)) }
         else if main.as_deref() != Some(&c.hotkey) { flash(&format!("{} is taken, so use {}", c.hotkey, main.as_deref().unwrap_or(""))) }
     }
     layout();
@@ -362,13 +461,13 @@ fn layout() {
 fn note() -> Option<String> {
     app(|a| match (&a.flash, a.questions.front()) {
         (Some(f), _) => Some(f.0.clone()),
-        (None, Some((w, _))) if w.notes.trim().is_empty() => Some("Type the rest, then press Enter".into()),
-        (None, Some((w, _))) => Some(w.notes.clone()),
+        (None, Some((w, ..))) if w.notes.trim().is_empty() => Some("Type the rest, then press Enter".into()),
+        (None, Some((w, ..))) => Some(w.notes.clone()),
         (None, None) => None,
     })
 }
 /// The name of the word that needs input, in front of where it is typed.
-fn prompt() -> Option<String> { app(|a| a.questions.front().map(|(w, _)| w.aliases().next().unwrap_or("").to_owned())) }
+fn prompt() -> Option<String> { app(|a| a.questions.front().map(|(w, ..)| w.aliases().next().unwrap_or("").to_owned())) }
 /// How much room that takes, with the gap after it. A long name leaves most of the bar to type in.
 fn prompt_width() -> i32 {
     let Some(name) = prompt() else { return 0 };
@@ -431,6 +530,8 @@ fn save_place() {
 // ---- coming and going ----
 
 fn activate() {
+    // The question has to be answered first.
+    if FIXING.get() { return show_question() }
     unsafe {
         let (bar, front) = (BAR.get(), GetForegroundWindow());
         if front != bar { BEFORE.set(front) }
@@ -460,6 +561,10 @@ fn rest() {
         if app(|a| a.cfg.auto_hide && a.flash.is_none() && a.questions.is_empty()) { ShowWindow(BAR.get(), SW_HIDE); }
         InvalidateRect(BAR.get(), null(), 0);
     }
+    // The jump to the pointer is not a new place. A drag while it was there was saved already.
+    if app(|a| a.cfg.chase_cursor) {
+        restore_place(store().settings().ok().and_then(|s| s.place));
+    }
 }
 fn stack() {
     let z = if app(|a| a.cfg.stay_on_top) { HWND_TOPMOST } else { HWND_NOTOPMOST };
@@ -488,8 +593,8 @@ fn engine<R>(f: impl FnOnce(&Engine) -> R) -> R {
     let (words, ext) = app(|a| (a.words.clone(), a.cfg.web_extensions.clone()));
     f(&Engine { words: &words, web_extensions: &ext, host: &exec::Real })
 }
-fn run_word(w: &Word, args: &str, admin: bool) { enqueue(engine(|e| e.word(w, args, admin))) }
-fn run_hook(name: &str, args: &str) { if let Some(s) = engine(|e| e.named(name, args)) { enqueue(s) } }
+fn run_word(w: &Word, args: &str, admin: bool, from: Option<String>) { enqueue(engine(|e| e.word(w, args, admin)), from) }
+fn run_hook(name: &str, args: &str) { if let Some(s) = engine(|e| e.named(name, args)) { enqueue(s, None) } }
 
 fn post(m: Mail) {
     app(|a| a.mail.push_back(m));
@@ -502,7 +607,7 @@ fn open_mail() {
                 let steps = engine(|e| e.run(&s, false));
                 // An answer is shown in the bar, so bring it up.
                 if steps.iter().any(|s| matches!(s.action, Action::Answer(_))) { drop_questions(); activate() }
-                enqueue(steps);
+                enqueue(steps, None);
             }
             Mail::File(f) => new_word_for(&f),
             Mail::ForNotes(s) => notes::insert(&s),
@@ -529,13 +634,14 @@ fn submit(line: &str, remember: bool, admin: bool) {
     let steps = engine(|e| e.run(&line, admin));
     if steps.is_empty() { return }
     if remember { app(|a| a.history.push(&line)); save_history(); }
+    let from = remember.then_some(line);
     let stays = matches!(steps[0].action, Action::Answer(_) | Action::Fail(_) | Action::Ask(..));
     if !stays { set_text(EDIT.get(), ""); rest(); }
-    enqueue(steps);
+    enqueue(steps, from);
 }
 /// Ask for a word's input, after any question that is already there.
-fn ask(w: Word, admin: bool) {
-    app(|a| a.questions.push_back((w, admin)));
+fn ask(w: Word, admin: bool, from: Option<String>) {
+    app(|a| a.questions.push_back((w, admin, from)));
     if app(|a| a.questions.len()) == 1 { show_first_question() }
 }
 fn show_first_question() {
@@ -548,25 +654,25 @@ fn show_first_question() {
 }
 /// Run the word with what was typed, or without input leave it. Then ask the next question, if any.
 fn answer(input: &str, admin: bool) {
-    let Some((w, always)) = app(|a| a.questions.pop_front()) else { return };
+    let Some((w, always, from)) = app(|a| a.questions.pop_front()) else { return };
     set_text(EDIT.get(), "");
     let more = asking();
     if more { show_first_question() } else { layout() }
     // The new program may only come forward while we are in front.
-    if input.is_empty() { if !more { dismiss() } } else { if !more { rest() } run_word(&w, input, admin || always) }
+    if input.is_empty() { if !more { dismiss() } } else { if !more { rest() } run_word(&w, input, admin || always, from) }
 }
 /// The bar is needed for something else.
 fn drop_questions() { if app(|a| std::mem::take(&mut a.questions)).front().is_some() { layout() } }
 
-fn enqueue(steps: Vec<Step>) {
+fn enqueue(steps: Vec<Step>, from: Option<String>) {
     app(|a| {
         let mut at = a.queue.back().map_or_else(Instant::now, |q| q.0.max(Instant::now()));
-        for s in steps { at += Duration::from_secs(s.wait as u64); a.queue.push_back((at, s.action)); }
+        for s in steps { at += Duration::from_secs(s.wait as u64); a.queue.push_back((at, s.action, from.clone())); }
     });
     pump();
 }
 fn pump() {
-    while let Some(a) = app(|a| if a.queue.front().is_some_and(|q| q.0 <= Instant::now()) { a.queue.pop_front() } else { None }) { perform(a.1) }
+    while let Some(a) = app(|a| if a.queue.front().is_some_and(|q| q.0 <= Instant::now()) { a.queue.pop_front() } else { None }) { perform(a.1, a.2) }
     unsafe {
         match app(|a| a.queue.front().map(|q| q.0)) {
             Some(t) => { SetTimer(BAR.get(), QUEUE, t.saturating_duration_since(Instant::now()).as_millis() as u32 + 10, None); }
@@ -574,7 +680,7 @@ fn pump() {
         }
     }
 }
-fn perform(action: Action) {
+fn perform(action: Action, from: Option<String>) {
     let result = match action {
         Action::Answer(s) => {
             set_text(EDIT.get(), &s);
@@ -583,17 +689,27 @@ fn perform(action: Action) {
             Ok(())
         }
         Action::Builtin(b) => { builtin(b); Ok(()) }
-        Action::Open { target, params, dir, show, admin, typed } => match (exec::open(&target, &params, &dir, show, admin), typed) {
+        Action::Add(name) => { leave(Open::NewWord(Word { name, ..Default::default() })); Ok(()) }
+        Action::AutoHide(on) => set_option("auto_hide", if on { "1" } else { "0" }).map_err(|e| format!("Could not save that choice: {e}")),
+        Action::Open { target, params, dir, show, admin, other_user, typed, word } => match (exec::open(&target, &params, &dir, show, admin, other_user), typed) {
             (Err(_), Some(line)) => {
                 // The whole line may be a path with spaces in it.
-                if line.contains(' ') && std::path::Path::new(&line).exists() { exec::open(&line, "", "", show, admin) }
+                if line.contains(' ') && std::path::Path::new(&line).exists() { exec::open(&line, "", "", show, admin, other_user) }
                 else {
                     let steps = engine(|e| e.fallback(&line));
                     if matches!(steps[0].action, Action::Fail(_)) { drop_questions(); set_text(EDIT.get(), &line); activate(); }
-                    enqueue(steps);
+                    enqueue(steps, from.clone());
                     Ok(())
                 }
             }
+            (Err(e), None) => match word.filter(|w| !runs_by_itself(w)) {
+                Some(w) => {
+                    failed(from.as_deref());
+                    broken(*w, e);
+                    return;
+                }
+                None => Err(e),
+            },
             (r, _) => r,
         },
         Action::Copy(s) => {
@@ -609,10 +725,38 @@ fn perform(action: Action) {
         Action::System(s) => exec::system(BAR.get(), s),
         Action::SetPos(x, y, w) => { place(x, y, w); save_place(); layout(); Ok(()) }
         Action::Calendar => { leave(Open::Calendar); Ok(()) }
-        Action::Ask(w, admin) => { ask(*w, admin); Ok(()) }
+        Action::Ask(w, admin) => { ask(*w, admin, from.clone()); Ok(()) }
         Action::Fail(e) => Err(e),
     };
-    if let Err(e) = result { flash(&e) }
+    if let Err(e) = result {
+        failed(from.as_deref());
+        flash(&e)
+    }
+}
+/// Mark the line in the history, so that it shows in red.
+fn failed(line: Option<&str>) {
+    let Some(line) = line else { return };
+    app(|a| a.history.fail(line));
+    save_history();
+}
+/// Not typed by anyone, so nobody is waiting for it.
+fn runs_by_itself(w: &Word) -> bool { w.answers_to("_startup") || w.answers_to("_displaychange") }
+/// Ask about it once what is waiting to be done is under way.
+fn broken(word: Word, why: String) {
+    if FIXING.get() { return flash(&why) }
+    app(|a| a.broken = Some((word, why)));
+    unsafe { PostMessageW(BAR.get(), BROKEN, 0, 0); }
+}
+/// Offer to change a word that could not open its target.
+fn offer_fix() {
+    if FIXING.get() { return }
+    let Some((word, why)) = app(|a| a.broken.take()) else { return };
+    let name = word.aliases().next().unwrap_or("").to_owned();
+    FIXING.set(true);
+    unsafe { SetForegroundWindow(BAR.get()); }
+    let yes = confirm(BAR.get(), &format!("{why}\n\nDo you want to change the word \"{name}\"?"));
+    FIXING.set(false);
+    if yes { leave(Open::EditWord(word)) } else { dismiss() }
 }
 fn builtin(b: Builtin) {
     match b {
@@ -628,7 +772,11 @@ fn builtin(b: Builtin) {
             if QUITTING.replace(true) { return show_question() }
             let go = notes::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?");
             QUITTING.set(false);
-            if go { save_place(); unsafe { DestroyWindow(BAR.get()); } }
+            // A bar that came to the pointer is not where it belongs, and moving it there by hand saved it already.
+            if go {
+                if !app(|a| a.cfg.chase_cursor) { save_place() }
+                unsafe { DestroyWindow(BAR.get()); }
+            }
         }
         Builtin::Corner => {
             let r = rect();
@@ -756,9 +904,16 @@ fn move_notes_now(owner: HWND, usual: bool) {
     reload();
     flash(&if usual { "Your notes are in the usual place again".to_owned() } else { format!("Your notes are now in {}", to.display()) });
 }
-fn export(owner: HWND) {
+fn export(owner: HWND) { export_words(owner, &words()) }
+/// Write these words to a pack that someone picks. `export` in the bar still writes every word.
+pub fn export_words(owner: HWND, list: &[Word]) {
     let Some(p) = pick_file(owner, PACKS, None, Some("words.qrs")) else { return };
-    match write(&p, &words::serialize(&words())) { Ok(()) => flash("Words exported"), Err(e) => complain(owner, &format!("Could not write that file.\n{e}")) }
+    match write(&p, &words::serialize(list)) {
+        Ok(()) => {
+            if !BAR.get().is_null() { flash("Words exported") }
+        }
+        Err(e) => complain(owner, &format!("Could not write that file.\n{e}")),
+    }
 }
 
 // ---- windows ----
@@ -776,8 +931,9 @@ fn menu(items: &[(usize, &str)], at: POINT) -> usize {
 }
 fn main_menu() {
     unsafe { SetForegroundWindow(BAR.get()); }
-    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words..."), (10, "Settings..."), (4, "Notes"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit SlickClock")];
+    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words..."), (10, "Settings..."), (4, "Notes"), (5, "Calendar"), (0, ""), (11, "Move"), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit SlickClock")];
     if !app(|a| a.cfg.notes) { items.retain(|i| i.0 != 4) }
+    if app(|a| a.cfg.locked) { items.retain(|i| i.0 != 11) }
     match menu(&items, cursor()) {
         1 => activate(),
         2 => builtin(Builtin::Add),
@@ -789,7 +945,17 @@ fn main_menu() {
         8 => builtin(Builtin::Help),
         9 => builtin(Builtin::Quit),
         10 => builtin(Builtin::Setup),
+        11 => start_move(),
         _ => {}
+    }
+}
+/// Windows' own move mode: arrow keys move, Enter accepts, Esc cancels. The place is saved as after a drag.
+fn start_move() {
+    if app(|a| a.cfg.locked) { return }
+    unsafe {
+        ShowWindow(BAR.get(), SW_SHOW);
+        SetForegroundWindow(BAR.get());
+        SendMessageW(BAR.get(), WM_SYSCOMMAND, SC_MOVE as usize, 0);
     }
 }
 fn below_bar() -> POINT { let r = rect(); POINT { x: r.left + px(STRIPE), y: r.bottom } }
@@ -846,7 +1012,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_PAINT => paint(),
         WM_ERASEBKGND => return 1,
         WM_CTLCOLOREDIT => {
-            let (t, b) = app(|a| (a.cfg.text, a.cfg.background));
+            let red = shows_failure(l as HWND);
+            let (t, b) = app(|a| (if red { a.cfg.failed_color() } else { a.cfg.text }, a.cfg.background));
             SetTextColor(w as HDC, bgr(t));
             SetBkColor(w as HDC, bgr(b));
             return BRUSH.get() as isize;
@@ -861,6 +1028,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         },
         RELOAD => reload(),
         MOVE_NOTES => move_notes_now(l as HWND, w == 1),
+        BROKEN => offer_fix(),
+        CLEAR_HISTORY => { app(|a| a.history.clear()); save_history(); }
         WM_COPYDATA => {
             let d = &*(l as *const COPYDATASTRUCT);
             if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 { return 0 }
@@ -871,6 +1040,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_ACTIVATE => if w & 0xFFFF == 0 { rest() } else { wake_edit() },
         WM_LBUTTONDOWN => activate(),
         WM_RBUTTONUP | WM_NCRBUTTONUP | WM_CONTEXTMENU => main_menu(),
+        WM_KEYDOWN if w as u16 == VK_APPS || w as u16 == VK_F10 && down(VK_SHIFT) => main_menu(),
         WM_TIMER if w == QUEUE => pump(),
         WM_TIMER => {
             let mut last = app(|a| a.cpu_last);
@@ -913,15 +1083,83 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         // Alt+F4 puts the bar away; `quit` closes the program.
         WM_SYSCOMMAND if w & 0xFFF0 == SC_CLOSE as usize => dismiss(),
         WM_CLOSE => builtin(Builtin::Quit),
+        WM_DESTROY => { watch_keys(false); RevokeDragDrop(h); PostQuitMessage(0) }
         WM_SETTINGCHANGE => {
             // Compare up to the first difference, so that a shorter name is never read past its end.
             if l != 0 && wide("Environment").iter().enumerate().all(|(i, c)| *(l as *const u16).add(i) == *c) { exec::refresh_environment() }
         }
         WM_ENDSESSION if w != 0 => { notes::save(); save_place() }
-        WM_DESTROY => { RevokeDragDrop(h); PostQuitMessage(0) }
         _ => return DefWindowProcW(h, m, w, l),
     }
     0
+}
+
+fn hook_hotkey(take: bool, needed: bool, wanted: &str) -> Option<(u32, u32)> {
+    if !take || !needed { return None }
+    let (mods, key) = config::hotkey(wanted)?;
+    // Win+L locks the computer and cannot be taken.
+    (mods != config::WIN || key != 0x4C).then_some((mods, key))
+}
+
+fn watch_keys(on: bool) {
+    unsafe {
+        if on && HOOK.get().is_null() {
+            HOOK.set(SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_hook), GetModuleHandleW(null()), 0));
+        } else if !on && !HOOK.get().is_null() {
+            UnhookWindowsHookEx(HOOK.replace(null_mut()));
+            HELD.set(0);
+        }
+    }
+}
+
+/// The modifiers that are down now. `down` would not do: it only knows of keys that came to this program.
+fn mods_now() -> u32 {
+    let held = |k: u16| unsafe { GetAsyncKeyState(k as i32) < 0 };
+    let mut m = 0;
+    if held(VK_MENU) { m |= config::ALT }
+    if held(VK_CONTROL) { m |= config::CTRL }
+    if held(VK_SHIFT) { m |= config::SHIFT }
+    if held(VK_LWIN) || held(VK_RWIN) { m |= config::WIN }
+    m
+}
+
+fn hits(want: Option<(u32, u32)>, key: u32) -> bool {
+    want.is_some_and(|(mods, vk)| vk == key && mods_now() == mods)
+}
+
+/// Press and release a key that means nothing. Windows then does not see Win or Alt as pressed on their own, which
+/// would open the Start menu or a program's menu, and lets this program come to the front. The modifiers themselves
+/// are left alone: a swallowed release would leave them stuck down.
+fn tap_nothing() {
+    unsafe {
+        let mut keys: [INPUT; 2] = std::mem::zeroed();
+        for (k, flags) in keys.iter_mut().zip([0, KEYEVENTF_KEYUP]) {
+            k.r#type = INPUT_KEYBOARD;
+            k.Anonymous.ki = KEYBDINPUT { wVk: 0xE8, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+        }
+        SendInput(2, keys.as_ptr(), size_of::<INPUT>() as i32);
+    }
+}
+
+unsafe extern "system" fn keys_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        let key = (*(l as *const KBDLLHOOKSTRUCT)).vkCode;
+        if matches!(w as u32, WM_KEYUP | WM_SYSKEYUP) && HELD.get() == key {
+            HELD.set(0);
+            return 1;
+        }
+        if matches!(w as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            let id = if hits(HOOK_BAR.get(), key) { 1 } else if hits(HOOK_NOTES.get(), key) { 2 } else { 0 };
+            if id != 0 {
+                if HELD.replace(key) != key {
+                    tap_nothing();
+                    PostMessageW(BAR.get(), WM_HOTKEY, id, 0);
+                }
+                return 1;
+            }
+        }
+    }
+    CallNextHookEx(HOOK.get(), code, w, l)
 }
 
 /// The selection, in characters.
@@ -939,7 +1177,7 @@ fn put(t: &str, from: usize, to: usize) {
 fn put_end(t: &str) { let n = t.chars().count(); put(t, n, n) }
 
 fn paste() {
-    let s = clipboard().split(['\r', '\n', '\t']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let s = clipboard_or_files().split(['\r', '\n', '\t']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     app(|a| a.history.rewind());
     send(EDIT.get(), EM_REPLACESEL, 1, wide(&s).as_ptr() as isize);
 }
@@ -981,7 +1219,7 @@ fn key(k: u16) -> bool {
         VK_RETURN if alt => {
             // Alt+Enter hands the line to the `_a` word.
             match engine(|x| x.named("_a", t.trim())) {
-                Some(s) => { set_text(e, ""); rest(); enqueue(s) }
+                Some(s) => { set_text(e, ""); rest(); enqueue(s, None) }
                 None => flash("Make a word called _a to use Alt+Enter"),
             }
         }
@@ -1008,6 +1246,8 @@ fn key(k: u16) -> bool {
         VK_DELETE if ctrl && shift => { app(|a| a.history.clear()); save_history(); set_text(e, ""); flash("History cleared") }
         VK_DELETE if ctrl => { app(|a| a.history.remove(&t)); save_history(); set_text(e, "") }
         VK_F1 => { rest(); leave(Open::Help) }
+        VK_APPS => main_menu(),
+        VK_F10 if shift => main_menu(),
         VK_A if ctrl && !alt => put(&t, 0, t.chars().count()),
         VK_C if ctrl && !alt && t.starts_with('=') && { let c = caret(&t); c.0 == c.1 } => { set_clipboard(BAR.get(), &t[1..]); }
         VK_T if ctrl && !alt => put_end(&complete::transpose(&t)),
@@ -1031,7 +1271,22 @@ fn key(k: u16) -> bool {
     true
 }
 
+/// The edit control holds a line from the history that failed.
+fn shows_failure(edit: HWND) -> bool {
+    app(|a| a.history.failed_here().map(str::to_owned)).is_some_and(|line| text(edit) == line)
+}
+
 unsafe extern "system" fn edit_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Only what can change the line. Looking at it sends messages here too, which must not look again.
+    if !matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_PASTE) { return edit_message(h, m, w, l) }
+    let was = shows_failure(h);
+    let r = edit_message(h, m, w, l);
+    // The control only repaints what it changed, and the color is for the whole line.
+    if was != shows_failure(h) { InvalidateRect(h, null(), 1); }
+    r
+}
+
+unsafe fn edit_message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         // Ctrl+V, Shift+Insert and the like. The control alone would stop at the first line break.
         WM_PASTE => { paste(); return 0 }

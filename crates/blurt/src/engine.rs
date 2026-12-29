@@ -18,8 +18,13 @@ pub enum Action {
     /// Leave this text in the bar.
     Answer(String),
     Builtin(Builtin),
+    /// A new word, with this name if one was typed after `add`.
+    Add(String),
+    /// Turn auto-hide on (`hide auto`) or off (`hide off`).
+    AutoHide(bool),
     /// If `typed` is set, the line matched no word: when opening fails, try `Engine::fallback` with it.
-    Open { target: String, params: String, dir: String, show: Show, admin: bool, typed: Option<String> },
+    /// `word` is the word that asked for this, if one did.
+    Open { target: String, params: String, dir: String, show: Show, admin: bool, other_user: bool, typed: Option<String>, word: Option<Box<Word>> },
     Copy(String),
     CopyFile(String),
     System(System),
@@ -72,10 +77,24 @@ impl Engine<'_> {
             return now(Action::Builtin(*b));
         }
         let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if name.eq_ignore_ascii_case("add") {
+            return now(Action::Add(args.trim().to_owned()));
+        }
+        if name.eq_ignore_ascii_case("hide") {
+            match args.trim().to_lowercase().as_str() {
+                "auto" => return now(Action::AutoHide(true)),
+                "off" => return now(Action::AutoHide(false)),
+                _ => {}
+            }
+        }
         if let Some(steps) = self.named_at(name, args.trim(), admin, depth) { return steps }
+        // `?black cats` runs the word `?` with `black cats`, when nothing is called `?black`.
+        if let Some((mark, rest)) = punctuation_word(line) {
+            if let Some(steps) = self.named_at(mark, rest.trim(), admin, depth) { return steps }
+        }
 
         let open = |target: String, params: String| {
-            now(Action::Open { target, params, dir: String::new(), show: Show::Normal, admin, typed: Some(line.to_owned()) })
+            now(Action::Open { target, params, dir: String::new(), show: Show::Normal, admin, other_user: false, typed: Some(line.to_owned()), word: None })
         };
         if let Some(url) = self.as_url(line) { return open(url, String::new()) }
         let expanded = self.fill(line, None, false);
@@ -93,6 +112,7 @@ impl Engine<'_> {
 
     fn word_at(&self, w: &Word, args: &str, admin: bool, depth: u32) -> Vec<Step> {
         let admin = admin || w.admin;
+        let other_user = !admin && w.other_user;
         if args.is_empty() && w.wants_input() { return now(Action::Ask(Box::new(w.clone()), admin)) }
         let macro_name = w.target.trim().to_lowercase();
         let fill = |s: &str, url: bool| self.fill(s, Some(args), url);
@@ -129,7 +149,9 @@ impl Engine<'_> {
                     dir: fill(&w.dir, false),
                     show: w.show,
                     admin,
+                    other_user,
                     typed: None,
+                    word: Some(Box::new(w.clone())),
                 }
             }
         })
@@ -186,6 +208,18 @@ impl Engine<'_> {
 
 fn now(action: Action) -> Vec<Step> { vec![Step { wait: 0, action }] }
 
+/// A leading punctuation mark and the rest of the line, if that mark may name a word.
+fn punctuation_word(line: &str) -> Option<(&str, &str)> {
+    let mut chars = line.chars();
+    let c = chars.next()?;
+    if c.is_alphanumeric() || c.is_whitespace() || matches!(c, '=' | '\\' | '/' | '.' | '"' | '%' | '$' | '~') {
+        return None;
+    }
+    let n = c.len_utf8();
+    let rest = &line[n..];
+    (!rest.is_empty()).then_some((&line[..n], rest))
+}
+
 pub fn is_url(s: &str) -> bool {
     match s.split_once(':') {
         // One letter before the colon is a drive.
@@ -213,6 +247,11 @@ pub fn encode(s: &str) -> String {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
         _ => format!("%{b:02X}"),
     }).collect()
+}
+
+/// Files as one line of text, each in quotes, so that a path with spaces stays one argument.
+pub fn file_list(paths: &[String]) -> String {
+    paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" ")
 }
 
 /// Program and arguments; the program may be in double quotes.
@@ -294,6 +333,24 @@ mod tests {
         assert_eq!(split_command(r"C:\blurt.exe").1, "");
     }
     #[test]
+    fn copied_files_as_text() {
+        assert_eq!(file_list(&[r"C:\a b\c.txt".into(), r"C:\d".into()]), r#""C:\a b\c.txt" "C:\d""#);
+        assert_eq!(file_list(&[]), "");
+    }
+    #[test]
+    fn only_words_are_named_as_the_cause() {
+        let word = |lib: &str, line: &str| match run(lib, line).remove(0).action {
+            Action::Open { word, .. } => word.map(|w| w.name),
+            a => panic!("{a:?}"),
+        };
+        assert_eq!(word("[x]\nFilename=x.exe", "x"), Some("x".into()));
+        assert_eq!(word("", "x.exe"), None);
+        match run("[x]\nFilename=x.exe\nRunAsAny=-1", "x").remove(0).action {
+            Action::Open { other_user, admin, .. } => assert!(other_user && !admin),
+            a => panic!("{a:?}"),
+        }
+    }
+    #[test]
     fn unknown_lines() {
         assert_eq!(opened("", "example.com/a"), ["0:https://example.com/a|"]);
         assert_eq!(opened("", "www.x.nl"), ["0:https://www.x.nl|"]);
@@ -311,10 +368,33 @@ mod tests {
         assert!(matches!(e.fallback("a b")[0].action, Action::Fail(_)));
     }
     #[test]
+    fn punctuation_words_take_the_rest_without_a_space() {
+        let l = "[?]\nFilename=https://x/?q=$W$\n[?cats]\nFilename=other.exe";
+        assert_eq!(opened("[?]\nFilename=https://x/?q=$W$", "?cats"), ["0:https://x/?q=cats|"]);
+        assert_eq!(opened("[?]\nFilename=https://x/?q=$W$", "? cats"), ["0:https://x/?q=cats|"]);
+        assert_eq!(opened(l, "?cats"), ["0:other.exe|"]);
+        assert_eq!(opened("[?]\nFilename=https://x/?q=$W$", "?black cats"), ["0:https://x/?q=black%20cats|"]);
+        assert_eq!(opened("[?]\nFilename=https://x/?q=$W$", "=2*3"), ["Answer(\"=6\")"]);
+        assert_eq!(opened("[.]\nFilename=dot.exe", ".hidden"), ["0:.hidden|"]);
+        assert_eq!(opened("[?]\nFilename=q.exe", r"C:\x"), [r"0:C:\x|"]);
+        assert_eq!(opened("[?]\nFilename=q.exe", r"\foo"), [r"0:\foo|"]);
+        assert_eq!(opened("[?]\nFilename=q.exe", "/foo"), ["0:/foo|"]);
+        assert_eq!(opened("[?]\nFilename=q.exe", "\"C:\\a b\""), [r#"0:C:\a b|"#]);
+        assert_eq!(opened("[?]\nFilename=q.exe", "%temp%"), ["0:C:\\T|"]);
+        assert_eq!(opened("[!]\nFilename=bang.exe\nParams=$I$", "!now"), ["0:bang.exe|now"]);
+    }
+
+    #[test]
     fn macros_and_builtins() {
         let act = |l: &str, t: &str| run(l, t).remove(0).action;
         assert_eq!(act("", "=2*3"), Action::Answer("=6".into()));
         assert_eq!(act("[jot]\nFilename=x", "JOT"), Action::Builtin(Builtin::Notes));
+        assert_eq!(act("", "add"), Action::Builtin(Builtin::Add));
+        assert_eq!(act("", "ADD np"), Action::Add("np".into()));
+        assert_eq!(act("", "add  np extra"), Action::Add("np extra".into()));
+        assert_eq!(act("", "hide"), Action::Builtin(Builtin::Hide));
+        assert_eq!(act("", "HIDE auto"), Action::AutoHide(true));
+        assert_eq!(act("", "hide off"), Action::AutoHide(false));
         assert_eq!(act("[c]\nFilename=@Copy@\nParams=$I$", "c hi  there"), Action::Copy("hi  there".into()));
         assert_eq!(act("[c]\nFilename=@copy@\nParams=file:%temp%\\a.txt", "c"), Action::CopyFile(r"C:\T\a.txt".into()));
         assert_eq!(act("[p]\nFilename=@setpos@\nParams=-5, 10,300", "p"), Action::SetPos(-5, 10, Some(300)));

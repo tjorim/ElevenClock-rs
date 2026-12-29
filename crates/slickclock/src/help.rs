@@ -16,7 +16,7 @@ pub const TOPICS: [Topic; 18] = [
         &[
             ("", "SlickClock puts your own clock on the taskbar, and has a command bar and notes. Each can be turned off on its page."),
             ("Tray icon", "Click it for the command bar. Right-click it for everything else."),
-            ("Win+Q", "Brings up the command bar, unless you chose another hotkey on its page."),
+            ("Win+Q", "Brings up the command bar, unless you chose another hotkey on its page. Open at the pointer brings it to the mouse, and it goes back when you leave it."),
             ("Win+J", "Opens your notes, unless you chose another hotkey on the Notes page."),
             ("Settings", "The clock's pages change when you choose Apply or OK. The others save as you go."),
         ],
@@ -69,6 +69,7 @@ pub const TOPICS: [Topic; 18] = [
             ("", "Type a word in the command bar and press Enter. A word can open a program, a folder, a file or a web page."),
             ("", "Anything that is not one of your words is tried as a web address or a program."),
             ("", "Some words need input, such as what to search for. Type it after the word, or press Enter and the bar asks for it."),
+            ("", "If a word is one punctuation mark, such as ?, you can type the input straight after it: ?cats."),
         ],
     ),
     topic(
@@ -89,7 +90,7 @@ pub const TOPICS: [Topic; 18] = [
     topic(
         "Commands",
         &[
-            ("add", "Make a word."),
+            ("add", "Make a word. add np starts one named np."),
             ("setup", "Open the settings."),
             ("jot", "Open your notes."),
             ("help", "Open this page."),
@@ -97,7 +98,7 @@ pub const TOPICS: [Topic; 18] = [
             ("export", "Save your words to a word pack."),
             ("corner", "Move the bar to the nearest corner."),
             ("savepos", "Make a word that moves the bar to where it is now."),
-            ("hide", "Hide the bar until you press its hotkey."),
+            ("hide", "Hide the bar until you press its hotkey. hide auto keeps it hidden between commands, hide off shows the time and CPU again."),
             ("quit", "Close SlickClock."),
         ],
     ),
@@ -110,7 +111,7 @@ pub const TOPICS: [Topic; 18] = [
             ("Ctrl+Shift+Enter", "Run it as administrator."),
             ("Alt+Enter", "Give the text to your word _a."),
             ("Esc", "Clear the bar, and the second time leave it."),
-            ("Up, Down", "Earlier and later commands that start with your text."),
+            ("Up, Down", "Earlier and later commands that start with your text. Red ones failed."),
             ("Tab, Shift+Tab", "Go to the next or previous slash or space."),
             ("Alt+F", "List what starts with your text. With Shift, what has it anywhere."),
             ("Alt+M", "List your words."),
@@ -119,7 +120,7 @@ pub const TOPICS: [Topic; 18] = [
             ("Ctrl+K", "Fill in %NAME%, an environment variable."),
             ("Ctrl+T", "Swap the last two terms."),
             ("Ctrl+/, Ctrl+\\", "Turn all slashes that way."),
-            ("Ctrl+Delete", "Forget this command. With Shift, forget all of them."),
+            ("Ctrl+Delete", "Forget this command. With Shift, forget all of them. Clear on the Command bar page does the same."),
         ],
     ),
     topic(
@@ -139,12 +140,15 @@ pub const TOPICS: [Topic; 18] = [
             ("", "Put these in Opens or Parameters of a word."),
             ("$W$", "Your input, made suitable for a web address."),
             ("$I$", "Your input exactly as typed."),
-            ("$C$", "The text on the clipboard."),
+            ("$C$", "The text on the clipboard, or the files copied there."),
             ("%NAME%", "An environment variable."),
             ("$D$", "The drive that SlickClock is on."),
             ("$SRPATH$", "The folder that SlickClock is in."),
             ("", "A word asks for input if it has $W$ or $I$. Two words with the same name both run."),
             ("", "The list on the Words page says which words share a name. Type same name in Find a word to see only those."),
+            ("Clone word", "On the Words page, makes a copy of the word without its name. Give the copy a name to save it."),
+            ("Run as", "Current user, Administrator, or Another user. Another user asks Windows for the account."),
+            ("From a running program", "On the Words page, puts the path of an open program in Opens."),
         ],
     ),
     topic(
@@ -175,6 +179,8 @@ pub const TOPICS: [Topic; 18] = [
         "Import and export",
         &[
             ("", "The Words page can import SlickRun word packs (.qrs) and libraries (.srl), and export your own words."),
+            ("", "While something is typed in Find a word, Export writes only the words that are listed. export in the bar still writes every word."),
+            ("", "A word that SlickRun ran as administrator or as another user keeps that choice."),
             ("", "If a pack has names you already use, SlickClock asks once whether to keep yours, use the imported ones, or keep both."),
             ("", "words-backup.qrs has your words from before the last import. To get them back, import that file."),
         ],
@@ -183,8 +189,9 @@ pub const TOPICS: [Topic; 18] = [
         "Mouse",
         &[
             ("Orange stripe", "Drag it to move the bar."),
+            ("Move", "In the bar's menu, then arrow keys. Enter keeps the place, Esc puts it back. Shift+F10 or the menu key opens the menu."),
             ("Right edge", "Drag it to make the bar wider or narrower."),
-            ("Right-click", "Opens the bar's menu."),
+            ("Right-click", "Opens the bar's menu. Shift+F10 and the menu key do the same."),
             ("Drop a file or link", "On the bar, to make a word for it."),
             ("Drop text", "On the bar, to add it to the end of your notes."),
             ("Drop on the notes", "Adds it where the cursor is."),
@@ -227,7 +234,7 @@ pub const TOPICS: [Topic; 18] = [
             ("Text does not fit", "Use a shorter format or a smaller size."),
             ("Gone after a restart", "Turn on Start with Windows on the General page."),
             ("Not on every screen", "Set Displays to All displays on the Position page."),
-            ("Hotkey does nothing", "Another program may have it. The bar then says which one it uses instead. Choose another on its page."),
+            ("Hotkey does nothing", "Another program may have it. The bar then says which one it uses instead. Choose another on its page. Take this hotkey even if Windows owns it can take Win+R and the like. That uses a keyboard hook, which is off by default, records nothing, and cannot take Win+L."),
             ("Bar does not start", "Close Blurt if it is running. SlickClock has taken its place."),
             ("Report a problem", "This button on the Support page opens a form. Copy diagnostics gives you the details to paste there."),
         ],
@@ -276,6 +283,7 @@ mod tests {
         assert_eq!(matching("").len(), TOPICS.len());
         let found = |find: &str| matching(find).iter().map(|(at, facts)| (TOPICS[*at].title, facts.len())).collect::<Vec<_>>();
         assert_eq!(found(" clipBOARD "), [("Input in a word", 1)]);
+        assert_eq!(found("Clone word"), [("Input in a word", 1)]);
         assert_eq!(found("@multi"), [("Macros", 1)]);
         assert_eq!(found("special words"), [("Special words", 5)]);
         assert_eq!(found("%G"), [("Clock format", 1)]);

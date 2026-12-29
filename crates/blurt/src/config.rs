@@ -30,6 +30,8 @@ pub struct Config {
     pub stay_on_top: bool,
     pub locked: bool,
     pub chase_cursor: bool,
+    /// Take the chosen hotkey with a keyboard hook, even if Windows owns it.
+    pub take_hotkey: bool,
     pub web_extensions: Vec<String>,
     pub suggest: Sources,
 }
@@ -40,13 +42,19 @@ impl Default for Config {
         Config {
             hotkey: "Win+Q".into(), notes: true, notes_hotkey: "Win+J".into(), notes_file: String::new(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: "{time}   {date}   cpu {cpu}   mem {mem}".into(),
-            text_only: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false,
+            text_only: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false, take_hotkey: false,
             web_extensions: endings.split(',').map(str::to_owned).collect(), suggest: Sources::ALL,
         }
     }
 }
 
 impl Config {
+    /// For a line that failed: a red that shows on the background.
+    pub fn failed_color(&self) -> u32 {
+        let [_, r, g, b] = self.background.to_be_bytes().map(u32::from);
+        if 299 * r + 587 * g + 114 * b < 128_000 { 0xFF6B6B } else { 0xB00020 }
+    }
+
     /// Reads `blurt.ini`, which older versions had. Comments start with a semicolon.
     pub fn parse(text: &str) -> Self {
         let mut c = Self::default();
@@ -75,6 +83,7 @@ impl Config {
             "stay_on_top" => self.stay_on_top = on(),
             "locked" => self.locked = on(),
             "chase_cursor" => self.chase_cursor = on(),
+            "take_hotkey" => self.take_hotkey = on(),
             "suggest" => self.suggest = Sources::parse(v),
             "web_extensions" => self.web_extensions = v.split(',').map(str::to_owned).collect(),
             _ => {}
@@ -160,6 +169,8 @@ mod tests {
     #[test]
     fn hotkeys() {
         assert_eq!(hotkey("Win+Q"), Some((WIN, 0x51)));
+        assert_eq!(hotkey("Win+L"), Some((WIN, 0x4C)));
+        assert!(!Config::default().take_hotkey);
         assert_eq!(hotkey("ctrl + alt + space"), Some((CTRL | ALT, 0x20)));
         assert_eq!(hotkey("Ctrl+;"), Some((CTRL, 0xBA)));
         assert_eq!(hotkey("F12"), Some((0, 0x7B)));

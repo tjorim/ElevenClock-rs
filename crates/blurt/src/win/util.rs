@@ -2,7 +2,7 @@ use std::{cell::Cell, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, SystemInformation::{GetLocalTime, GetSystemTime}},
-    UI::{Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Shell::{DragQueryFileW, HDROP}, Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
@@ -147,6 +147,28 @@ pub fn clipboard() -> String {
         CloseClipboard();
         out
     }
+}
+/// Files that were copied, as in Explorer.
+pub fn clipboard_files() -> Vec<String> {
+    const CF_HDROP: u32 = 15;
+    let mut out = Vec::new();
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 { return out }
+        let h = GetClipboardData(CF_HDROP) as HDROP;
+        if !h.is_null() {
+            for i in 0..DragQueryFileW(h, u32::MAX, null_mut(), 0) {
+                let mut b = vec![0u16; DragQueryFileW(h, i, null_mut(), 0) as usize + 1];
+                if DragQueryFileW(h, i, b.as_mut_ptr(), b.len() as u32) > 0 { out.push(unwide(&b)) }
+            }
+        }
+        CloseClipboard();
+    }
+    out
+}
+/// The text on the clipboard, or else the files on it.
+pub fn clipboard_or_files() -> String {
+    let text = clipboard();
+    if text.is_empty() { crate::engine::file_list(&clipboard_files()) } else { text }
 }
 pub fn set_clipboard(owner: HWND, s: &str) -> bool {
     let w = wide(s);

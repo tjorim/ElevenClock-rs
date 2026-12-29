@@ -20,6 +20,8 @@ pub struct Word {
     pub notes: String,
     pub show: Show,
     pub admin: bool,
+    /// Run as another user. SlickRun's key for it is `RunAsAny`.
+    pub other_user: bool,
     /// Keys of a word pack that we do not understand, kept so that a round trip loses nothing.
     pub extra: Vec<(String, String)>,
 }
@@ -33,6 +35,33 @@ impl Word {
     }
     pub fn guid(&self) -> Option<&str> {
         self.extra.iter().find(|(k, v)| k.eq_ignore_ascii_case("guid") && !v.is_empty()).map(|(_, v)| v.as_str())
+    }
+    /// SlickRun's keys, other than `0`: `UseRunAs` is administrator, `RunAsAny` is another user.
+    pub fn apply_run_as(&mut self) {
+        if self.extra.iter().any(|(k, v)| k.eq_ignore_ascii_case("UseRunAs") && v != "0") {
+            self.admin = true;
+            self.other_user = false;
+        } else if self.extra.iter().any(|(k, v)| k.eq_ignore_ascii_case("RunAsAny") && v != "0") {
+            self.other_user = true;
+            self.admin = false;
+        }
+        if !self.admin {
+            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
+        }
+        if !self.other_user {
+            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("RunAsAny"));
+        }
+    }
+    /// Drop the SlickRun keys that would turn a run-as choice back on.
+    pub fn set_run_as(&mut self, admin: bool, other_user: bool) {
+        self.admin = admin;
+        self.other_user = other_user && !admin;
+        if !self.admin {
+            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
+        }
+        if !self.other_user {
+            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("RunAsAny"));
+        }
     }
     /// True if running this word without arguments should ask for some.
     pub fn wants_input(&self) -> bool {
@@ -136,6 +165,7 @@ fn build((name, fields): (String, Vec<(String, String)>)) -> Option<Word> {
             _ => w.extra.push((k, v)),
         }
     }
+    w.apply_run_as();
     (w.aliases().next().is_some() && !w.target.is_empty()).then_some(w)
 }
 
@@ -155,7 +185,13 @@ pub fn serialize(words: &[Word]) -> String {
         if w.admin {
             o += "BlurtAdmin=1\r\n";
         }
+        if w.other_user {
+            o += "RunAsAny=-1\r\n";
+        }
         for (k, v) in &w.extra {
+            // Turning a choice off must not leave a line that would turn it on again.
+            if !w.admin && k.eq_ignore_ascii_case("UseRunAs") { continue }
+            if k.eq_ignore_ascii_case("RunAsAny") { continue }
             o += &format!("{k}={v}\r\n");
         }
     }
@@ -272,6 +308,7 @@ mod tests {
         let w = Word {
             name: "a,b".into(), target: "x.exe".into(), params: r#""c d" "e""#.into(), dir: r"C:\x y".into(),
             notes: "n=1".into(), show: Show::Minimized, admin: true, extra: vec![("GUID".into(), "{1}".into())],
+            ..Default::default()
         };
         assert_eq!(parse(&serialize(&[w.clone(), w.clone()])), vec![w.clone(), w]);
     }
@@ -291,6 +328,33 @@ mod tests {
     fn aliases_ignore_case() {
         let w = &parse("[Define, ?]\nFilename=x")[0];
         assert!(w.answers_to("DEFINE") && w.answers_to("?") && !w.answers_to("def"));
+    }
+    #[test]
+    fn slickrun_run_as_administrator_is_kept() {
+        let w = &parse("[a]\nFilename=x\nUseRunAs=-1")[0];
+        assert!(w.admin);
+        assert!(w.extra.iter().any(|(k, v)| k == "UseRunAs" && v == "-1"));
+        assert!(!parse("[a]\nFilename=x\nUseRunAs=0")[0].admin);
+        assert!(parse("[a]\nFilename=x\nBlurtAdmin=1")[0].admin);
+        let mut off = w.clone();
+        off.admin = false;
+        off.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
+        assert!(!off.admin);
+        let pack = serialize(&[off]);
+        assert!(!pack.to_lowercase().contains("userunas") && !pack.contains("BlurtAdmin"));
+        assert!(!parse(&pack)[0].admin);
+        // A pack exported by SlickRun itself uses this key, with or without BlurtAdmin.
+        let again = parse(&serialize(std::slice::from_ref(w)));
+        assert!(again[0].admin);
+        let other = &parse("[a]\nFilename=x\nRunAsAny=-1")[0];
+        assert!(other.other_user && !other.admin);
+        let pack = serialize(std::slice::from_ref(other));
+        assert!(pack.contains("RunAsAny=-1"));
+        let again = parse(&pack);
+        assert!(again[0].other_user && !again[0].admin);
+        let mut current = other.clone();
+        current.set_run_as(false, false);
+        assert!(!parse(&serialize(&[current]))[0].other_user);
     }
     #[test]
     fn decodes_encodings() {

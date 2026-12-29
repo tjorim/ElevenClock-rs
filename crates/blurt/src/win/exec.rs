@@ -14,19 +14,19 @@ impl Host for Real {
         if name.is_empty() || name.contains(['=', '\0']) { return None }
         std::env::var(name).ok()
     }
-    fn clipboard(&self) -> String { clipboard() }
+    fn clipboard(&self) -> String { clipboard_or_files() }
     fn exe_dir(&self) -> String { exe_dir().to_string_lossy().into_owned() }
 }
 
-pub fn open(target: &str, params: &str, dir: &str, show: Show, admin: bool) -> Result<(), String> {
-    let (file, args, verb) = (wide(target), wide(params), wide("runas"));
+pub fn open(target: &str, params: &str, dir: &str, show: Show, admin: bool, other_user: bool) -> Result<(), String> {
+    let (file, args, verb) = (wide(target), wide(params), wide(if other_user { "runasuser" } else { "runas" }));
     let home = std::env::var("USERPROFILE").unwrap_or_default();
     let dir = wide(if dir.is_empty() { &home } else { dir });
     unsafe {
         let mut s: SHELLEXECUTEINFOW = std::mem::zeroed();
         s.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
         s.fMask = SEE_MASK_FLAG_NO_UI;
-        s.lpVerb = if admin { verb.as_ptr() } else { null() };
+        s.lpVerb = if admin || other_user { verb.as_ptr() } else { null() };
         s.lpFile = file.as_ptr();
         s.lpParameters = args.as_ptr();
         s.lpDirectory = dir.as_ptr();
@@ -36,7 +36,7 @@ pub fn open(target: &str, params: &str, dir: &str, show: Show, admin: bool) -> R
             // The person said no to the elevation prompt.
             ERROR_CANCELLED => Ok(()),
             // No program is set for this kind of file: let the person pick one.
-            ERROR_NO_ASSOCIATION if !admin => {
+            ERROR_NO_ASSOCIATION if !admin && !other_user => {
                 let pick = wide("openas");
                 s.lpVerb = pick.as_ptr();
                 s.fMask = 0;

@@ -71,6 +71,10 @@ const ALL_HELP: u16 = 128;
 const TEXT_ONLY: u16 = 129;
 const NOTES_FILE: u16 = 130;
 const USUAL_FILE: u16 = 131;
+const CLONE: u16 = 132;
+const CLEAR: u16 = 133;
+const FROM: u16 = 134;
+const TAKE: u16 = 135;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -97,10 +101,16 @@ pub enum Ask {
     Go(Place),
     /// Let the person pick what the word opens, and then call `set_target`.
     Browse,
+    /// Let the person pick a running program, and then call `set_target`.
+    FromProgram,
     /// Ask whether the word with this name may go, and then call `delete`.
     Delete(String),
+    /// Ask whether the history may go, and then call `clear_history`.
+    ClearHistory,
     /// Have the bar ask where to keep the notes, or without asking put them in the usual place again.
     MoveNotes { usual: bool },
+    /// Export the words that Find a word is listing.
+    ExportListed,
     /// Remember that the welcome guide is done.
     Welcomed,
 }
@@ -183,6 +193,13 @@ pub fn help() -> Place {
     })
 }
 
+/// The words that Find a word is listing, for Export these N words.
+pub fn listed_words() -> Vec<Word> {
+    with(|s| {
+        matching(&s.words, &s.marks, &s.find).into_iter().take(MOST).map(|i| s.words[i].clone()).collect()
+    })
+}
+
 /// Show a new word, with what is known about it.
 pub fn new_word(word: Word) -> Place {
     with(|s| {
@@ -191,9 +208,21 @@ pub fn new_word(word: Word) -> Place {
     })
 }
 
+/// Show a word that is there already, to change it.
+pub fn edit_word(word: Word) -> Place {
+    with(|s| s.edit(word))
+}
+
 /// The program or document that was picked for the word on the Words page.
 pub fn set_target(path: &str) {
     with(|s| s.draft.now.target = path.to_owned());
+}
+
+/// Forget what was typed in the bar, also while the bar is off.
+pub fn clear_history() {
+    if let Err(e) = files::clear_history() {
+        with(|s| s.trouble = format!("The history could not be cleared. {e}"));
+    }
 }
 
 /// Remove the word on the Words page.
@@ -236,6 +265,14 @@ impl State {
     /// There is no word to show.
     fn blank(&self) -> bool {
         !self.new && self.draft.old().is_none() && self.draft.now == Word::default()
+    }
+
+    fn edit(&mut self, word: Word) -> Place {
+        self.flush();
+        self.find.clear();
+        self.draft = Draft::of(word);
+        (self.new, self.open, self.read) = (false, true, None);
+        Place { page: WORDS_PAGE, field: NAME }
     }
 
     fn add(&mut self, draft: Draft) -> Place {
@@ -377,6 +414,10 @@ impl State {
                 self.on.bar,
             ),
             self.hotkey(BAR_KEY, "Hotkey", "Such as Win+Q, Alt+Space or F12.", "hotkey", &o.hotkey, true),
+            switch(
+                set(TAKE, "Take this hotkey even if Windows owns it", "Off by default. Uses a keyboard hook that sees key presses, records nothing, and is removed when the bar is off. Antivirus tools may flag it. Win+L cannot be taken.", Some('v')),
+                o.take_hotkey,
+            ),
             Row::Heading("Between commands".into()),
             switch(set(STAY, "Show the time and CPU", "When off, the bar is hidden until you press its hotkey.", Some('s')), !o.auto_hide),
             text(
@@ -394,7 +435,7 @@ impl State {
             Row::Heading("Place".into()),
             switch(set(TOP, "Stay on top", "Above other windows.", Some('t')), o.stay_on_top),
             switch(set(LOCKED, "Keep its place and width", "The mouse cannot move or stretch it.", Some('k')), o.locked),
-            switch(set(POINTER, "Open at the pointer", "The hotkey brings the bar to the mouse pointer.", Some('p')), o.chase_cursor),
+            switch(set(POINTER, "Open at the pointer", "The hotkey brings the bar to the mouse pointer. It goes back when you leave it.", Some('p')), o.chase_cursor),
             Row::Heading("Looks".into()),
             choice(set(FONT, "Font", "", Some('f')), with_current(&mut fonts, o.font.clone()), &o.font, String::clone),
             choice(set(SIZE, "Size", "", Some('z')), with_current(&mut sizes, o.font_size), &o.font_size, i32::to_string),
@@ -405,6 +446,10 @@ impl State {
             percent(IDLE_OPACITY, "Opacity between commands", o.idle_opacity),
             Row::Heading("Suggest while typing".into()),
             switch(set(HISTORY, "What you typed before", "", Some('y')), o.suggest.history),
+            Row::Button {
+                of: set(CLEAR, "History", "What you typed in the bar. Ctrl+Shift+Delete there does the same.", None),
+                label: "Clear\u{2026}".into(),
+            },
             switch(set(WORDS, "Your words", "", Some('u')), o.suggest.words),
             switch(set(COMMANDS, "The bar's own commands", "", Some('m')), o.suggest.commands),
             switch(set(FILES, "Files and folders", "", Some('d')), o.suggest.files),
@@ -433,6 +478,11 @@ impl State {
                 same => format!("{all} words, {same} share a name"),
             },
         };
+        let export = if self.find.trim().is_empty() {
+            "Export\u{2026}".to_owned()
+        } else {
+            format!("Export these {} words", n.min(MOST))
+        };
         let entry = |at: usize| {
             let w = &self.words[at];
             // Notes say what a web address with codes in it is for.
@@ -449,7 +499,7 @@ impl State {
             buttons: vec![
                 set(NEW, "New word", "", Some('n')),
                 Setting { enabled: bar, ..set(IMPORT, "Import\u{2026}", "", Some('i')) },
-                Setting { enabled: bar, ..set(EXPORT, "Export\u{2026}", "", Some('e')) },
+                Setting { enabled: bar && (self.find.trim().is_empty() || n > 0), ..set(EXPORT, &export, "", Some('e')) },
             ],
             note,
             entries: found.into_iter().take(MOST).filter_map(entry).collect(),
@@ -484,14 +534,18 @@ impl State {
                 // Not below the name, where it would push this field away just before it is clicked.
                 message: if unfinished { problem } else { String::new() },
             },
-            Row::Buttons(vec![set(BROWSE, "Browse\u{2026}", "", Some('b'))]),
+            Row::Buttons(vec![
+                set(BROWSE, "Browse\u{2026}", "", Some('b')),
+                set(FROM, "From a running program", "", Some('g')),
+            ]),
             field(PARAMS, "Parameters", "$W$ and $I$ ask for input. $W$ suits web addresses.", Some('p'), &w.params),
             field(DIR, "Start in folder", "", Some('t'), &w.dir),
             field(NOTE, "Notes", "Shown in the list, and when the word asks for input.", Some('s'), &w.notes),
             choice(set(WINDOW, "Window", "", Some('d')), &[Show::Normal, Show::Minimized, Show::Maximized], &w.show, |s| format!("{s:?}")),
-            switch(set(ADMIN, "Run as administrator", "", Some('u')), w.admin),
+            choice(set(ADMIN, "Run as", "Windows asks for an account when this is Another user.", Some('u')), &["Current user", "Administrator", "Another user"], &run_as(w), |s| (*s).to_owned()),
             Row::Buttons(vec![
                 Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('y')) },
+                Setting { enabled: saved, ..set(CLONE, "Clone word", "", None) },
                 Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
             ]),
         ];
@@ -672,16 +726,13 @@ impl State {
                 self.on.bar = on;
                 return Some(Ask::Bar(on));
             }
-            Change::Switch { id: ADMIN, on } => {
-                self.draft.now.admin = on;
-                return Some(Ask::SaveSoon);
-            }
             Change::Switch { id, on } => match id {
                 STAY => ("auto_hide", flag(!on)),
                 TOP => ("stay_on_top", flag(on)),
                 LOCKED => ("locked", flag(on)),
                 TEXT_ONLY => ("text_only", flag(on)),
                 POINTER => ("chase_cursor", flag(on)),
+                TAKE => ("take_hotkey", flag(on)),
                 NOTES => ("jot", flag(on)),
                 HISTORY => ("suggest", sources(Sources { history: on, ..o.suggest })),
                 WORDS => ("suggest", sources(Sources { words: on, ..o.suggest })),
@@ -691,6 +742,10 @@ impl State {
             },
             Change::Choice { id: WINDOW, index } => {
                 self.draft.now.show = [Show::Normal, Show::Minimized, Show::Maximized].get(index).copied()?;
+                return Some(Ask::SaveSoon);
+            }
+            Change::Choice { id: ADMIN, index } => {
+                self.draft.now.set_run_as(index == 1, index == 2);
                 return Some(Ask::SaveSoon);
             }
             Change::Choice { id, index } => {
@@ -767,13 +822,23 @@ impl State {
                         return None;
                     }
                     BROWSE => Ask::Browse,
+                    FROM => Ask::FromProgram,
                     TRY => Ask::Line(name?),
+                    CLONE => {
+                        let mut copy = self.draft.now.clone();
+                        copy.name.clear();
+                        // Two words with one ID would confuse the next import.
+                        copy.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("guid"));
+                        Ask::Go(self.add(Draft::new(copy)))
+                    }
                     DELETE => Ask::Delete(name?),
+                    CLEAR => Ask::ClearHistory,
                     OPEN_NOTES => Ask::Line("jot".into()),
                     NOTES_FILE => Ask::MoveNotes { usual: false },
                     USUAL_FILE => Ask::MoveNotes { usual: true },
                     IMPORT => Ask::Line("import".into()),
-                    EXPORT => Ask::Line("export".into()),
+                    EXPORT if self.find.trim().is_empty() => Ask::Line("export".into()),
+                    EXPORT => Ask::ExportListed,
                     _ => return None,
                 });
             }
@@ -804,6 +869,7 @@ fn values(o: &Config) -> Vec<(&'static str, String)> {
         ("stay_on_top", flag(o.stay_on_top)),
         ("locked", flag(o.locked)),
         ("chase_cursor", flag(o.chase_cursor)),
+        ("take_hotkey", flag(o.take_hotkey)),
         ("suggest", sources(o.suggest)),
         ("web_extensions", o.web_extensions.join(",")),
     ]
@@ -811,7 +877,11 @@ fn values(o: &Config) -> Vec<(&'static str, String)> {
 
 /// Whether the option can be saved like this.
 fn valid(key: &str, value: &str) -> bool {
-    !key.ends_with("hotkey") || config::hotkey(value).is_some()
+    !matches!(key, "hotkey" | "jot_hotkey") || config::hotkey(value).is_some()
+}
+
+fn run_as(w: &Word) -> &'static str {
+    if w.admin { "Administrator" } else if w.other_user { "Another user" } else { "Current user" }
 }
 
 fn sources(s: Sources) -> String {
@@ -932,6 +1002,9 @@ mod files {
     pub fn fonts() -> Vec<String> {
         clock_windows::render::font_families()
     }
+    pub fn clear_history() -> io::Result<()> {
+        blurt::win::clear_history()
+    }
 }
 
 /// Files that only exist while a test runs, one set for each thread.
@@ -944,6 +1017,7 @@ mod files {
         pub static OPTIONS: RefCell<Config> = RefCell::default();
         pub static LIST: RefCell<Vec<Word>> = RefCell::default();
         pub static BROKEN: RefCell<bool> = RefCell::default();
+        pub static HISTORY: RefCell<String> = RefCell::new("np".into());
     }
     fn write() -> io::Result<()> {
         if BROKEN.with_borrow(|b| *b) { Err(io::Error::other("Disk full.")) } else { Ok(()) }
@@ -973,6 +1047,11 @@ mod files {
     }
     pub fn fonts() -> Vec<String> {
         vec!["Arial".into(), "Segoe UI".into()]
+    }
+    pub fn clear_history() -> io::Result<()> {
+        write()?;
+        HISTORY.set(String::new());
+        Ok(())
     }
 }
 
@@ -1104,8 +1183,8 @@ mod tests {
         for page in s.pages() {
             for row in page.rows {
                 let change = match &row {
-                    Row::Switch { of, on } if ![BAR, ADMIN].contains(&of.id) => Change::Switch { id: of.id, on: !on },
-                    Row::Choice { of, selected, .. } if of.id != WINDOW => {
+                    Row::Switch { of, on } if of.id != BAR => Change::Switch { id: of.id, on: !on },
+                    Row::Choice { of, selected, .. } if ![WINDOW, ADMIN].contains(&of.id) => {
                         assert!(selected.is_some(), "{}", of.title);
                         Change::Choice { id: of.id, index: usize::from(*selected == Some(0)) }
                     }
@@ -1125,6 +1204,64 @@ mod tests {
         let after = files::options().unwrap();
         assert!(after.auto_hide && !after.notes && after.background == 0x010203);
         assert_eq!((after.hotkey, after.idle), (before.hotkey, before.idle));
+    }
+
+    #[test]
+    fn turning_administrator_off_drops_slickruns_key() {
+        let mut s = state("", "[np]\nFilename=notepad.exe\nUseRunAs=-1");
+        s.changed(Change::Press { id: ITEM });
+        assert!(matches!(find(&s, ADMIN), Row::Choice { selected: Some(1), .. }));
+        assert_eq!(s.changed(Change::Choice { id: ADMIN, index: 0 }), Some(Ask::SaveSoon));
+        assert!(s.flush());
+        FILE.with_borrow(|w| {
+            assert!(!w[0].admin);
+            assert!(w[0].extra.iter().all(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs")));
+        });
+        let pack = blurt::words::serialize(&FILE.with_borrow(Vec::clone));
+        assert!(!blurt::words::parse(&pack)[0].admin);
+    }
+
+    #[test]
+    fn another_user_survives_export_and_import() {
+        let mut s = state("", "[np]\nFilename=notepad.exe\nRunAsAny=-1");
+        s.changed(Change::Press { id: ITEM });
+        assert!(matches!(find(&s, ADMIN), Row::Choice { selected: Some(2), .. }));
+        assert!(s.flush());
+        let pack = blurt::words::serialize(&FILE.with_borrow(Vec::clone));
+        let again = blurt::words::parse(&pack);
+        assert!(again[0].other_user && !again[0].admin);
+        assert_eq!(s.changed(Change::Choice { id: ADMIN, index: 1 }), Some(Ask::SaveSoon));
+        assert!(s.flush());
+        FILE.with_borrow(|w| assert!(w[0].admin && !w[0].other_user));
+    }
+
+    #[test]
+    fn a_clone_is_a_new_word_without_the_name_or_id() {
+        let mut s = state("", "[g]\nFilename=https://x/?q=$W$\nGUID={1}\nNotes=Search\nBlurtAdmin=1");
+        s.changed(Change::Press { id: ITEM });
+        assert_eq!(s.changed(Change::Press { id: CLONE }), Some(Ask::Go(Place { page: WORDS_PAGE, field: NAME })));
+        again(&mut s);
+        assert_eq!((field(&s, NAME).0.as_str(), field(&s, TARGET).0.as_str(), field(&s, NOTE).0.as_str()), ("", "https://x/?q=$W$", "Search"));
+        assert!(matches!(find(&s, ADMIN), Row::Choice { selected: Some(1), .. }));
+        typed(&mut s, NAME, "web");
+        typed(&mut s, NOTE, "Look up");
+        assert!(s.flush());
+        FILE.with_borrow(|w| {
+            assert_eq!(w.len(), 2);
+            assert_eq!((w[0].name.as_str(), w[0].notes.as_str(), w[0].guid()), ("g", "Search", Some("{1}")));
+            assert_eq!((w[1].name.as_str(), w[1].notes.as_str(), w[1].guid(), w[1].admin), ("web", "Look up", None, true));
+        });
+    }
+
+    #[test]
+    fn a_word_can_be_shown_to_change_it() {
+        let mut s = state("", TWO);
+        s.find = "calc".into();
+        let word = FILE.with_borrow(|w| w.iter().find(|w| w.name == "np").cloned()).unwrap();
+        assert_eq!(s.edit(word), Place { page: WORDS_PAGE, field: NAME });
+        again(&mut s);
+        assert!(s.list().open && s.list().text.is_empty());
+        assert_eq!(field(&s, NAME).0, "np");
     }
 
     #[test]
@@ -1192,6 +1329,18 @@ mod tests {
     }
 
     #[test]
+    fn history_can_be_cleared_from_settings() {
+        let mut s = state("", "");
+        files::HISTORY.with_borrow(|h| assert_eq!(h, "np"));
+        assert_eq!(s.changed(Change::Press { id: CLEAR }), Some(Ask::ClearHistory));
+        // The button also works while the bar is off.
+        s.on.bar = false;
+        assert_eq!(s.changed(Change::Press { id: CLEAR }), Some(Ask::ClearHistory));
+        clear_history();
+        files::HISTORY.with_borrow(|h| assert!(h.is_empty()));
+    }
+
+    #[test]
     fn notes_can_be_kept_elsewhere() {
         let mut s = state("", "");
         let buttons = |s: &State| s.notes_page().iter().filter_map(|r| if let Row::Button { of, .. } = r { Some((of.id, of.hint.clone())) } else { None }).collect::<Vec<_>>();
@@ -1211,6 +1360,9 @@ mod tests {
         assert_eq!((s.list().entries.len(), s.list().note.as_str()), (MOST, "The first 1000 of 1100 words"));
         assert_eq!(s.changed(Change::Text { id: FIND, text: "W109".into() }), None);
         assert_eq!((s.list().entries.len(), s.list().note.as_str()), (10, "10 of 1100 words"));
+        assert_eq!(s.list().buttons.iter().find(|b| b.id == EXPORT).unwrap().title, "Export these 10 words");
+        assert_eq!(s.changed(Change::Press { id: EXPORT }), Some(Ask::ExportListed));
+        assert_eq!(matching(&s.words, &s.marks, &s.find).len(), 10);
         // What is chosen is what is shown, and stays when the list no longer has it.
         s.changed(Change::Press { id: s.list().entries[3].id });
         assert_eq!(field(&s, NAME).0, "w1093");
@@ -1250,6 +1402,7 @@ mod tests {
         s.changed(Change::Press { id: NEW });
         again(&mut s);
         assert_eq!(field(&s, NAME).0, "");
+        assert_eq!(s.changed(Change::Press { id: FROM }), Some(Ask::FromProgram));
     }
 
     #[test]

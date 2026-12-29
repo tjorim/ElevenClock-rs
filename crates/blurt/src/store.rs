@@ -82,7 +82,10 @@ impl Store {
 
     /// The words, or the first ones if there is no file yet.
     pub fn words(&self) -> io::Result<Vec<Word>> {
-        Ok(load::<WordFile>(&self.words_file())?.map_or_else(|| words::parse(words::STARTER), |f| f.words))
+        Ok(load::<WordFile>(&self.words_file())?.map_or_else(
+            || words::parse(words::STARTER),
+            |f| f.words.into_iter().map(|mut w| { w.apply_run_as(); w }).collect(),
+        ))
     }
     /// When the words were last written. None if they never were.
     pub fn words_stamp(&self) -> Option<SystemTime> { fs::metadata(self.words_file()).and_then(|m| m.modified()).ok() }
@@ -306,6 +309,16 @@ mod tests {
         assert_eq!(s.notes().unwrap(), "");
         s.save_notes("hi").unwrap();
         assert_eq!(s.notes().unwrap(), "hi");
+    }
+
+    #[test]
+    fn words_already_saved_still_run_as_administrator() {
+        let t = Temp::new("runas");
+        let s = t.store();
+        fs::create_dir_all(s.dir()).unwrap();
+        // Words imported before UseRunAs was acted on still have the line.
+        fs::write(s.words_file(), r#"{"version":1,"words":[{"name":"a","target":"x","admin":false,"extra":[["UseRunAs","-1"]]}]}"#).unwrap();
+        assert!(s.words().unwrap()[0].admin);
     }
 
     #[test]

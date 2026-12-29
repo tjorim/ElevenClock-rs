@@ -468,6 +468,7 @@ fn wanted(what: Open) {
             show_settings(Some(settings::new_word(word)));
             asked(Ask::SaveSoon);
         }
+        Open::EditWord(word) => show_settings(Some(settings::edit_word(word))),
         Open::Calendar => act(MODEL.with_borrow_mut(Model::calendar)),
     }
 }
@@ -492,6 +493,12 @@ fn asked(ask: Ask) {
                 show_settings(Some(settings::all_words()));
             }
         }
+        Ask::ClearHistory => {
+            if confirm("Clear the history of what you typed in the bar?") {
+                settings::clear_history();
+                publish(false);
+            }
+        }
         Ask::Go(place) => show_settings(Some(place)),
         Ask::MoveNotes { usual } => bar::move_notes(settings_window(), usual),
         Ask::Browse => {
@@ -501,6 +508,16 @@ fn asked(ask: Ask) {
                 publish(false);
             }
         }
+        Ask::ExportListed => bar::export_words(settings_window(), &settings::listed_words()),
+        Ask::FromProgram => match bar::pick_running(settings_window()) {
+            Ok(Some(path)) => {
+                settings::set_target(&path.to_string_lossy());
+                asked(Ask::SaveSoon);
+                publish(false);
+            }
+            Ok(None) => {}
+            Err(why) => show(&why),
+        },
     }
 }
 
