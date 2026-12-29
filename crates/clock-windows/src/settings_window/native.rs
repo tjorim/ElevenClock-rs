@@ -13,8 +13,8 @@ use super::{
         picture_object,
     },
     scene::{
-        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_CONTAINED_SIZE, PREFERRED_SIZE,
-        PageData, Scene, Scroll, Widget, layout,
+        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_CONTAINED_SIZE, PREFERRED_GUIDE_SIZE,
+        PREFERRED_SIZE, PageData, Scene, Scroll, Widget, layout,
     },
     session::{Effect, Host, Open, PreviewTaskbar, Session, dimmed, title},
     theme::{Appearance, Chrome, SystemColors},
@@ -864,7 +864,9 @@ impl Surface {
         };
         let strip = visible(Id::Preview);
         let mut moved = false;
-        let rects = [Some(self.scene.clock), self.scene.second_clock];
+        // Without a size while the clock is off.
+        let clock = Some(self.scene.clock).filter(|rect| rect.width() > 0);
+        let rects = [clock, self.scene.second_clock];
         let dpi = self.text.dpi.get();
         let hopeless = self
             .preview
@@ -1171,12 +1173,13 @@ impl Surface {
                 Role::ComboBox
             }
             // Said once, when it appears.
-            Kind::Text { .. } if widget.id == Id::Banner => Role::Live,
+            Kind::Text { .. } if matches!(widget.id, Id::Banner | Id::GuideStep) => Role::Live,
             Kind::Text { .. } => Role::Text,
             Kind::Heading => Role::Heading,
             Kind::Message { .. } | Kind::Status => Role::Live,
-            Kind::Preview => Role::Image,
-            Kind::Card | Kind::Edit { .. } => return None,
+            Kind::Preview | Kind::BarPicture { .. } => Role::Image,
+            // The step is said in words next to it.
+            Kind::Progress { .. } | Kind::Card | Kind::Edit { .. } => return None,
         };
         Some(Element {
             code: code(widget.id),
@@ -1244,10 +1247,22 @@ fn code(id: Id) -> u32 {
             1,
             match page {
                 Page::Container(at) => 100 + u32::from(at),
+                Page::Guide => 99,
                 page => Page::ALL.iter().position(|of| *of == page).unwrap_or(0) as u32,
             },
         ),
         Id::Exit => (2, 0),
+        Id::GuideProgress => (97, 0),
+        Id::GuideStep => (98, 0),
+        Id::GuideTitle => (99, 0),
+        Id::GuideBack => (100, 0),
+        Id::GuideWrite => (101, 0),
+        Id::Question(question) => (102, question as u32),
+        Id::GuideSeconds => (103, 0),
+        Id::GuideCalendar => (104, 0),
+        Id::GuideStartup => (105, 0),
+        Id::GuideLink(n) => (106, u32::from(n)),
+        Id::OpenGuide => (107, 0),
         Id::Preview => (3, 0),
         Id::Format => (4, 0),
         Id::FormatMessage => (5, 0),
@@ -1453,6 +1468,8 @@ pub struct SettingsWindow<S: PreferencesStore> {
     _classes: Classes,
     session: Session<S>,
     open: bool,
+    /// The page of the window to open once this one is closed.
+    next: Option<Page>,
     /// An access key was used while Alt is still down.
     alt_used: bool,
     started: Instant,
@@ -1466,8 +1483,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         controller: SettingsController<S>,
         host: &mut dyn Host,
     ) -> Result<Self, (RenderError, Box<SettingsController<S>>)> {
+        Self::open_at(controller, host, Page::Clock)
+    }
+
+    /// The same at another page. The guide is a window of its own, which never turns into
+    /// Settings: see [`Self::next`].
+    pub fn open_at(
+        controller: SettingsController<S>,
+        host: &mut dyn Host,
+        page: Page,
+    ) -> Result<Self, (RenderError, Box<SettingsController<S>>)> {
         let mut session = Session::idle(controller);
-        let built = catch_unwind(AssertUnwindSafe(|| build(&mut session, host)))
+        let built = catch_unwind(AssertUnwindSafe(|| build(&mut session, host, page)))
             .unwrap_or_else(|_| Err(panicked()));
         let (window, classes) = match built {
             Ok(built) => built,
@@ -1479,6 +1506,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             _classes: classes,
             session,
             open: true,
+            next: None,
             alt_used: false,
             started: Instant::now(),
         };
@@ -1513,6 +1541,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Once it has closed: the page to open in a new window.
+    pub fn next(&self) -> Option<Page> {
+        self.next
+    }
+
+    /// Whether it shows the guide and not Settings.
+    pub fn is_guide(&self) -> bool {
+        self.session.page() == Page::Guide
+    }
+
+    /// Close in favor of a window with `page`, after asking about edits that would be lost.
+    pub fn open_instead(&mut self, host: &mut dyn Host, page: Page) {
+        self.pull_edits(host);
+        // Whoever leaves the guide has it asked again another time.
+        let ask = !self.is_guide() && self.session.controller.is_dirty();
+        self.apply(host, vec![Effect::OpenInstead { page, ask }]);
     }
 
     /// Whether [`Self::runtime_changed`] is wanted although nothing changed.
@@ -1835,7 +1881,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         take_focus(hwnd, target);
                     }
                 }
-                Effect::Close => self.open = false,
+                Effect::OpenInstead { page, ask } => {
+                    if !ask || self.confirm(hwnd, crate::settings_model::GUIDE_QUESTION) {
+                        self.session.leave_guide(host);
+                        self.open = false;
+                        self.next = Some(page);
+                    }
+                }
+                Effect::Close => {
+                    self.session.leave_guide(host);
+                    self.open = false;
+                }
             }
         }
     }
@@ -2064,6 +2120,7 @@ fn panicked() -> RenderError {
 fn build<S: PreferencesStore>(
     session: &mut Session<S>,
     host: &mut dyn Host,
+    page: Page,
 ) -> Result<(Window, Classes), RenderError> {
     if !main_window().is_null() {
         return Err(native("Settings is open")(windows_core::Error::empty()));
@@ -2084,7 +2141,7 @@ fn build<S: PreferencesStore>(
         MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST as u32)
     };
     let area = work_area(monitor);
-    let title = wide(&title(host));
+    let title = wide(&title(host, page));
     // SAFETY: a hidden window on the target monitor, so that its DPI is known.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -2108,7 +2165,9 @@ fn build<S: PreferencesStore>(
     let window = Window(hwnd);
     let dpi = dpi_of(hwnd);
     let (width, height) = frame_size(
-        if host.container().is_some() {
+        if page == Page::Guide {
+            PREFERRED_GUIDE_SIZE
+        } else if host.container().is_some() {
             PREFERRED_CONTAINED_SIZE
         } else {
             PREFERRED_SIZE
@@ -2135,6 +2194,9 @@ fn build<S: PreferencesStore>(
     let (first, second, calendar) = (picture()?, picture()?, picture()?);
 
     session.read(host);
+    if page != Page::Clock {
+        session.enter(host, page);
+    }
     let view = View::at(session.page());
     let data = session.data(host, dpi);
     let appearance = system_appearance();
@@ -2194,7 +2256,9 @@ fn take_focus(window: HWND, target: HWND) {
 
 /// A banner is said once for each opening, like a status message.
 fn announce_banner(window: HWND) {
-    let announce = with_surface(|surface| surface.data.banner.is_some()) == Some(true);
+    let announce =
+        with_surface(|surface| surface.data.banner.is_some() || surface.view.page == Page::Guide)
+            == Some(true);
     // SAFETY: a plain query.
     if !announce || !unsafe { UiaClientsAreListening() } {
         return;

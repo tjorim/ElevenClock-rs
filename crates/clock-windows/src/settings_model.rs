@@ -103,6 +103,8 @@ pub const APPLIED_STATUS: &str = "Settings applied.";
 pub const INVALID_STATUS: &str =
     "Settings were not applied. Fix the message shown next to the highlighted setting.";
 pub const DAMAGED_KEPT_STATUS: &str = "Your damaged saved settings were left as they are.";
+pub const GUIDE_QUESTION: &str = "You changed settings without applying them. \
+    Drop those changes and open the welcome guide?";
 pub const RECOVERY_QUESTION: &str = "Your saved ElevenClock-rs settings are damaged. \
     ElevenClock-rs will keep a copy of the damaged data and save your new settings. Continue?";
 

@@ -20,6 +20,9 @@ pub const WM_SHOW_CLOCK: u32 = 0x8000 + 6;
 /// Posted to the host window by the program that contains the clock: open the clock's own
 /// calendar by the taskbar, whatever a click on the clock does and also without a clock.
 pub const WM_SHOW_CALENDAR: u32 = 0x8000 + 7;
+/// Posted to the host window by the program that contains the clock: open its guide
+/// (`container::Guide`) in the Settings window.
+pub const WM_SHOW_GUIDE: u32 = 0x8000 + 8;
 pub const TEMPLATE_MESSAGE_TAG: usize = 0xec01;
 pub const TEMPLATE_MARKER: &str = "--template";
 

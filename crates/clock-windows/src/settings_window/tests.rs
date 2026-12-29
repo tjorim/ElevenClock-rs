@@ -14,13 +14,15 @@ use crate::{
         CalendarLayout,
         themes::{self, SavedTheme, Scan, ThemeError},
     },
-    container::{Change, Container, ContainerPage, List, Row, Setting, TEXT_ROWS},
+    container::{
+        Change, Container, ContainerPage, Guide, List, Part, Row, Setting, Step, TEXT_ROWS,
+    },
     preferences_store::{MemoryPreferencesStore, PreferenceSession},
     render::scale_dip,
     runtime::Diagnostics,
     settings_model::{
-        ApplyHost, ApplyOutcome, DATE_PART, FORMAT_PARTS, FitProblem, FitQuery, LayoutCheck,
-        SettingsController, StartupAction, UNKNOWN_ZONE_MESSAGE,
+        ApplyHost, ApplyOutcome, ClickChoice, DATE_PART, FORMAT_PARTS, FitProblem, FitQuery,
+        LayoutCheck, SettingsController, StartupAction, UNKNOWN_ZONE_MESSAGE,
     },
     startup::{Stale, StartupError, StartupState},
     support::{ClipboardError, Environment},
@@ -375,6 +377,10 @@ struct FakeContainer {
     chosen: Option<u16>,
     open: bool,
     asked: Vec<Change>,
+    /// Nobody used the program before.
+    fresh: bool,
+    /// How each guide ended.
+    ended: Vec<bool>,
 }
 impl Default for FakeContainer {
     fn default() -> Self {
@@ -389,6 +395,8 @@ impl Default for FakeContainer {
             find: String::new(),
             chosen: Some(100),
             open: false,
+            fresh: true,
+            ended: Vec::new(),
             asked: Vec::new(),
         }
     }
@@ -522,6 +530,79 @@ impl Container for FakeContainer {
             on: self.clock,
         })
     }
+    fn guide(&mut self) -> Option<Guide> {
+        let step = |number, title: &str, parts| Step {
+            number,
+            title: title.into(),
+            text: "What this page is about.".into(),
+            parts,
+        };
+        let link = |title: &str, to| Part::Link {
+            title: title.into(),
+            hint: "What is there".into(),
+            to,
+        };
+        let mut steps = vec![step(
+            1,
+            "Welcome to Desk",
+            vec![
+                Part::Clock,
+                Part::Text("A clock".into(), "It takes the place of another.".into()),
+                Part::Bar {
+                    text: "mail".into(),
+                    background: Rgb::new(0, 0, 128),
+                    color: Rgb::new(255, 255, 255),
+                    stripe: Rgb::new(255, 0, 0),
+                },
+                Part::Text("A bar".into(), "It opens things.".into()),
+            ],
+        )];
+        let switch = self.clock_switch().unwrap();
+        steps.push(step(
+            2,
+            "Your clock",
+            vec![
+                Part::Clock,
+                Part::Row(switch),
+                Part::Questions,
+                Part::Note("Later, in Settings: the rest.".into()),
+            ],
+        ));
+        if self.clock {
+            steps.push(step(2, "When you click the clock", vec![Part::Calendar]));
+        }
+        let bar = Row::Switch {
+            of: of(1, "Command bar", Some('c'), true),
+            on: self.bar,
+        };
+        let key = Row::Text {
+            of: of(TEXT_ROWS - 3, "Hotkey", Some('h'), self.bar),
+            text: self.hotkey.clone(),
+            message: String::new(),
+            wide: false,
+        };
+        steps.push(step(3, "The bar", vec![Part::Row(bar), Part::Row(key)]));
+        let tip = |name: &str| (name.to_owned(), "Something nice to know.".to_owned());
+        let tips = vec![tip("One"), tip("Two"), tip("Three")];
+        steps.push(step(4, "Also nice to know", vec![Part::Tips(tips)]));
+        steps.push(step(
+            5,
+            "Ready",
+            vec![
+                Part::Startup,
+                link("Clock", Page::Clock),
+                link("Features", Page::Container(0)),
+            ],
+        ));
+        Some(Guide {
+            steps,
+            of: 5,
+            fresh: self.fresh,
+        })
+    }
+    fn guide_ended(&mut self, done: bool) {
+        self.ended.push(done);
+    }
     fn changed(&mut self, change: Change) {
         self.asked.push(change.clone());
         match change {
@@ -624,6 +705,12 @@ impl Window {
     }
     fn set(&mut self, id: Id, text: &str) {
         self.session.set_field(&mut self.host, id, text);
+    }
+    /// Press Next so many times.
+    fn next(&mut self, times: usize) {
+        for _ in 0..times {
+            self.click(Id::Ok);
+        }
     }
     fn scene(&mut self) -> Scene {
         let data = self.data();
@@ -899,7 +986,215 @@ fn states() -> Vec<(&'static str, Window)> {
     let mut w = contained();
     w.show(Page::General);
     all.push(("contained general", w));
+    // Each page of the guide.
+    for (at, state) in ["guide", "guide clock", "guide calendar", "guide bar"]
+        .into_iter()
+        .chain(["guide tips", "guide end"])
+        .enumerate()
+    {
+        let mut w = guide(true);
+        w.next(at);
+        all.push((state, w));
+    }
+    let mut w = guide(true);
+    w.next(1);
+    w.click(Id::GuideWrite);
+    all.push(("guide format", w));
+    let mut w = guide(false);
+    w.next(1);
+    all.push(("guide without the clock", w));
     all
+}
+
+/// The guide at a first start, with the clock on or off.
+fn guide(clock: bool) -> Window {
+    let host = FakeHost {
+        container: Some(FakeContainer {
+            clock,
+            ..FakeContainer::default()
+        }),
+        ..FakeHost::default()
+    };
+    let store = MemoryPreferencesStore::default();
+    let first = SettingsController::new(PreferenceSession::open(store));
+    let mut w = Window::with(host, first);
+    w.show(Page::Guide);
+    w.view.focus = Id::Ok;
+    w.size = super::scene::PREFERRED_GUIDE_SIZE;
+    w
+}
+
+const PRESET: &str = "%H:%M\n%g%V.%u\n%d/%m/%Y";
+
+#[test]
+fn the_guide_goes_forward_and_back_and_ends_once() {
+    let mut w = guide(true);
+    let scene = w.scene();
+    assert_eq!(
+        scene.widget(Id::GuideTitle).unwrap().text,
+        "Welcome to Desk"
+    );
+    assert_eq!(scene.widget(Id::GuideStep).unwrap().text, "Step 1 of 5");
+    // Neither the page list nor the footer of Settings.
+    for id in [Id::Nav(Page::Clock), Id::Reset, Id::Exit, Id::Apply] {
+        assert!(scene.widget(id).is_none(), "{id:?}");
+    }
+    assert_eq!(scene.widget(Id::Cancel).unwrap().text, "Maybe later");
+    // Someone new starts with the week.
+    assert_eq!(w.session.controller.draft().format, PRESET);
+    // Enter is Next, and the taskbar has the answers from there on.
+    w.key(Key::Enter);
+    assert_eq!(w.host.applied.last().unwrap().draft().format, PRESET);
+    let scene = w.scene();
+    assert_eq!(scene.widget(Id::GuideTitle).unwrap().text, "Your clock");
+    assert!(scene.widget(Id::Cancel).is_none());
+    w.click(Id::GuideBack);
+    w.click(Id::Ok);
+    w.next(1);
+    // Two pages share a number.
+    assert_eq!(w.scene().widget(Id::GuideStep).unwrap().text, "Step 2 of 5");
+    w.next(3);
+    let scene = w.scene();
+    assert_eq!(scene.widget(Id::GuideStep).unwrap().text, "Step 5 of 5");
+    assert_eq!(scene.widget(Id::Ok).unwrap().text, "Finish");
+    assert!(w.click(Id::Ok).contains(&Effect::Close));
+    // Closing the window after that does not end it another time.
+    w.session.leave_guide(&mut w.host);
+    assert_eq!(w.host.container.as_ref().unwrap().ended, [true]);
+    assert!(!w.session.controller.first_run());
+}
+
+#[test]
+fn maybe_later_ends_the_guide_unfinished() {
+    let mut w = guide(true);
+    assert!(w.click(Id::Cancel).contains(&Effect::Close));
+    w.session.leave_guide(&mut w.host);
+    assert_eq!(w.host.container.as_ref().unwrap().ended, [false]);
+    assert!(w.host.applied.is_empty());
+    // The next time it still knows that someone is new.
+    let mut again = Window::with(w.host, w.session.controller);
+    again.show(Page::Guide);
+    assert_eq!(again.session.controller.draft().format, PRESET);
+}
+
+#[test]
+fn the_guides_questions_write_the_format() {
+    let mut w = guide(true);
+    w.next(1);
+    let format = |w: &Window| w.session.controller.draft().format.clone();
+    w.click(Id::GuideSeconds);
+    assert_eq!(format(&w), "%H:%M:%S\n%g%V.%u\n%d/%m/%Y");
+    w.choose(Id::Question(Question::Week), 1);
+    w.choose(Id::Question(Question::Weekday), 1);
+    assert!(
+        format(&w).starts_with("%H:%M:%S\nW%V\n%a"),
+        "{}",
+        format(&w)
+    );
+    // Without a time there are no seconds either, and something has to be left.
+    w.choose(Id::Question(Question::Time), 2);
+    assert!(!w.scene().widget(Id::GuideSeconds).unwrap().enabled);
+    w.choose(Id::Question(Question::Week), 2);
+    w.choose(Id::Question(Question::Weekday), 0);
+    let before = format(&w);
+    w.choose(Id::Question(Question::Date), 4);
+    assert_eq!(format(&w), before);
+    assert!(w.data().status.contains("something"));
+    // Written by hand, what the questions cannot say stays until they are asked for.
+    w.click(Id::GuideWrite);
+    w.set(Id::Format, "%H:%M o'clock");
+    let scene = w.scene();
+    assert!(scene.widget(Id::Question(Question::Time)).is_none());
+    assert_eq!(scene.widget(Id::Format).unwrap().text, "%H:%M o'clock");
+    w.click(Id::GuideWrite);
+    assert_eq!(format(&w), PRESET);
+    assert!(w.scene().widget(Id::Question(Question::Time)).is_some());
+}
+
+#[test]
+fn a_wrong_format_keeps_the_guide_on_its_page() {
+    let mut w = guide(true);
+    w.next(1);
+    w.click(Id::GuideWrite);
+    w.set(Id::Format, "");
+    w.click(Id::Ok);
+    let scene = w.scene();
+    assert_eq!(w.session.page(), Page::Guide);
+    assert_eq!(scene.widget(Id::GuideTitle).unwrap().text, "Your clock");
+    assert!(scene.widget(Id::Status).is_some());
+}
+
+#[test]
+fn the_guide_turns_the_calendar_on_and_puts_back_what_a_click_did() {
+    let host = FakeHost {
+        container: Some(FakeContainer {
+            clock: true,
+            fresh: false,
+            ..FakeContainer::default()
+        }),
+        ..FakeHost::default()
+    };
+    let mut w = Window::with(host, controller());
+    w.show(Page::Calendar);
+    w.choose(Id::Click, 2);
+    w.set(Id::Path, r"C:\Windows\notepad.exe");
+    let before = w.session.controller.draft().format.clone();
+    w.show(Page::Guide);
+    // The clock of someone who had one stays.
+    assert_eq!(w.session.controller.draft().format, before);
+    w.next(2);
+    let scene = w.scene();
+    // It can be judged before it is on.
+    assert!(!scene.widget(Id::GuideCalendar).unwrap().on);
+    assert!(scene.calendar.is_some());
+    assert!(scene.widget(Id::View).unwrap().enabled);
+    w.click(Id::GuideCalendar);
+    assert_eq!(w.session.controller.draft().click, ClickChoice::AppCalendar);
+    w.click(Id::GuideCalendar);
+    assert_eq!(w.session.controller.draft().click, ClickChoice::Launch);
+}
+
+#[test]
+fn a_clock_that_is_off_has_no_questions_and_no_calendar() {
+    let mut w = guide(false);
+    w.next(1);
+    let scene = w.scene();
+    assert!(!scene.widget(Id::Question(Question::Time)).unwrap().enabled);
+    assert_eq!(scene.clock.width(), 0);
+    assert!(scene.windows_clock.is_some());
+    w.next(1);
+    assert_eq!(w.scene().widget(Id::GuideTitle).unwrap().text, "The bar");
+    // On again, from the page itself.
+    w.click(Id::GuideBack);
+    w.click(Id::Container(4));
+    let scene = w.scene();
+    assert!(scene.widget(Id::Question(Question::Time)).unwrap().enabled);
+    assert!(scene.clock.width() > 0);
+}
+
+#[test]
+fn a_link_of_the_guide_finishes_it_and_opens_the_page() {
+    let mut w = guide(true);
+    w.next(5);
+    let effects = w.click(Id::GuideLink(1));
+    let settings = Effect::OpenInstead {
+        page: Page::Container(0),
+        ask: false,
+    };
+    assert_eq!(effects, [settings]);
+    assert_eq!(w.host.container.as_ref().unwrap().ended, [true]);
+    // The General page opens it again.
+    w.show(Page::General);
+    let guide = |ask| Effect::OpenInstead {
+        page: Page::Guide,
+        ask,
+    };
+    assert_eq!(w.click(Id::OpenGuide), [guide(false)]);
+    // Edits that were not applied are not dropped without asking.
+    w.show(Page::Position);
+    w.click(Id::SecondClock);
+    w.show(Page::General);
+    assert_eq!(w.click(Id::OpenGuide), [guide(true)]);
 }
 
 /// The window of a program that contains the clock.
@@ -1068,8 +1363,18 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
         ..FakeHost::default()
     };
     let mut w = Window::with(host, first);
-    assert_eq!(super::session::title(&mut w.host), "Desk Settings");
-    assert_eq!(super::session::title(&mut FakeHost::default()), TITLE);
+    assert_eq!(
+        super::session::title(&mut w.host, Page::Clock),
+        "Desk Settings"
+    );
+    assert_eq!(
+        super::session::title(&mut w.host, Page::Guide),
+        "Welcome to Desk"
+    );
+    assert_eq!(
+        super::session::title(&mut FakeHost::default(), Page::Clock),
+        TITLE
+    );
     assert_eq!(w.data().banner, None);
     let exit = w.scene().widget(Id::Exit).unwrap().text.clone();
     assert_eq!(exit, "Exit Desk");
@@ -1242,14 +1547,19 @@ fn every_access_key_is_a_letter_of_its_text_and_is_used_once() {
                 }
             }
         }
-        // Reset, Cancel, Apply and Exit are always there.
-        assert!(used.len() >= 4, "{state}");
+        // Reset, Cancel, Apply and Exit are always there, and in the guide Back and Next.
+        let least = if w.view.page == Page::Guide { 2 } else { 4 };
+        assert!(used.len() >= least, "{state}");
     }
 }
 
 #[test]
 fn exit_is_last_and_a_banner_first_in_the_focus_order() {
     for (state, mut w) in states() {
+        // Which has neither of them.
+        if w.view.page == Page::Guide {
+            continue;
+        }
         let scene = w.scene();
         let order: Vec<Id> = scene
             .widgets
@@ -1844,6 +2154,28 @@ fn crowded(data: &mut PageData) {
             s.feedback = message();
             s.version = format!("ElevenClock-rs 10.20.30 (managed) {LONG}");
         }
+        Content::Guide(guide) => {
+            guide.format_message = message();
+            guide.startup_message = message();
+            guide.calendar_hint = message();
+            guide.view = LONG.into();
+            for (_, answer) in guide.answers.iter_mut().flatten() {
+                *answer = LONG.into();
+            }
+            guide.step.title = LONG.into();
+            guide.step.text = message();
+            for part in &mut guide.step.parts {
+                match part {
+                    Part::Text(name, what) => (*name, *what) = (LONG.into(), message()),
+                    Part::Tips(all) => all.fill((LONG.into(), message())),
+                    Part::Note(what) | Part::Bar { text: what, .. } => *what = message(),
+                    Part::Link { title, hint, .. } => {
+                        (*title, *hint) = (LONG.into(), message());
+                    }
+                    _ => {}
+                }
+            }
+        }
         Content::Container(_, page) => {
             for row in &mut page.rows {
                 match row {
@@ -1951,9 +2283,12 @@ fn check_layout(state: &str, data: &PageData) {
                     for card in &cards {
                         assert!(card.rect.right <= width, "{what}");
                     }
+                    // The guide has text without one.
+                    let guide = matches!(data.content, Content::Guide(_));
                     for widget in scene.widgets.iter().filter(|w| {
                         matches!(w.kind, Kind::Text { .. } | Kind::Message { .. })
                             && w.area == Area::Page
+                            && !guide
                     }) {
                         assert!(
                             cards.iter().any(|c| c.rect.left <= widget.rect.left
@@ -1972,8 +2307,9 @@ fn check_layout(state: &str, data: &PageData) {
                             "{what}"
                         );
                         for id in [Id::Reset, Id::Ok] {
+                            let button = scene.widget(id);
                             assert!(
-                                !overlaps(status.rect, scene.widget(id).unwrap().rect),
+                                button.is_none_or(|b| !overlaps(status.rect, b.rect)),
                                 "{what}"
                             );
                         }
@@ -2253,7 +2589,8 @@ fn clock_svg(out: &mut String, scene: &Scene, data: &PageData, dpi: u32) {
         p.text
     };
     let line = scale_dip(16, dpi);
-    for r in std::iter::once(scene.clock).chain(scene.second_clock) {
+    let clocks = std::iter::once(scene.clock).chain(scene.second_clock);
+    for r in clocks.filter(|r| r.width() > 0) {
         if p.background != p.taskbar {
             let _ = write!(
                 out,
