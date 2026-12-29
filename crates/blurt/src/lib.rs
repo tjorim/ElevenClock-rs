@@ -5,4 +5,5 @@ pub mod engine;
 pub mod history;
 pub mod idle;
 pub mod math;
+pub mod place;
 pub mod words;

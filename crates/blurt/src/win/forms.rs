@@ -20,9 +20,11 @@ thread_local! {
 pub fn dialog_message(m: &MSG) -> bool {
     DIALOGS.with_borrow(Vec::clone).iter().any(|h| unsafe { IsDialogMessageW(*h, m) != 0 })
 }
-fn dialog(class: &str, title: &str, proc: WNDPROC, w: i32, h: i32) -> HWND {
+/// `ex` is WS_EX_TOPMOST for small windows that come and go. The editor stays open beside other work, so
+/// it must not sit on top of Jot, where it would catch things being dropped.
+fn dialog(ex: u32, class: &str, title: &str, proc: WNDPROC, w: i32, h: i32) -> HWND {
     register(class, proc, icon(), (COLOR_BTNFACE + 1) as HBRUSH);
-    let hw = create(WS_EX_TOPMOST, class, title, WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, centred(px(w), px(h)), null_mut(), 0);
+    let hw = create(ex, class, title, WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, centred(px(w), px(h)), null_mut(), 0);
     DIALOGS.with_borrow_mut(|d| d.push(hw));
     hw
 }
@@ -67,7 +69,7 @@ pub fn editor(new: Option<Word>) {
 }
 
 fn build_editor() {
-    let h = dialog("BlurtWords", "Blurt words", Some(editor_proc), 700, 440);
+    let h = dialog(0, "BlurtWords", "Blurt words", Some(editor_proc), 700, 440);
     EDITOR.set(h);
     let f = font("Segoe UI", 9) as usize;
     let add = |ex: u32, class: &str, title: &str, style: u32, r: [i32; 4], id: usize| {
@@ -214,7 +216,7 @@ unsafe extern "system" fn editor_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
 }
 
 pub fn ask(word: Word, admin: bool) {
-    let h = dialog("BlurtAsk", word.aliases().next().unwrap_or("Blurt"), Some(ask_proc), 420, 140);
+    let h = dialog(WS_EX_TOPMOST, "BlurtAsk", word.aliases().next().unwrap_or("Blurt"), Some(ask_proc), 420, 140);
     let f = font("Segoe UI", 10) as usize;
     let label = if word.notes.is_empty() { "Input" } else { &word.notes };
     let e = create(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, [14, 36, 380, 26].map(px), h, 50);
@@ -247,7 +249,7 @@ unsafe extern "system" fn ask_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
 }
 
 pub fn calendar() {
-    let h = dialog("BlurtCalendar", "Calendar", Some(calendar_proc), 300, 260);
+    let h = dialog(WS_EX_TOPMOST, "BlurtCalendar", "Calendar", Some(calendar_proc), 300, 260);
     let c = create(0, "SysMonthCal32", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | MCS_WEEKNUMBERS, [0; 4], h, 60);
     unsafe {
         let mut r: RECT = std::mem::zeroed();

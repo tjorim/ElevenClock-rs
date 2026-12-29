@@ -80,10 +80,15 @@ pub fn monitor(p: POINT) -> RECT {
         m.rcMonitor
     }
 }
-/// Position for a window of this size, centred where the mouse is.
+/// Position for a window of this size, centred where the mouse is but not under the bar.
 pub fn centred(w: i32, h: i32) -> [i32; 4] {
     let a = work_area(cursor());
-    [(a.left + a.right - w) / 2, ((a.top + a.bottom - h) / 2).max(a.top), w, h]
+    let (x, y) = ((a.left + a.right - w) / 2, ((a.top + a.bottom - h) / 2).max(a.top));
+    let mut bar = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let shown = unsafe { IsWindowVisible(super::BAR.get()) != 0 && GetWindowRect(super::BAR.get(), &mut bar) != 0 };
+    let beside = bar.right <= x || bar.left >= x + w;
+    let y = if shown && !beside { blurt::place::clear_of(y, h, (bar.top, bar.bottom), (a.top, a.bottom), px(8)) } else { y };
+    [x, y, w, h]
 }
 
 pub fn now() -> blurt::idle::Now {
