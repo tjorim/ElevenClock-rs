@@ -365,9 +365,10 @@ impl Host for FakeHost {
 #[derive(Default)]
 struct FakeContainer {
     bar: bool,
+    clock: bool,
     refuse: bool,
     corner: usize,
-    asked: Vec<(usize, Change)>,
+    asked: Vec<Change>,
 }
 impl Container for FakeContainer {
     fn name(&self) -> String {
@@ -391,7 +392,7 @@ impl Container for FakeContainer {
                         id: 1,
                         title: "Command bar".into(),
                         hint: "Runs what you type.".into(),
-                        key: 'b',
+                        key: Some('b'),
                         on: self.bar,
                         enabled: true,
                     },
@@ -417,10 +418,21 @@ impl Container for FakeContainer {
             page("Notes", Vec::new()),
         ]
     }
-    fn changed(&mut self, page: usize, change: Change) {
-        self.asked.push((page, change));
+    fn clock_switch(&mut self) -> Option<Row> {
+        Some(Row::Switch {
+            id: 4,
+            title: "Taskbar clock".into(),
+            hint: String::new(),
+            key: None,
+            on: self.clock,
+            enabled: true,
+        })
+    }
+    fn changed(&mut self, change: Change) {
+        self.asked.push(change);
         match change {
             _ if self.refuse => {}
+            Change::Switch { id: 4, on } => self.clock = on,
             Change::Switch { on, .. } => self.bar = on,
             Change::Choice { index, .. } => self.corner = index,
             Change::Press { .. } => {}
@@ -762,6 +774,9 @@ fn states() -> Vec<(&'static str, Window)> {
     // Part of another program.
     all.push(("contained", contained()));
     let mut w = contained();
+    w.show(Page::Container(0));
+    all.push(("contained page", w));
+    let mut w = contained();
     w.show(Page::Container(1));
     all.push(("contained empty", w));
     let mut w = contained();
@@ -780,9 +795,9 @@ fn contained() -> Window {
 }
 
 #[test]
-fn a_containing_program_opens_on_its_own_page_before_the_clocks() {
+fn a_containing_programs_pages_follow_those_about_the_clock() {
     let mut w = contained();
-    assert_eq!(w.view.page, Page::Container(0));
+    assert_eq!(w.view.page, Page::Clock);
     let scene = w.scene();
     let nav: Vec<Page> = scene
         .widgets
@@ -792,12 +807,29 @@ fn a_containing_program_opens_on_its_own_page_before_the_clocks() {
             _ => None,
         })
         .collect();
-    let mut expected = vec![Page::Container(0), Page::Container(1)];
-    expected.extend(Page::ALL);
+    let expected = [
+        Page::Clock,
+        Page::Position,
+        Page::Calendar,
+        Page::Container(0),
+        Page::Container(1),
+        Page::General,
+        Page::Support,
+    ];
     assert_eq!(nav, expected);
-    // The clock is not what the page is about: no preview of it, and no Reset.
+    // The clock's own switch is the first thing on its page.
+    w.click(Id::Container(4));
+    assert!(w.host.container.as_ref().unwrap().clock);
+    let scene = w.scene();
+    let switch = scene.widget(Id::Container(4)).unwrap();
+    assert!(switch.on);
+    assert!(switch.rect.top < scene.widget(Id::Format).unwrap().rect.top);
+    // The clock is not what these pages are about: no preview of it, and no Reset.
+    w.show(Page::Container(0));
+    let scene = w.scene();
     assert!(scene.widget(Id::Preview).is_none());
     assert!(!scene.widget(Id::Reset).unwrap().enabled);
+    w.show(Page::Clock);
     // Ctrl+Tab goes through all of them and round.
     let ctrl = Modifiers {
         ctrl: true,
@@ -813,6 +845,7 @@ fn a_containing_program_opens_on_its_own_page_before_the_clocks() {
 #[test]
 fn a_containing_programs_rows_act_at_once() {
     let mut w = contained();
+    w.show(Page::Container(0));
     let on = |w: &mut Window| w.scene().widget(Id::Container(1)).unwrap().on;
     let before = w.session.controller.draft().clone();
     assert!(!on(&mut w));
@@ -826,9 +859,9 @@ fn a_containing_programs_rows_act_at_once() {
     assert_eq!(
         program.asked,
         [
-            (0, Change::Switch { id: 1, on: true }),
-            (0, Change::Choice { id: 2, index: 1 }),
-            (0, Change::Press { id: 3 }),
+            Change::Switch { id: 1, on: true },
+            Change::Choice { id: 2, index: 1 },
+            Change::Press { id: 3 },
         ]
     );
     // The clock's draft is not touched, so there is nothing to apply.
@@ -904,11 +937,7 @@ fn exit_is_last_and_a_banner_first_in_the_focus_order() {
             .map(|w| w.id)
             .collect();
         assert_eq!(order.last(), Some(&Id::Exit), "{state}");
-        let first = match w.host.container {
-            Some(_) => Page::Container(0),
-            None => Page::Clock,
-        };
-        assert_eq!(order.first(), Some(&Id::Nav(first)), "{state}");
+        assert_eq!(order.first(), Some(&Id::Nav(Page::Clock)), "{state}");
     }
 }
 

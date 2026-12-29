@@ -58,6 +58,7 @@ pub struct ContainerData {
     pub name: String,
     /// Its pages in the page list.
     pub pages: Vec<(String, Icon)>,
+    pub clock_switch: Option<Row>,
 }
 impl PageData {
     pub const fn page(&self) -> Page {
@@ -802,7 +803,11 @@ pub fn layout(
         pages.map(|((title, icon), at)| (Page::Container(at), *icon, title.as_str()))
     });
     let own = Page::ALL.map(|page| (page, page.icon(), page.title()));
-    let entries: Vec<_> = program.chain(own).collect();
+    // After what the clock looks like, before what is about the program as a whole.
+    let (clock, whole): (Vec<_>, Vec<_>) = own
+        .into_iter()
+        .partition(|(page, ..)| !matches!(page, Page::General | Page::Support));
+    let entries: Vec<_> = clock.into_iter().chain(program).chain(whole).collect();
     // Closer together where a containing program's pages make the list too long for
     // a low window; the one more is Exit.
     let room = (footer_top - y - b.px(6)) / (entries.len() as i32 + 1) - gap;
@@ -901,7 +906,14 @@ pub fn layout(
     };
     let end = match &data.content {
         Content::Container(_, rows) => container::page(&mut b, rows, content_x, y, content_width),
-        Content::Clock(c) => clock::page(&mut b, c, content_x, y, content_width),
+        Content::Clock(c) => {
+            let switch = data
+                .container
+                .as_ref()
+                .and_then(|c| c.clock_switch.as_ref());
+            let y = container::page(&mut b, switch, content_x, y, content_width);
+            clock::page(&mut b, c, content_x, y, content_width)
+        }
         Content::Position(p) => position::page(&mut b, p, content_x, y, content_width),
         Content::Calendar(c) => calendar::page(&mut b, c, content_x, y, content_width),
         Content::General(g) => general::page(&mut b, g, content_x, y, content_width),

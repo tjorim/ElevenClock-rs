@@ -11,7 +11,7 @@
 use crate::{
     bindings::*,
     calendar::themes,
-    container::{Container, ContainerPage},
+    container::{Container, ContainerPage, Row},
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{font_families, font_family_exists},
@@ -67,6 +67,7 @@ struct Shown {
     region: u64,
     /// The pages of the program that contains the clock.
     pages: Vec<ContainerPage>,
+    clock_switch: Option<Row>,
 }
 
 /// What the app holds for Settings beside the preferences session.
@@ -516,6 +517,10 @@ impl<S: PreferencesStore> Settings<S> {
             pages: match &mut self.side.container {
                 Some(container) => container.pages(),
                 None => Vec::new(),
+            },
+            clock_switch: match &mut self.side.container {
+                Some(container) => container.clock_switch(),
+                None => None,
             },
         };
         if waiting || self.shown.as_ref() != Some(&now) {

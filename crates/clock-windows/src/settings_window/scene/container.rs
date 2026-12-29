@@ -2,7 +2,13 @@
 use super::{Builder, Kind, button_width, drop_row, heading, row, switch_row};
 use crate::{container::Row, settings_window::Id, ui::ClientRect};
 
-pub(super) fn page(b: &mut Builder<'_>, rows: &[Row], x: i32, mut y: i32, width: i32) -> i32 {
+pub(super) fn page<'a>(
+    b: &mut Builder<'_>,
+    rows: impl IntoIterator<Item = &'a Row>,
+    x: i32,
+    mut y: i32,
+    width: i32,
+) -> i32 {
     for (at, item) in (0..).zip(rows) {
         match item {
             Row::Heading(text) => heading(b, at, x, &mut y, width, text),
@@ -13,13 +19,21 @@ pub(super) fn page(b: &mut Builder<'_>, rows: &[Row], x: i32, mut y: i32, width:
                 key,
                 on,
                 enabled,
-            } => switch_row(
-                b,
-                (x, &mut y, width),
-                Id::Container(*id),
-                (title, hint, *key),
-                (*on, *enabled),
-            ),
+            } => {
+                let added = b.widgets.len();
+                switch_row(
+                    b,
+                    (x, &mut y, width),
+                    Id::Container(*id),
+                    (title, hint, key.unwrap_or_default()),
+                    (*on, *enabled),
+                );
+                if key.is_none() {
+                    for widget in &mut b.widgets[added..] {
+                        widget.access = None;
+                    }
+                }
+            }
             Row::Choice {
                 id,
                 title,

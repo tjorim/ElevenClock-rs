@@ -237,8 +237,9 @@ later overflow, and Settings shows that in its status line when it is open.
 A program that contains the clock (`runtime::native::RunOptions`) can use this window as its
 own, so that people see one window for one program (`container::Container`):
 
-* Its pages come first in the page list, and the window opens on the first of them. It
-  describes them as plain rows (switch, choice, button); layout, keys, themes and the screen
+* Its pages come after Clock, Position and Calendar in the page list, and before General and
+  Support. The window opens on Clock, which starts with the program's switch for it. The program
+  describes its pages as plain rows (switch, choice, button); layout, keys, themes and the screen
   reader are the window's.
 * Those rows act at once. The program keeps its own settings, so Apply, Cancel and Reset stay
   the clock's. The window asks for the rows again after each change and shows what it gets.

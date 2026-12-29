@@ -188,6 +188,13 @@ struct Shown {
     stale: bool,
 }
 
+/// What the program that contains the clock last said.
+struct Program {
+    name: String,
+    pages: Vec<ContainerPage>,
+    clock_switch: Option<Row>,
+}
+
 /// What the Support page was last written from.
 struct SupportText {
     diagnostics: Diagnostics,
@@ -198,8 +205,7 @@ struct SupportText {
 pub struct Session<S> {
     pub controller: SettingsController<S>,
     page: Page,
-    /// The name and pages of the program that contains the clock.
-    container: Option<(String, Vec<ContainerPage>)>,
+    container: Option<Program>,
     status: String,
     problems: Problems,
     shown: Option<Shown>,
@@ -308,36 +314,30 @@ impl<S: PreferencesStore> Session<S> {
         self.environment = host.environment();
         self.families = host.font_families();
         self.read_container(host);
-        // The rest of the program has no other window; the clock's pages follow.
-        let first = match &self.container {
-            Some((_, pages)) if !pages.is_empty() => Page::Container(0),
-            _ => Page::Clock,
-        };
-        // Also what the Clock page needs, for its preview above every page.
         self.enter(host, Page::Clock);
-        self.enter(host, first);
         self.evaluate(host);
     }
 
     fn read_container(&mut self, host: &mut dyn Host) {
-        self.container = host
-            .container()
-            .map(|container| (container.name(), container.pages()));
+        self.container = host.container().map(|container| Program {
+            name: container.name(),
+            pages: container.pages(),
+            clock_switch: container.clock_switch(),
+        });
     }
 
     /// `text` with the name of the program people started.
     fn named(&self, text: &str) -> String {
         match &self.container {
-            Some((name, _)) => text.replace("ElevenClock-rs", name),
+            Some(program) => text.replace("ElevenClock-rs", &program.name),
             None => text.to_owned(),
         }
     }
 
     fn container_row(&self, id: u16) -> Option<&Row> {
-        let (Page::Container(page), Some((_, pages))) = (self.page, &self.container) else {
-            return None;
-        };
-        pages.get(usize::from(page))?.rows.iter().find(|row| {
+        let program = self.container.as_ref()?;
+        let rows = program.pages.iter().flat_map(|page| &page.rows);
+        rows.chain(&program.clock_switch).find(|row| {
             matches!(row, Row::Switch { id: of, .. } | Row::Choice { id: of, .. }
                 | Row::Button { id: of, .. } if *of == id)
         })
@@ -345,8 +345,8 @@ impl<S: PreferencesStore> Session<S> {
 
     /// Tell the program, and show what it made of it.
     fn change_container(&mut self, host: &mut dyn Host, change: Change) -> Vec<Effect> {
-        if let (Page::Container(page), Some(container)) = (self.page, host.container()) {
-            container.changed(page.into(), change);
+        if let Some(container) = host.container() {
+            container.changed(change);
         }
         self.read_container(host);
         vec![Effect::Reload]
@@ -1435,7 +1435,7 @@ impl<S: PreferencesStore> Session<S> {
                 at,
                 self.container
                     .as_ref()
-                    .and_then(|(_, pages)| pages.get(usize::from(at)))
+                    .and_then(|program| program.pages.get(usize::from(at)))
                     .map_or_else(Vec::new, |page| page.rows.clone()),
             ),
             Page::Clock => Content::Clock(Box::new(self.clock_data())),
@@ -1451,9 +1451,11 @@ impl<S: PreferencesStore> Session<S> {
             preview: self.preview(host, dpi),
             banner,
             content,
-            container: self.container.as_ref().map(|(name, pages)| ContainerData {
-                name: name.clone(),
-                pages: pages
+            container: self.container.as_ref().map(|program| ContainerData {
+                name: program.name.clone(),
+                clock_switch: program.clock_switch.clone(),
+                pages: program
+                    .pages
                     .iter()
                     .map(|page| (page.title.clone(), page.icon))
                     .collect(),

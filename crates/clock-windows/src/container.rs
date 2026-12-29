@@ -6,7 +6,7 @@
 //! rules know nothing of the program's settings.
 use crate::settings_window::scene::Icon;
 
-/// One row of a page. `id` tells the rows of a page apart; `key` is its access key:
+/// One row of a page. `id` tells all rows of the program apart; `key` is its access key:
 /// a letter of the title, or of a button's label, and not one of the footer's (`R`,
 /// `C`, `A`, `X`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,7 +16,7 @@ pub enum Row {
         id: u16,
         title: String,
         hint: String,
-        key: char,
+        key: Option<char>,
         on: bool,
         enabled: bool,
     },
@@ -39,7 +39,7 @@ pub enum Row {
     },
 }
 
-/// A page of the program, above the clock's in the page list.
+/// A page of the program, after those about the clock in the page list.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContainerPage {
     pub title: String,
@@ -65,5 +65,8 @@ pub trait Container {
     /// The pages with their values now. Asked for after every message while the
     /// window is open, so it has to be cheap. The number of pages must not change.
     fn pages(&mut self) -> Vec<ContainerPage>;
-    fn changed(&mut self, page: usize, change: Change);
+    /// The switch of the clock itself, first on the Clock page. That page uses
+    /// nearly every letter as an access key, so it is best left without one.
+    fn clock_switch(&mut self) -> Option<Row>;
+    fn changed(&mut self, change: Change);
 }
