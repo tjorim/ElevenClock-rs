@@ -54,9 +54,6 @@ pub enum Row {
         of: Setting,
         label: String,
     },
-    /// One entry of a list, over the whole width: the title, and the hint after it in one
-    /// line. Choosing it is a [`Change::Press`].
-    Item(Setting),
     /// Buttons side by side, each with only its title.
     Buttons(Vec<Setting>),
 }
@@ -69,7 +66,6 @@ impl Row {
             | Self::Choice { of, .. }
             | Self::Color { of, .. }
             | Self::Text { of, .. }
-            | Self::Item(of)
             | Self::Button { of, .. } => std::slice::from_ref(of),
             Self::Buttons(all) => all,
         }
@@ -77,11 +73,34 @@ impl Row {
 }
 
 /// A page of the program, after those about the clock in the page list.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ContainerPage {
     pub title: String,
     pub icon: Icon,
+    /// What the rows are about, when that is one of several things.
+    pub list: Option<List>,
     pub rows: Vec<Row>,
+}
+
+/// A list beside the rows of a page, which are about the entry that is selected. A window
+/// too narrow for both shows one of them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct List {
+    /// A line of text above the entries; its `id` is that of a text row. It has no hint.
+    pub search: Setting,
+    pub text: String,
+    pub buttons: Vec<Setting>,
+    /// Between the buttons and the entries, such as how many there are.
+    pub note: String,
+    /// One line each: the title, and the hint after it. Going to one is a
+    /// [`Change::Press`].
+    pub entries: Vec<Setting>,
+    /// The `id` of an entry.
+    pub selected: Option<u16>,
+    /// A narrow window shows the rows, and not the list.
+    pub open: bool,
+    /// The button that goes back to the list there. It is not shown otherwise.
+    pub back: Setting,
 }
 
 /// What the user did on a page of the program.
