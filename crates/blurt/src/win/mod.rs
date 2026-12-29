@@ -282,14 +282,18 @@ fn save_history() {
 
 fn bgr(c: u32) -> COLORREF { (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF }
 
+fn set_font(name: &str, size: i32) {
+    let old = FONT.replace(font(name, size));
+    send(EDIT.get(), WM_SETFONT, FONT.get() as usize, 1);
+    // Setting the font adds margins; without them, typed and idle text line up.
+    send(EDIT.get(), EM_SETMARGINS, (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize, 0);
+    if !old.is_null() { unsafe { DeleteObject(old); } }
+}
 fn apply_config() {
     let c = app(|a| a.cfg.clone());
     unsafe {
-        let (f, b) = (FONT.replace(font(&c.font, c.font_size)), BRUSH.replace(CreateSolidBrush(bgr(c.background))));
-        send(EDIT.get(), WM_SETFONT, FONT.get() as usize, 1);
-        // Setting the font adds margins; without them, typed and idle text line up.
-        send(EDIT.get(), EM_SETMARGINS, (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize, 0);
-        if !f.is_null() { DeleteObject(f); }
+        set_font(&c.font, c.font_size);
+        let b = BRUSH.replace(CreateSolidBrush(bgr(c.background)));
         if !b.is_null() { DeleteObject(b); }
         stack();
         opacity();
@@ -375,18 +379,34 @@ fn flash(s: &str) {
 }
 fn unflash() { if app(|a| a.flash.take().is_some()) { layout() } }
 
-/// Move, keeping the bar on a monitor.
-fn place(x: i32, y: i32, width: i32) {
+/// Make the font and the height for a screen with this scaling.
+fn fit(dpi: u32) {
+    if SCALE.replace(dpi) == dpi { return }
+    let (name, size) = app(|a| (a.cfg.font.clone(), a.cfg.font_size));
+    set_font(&name, size);
+    layout();
+}
+/// Move, keeping the bar on a monitor. Without a width it keeps its own, scaled to that monitor.
+fn place(x: i32, y: i32, width: Option<i32>) {
+    let to = POINT { x, y };
     // The whole monitor, because some people keep the bar on top of the taskbar.
-    let a = monitor(POINT { x, y });
+    let a = monitor(to);
+    let (r, before, now) = (rect(), SCALE.get(), dpi_at(to));
+    // First, so that Windows has nothing left to change when the bar gets there.
+    fit(now);
+    let width = width.unwrap_or(crate::place::rescale(r.right - r.left, before, now));
     let r = rect();
     let (w, h) = (width.clamp(px(120), (a.right - a.left).max(px(120))), r.bottom - r.top);
     unsafe { SetWindowPos(BAR.get(), null_mut(), x.min(a.right - w).max(a.left), y.min(a.bottom - h).max(a.top), w, h, SWP_NOZORDER | SWP_NOACTIVATE); }
 }
 fn restore_place(at: Option<Place>) {
     match at {
-        Some(p) => place(p.x, p.y, p.width),
-        None => { let a = work_area(POINT { x: 0, y: 0 }); place((a.left + a.right - px(420)) / 2, a.top + (a.bottom - a.top) / 4, px(420)) }
+        Some(p) => place(p.x, p.y, Some(p.width)),
+        None => {
+            let corner = POINT { x: 0, y: 0 };
+            let (a, width) = (work_area(corner), 420 * dpi_at(corner) as i32 / 96);
+            place((a.left + a.right - width) / 2, a.top + (a.bottom - a.top) / 4, Some(width))
+        }
     }
 }
 fn save_place() {
@@ -400,8 +420,8 @@ fn activate() {
     unsafe {
         let (bar, front) = (BAR.get(), GetForegroundWindow());
         if front != bar { BEFORE.set(front) }
-        if app(|a| a.cfg.chase_cursor) { let (p, r) = (cursor(), rect()); place(p.x, p.y, r.right - r.left) }
-        else { let r = rect(); place(r.left, r.top, r.right - r.left) }
+        if app(|a| a.cfg.chase_cursor) { let p = cursor(); place(p.x, p.y, None) }
+        else { let r = rect(); place(r.left, r.top, None) }
         ShowWindow(bar, SW_SHOW);
         SetForegroundWindow(bar);
         wake_edit();
@@ -573,7 +593,7 @@ fn perform(action: Action) {
             _ => Err(format!("Could not read {p}")),
         },
         Action::System(s) => exec::system(BAR.get(), s),
-        Action::SetPos(x, y, w) => { let r = rect(); place(x, y, w.unwrap_or(r.right - r.left)); save_place(); layout(); Ok(()) }
+        Action::SetPos(x, y, w) => { place(x, y, w); save_place(); layout(); Ok(()) }
         Action::Calendar => { leave(Open::Calendar); Ok(()) }
         Action::Ask(w, admin) => { ask(*w, admin); Ok(()) }
         Action::Fail(e) => Err(e),
@@ -601,7 +621,7 @@ fn builtin(b: Builtin) {
             let a = work_area(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
             let x = if r.left + r.right < a.left + a.right { a.left } else { a.right - (r.right - r.left) };
             let y = if r.top + r.bottom < a.top + a.bottom { a.top } else { a.bottom - (r.bottom - r.top) };
-            place(x, y, r.right - r.left);
+            place(x, y, None);
             save_place();
         }
         Builtin::SavePos => {
@@ -817,10 +837,17 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         }
         WM_GETMINMAXINFO => (*(l as *mut MINMAXINFO)).ptMinTrackSize.x = px(120),
         WM_SIZE => layout(),
+        // Dragged to another screen, or the scaling of this one was changed. `place` has already done it.
+        WM_DPICHANGED => if (w & 0xFFFF) as u32 != SCALE.get() {
+            let to = &*(l as *const RECT);
+            fit((w & 0xFFFF) as u32);
+            let r = rect();
+            SetWindowPos(h, null_mut(), to.left, to.top, to.right - to.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         WM_EXITSIZEMOVE => save_place(),
         WM_DISPLAYCHANGE => {
             let r = rect();
-            place(r.left, r.top, r.right - r.left);
+            place(r.left, r.top, None);
             run_hook("_displaychange", &format!("{}x{}", l & 0xFFFF, l >> 16 & 0xFFFF));
         }
         WM_DROPFILES => {

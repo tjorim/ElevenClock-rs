@@ -1,16 +1,27 @@
-use std::{path::{Path, PathBuf}, ptr::{null, null_mut}};
+use std::{cell::Cell, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, SystemInformation::GetLocalTime},
-    UI::{Controls::Dialogs::*, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 pub fn unwide(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
 }
-/// Scale a 96-dpi length to this screen.
-pub fn px(n: i32) -> i32 { n * unsafe { GetDpiForSystem() } as i32 / 96 }
+thread_local! {
+    /// The scaling that the bar's font and sizes are made for: that of the screen it is on.
+    pub static SCALE: Cell<u32> = Cell::new(unsafe { GetDpiForSystem() }.max(96));
+}
+/// Scale a 96-dpi length to the screen that the bar is on.
+pub fn px(n: i32) -> i32 { n * SCALE.get() as i32 / 96 }
+/// The scaling of the monitor nearest to a point.
+pub fn dpi_at(p: POINT) -> u32 {
+    let (mut x, mut y) = (96, 96);
+    // It leaves both as they are if it fails.
+    unsafe { GetDpiForMonitor(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y); }
+    x.max(96)
+}
 pub fn down(key: u16) -> bool { unsafe { GetKeyState(key as i32) < 0 } }
 
 pub fn text(h: HWND) -> String {
@@ -32,7 +43,7 @@ pub fn confirm(owner: HWND, s: &str) -> bool {
 
 pub fn font(name: &str, points: i32) -> HFONT {
     unsafe {
-        CreateFontW(-(points * GetDpiForSystem() as i32 / 72), 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as _,
+        CreateFontW(-(points * SCALE.get() as i32 / 72), 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as _,
             OUT_DEFAULT_PRECIS as _, CLIP_DEFAULT_PRECIS as _, CLEARTYPE_QUALITY as _, 0, wide(name).as_ptr())
     }
 }
@@ -87,14 +98,16 @@ pub fn still_there(r: [i32; 4]) -> Option<[i32; 4]> {
     let a = work_area(POINT { x: r[0].saturating_add(r[2] / 2), y: r[1].saturating_add(r[3] / 2) });
     Some(crate::place::within(r, [a.left, a.top, a.right, a.bottom]))
 }
-/// Position for a window of this size, centred where the mouse is but not under the bar.
+/// Position for a window of this 96-dpi size, centred where the mouse is but not under the bar.
 pub fn centred(w: i32, h: i32) -> [i32; 4] {
+    let dpi = dpi_at(cursor()) as i32;
+    let (w, h, gap) = (w * dpi / 96, h * dpi / 96, 8 * dpi / 96);
     let a = work_area(cursor());
     let (x, y) = ((a.left + a.right - w) / 2, ((a.top + a.bottom - h) / 2).max(a.top));
     let mut bar = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     let shown = unsafe { IsWindowVisible(super::BAR.get()) != 0 && GetWindowRect(super::BAR.get(), &mut bar) != 0 };
     let beside = bar.right <= x || bar.left >= x + w;
-    let y = if shown && !beside { crate::place::clear_of(y, h, (bar.top, bar.bottom), (a.top, a.bottom), px(8)) } else { y };
+    let y = if shown && !beside { crate::place::clear_of(y, h, (bar.top, bar.bottom), (a.top, a.bottom), gap) } else { y };
     [x, y, w, h]
 }
 

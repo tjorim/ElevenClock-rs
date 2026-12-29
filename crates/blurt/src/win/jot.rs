@@ -44,7 +44,7 @@ pub fn show() {
         };
         register("BlurtJot", Some(proc), icon(), null_mut());
         let last = super::store().settings().ok().and_then(|s| s.notes_window);
-        let at = last.and_then(|f| still_there([f.x, f.y, f.width, f.height])).unwrap_or_else(|| centred(px(620), px(480)));
+        let at = last.and_then(|f| still_there([f.x, f.y, f.width, f.height])).unwrap_or_else(|| centred(620, 480));
         let h = create(0, "BlurtJot", "Notes", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, at, null_mut(), 0);
         WIN.set(h);
         let find = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, [0; 4], h, FIND_ID);
