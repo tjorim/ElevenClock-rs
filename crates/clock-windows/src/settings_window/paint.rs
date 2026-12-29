@@ -303,6 +303,24 @@ impl Painter<'_> {
                 self.boxed(r, small, face, edge);
                 self.caption(widget, Font::Body, text, view.keyboard);
             }
+            Kind::Item { detail } => {
+                self.boxed(r, small, if hover { face } else { c.card }, edge);
+                let (pad, gap) = (self.px(14), self.px(12));
+                let inner = r.width() - pad * 2;
+                // A long name leaves some room for what it is about.
+                let most = if detail.is_empty() {
+                    inner
+                } else {
+                    inner * 3 / 5
+                };
+                let wide = self.measure.width(&widget.text, Font::Body).min(most);
+                let name = ClientRect::new(r.left + pad, r.top, wide + 1, r.height());
+                self.text(name, &widget.text, Font::Body, text, Align::Left, false);
+                let left = name.left + wide + gap;
+                let rest = ClientRect::new(left, r.top, r.right - pad - left, r.height());
+                let dim = if widget.enabled { c.dim } else { text };
+                self.text(rest, detail, Font::Small, dim, Align::Left, false);
+            }
             Kind::Primary => {
                 let outline = if hover { c.text } else { c.accent };
                 self.boxed(r, small, c.accent, outline);

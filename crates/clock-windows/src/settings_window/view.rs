@@ -342,7 +342,7 @@ impl View {
             (Id::Ok, _) => Act::Ok,
             (Id::Cancel, _) => Act::Cancel,
             (Id::Apply, _) => Act::Apply,
-            (_, Kind::Button) => Act::Press(id),
+            (_, Kind::Button | Kind::Item { .. }) => Act::Press(id),
             _ => return Vec::new(),
         };
         vec![act]
@@ -537,6 +537,7 @@ impl View {
                 // Enter on a button presses it; elsewhere it is OK.
                 Some(
                     Kind::Button
+                    | Kind::Item { .. }
                     | Kind::Primary
                     | Kind::Chip
                     | Kind::Link

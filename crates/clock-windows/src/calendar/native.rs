@@ -1219,7 +1219,7 @@ pub fn monitor_work_area(anchor: PhysicalRect) -> Result<PhysicalRect, RenderErr
         .map_err(|_| RenderError::InvalidScale)
 }
 
-/// Default anchor rectangle for the development example: a clock-sized slot at
+/// Where the calendar goes without a clock to put it beside: a clock-sized slot at
 /// the bottom-right of the primary display's taskbar (or bottom-right of the
 /// monitor when no bottom taskbar is docked).
 pub fn default_anchor() -> Result<PhysicalRect, RenderError> {

@@ -9,12 +9,17 @@
 /// message-only, because `TaskbarCreated`, display, power and setting changes are
 /// broadcast only to top-level windows.
 pub const HOST_CLASS: &str = "ElevenClock-rs.Runtime.Host";
-/// Posted to the host window: open or focus the Settings window.
+/// Posted to the host window: open or focus the Settings window. The program that contains
+/// the clock can ask for one of its own pages (`wparam` is 1 for the first) and for the
+/// text row on it that gets the keyboard (`lparam` is its `id` plus 1).
 pub const WM_SHOW_SETTINGS: u32 = 0x8000 + 2;
 /// Posted to the host window by the program that contains the clock: show the clock
 /// (`wparam` 1) or the Windows clock (0). Without a clock and an open Settings
 /// window, the run ends.
 pub const WM_SHOW_CLOCK: u32 = 0x8000 + 6;
+/// Posted to the host window by the program that contains the clock: open the clock's own
+/// calendar by the taskbar, whatever a click on the clock does and also without a clock.
+pub const WM_SHOW_CALENDAR: u32 = 0x8000 + 7;
 pub const TEMPLATE_MESSAGE_TAG: usize = 0xec01;
 pub const TEMPLATE_MARKER: &str = "--template";
 

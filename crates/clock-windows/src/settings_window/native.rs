@@ -1151,9 +1151,12 @@ impl Surface {
         let mut on = widget.on;
         let role = match widget.kind {
             Kind::NavItem(_) => Role::Tab,
-            Kind::Link | Kind::Button | Kind::Primary | Kind::Chip | Kind::Step { .. } => {
-                Role::Button
-            }
+            Kind::Link
+            | Kind::Button
+            | Kind::Item { .. }
+            | Kind::Primary
+            | Kind::Chip
+            | Kind::Step { .. } => Role::Button,
             Kind::Swatch(c) => {
                 name = format!("{name}, now #{:02x}{:02x}{:02x}", c.r, c.g, c.b);
                 Role::Button
@@ -1538,14 +1541,22 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     }
 
     /// Show `page`, with the keyboard on it in the page list.
-    pub fn show_page(&mut self, host: &mut dyn Host, page: Page) {
+    /// Ask in the name of the program that people started.
+    fn confirm(&self, owner: HWND, question: &str) -> bool {
+        let title = self.session.named("ElevenClock-rs");
+        dialogs::confirm(owner, &title, &self.session.named(question))
+    }
+
+    pub fn show_page(&mut self, host: &mut dyn Host, page: Page, at: Option<Id>) {
         self.pull_edits(host);
         self.session.enter(host, page);
+        // From the top, also when the page was already showing something else.
+        with_surface(|surface| surface.view.scroll = 0);
         self.apply(
             host,
             vec![Effect::Focus {
                 page,
-                id: Id::Nav(page),
+                id: at.unwrap_or(Id::Nav(page)),
                 selection: None,
             }],
         );
@@ -1759,7 +1770,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     }
                 }
                 Effect::ConfirmRecovery { close } => {
-                    let yes = dialogs::confirm(hwnd, RECOVERY_QUESTION);
+                    let yes = self.confirm(hwnd, RECOVERY_QUESTION);
                     let Some(view) = with_surface(|s| s.view.clone()) else {
                         continue;
                     };
@@ -1767,7 +1778,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.apply(host, effects);
                 }
                 Effect::ConfirmDelete(name) => {
-                    if dialogs::confirm(hwnd, &delete_question(&name)) {
+                    if self.confirm(hwnd, &delete_question(&name)) {
                         self.session.delete(host, &name);
                         self.refresh(host, false, true);
                     }

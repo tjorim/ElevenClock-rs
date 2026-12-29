@@ -27,7 +27,9 @@ use crate::{
     container::Container,
     date_names,
     events::{self, Notifications, WM_WAKE},
-    instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CLOCK, WM_SHOW_SETTINGS},
+    instance::{
+        HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CALENDAR, WM_SHOW_CLOCK, WM_SHOW_SETTINGS,
+    },
     interaction::{
         self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION, click_help,
     },
@@ -71,6 +73,9 @@ thread_local! {
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    /// The container's page to show, and the text row on it.
+    static SHOW_PAGE: Cell<Option<(u8, Option<u16>)>> = const { Cell::new(None) };
+    static SHOW_CALENDAR: Cell<bool> = const { Cell::new(false) };
     static SHOW_RELEASE_NOTES: Cell<bool> = const { Cell::new(false) };
     /// What the program that contains the clock last asked for.
     static SHOW_CLOCK: Cell<Option<bool>> = const { Cell::new(None) };
@@ -953,6 +958,9 @@ impl Platform for NativePlatform {
         self.dismiss_tooltips();
         interaction::send_win_n()
     }
+    fn calendar_place(&mut self) -> Option<PhysicalRect> {
+        crate::calendar::default_anchor().ok()
+    }
     fn open_popup(&mut self, anchor: PhysicalRect, look: &PopupLook) -> Result<(), String> {
         self.dismiss_tooltips();
         // Its window class is registered per pop-up, so the old one goes first.
@@ -1225,7 +1233,17 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             0
         }
         WM_SHOW_SETTINGS => {
-            SHOW_SETTINGS.set(true);
+            let page = wparam.checked_sub(1).and_then(|at| u8::try_from(at).ok());
+            let field = lparam.checked_sub(1).and_then(|id| u16::try_from(id).ok());
+            if let Some(page) = page {
+                SHOW_PAGE.set(Some((page, field)));
+            } else {
+                SHOW_SETTINGS.set(true);
+            }
+            0
+        }
+        WM_SHOW_CALENDAR => {
+            SHOW_CALENDAR.set(true);
             0
         }
         WM_SHOW_CLOCK => {
@@ -1374,6 +1392,9 @@ pub struct RunOptions {
     /// once, and closing it ends the run with [`ExitAction::Idle`] unless the clock was
     /// turned on meanwhile (`instance::WM_SHOW_CLOCK`).
     pub clock: bool,
+    /// Open the calendar at once, and with the clock off not Settings. The run then also
+    /// lasts until the calendar is closed.
+    pub calendar: bool,
     /// The program itself, for its name and its pages in Settings.
     pub container: Option<Box<dyn Container>>,
 }
@@ -1382,6 +1403,7 @@ impl Default for RunOptions {
         Self {
             tray_icon: true,
             clock: true,
+            calendar: false,
             container: None,
         }
     }
@@ -1466,7 +1488,10 @@ pub fn run_with<S: PreferencesStore>(
     runtime.show_clock(shown);
     runtime.start();
     settings.service_updates(&mut runtime);
-    if launch == LaunchMode::Interactive || !shown {
+    if options.calendar {
+        runtime.show_calendar();
+    }
+    if launch == LaunchMode::Interactive || !shown && !runtime.calendar_is_open() {
         settings.show_or_focus(&mut runtime);
     }
     if let Some(design) = crate::templates::take_incoming() {
@@ -1476,7 +1501,7 @@ pub fn run_with<S: PreferencesStore>(
     let mut message = MSG::default();
     let mut idle = false;
     let result = loop {
-        if !shown && !settings.is_open() {
+        if !shown && !settings.is_open() && !runtime.calendar_is_open() {
             idle = true;
             break Ok(());
         }
@@ -1615,6 +1640,12 @@ fn pump<S: PreferencesStore>(
         } else {
             settings.show_or_focus(runtime);
         }
+    }
+    if let Some((page, field)) = SHOW_PAGE.take() {
+        settings.show_container_page(runtime, page, field);
+    }
+    if SHOW_CALENDAR.take() {
+        runtime.show_calendar();
     }
     if SHOW_RELEASE_NOTES.take() {
         settings.open_release_notes(runtime);

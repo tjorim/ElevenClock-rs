@@ -32,6 +32,28 @@ pub const REFRESH_LIMIT: Duration = Duration::from_secs(10);
 /// Longest piece of a failure reason kept in a report or log line.
 const REASON_LIMIT: usize = 200;
 
+/// The program that people started, where that is not the clock's own.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Program {
+    pub name: String,
+    pub version: String,
+}
+impl Program {
+    /// Something the clock says about itself, as this program says it: under its name, and
+    /// without the menu of a tray icon that is not there.
+    pub fn say(&self, text: &str) -> String {
+        text.replace(
+            PAUSED,
+            "The taskbar clock is turned off, so the Windows clock is showing.",
+        )
+        .replace(CHECK_AGAIN, "Choose Refresh status to retry")
+        .replace("ElevenClock-rs", &self.name)
+    }
+}
+const PAUSED: &str = "Clock replacement is paused, so the Windows clock is showing. Choose Resume \
+    from the clock or tray menu to bring the ElevenClock-rs clock back.";
+const CHECK_AGAIN: &str = "Choose Check taskbars again from the clock or tray menu to retry";
+
 /// Facts about the app and the machine, gathered once when Settings opens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Environment {
@@ -43,8 +65,8 @@ pub struct Environment {
     pub app_architecture: String,
     /// The company launcher sits beside the app (managed mode).
     pub managed: bool,
-    /// The clock is part of another program ([`crate::container`]).
-    pub contained: bool,
+    /// The program that contains the clock ([`crate::container`]).
+    pub program: Option<Program>,
     /// The machine policy turns update checks off ([`crate::update_policy`]).
     pub update_policy: bool,
     /// Result vocabulary only; never release data, headers or network errors.
@@ -64,7 +86,7 @@ impl Environment {
             os_architecture: "unknown".to_owned(),
             app_architecture: std::env::consts::ARCH.to_owned(),
             managed: false,
-            contained: false,
+            program: None,
             update_policy: false,
             update_automatic: false,
             update_result: crate::update_check::ResultKind::NotChecked,
@@ -72,8 +94,24 @@ impl Environment {
         }
     }
 
+    /// `text` under the name of the program that people started.
+    pub fn say(&self, text: &str) -> String {
+        match &self.program {
+            Some(program) => program.say(text),
+            None => text.to_owned(),
+        }
+    }
+
+    /// The version of the program that people started.
+    pub fn version(&self) -> String {
+        match &self.program {
+            Some(program) => program.version.clone(),
+            None => managed::version_text(&self.app_version, self.managed),
+        }
+    }
+
     pub fn update_access(&self) -> UpdateAccess {
-        if self.contained {
+        if self.program.is_some() {
             return UpdateAccess::Contained;
         }
         UpdateAccess::new(self.managed, self.update_policy)
@@ -388,12 +426,7 @@ pub fn status(diagnostics: &Diagnostics) -> Status {
         );
     }
     if diagnostics.paused {
-        return make(
-            Replacement::Paused,
-            "Clock replacement is paused, so the Windows clock is showing. Choose Resume \
-             from the clock or tray menu to bring the ElevenClock-rs clock back."
-                .to_owned(),
-        );
+        return make(Replacement::Paused, PAUSED.to_owned());
     }
     // Displays the user left out in Settings are a choice, not a problem: they are
     // mentioned, but never count as "some taskbars" failing.
@@ -523,13 +556,13 @@ fn capitalised(text: &str) -> String {
 /// The status block shown at the top of the Support page.
 pub fn status_text(environment: &Environment, diagnostics: &Diagnostics) -> String {
     let status = status(diagnostics);
-    format!(
+    environment.say(&format!(
         "ElevenClock-rs version {}\nWindows {}\nStatus: {}\n{}",
-        managed::version_text(&environment.app_version, environment.managed),
+        environment.version(),
         environment.windows,
         status.replacement.label(),
         status.explanation,
-    )
+    ))
 }
 
 // ---- report ------------------------------------------------------------------
@@ -649,7 +682,7 @@ pub fn report(
         out.push_str(&text);
         out.push('\n');
     };
-    line("ElevenClock-rs diagnostics".to_owned());
+    line(environment.say("ElevenClock-rs diagnostics"));
     line(format!("Generated (UTC): {}", utc_text(generated)));
     line(
         "Contains no user name, file paths or window titles. Nothing is sent anywhere; \
@@ -657,8 +690,17 @@ pub fn report(
             .to_owned(),
     );
     line(String::new());
-    line(format!("App version: {}", environment.app_version));
-    line(format!("App commit: {}", environment.commit));
+    if let Some(program) = &environment.program {
+        line(format!("App version: {}", program.version));
+        // Which of its versions the clock is from decides what a report about it means.
+        line(format!(
+            "Clock: ElevenClock-rs {}, commit {}",
+            environment.app_version, environment.commit
+        ));
+    } else {
+        line(format!("App version: {}", environment.app_version));
+        line(format!("App commit: {}", environment.commit));
+    }
     line(format!("Windows: {}", environment.windows));
     line(format!(
         "Architecture: Windows {}, app {}",
@@ -694,7 +736,7 @@ pub fn report(
     ));
     line(String::new());
     line(format!("Clock replacement: {}", status.replacement.label()));
-    line(format!("Summary: {}", status.explanation));
+    line(format!("Summary: {}", environment.say(&status.explanation)));
     line(format!(
         "Paused by user: {}",
         if diagnostics.paused { "yes" } else { "no" }
@@ -726,7 +768,7 @@ pub fn report(
     line(String::new());
     line(format!("Taskbars: {}", diagnostics.taskbars.len()));
     for (index, bar) in diagnostics.taskbars.iter().enumerate() {
-        taskbar_lines(index, bar, &mut line);
+        taskbar_lines(index, bar, &mut |text| line(environment.say(&text)));
     }
     if !diagnostics.last_seen.is_empty() {
         line(format!(
@@ -734,7 +776,7 @@ pub fn report(
             diagnostics.last_seen.len()
         ));
         for (index, bar) in diagnostics.last_seen.iter().enumerate() {
-            taskbar_lines(index, bar, &mut line);
+            taskbar_lines(index, bar, &mut |text| line(environment.say(&text)));
         }
     }
     out

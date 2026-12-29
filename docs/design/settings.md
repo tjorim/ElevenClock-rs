@@ -8,7 +8,7 @@ follows the Windows mode for apps, the accent colour and high contrast.
 ![The Settings window on the Clock page](images/settings/clock.png)
 
 One window with a page list on the left (`Ctrl+Tab`, `Ctrl+Shift+Tab` and
-`Ctrl+PageUp/PageDown` also switch pages) and, above each page, a preview of the clock on
+`Ctrl+PageUp/PageDown` also switch pages) and, above the first three, a preview of the clock on
 a taskbar. A page that does not fit scrolls.
 
 | Page | Contents |
@@ -239,12 +239,16 @@ own, so that people see one window for one program (`container::Container`):
 
 * Its pages come after Clock, Position and Calendar in the page list, and before General and
   Support. The window opens on Clock, which starts with the program's switch for it. The program
-  describes its pages as plain rows (switch, choice, color, line of text, button); layout, keys, themes and the screen
+  describes its pages as plain rows (switch, choice, color, line of text, button, list entry); layout, keys, themes and the screen
   reader are the window's.
 * Those rows act at once. The program keeps its own settings, so Apply, Cancel and Reset stay
   the clock's. The window asks for the rows again after each change and shows what it gets.
   Every keystroke in a line of text is a change, so the program decides when a text is
   complete, and says below it what is wrong. Enter there does not close the window.
+* The program can open Settings at one of its pages with the keyboard in one of its fields,
+  and the clock's calendar without a clock. Both are messages to the host window, like its
+  other requests, so that they come after whatever the clock is doing. With the clock off,
+  the run lasts until both are closed.
 * The title and Exit carry the program's name, and **Start with Windows** uses its `Run` value.
 * Update checks, template links and the banners are left out, because they are about
   ElevenClock-rs as a program. So is Pause in the clock's menu: the program has a switch.

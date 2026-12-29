@@ -21,7 +21,7 @@ use crate::{
         SettingsController, StartupAction,
     },
     settings_window::{
-        SettingsWindow, copy_to_clipboard, open_in_windows, preview_taskbar,
+        Id, Page, SettingsWindow, copy_to_clipboard, open_in_windows, preview_taskbar,
         session::{Host, Open, PreviewTaskbar},
         window_monitor,
     },
@@ -109,7 +109,10 @@ impl Side {
         let facts = self.facts.get_or_insert_with(support::detect_environment);
         Environment {
             managed: self.managed,
-            contained: self.container.is_some(),
+            program: self.container.as_ref().map(|container| support::Program {
+                name: container.name(),
+                version: container.version(),
+            }),
             update_policy: self.update_policy,
             update_automatic: self.update_automatic,
             update_result: self.update_result.unwrap_or(facts.update_result),
@@ -420,6 +423,26 @@ impl<S: PreferencesStore> Settings<S> {
                 self.finish_call(runtime);
             }
         }
+    }
+
+    /// Open the window at a page of the program that contains the clock, with the keyboard
+    /// in the text row `field`.
+    pub(crate) fn show_container_page<P: Platform>(
+        &mut self,
+        runtime: &mut Runtime<P>,
+        page: u8,
+        field: Option<u16>,
+    ) {
+        self.show_or_focus(runtime);
+        self.with_window(runtime, |window, host| {
+            let there = host
+                .container()
+                .is_some_and(|program| usize::from(page) < program.pages().len());
+            if there {
+                window.show_page(host, Page::Container(page), field.map(Id::ContainerText));
+            }
+        });
+        self.finish_call(runtime);
     }
 
     pub(crate) fn receive_template<P: Platform>(

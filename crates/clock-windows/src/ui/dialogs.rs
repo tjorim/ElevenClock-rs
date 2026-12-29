@@ -59,14 +59,14 @@ pub(crate) fn browse_program(owner: HWND) -> Option<String> {
 }
 
 /// A Yes or No question; true for Yes.
-pub(crate) fn confirm(owner: HWND, question: &str) -> bool {
-    let text = wide(question);
-    // SAFETY: a modal box owned by our window; `text` outlives the call.
+pub(crate) fn confirm(owner: HWND, title: &str, question: &str) -> bool {
+    let (text, title) = (wide(question), wide(title));
+    // SAFETY: a modal box owned by our window; the strings outlive the call.
     unsafe {
         MessageBoxW(
             Some(owner),
             PCWSTR(text.as_ptr()),
-            w!("ElevenClock-rs"),
+            PCWSTR(title.as_ptr()),
             (MB_YESNO | MB_ICONQUESTION) as u32,
         ) == IDYES
     }

@@ -54,7 +54,7 @@ the Start menu again, or right-click its icon at the right of the taskbar (look 
 ![The Settings window on the Clock page: the page list on the left, a preview of the clock on a taskbar above the format and look settings](design/images/settings/clock.png)
 
 The list on the left has five pages: **Clock**, **Position**, **Calendar**, **General** and
-**Support**. Above the settings, a preview shows your clock as it will look.
+**Support**. On the first three, a preview above the settings shows your clock as it will look.
 
 Choose **Apply** or **OK** to use your changes. **Cancel** discards them.
 **Reset to defaults** puts the standard settings back, and they too take effect when you

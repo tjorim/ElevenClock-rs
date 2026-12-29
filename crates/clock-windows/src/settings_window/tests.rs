@@ -397,6 +397,15 @@ impl Container for FakeContainer {
     fn name(&self) -> String {
         "Desk".into()
     }
+    fn version(&self) -> String {
+        "7.8.9".into()
+    }
+    fn problem_url(&self) -> String {
+        "https://example.org/desk".into()
+    }
+    fn opens_calendar(&self) -> bool {
+        true
+    }
     fn startup_value(&self) -> String {
         "Desk".into()
     }
@@ -444,6 +453,10 @@ impl Container for FakeContainer {
                         of: of(5, "Tint", Some('t'), true),
                         color: self.tint,
                     },
+                    Row::Item(Setting {
+                        hint: "notepad.exe".into(),
+                        ..of(8, "np", None, true)
+                    }),
                     Row::Buttons(vec![
                         of(6, "Import\u{2026}", Some('m'), true),
                         of(7, "Export\u{2026}", Some('e'), false),
@@ -946,6 +959,12 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
     assert_eq!(w.scene().widget(tint).unwrap().kind, Kind::Swatch(color));
     w.click(Id::Container(6));
     w.click(Id::Container(7));
+    w.click(Id::Container(8));
+    let entry = w.scene();
+    assert_eq!(
+        entry.widget(Id::Container(8)).unwrap().name(),
+        "np, notepad.exe"
+    );
     let text = |text: &str| Change::Text {
         id: 0,
         text: text.into(),
@@ -957,6 +976,7 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
             text("F9"),
             Change::Color { id: 5, color },
             Change::Press { id: 6 },
+            Change::Press { id: 8 },
         ]
     );
     assert_eq!(w.session.controller.draft().font_color, None);
@@ -983,6 +1003,31 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
         panic!("not General")
     };
     assert!(!general.startup.text.contains("ElevenClock"));
+
+    w.host.environment.program = Some(crate::support::Program {
+        name: "Desk".into(),
+        version: "7.8.9".into(),
+    });
+    w.show(Page::Support);
+    let Content::Support(support) = w.data().content else {
+        panic!("not Support")
+    };
+    assert_eq!(support.version, "Desk 7.8.9");
+    assert!(support.status.starts_with("Desk version 7.8.9"));
+    w.click(Id::Problem);
+    assert_eq!(
+        w.host.asked.last().unwrap(),
+        "open Website(\"https://example.org/desk\")"
+    );
+
+    // The program opens the calendar itself, so its settings are never idle.
+    w.show(Page::Calendar);
+    assert!(w.scene().widget(Id::View).unwrap().enabled);
+    // A click on the clock still opens the Windows calendar.
+    let warned = |scene: &Scene| scene.widgets.iter().any(|w| w.text.contains("Win+N"));
+    assert!(!warned(&w.scene()));
+    w.click(Id::WeekNumbers);
+    assert!(w.data().can_apply);
 }
 
 #[test]
@@ -1611,7 +1656,10 @@ fn crowded(data: &mut PageData) {
             for row in rows {
                 match row {
                     Row::Heading(_) | Row::Buttons(_) => {}
-                    Row::Switch { of, .. } | Row::Button { of, .. } | Row::Color { of, .. } => {
+                    Row::Item(of)
+                    | Row::Switch { of, .. }
+                    | Row::Button { of, .. }
+                    | Row::Color { of, .. } => {
                         of.hint = message();
                     }
                     Row::Text {
@@ -1974,6 +2022,18 @@ fn text_lines(
             hex(color),
             escape(text)
         );
+    }
+}
+
+#[test]
+fn only_the_pages_that_change_the_clock_have_a_preview_of_it() {
+    let mut w = Window::new();
+    for page in Page::ALL {
+        w.show(page);
+        let scene = w.scene();
+        let clock = matches!(page, Page::Clock | Page::Position | Page::Calendar);
+        assert_eq!(scene.widget(Id::Preview).is_some(), clock, "{page:?}");
+        assert!(scene.widget(Id::Reset).unwrap().enabled, "{page:?}");
     }
 }
 

@@ -209,7 +209,7 @@ pub fn detect_environment() -> Environment {
         os_architecture: os_architecture().to_owned(),
         app_architecture: app_architecture().to_owned(),
         managed: crate::managed::detect(),
-        contained: false,
+        program: None,
         update_policy: crate::update_policy::disables_update_checks(),
         update_automatic: false,
         update_result: crate::update_check::ResultKind::NotChecked,
