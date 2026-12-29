@@ -1023,6 +1023,9 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
     // The program opens the calendar itself, so its settings are never idle.
     w.show(Page::Calendar);
     assert!(w.scene().widget(Id::View).unwrap().enabled);
+    // A click on the clock still opens the Windows calendar.
+    let warned = |scene: &Scene| scene.widgets.iter().any(|w| w.text.contains("Win+N"));
+    assert!(!warned(&w.scene()));
     w.click(Id::WeekNumbers);
     assert!(w.data().can_apply);
 }

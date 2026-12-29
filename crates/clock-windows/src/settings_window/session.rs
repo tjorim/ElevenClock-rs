@@ -1619,6 +1619,7 @@ impl<S: PreferencesStore> Session<S> {
             click: label_of(&CLICKS, &draft.click),
             launch: draft.path_applies(),
             calendar: self.calendar_applies(),
+            replaces_notifications: draft.calendar_applies(),
             path: draft.click_path.clone(),
             path_message: self.problems.click_path.clone().unwrap_or_default(),
             view: label_of(&VIEWS, &options.view),
