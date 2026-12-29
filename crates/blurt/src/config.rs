@@ -32,6 +32,8 @@ pub struct Config {
     pub stay_on_top: bool,
     pub locked: bool,
     pub chase_cursor: bool,
+    /// Show the bar in Alt-Tab. Off by default, so Alt-Tab skips it.
+    pub allow_alt_tab: bool,
     /// Take the chosen hotkey with a keyboard hook, even if Windows owns it.
     pub take_hotkey: bool,
     pub web_extensions: Vec<String>,
@@ -44,7 +46,7 @@ impl Default for Config {
         Config {
             hotkey: "Win+Q".into(), notes: true, notes_hotkey: "Win+J".into(), notes_file: String::new(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: "{time}   {date}   cpu {cpu}   mem {mem}".into(),
-            text_only: false, ghost: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false, take_hotkey: false,
+            text_only: false, ghost: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false, allow_alt_tab: false, take_hotkey: false,
             web_extensions: endings.split(',').map(str::to_owned).collect(), suggest: Sources::ALL,
         }
     }
@@ -86,6 +88,7 @@ impl Config {
             "stay_on_top" => self.stay_on_top = on(),
             "locked" => self.locked = on(),
             "chase_cursor" => self.chase_cursor = on(),
+            "allow_alt_tab" => self.allow_alt_tab = on(),
             "take_hotkey" => self.take_hotkey = on(),
             "suggest" => self.suggest = Sources::parse(v),
             "web_extensions" => self.web_extensions = v.split(',').map(str::to_owned).collect(),
@@ -162,6 +165,12 @@ mod tests {
         assert!(c.ghost);
         assert!(!Config::default().ghost);
         assert!(!Config::parse("ghost=no").ghost);
+        assert!(!Config::default().allow_alt_tab);
+        assert!(Config::parse("allow_alt_tab=yes").allow_alt_tab);
+        assert!(!Config::parse("allow_alt_tab=0").allow_alt_tab);
+        let json: Config = serde_json::from_str(r#"{"allow_alt_tab":true}"#).unwrap();
+        assert!(json.allow_alt_tab);
+        assert!(!serde_json::from_str::<Config>("{}").unwrap().allow_alt_tab);
     }
     #[test]
     fn notes_keep_their_old_name_in_the_file() {

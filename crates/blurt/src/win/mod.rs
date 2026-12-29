@@ -344,7 +344,7 @@ fn session() -> End {
             }
         };
         register(BAR_CLASS, Some(bar_proc), icon(), null_mut());
-        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, NAME, WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
+        let bar = create(alt_tab_ex(app(|a| a.cfg.allow_alt_tab)) | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, NAME, WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
         let edit = create(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL as u32, [0; 4], bar, 1);
         send(edit, EM_SETLIMITTEXT, 8000, 0);
         BAR.set(bar);
@@ -420,6 +420,7 @@ fn apply_config() {
         if !b.is_null() { DeleteObject(b); }
         stack();
         opacity();
+        alt_tab();
 
         let bar = BAR.get();
         let bind = |id: i32, wanted: &str, spare: &dyn Fn(u32) -> u32| -> Option<String> {
@@ -651,6 +652,27 @@ fn rest() {
 fn stack() {
     let z = if app(|a| a.cfg.stay_on_top) { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe { SetWindowPos(BAR.get(), z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+}
+/// A tool window is skipped by Alt-Tab. A popup is listed only with `WS_EX_APPWINDOW`.
+fn alt_tab_ex(on: bool) -> u32 { if on { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW } }
+/// Put the bar in Alt-Tab or take it out. Windows looks at these styles when the window is shown.
+fn alt_tab() {
+    let bar = BAR.get();
+    if bar.is_null() { return }
+    let on = app(|a| a.cfg.allow_alt_tab);
+    unsafe {
+        let ex = GetWindowLongPtrW(bar, GWL_EXSTYLE) as u32;
+        let wanted = if on { (ex & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW } else { (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW };
+        if wanted == ex { return }
+        let shown = IsWindowVisible(bar) != 0;
+        if shown { ShowWindow(bar, SW_HIDE); }
+        SetWindowLongPtrW(bar, GWL_EXSTYLE, wanted as isize);
+        SetWindowPos(bar, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        if shown {
+            ShowWindow(bar, SW_SHOWNOACTIVATE);
+            stack();
+        }
+    }
 }
 /// The taskbar is also always on top, and covers us when clicked. Come back above it, but fight nobody else.
 fn above_taskbar() {

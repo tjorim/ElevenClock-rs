@@ -79,6 +79,7 @@ const TAKE: u16 = 135;
 const CHIME: u16 = 136;
 const COPY: u16 = 137;
 const GHOST: u16 = 138;
+const ALT_TAB: u16 = 139;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -456,6 +457,7 @@ impl State {
             switch(set(TOP, "Stay on top", "Above other windows.", Some('t')), o.stay_on_top),
             switch(set(LOCKED, "Keep its place and width", "The mouse cannot move or stretch it.", Some('k')), o.locked),
             switch(set(POINTER, "Open at the pointer", "The hotkey brings the bar to the mouse pointer. It goes back when you leave it.", Some('p')), o.chase_cursor),
+            switch(set(ALT_TAB, "Include in Alt-Tab", "When on, Alt-Tab can switch to the command bar. Off by default.", Some('l')), o.allow_alt_tab),
             Row::Heading("Looks".into()),
             choice(set(FONT, "Font", "", Some('f')), with_current(&mut fonts, o.font.clone()), &o.font, String::clone),
             choice(set(SIZE, "Size", "", Some('z')), with_current(&mut sizes, o.font_size), &o.font_size, i32::to_string),
@@ -775,6 +777,7 @@ impl State {
                 TEXT_ONLY => ("text_only", flag(on)),
                 GHOST => ("ghost", flag(on)),
                 POINTER => ("chase_cursor", flag(on)),
+                ALT_TAB => ("allow_alt_tab", flag(on)),
                 TAKE => ("take_hotkey", flag(on)),
                 NOTES => ("jot", flag(on)),
                 HISTORY => ("suggest", sources(Sources { history: on, ..o.suggest })),
@@ -921,6 +924,7 @@ fn values(o: &Config) -> Vec<(&'static str, String)> {
         ("stay_on_top", flag(o.stay_on_top)),
         ("locked", flag(o.locked)),
         ("chase_cursor", flag(o.chase_cursor)),
+        ("allow_alt_tab", flag(o.allow_alt_tab)),
         ("take_hotkey", flag(o.take_hotkey)),
         ("suggest", sources(o.suggest)),
         ("web_extensions", o.web_extensions.join(",")),
@@ -1264,7 +1268,21 @@ mod tests {
         }
         let after = files::options().unwrap();
         assert!(after.auto_hide && !after.notes && after.background == 0x010203);
+        assert!(after.allow_alt_tab);
         assert_eq!((after.hotkey, after.idle), (before.hotkey, before.idle));
+    }
+
+    #[test]
+    fn alt_tab_is_off_until_the_switch_is_turned_on() {
+        let mut s = state("", "");
+        assert!(!files::options().unwrap().allow_alt_tab);
+        assert!(matches!(find(&s, ALT_TAB), Row::Switch { on: false, .. }));
+        assert_eq!(s.changed(Change::Switch { id: ALT_TAB, on: true }), Some(Ask::SaveSoon));
+        assert!(matches!(find(&s, ALT_TAB), Row::Switch { on: true, .. }));
+        assert!(s.flush());
+        assert!(files::options().unwrap().allow_alt_tab);
+        again(&mut s);
+        assert!(matches!(find(&s, ALT_TAB), Row::Switch { on: true, .. }));
     }
 
     #[test]

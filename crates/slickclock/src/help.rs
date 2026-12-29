@@ -71,6 +71,7 @@ pub const TOPICS: [Topic; 18] = [
             ("", "Anything that is not one of your words is tried as a web address or a program."),
             ("", "Some words need input, such as what to search for. Type it after the word, or press Enter and the bar asks for it."),
             ("", "If a word is one punctuation mark, such as ?, you can type the input straight after it: ?cats."),
+            ("Include in Alt-Tab", "On the Command bar page. Off by default, so Alt-Tab skips the bar."),
         ],
     ),
     topic(
