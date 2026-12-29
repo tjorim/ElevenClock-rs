@@ -276,6 +276,10 @@ pub enum Kind {
     /// The quiet button at the bottom of the page list.
     Link,
     Button,
+    /// An entry of a list, with what is said after its text.
+    Item {
+        detail: String,
+    },
     /// The default button.
     Primary,
     Chip,
@@ -334,6 +338,7 @@ impl Widget {
                 Kind::NavItem(_)
                     | Kind::Link
                     | Kind::Button
+                    | Kind::Item { .. }
                     | Kind::Primary
                     | Kind::Chip
                     | Kind::Check

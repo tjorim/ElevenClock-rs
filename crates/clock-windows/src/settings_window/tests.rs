@@ -444,6 +444,10 @@ impl Container for FakeContainer {
                         of: of(5, "Tint", Some('t'), true),
                         color: self.tint,
                     },
+                    Row::Item(Setting {
+                        hint: "notepad.exe".into(),
+                        ..of(8, "np", None, true)
+                    }),
                     Row::Buttons(vec![
                         of(6, "Import\u{2026}", Some('m'), true),
                         of(7, "Export\u{2026}", Some('e'), false),
@@ -946,6 +950,12 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
     assert_eq!(w.scene().widget(tint).unwrap().kind, Kind::Swatch(color));
     w.click(Id::Container(6));
     w.click(Id::Container(7));
+    w.click(Id::Container(8));
+    let entry = w.scene();
+    assert_eq!(
+        entry.widget(Id::Container(8)).unwrap().name(),
+        "np, notepad.exe"
+    );
     let text = |text: &str| Change::Text {
         id: 0,
         text: text.into(),
@@ -957,6 +967,7 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
             text("F9"),
             Change::Color { id: 5, color },
             Change::Press { id: 6 },
+            Change::Press { id: 8 },
         ]
     );
     assert_eq!(w.session.controller.draft().font_color, None);
@@ -1611,7 +1622,10 @@ fn crowded(data: &mut PageData) {
             for row in rows {
                 match row {
                     Row::Heading(_) | Row::Buttons(_) => {}
-                    Row::Switch { of, .. } | Row::Button { of, .. } | Row::Color { of, .. } => {
+                    Row::Item(of)
+                    | Row::Switch { of, .. }
+                    | Row::Button { of, .. }
+                    | Row::Color { of, .. } => {
                         of.hint = message();
                     }
                     Row::Text {

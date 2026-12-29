@@ -54,6 +54,9 @@ pub enum Row {
         of: Setting,
         label: String,
     },
+    /// One entry of a list, over the whole width: the title, and the hint after it in one
+    /// line. Choosing it is a [`Change::Press`].
+    Item(Setting),
     /// Buttons side by side, each with only its title.
     Buttons(Vec<Setting>),
 }
@@ -66,6 +69,7 @@ impl Row {
             | Self::Choice { of, .. }
             | Self::Color { of, .. }
             | Self::Text { of, .. }
+            | Self::Item(of)
             | Self::Button { of, .. } => std::slice::from_ref(of),
             Self::Buttons(all) => all,
         }
