@@ -24,6 +24,8 @@ pub fn set_host(host: HWND) {
 }
 pub fn clear_host() {
     HOST.store(0, Ordering::Release);
+    // The queue belongs to the process: a click left in it would act on the next run.
+    let _ = take_interactions();
 }
 
 /// Queue an interaction and wake the loop. Non-blocking apart from the brief

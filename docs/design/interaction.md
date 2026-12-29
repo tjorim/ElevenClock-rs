@@ -28,6 +28,8 @@ What a click, the menu and keys do is pinned by `interaction.rs`, `runtime/tests
 - The tray icon is restored from the same path that handles an Explorer restart, without a
   timer of its own. While Explorer is not ready, adding it fails quietly and
   `TaskbarCreated` tries again.
+- A program that contains the clock can leave the tray icon out (`runtime::native::RunOptions`),
+  because two icons for one program confuse. It then also takes over the notifications.
 
 There is deliberately no synthetic mouse relay or shell injection.
 
