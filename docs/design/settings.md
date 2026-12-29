@@ -261,6 +261,23 @@ own, so that people see one window for one program (`container::Container`):
   and the clock's calendar without a clock. Both are messages to the host window, like its
   other requests, so that they come after whatever the clock is doing. With the clock off,
   the run lasts until both are closed.
+* The program can have a guide for new users (`container::Guide`): a window of its own with one
+  page at a time, and Back and Next instead of the page list and the footer. It is built from the
+  same parts as Settings, but neither turns into the other: a link in the guide, or its button on
+  **General**, closes the one and opens the other, and asks first if edits would be lost. Only one
+  is open at a time, because both change the same draft. A page is made of the
+  program's rows, pictures and text, and of parts that are the clock's: the preview, the calendar,
+  **Start with Windows**, and questions that write the format (`clock_core::questions`). Text has
+  no border, so that it does not look like a button.
+  * **Next** applies what the page changed about the clock, so the taskbar follows. A page with a
+    mistake stays. **Start with Windows** changes at the end.
+  * For a new user the format starts as the answers' defaults, and **Start with Windows** starts
+    on, unless Windows has it disabled. Nothing is saved before the first Next, and **Maybe later**
+    leaves the first start as it was. An existing clock stays as it is.
+  * The calendar shows while its switch is off, so that people can judge it. Turning the switch off
+    again brings back what a click did before.
+  * The program opens the guide with `WM_SHOW_GUIDE`, and hears whether it was finished
+    (`Container::guide_ended`). **General** has a button to open it again.
 * The title and Exit carry the program's name, and **Start with Windows** uses its `Run` value.
 * Update checks, template links and the banners are left out, because they are about
   ElevenClock-rs as a program. So is Pause in the clock's menu: the program has a switch.

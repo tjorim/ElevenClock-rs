@@ -335,7 +335,7 @@ pub fn accessible_name(lines: &[String]) -> String {
 mod native;
 #[cfg(windows)]
 pub(crate) use native::{
-    WM_INTERACTION, clear_host, post_interaction, send_win_n, set_host, show_menu,
+    WM_INTERACTION, clear_host, hold_foreground, post_interaction, send_win_n, set_host, show_menu,
     take_interactions,
 };
 

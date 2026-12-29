@@ -4,7 +4,10 @@
 //! its own, from plain values, so the program needs no drawing or accessibility
 //! code. Every row acts at once, without Apply, because the clock's draft and its
 //! rules know nothing of the program's settings.
-use crate::{settings_window::scene::Icon, theme::Rgb};
+use crate::{
+    settings_window::{Page, scene::Icon},
+    theme::Rgb,
+};
 
 /// How many text rows a program can have. Each has an edit control of its own, so the
 /// `id` of a text row is below this.
@@ -116,6 +119,62 @@ pub enum Change {
     Press { id: u16 },
 }
 
+/// The pages that set the program up for someone who is new to it. They show one at a time
+/// instead of the page list, with Back and Next below them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Guide {
+    pub steps: Vec<Step>,
+    /// How many steps are counted. Pages can share a number, so that the count stays the
+    /// same when one of them is left out.
+    pub of: u8,
+    /// This person has not finished it before: a clock that was never set up starts with
+    /// the answers' defaults, and **Start with Windows** is suggested.
+    pub fresh: bool,
+}
+
+/// One page of the guide.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Step {
+    pub number: u8,
+    pub title: String,
+    pub text: String,
+    pub parts: Vec<Part>,
+}
+
+/// What a page of the guide is made of. Only what can be pressed or changed has a border.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Part {
+    /// One of the program's own rows, which acts at once.
+    Row(Row),
+    /// The clock on a taskbar, as in the preview.
+    Clock,
+    /// The questions that make the clock's format, or the format itself.
+    Questions,
+    /// The clock's own calendar above a taskbar, whether a click opens it, and its view.
+    Calendar,
+    /// **Start with Windows**. It is done at the end.
+    Startup,
+    /// A line of text on a bar of these colors, over a wallpaper.
+    Bar {
+        text: String,
+        background: Rgb,
+        color: Rgb,
+        stripe: Rgb,
+    },
+    /// Something with an explanation.
+    Text(String, String),
+    /// Several of those, side by side where there is room.
+    Tips(Vec<(String, String)>),
+    /// A small line below the rest.
+    Note(String),
+    /// Ends the guide and opens a page of Settings.
+    Link {
+        title: String,
+        hint: String,
+        to: Page,
+    },
+}
+
 /// Called on the clock's thread. Nothing here may run a message loop or call back
 /// into the clock.
 pub trait Container {
@@ -139,4 +198,11 @@ pub trait Container {
     /// nearly every letter as an access key, so it is best left without one.
     fn clock_switch(&mut self) -> Option<Row>;
     fn changed(&mut self, change: Change);
+    /// The guide for someone new, with its values now; `None` without one. A step may only
+    /// come or go after the page whose rows decide about it.
+    fn guide(&mut self) -> Option<Guide> {
+        None
+    }
+    /// The guide has closed: `done` at its end, and not when it was left before that.
+    fn guide_ended(&mut self, _done: bool) {}
 }

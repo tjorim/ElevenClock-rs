@@ -306,6 +306,7 @@ impl View {
         if !scene.widget(self.focus).is_some_and(|w| w.focusable()) {
             // Next to what went: the step before it, else the page list.
             self.focus = match self.focus {
+                _ if self.page == Page::Guide => Id::Ok,
                 Id::Apply => Id::Ok,
                 // The row after it, which is always there.
                 Id::WindowsNames | Id::SecondZone => Id::StartFrom,
@@ -368,6 +369,13 @@ impl View {
         }
     }
 
+    /// Another page of the guide starts at its top.
+    fn turn_page(&mut self) {
+        if self.page == Page::Guide {
+            self.scroll = Scroll::default();
+        }
+    }
+
     /// What pressing `id` asks for.
     pub fn activate(&mut self, scene: &Scene, id: Id) -> Vec<Act> {
         let Some(widget) = scene.widget(id).filter(|w| w.enabled) else {
@@ -388,7 +396,14 @@ impl View {
             (Id::Align(alignment), _) => Act::Align(alignment),
             (_, Kind::Swatch(_)) => Act::PickColor(id),
             (Id::Reset, _) => Act::Reset,
-            (Id::Ok, _) => Act::Ok,
+            (Id::Ok, _) => {
+                self.turn_page();
+                Act::Ok
+            }
+            (Id::GuideBack, _) => {
+                self.turn_page();
+                Act::Press(id)
+            }
             (Id::Cancel, _) => Act::Cancel,
             (Id::Apply, _) => Act::Apply,
             (_, Kind::Button | Kind::Entry { .. }) => Act::Press(id),
@@ -542,6 +557,10 @@ impl View {
                     _ => None,
                 })
                 .collect();
+            // The guide has no page list.
+            if pages.is_empty() {
+                return (Vec::new(), false);
+            }
             let step = match key {
                 Key::Tab if modifiers.shift => pages.len() - 1,
                 Key::Tab | Key::PageDown => 1,
@@ -604,7 +623,7 @@ impl View {
                     | Kind::Swatch(_)
                     | Kind::DropDown,
                 ) => used(self.activate(scene, self.focus)),
-                _ => used(vec![Act::Ok]),
+                _ => used(self.activate(scene, Id::Ok)),
             },
             // A number field steps with the arrows.
             Key::Up | Key::Down if self.focus == Id::Size => {

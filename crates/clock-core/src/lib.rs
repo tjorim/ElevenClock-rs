@@ -13,6 +13,7 @@ pub mod names;
 pub use names::{DateName, DateNames, Names};
 
 pub mod preferences;
+pub mod questions;
 pub mod template;
 pub mod theme;
 pub use preferences::{

@@ -7,19 +7,21 @@ mod calendar;
 mod clock;
 mod container;
 mod general;
+mod guide;
 mod position;
 mod support;
 
 pub use calendar::CalendarData;
 pub use clock::ClockData;
 pub use general::GeneralData;
+pub use guide::{GuideData, PREFERRED_GUIDE_SIZE};
 pub use position::PositionData;
 pub use support::SupportData;
 
 use super::{Font, Id, Page};
 use crate::{
     calendar::{CalendarLayout, themes::CalendarStyle},
-    container::{ContainerPage, Row, TEXT_ROWS},
+    container::{ContainerPage, Part, Row, TEXT_ROWS},
     render::scale_dip,
     settings_model::{Placement, WELCOME_TEXT},
     theme::Rgb,
@@ -69,12 +71,20 @@ impl PageData {
             Content::Calendar(_) => Page::Calendar,
             Content::General(_) => Page::General,
             Content::Support(_) => Page::Support,
+            Content::Guide(_) => Page::Guide,
         }
     }
     /// The text of the edit control `id`, if the page has it.
     pub fn field_text(&self, id: Id) -> Option<&str> {
         Some(match (&self.content, id) {
             (Content::Clock(c), Id::Format) => &c.format,
+            (Content::Guide(g), Id::Format) if g.answers.is_none() && g.asks() => &g.format,
+            (Content::Guide(g), Id::ContainerText(id)) => {
+                return g.step.parts.iter().find_map(|part| match part {
+                    Part::Row(Row::Text { of, text, .. }) if of.id == id => Some(text.as_str()),
+                    _ => None,
+                });
+            }
             (Content::Clock(c), Id::TooltipFormat) => &c.tooltip_format,
             (Content::Clock(c), Id::Size) => &c.size,
             (Content::Clock(c), Id::SaveName) => &c.save_name,
@@ -108,6 +118,7 @@ pub enum Content {
     Calendar(CalendarData),
     General(GeneralData),
     Support(SupportData),
+    Guide(Box<GuideData>),
 }
 
 /// What is said above every page.
@@ -140,6 +151,8 @@ pub struct PreviewData {
     /// The width and height of the Windows clock's place at the window's DPI.
     pub clock: (i32, i32),
     pub placement: Placement,
+    /// The clock is off, so the Windows clock shows instead.
+    pub off: bool,
     /// The time and date of the Windows clock, shown where the app leaves it.
     pub windows_clock: [String; 2],
     /// The draft is not valid; this is the last clock that was.
@@ -273,6 +286,17 @@ pub enum Kind {
     /// A validation message or warning, announced when it changes.
     Message {
         error: bool,
+    },
+    /// How far along the guide is.
+    Progress {
+        at: u8,
+        of: u8,
+    },
+    /// A line of text on a bar over a wallpaper.
+    BarPicture {
+        background: Rgb,
+        color: Rgb,
+        stripe: Rgb,
     },
     /// The line below the pages about the last action.
     Status,
@@ -840,6 +864,9 @@ pub fn layout(
         editable: data.editable,
         contained: data.container.is_some(),
     };
+    if let Content::Guide(of) = &data.content {
+        return guide::layout(b, data, of, size, scroll);
+    }
     let (width, height) = size;
     let nav = b.px(NAV_WIDTH);
 
@@ -1035,6 +1062,7 @@ pub fn layout(
         Content::Calendar(c) => calendar::page(&mut b, c, content_x, y, content_width),
         Content::General(g) => general::page(&mut b, g, content_x, y, content_width),
         Content::Support(s) => support::page(&mut b, s, content_x, y, content_width),
+        Content::Guide(_) => unreachable!("laid out above"),
     };
     let max_scroll = (end + b.px(12) - viewport.bottom).max(0);
     let scroll = scroll.page.clamp(0, max_scroll);
@@ -1254,6 +1282,14 @@ fn preview_taskbar(data: &PreviewData, preview: ClientRect, dpi: u32) -> Taskbar
         height,
     );
     let tray = ClientRect::new(windows.left - tray_width, row, tray_width, taskbar);
+    if data.off {
+        return Taskbar {
+            clock: ClientRect::new(windows.left, windows.top, 0, 0),
+            second_clock: None,
+            windows_clock: Some(windows),
+            tray,
+        };
+    }
 
     let inside = |left: i32, wide: i32| {
         left.clamp(
