@@ -26,6 +26,8 @@ pub struct Config {
     pub idle: String,
     /// No background and stripe between commands.
     pub text_only: bool,
+    /// Clicks pass through the bar while it is idle.
+    pub ghost: bool,
     pub auto_hide: bool,
     pub stay_on_top: bool,
     pub locked: bool,
@@ -42,7 +44,7 @@ impl Default for Config {
         Config {
             hotkey: "Win+Q".into(), notes: true, notes_hotkey: "Win+J".into(), notes_file: String::new(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: "{time}   {date}   cpu {cpu}   mem {mem}".into(),
-            text_only: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false, take_hotkey: false,
+            text_only: false, ghost: false, auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false, take_hotkey: false,
             web_extensions: endings.split(',').map(str::to_owned).collect(), suggest: Sources::ALL,
         }
     }
@@ -79,6 +81,7 @@ impl Config {
             "idle_opacity" => self.idle_opacity = v.parse().unwrap_or(self.idle_opacity),
             "idle" => self.idle = v.into(),
             "text_only" => self.text_only = on(),
+            "ghost" => self.ghost = on(),
             "auto_hide" => self.auto_hide = on(),
             "stay_on_top" => self.stay_on_top = on(),
             "locked" => self.locked = on(),
@@ -150,12 +153,15 @@ mod tests {
     use super::*;
     #[test]
     fn defaults_and_overrides() {
-        let c = Config::parse("Opacity=5\n;font=No\nfont_size=x\naccent=#00ff00\nauto_hide=yes\ntext=zz\nidle=a=b");
+        let c = Config::parse("Opacity=5\n;font=No\nfont_size=x\naccent=#00ff00\nauto_hide=yes\ntext=zz\nidle=a=b\nghost=yes");
         assert_eq!((c.opacity, c.font.as_str(), c.font_size, c.accent, c.auto_hide), (20, "Segoe UI", 13, 0xFF00, true));
         assert_eq!((c.text, c.idle.as_str()), (0xF3EEE3, "a=b"));
         assert_eq!(c.suggest, Sources::ALL);
         assert!(!Config::parse("suggest=words").suggest.history);
         assert!(c.web_extensions.contains(&".dev".to_string()));
+        assert!(c.ghost);
+        assert!(!Config::default().ghost);
+        assert!(!Config::parse("ghost=no").ghost);
     }
     #[test]
     fn notes_keep_their_old_name_in_the_file() {

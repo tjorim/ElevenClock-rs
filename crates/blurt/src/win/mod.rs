@@ -445,11 +445,28 @@ fn apply_config() {
 }
 /// Only the text shows. Not while there is a message, question, or highlight.
 fn text_only() -> bool { !ACTIVE.get() && app(|a| a.cfg.text_only && a.flash.is_none() && a.questions.is_empty() && a.glow.is_none()) }
+/// Clicks pass through. Not while there is a message or question, or the bar is in use.
+fn ghost() -> bool { !ACTIVE.get() && app(|a| a.cfg.ghost && a.flash.is_none() && a.questions.is_empty()) }
 fn opacity() {
     let (c, back) = app(|a| (if ACTIVE.get() { a.cfg.opacity } else { a.cfg.idle_opacity }, a.cfg.background));
     // Windows leaves out every pixel of this color, and clicks there go to what is behind.
     let how = if text_only() { LWA_ALPHA | LWA_COLORKEY } else { LWA_ALPHA };
     unsafe { SetLayeredWindowAttributes(BAR.get(), bgr(back), (c as u32 * 255 / 100) as u8, how); }
+    through();
+}
+/// Let clicks through the idle bar, or take them again.
+fn through() {
+    let bar = BAR.get();
+    if bar.is_null() { return }
+    let wanted = ghost();
+    unsafe {
+        let style = GetWindowLongW(bar, GWL_EXSTYLE);
+        let next = if wanted { style | WS_EX_TRANSPARENT as i32 } else { style & !(WS_EX_TRANSPARENT as i32) };
+        if next == style { return }
+        SetWindowLongW(bar, GWL_EXSTYLE, next);
+        // The new style is used after this.
+        SetWindowPos(bar, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
 }
 fn line_height() -> i32 {
     unsafe {

@@ -78,6 +78,7 @@ const FROM: u16 = 134;
 const TAKE: u16 = 135;
 const CHIME: u16 = 136;
 const COPY: u16 = 137;
+const GHOST: u16 = 138;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -447,6 +448,10 @@ impl State {
                 },
                 o.text_only,
             ),
+            switch(
+                set(GHOST, "Ghost mode", "While idle, clicks go through the bar to what is behind. The hotkey still opens it.", Some('o')),
+                o.ghost,
+            ),
             Row::Heading("Place".into()),
             switch(set(TOP, "Stay on top", "Above other windows.", Some('t')), o.stay_on_top),
             switch(set(LOCKED, "Keep its place and width", "The mouse cannot move or stretch it.", Some('k')), o.locked),
@@ -768,6 +773,7 @@ impl State {
                 TOP => ("stay_on_top", flag(on)),
                 LOCKED => ("locked", flag(on)),
                 TEXT_ONLY => ("text_only", flag(on)),
+                GHOST => ("ghost", flag(on)),
                 POINTER => ("chase_cursor", flag(on)),
                 TAKE => ("take_hotkey", flag(on)),
                 NOTES => ("jot", flag(on)),
@@ -910,6 +916,7 @@ fn values(o: &Config) -> Vec<(&'static str, String)> {
         ("idle_opacity", o.idle_opacity.to_string()),
         ("idle", o.idle.clone()),
         ("text_only", flag(o.text_only)),
+        ("ghost", flag(o.ghost)),
         ("auto_hide", flag(o.auto_hide)),
         ("stay_on_top", flag(o.stay_on_top)),
         ("locked", flag(o.locked)),

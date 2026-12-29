@@ -88,6 +88,7 @@ pub const TOPICS: [Topic; 18] = [
             ("{disk} {disk:D}", "Free space on the system drive, or on the drive named by the letter."),
             ("{host} {user}", "The name of this computer and of your account."),
             ("Only the text", "Leaves out the background and the stripe. To move the bar, press its hotkey first."),
+            ("Ghost mode", "While the bar is idle, clicks pass through it to what is behind. Press its hotkey to use it."),
         ],
     ),
     topic(
