@@ -8,6 +8,8 @@ mod util;
 use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, same_text, write, Place, Store, Take}, words::{self, Word}};
 use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use util::*;
+/// Put this text on the clipboard. False if the clipboard is busy.
+pub use util::set_clipboard;
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
     System::{

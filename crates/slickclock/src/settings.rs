@@ -77,6 +77,7 @@ const CLEAR: u16 = 133;
 const FROM: u16 = 134;
 const TAKE: u16 = 135;
 const CHIME: u16 = 136;
+const COPY: u16 = 137;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -115,6 +116,8 @@ pub enum Ask {
     MoveNotes { usual: bool },
     /// Export the words that Find a word is listing.
     ExportListed,
+    /// Put this `.qrs` block on the clipboard.
+    Copy(String),
     /// Remember that the welcome guide is done.
     Welcomed,
 }
@@ -558,6 +561,7 @@ impl State {
             Row::Buttons(vec![
                 Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('y')) },
                 Setting { enabled: saved, ..set(CLONE, "Clone word", "", None) },
+                Setting { enabled: saved, ..set(COPY, "Copy as text", "", None) },
                 Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
             ]),
         ];
@@ -871,6 +875,7 @@ impl State {
                         copy.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("guid"));
                         Ask::Go(self.add(Draft::new(copy)))
                     }
+                    COPY => Ask::Copy(blurt::words::serialize(std::slice::from_ref(self.draft.old()?))),
                     DELETE => Ask::Delete(name?),
                     CLEAR => Ask::ClearHistory,
                     OPEN_NOTES => Ask::Line("jot".into()),
@@ -1282,6 +1287,33 @@ mod tests {
         assert_eq!(s.changed(Change::Choice { id: ADMIN, index: 1 }), Some(Ask::SaveSoon));
         assert!(s.flush());
         FILE.with_borrow(|w| assert!(w[0].admin && !w[0].other_user));
+    }
+
+    #[test]
+    fn a_saved_word_can_be_copied_as_qrs_text() {
+        let mut s = state("", "[np]\nFilename=notepad.exe\nNotes=Editor\nGUID={1}");
+        s.changed(Change::Press { id: ITEM });
+        let button = |s: &State, id| {
+            s.word_page().into_iter().find_map(|row| match row {
+                Row::Buttons(all) => all.into_iter().find(|of| of.id == id),
+                _ => None,
+            }).unwrap()
+        };
+        assert_eq!(
+            [CLONE, COPY, DELETE].map(|id| (button(&s, id).title, button(&s, id).enabled)),
+            [("Clone word".into(), true), ("Copy as text".into(), true), ("Delete word\u{2026}".into(), true)]
+        );
+        let word = s.draft.old().unwrap().clone();
+        let pack = blurt::words::serialize(std::slice::from_ref(&word));
+        assert_eq!(s.changed(Change::Press { id: COPY }), Some(Ask::Copy(pack.clone())));
+        assert_eq!(blurt::words::parse(&pack), vec![word]);
+        typed(&mut s, NOTE, "Plain text");
+        let Some(Ask::Copy(pack)) = s.changed(Change::Press { id: COPY }) else { panic!("copy") };
+        assert!(pack.contains("Notes=\"Plain text\""));
+        assert_eq!(blurt::words::parse(&pack)[0].notes, "Plain text");
+        s.changed(Change::Press { id: NEW });
+        assert!(!button(&s, COPY).enabled);
+        assert_eq!(s.changed(Change::Press { id: COPY }), None);
     }
 
     #[test]

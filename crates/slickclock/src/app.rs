@@ -526,6 +526,11 @@ fn asked(ask: Ask) {
             }
         }
         Ask::ExportListed => bar::export_words(settings_window(), &settings::listed_words()),
+        Ask::Copy(text) => {
+            if !bar::set_clipboard(settings_window(), &text) {
+                show("The clipboard is busy; try again");
+            }
+        }
         Ask::FromProgram => match bar::pick_running(settings_window()) {
             Ok(Some(path)) => {
                 settings::set_target(&path.to_string_lossy());
