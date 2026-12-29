@@ -625,11 +625,11 @@ function Test-Support {
     $window = Start-Settings @('--page', 'support', '--status-problem')
     try {
         Capture-Looks $window 'support'
-        Assert-Page $window 'Support' @('Status', 'Refresh status', 'Restart ElevenClock-rs', 'Open log folder', 'Report text', 'Copy diagnostics', 'Report a problem', 'Check now', 'GitHub Releases')
+        Assert-Page $window 'Support' @('Status', 'Refresh status', 'Restart ElevenClock-rs', 'Open log folder', 'User guide', 'Report text', 'Copy diagnostics', 'Report a problem', 'Check now', 'GitHub Releases')
         $report = Get-EditText (Get-Edit $window 'Report text')
         Assert-Check 'the report can be read' ($report.Length -gt 100) $report.Length
         foreach ($action in @(
-                @('Refresh status', 'refresh'), @('Open log folder', 'open LogFolder'), @('Copy diagnostics', 'copy *'),
+                @('Refresh status', 'refresh'), @('Open log folder', 'open LogFolder'), @('User guide', 'open UserGuide'), @('Copy diagnostics', 'copy *'),
                 @('Report a problem', 'open ProblemForm'), @('Check now', 'check'), @('GitHub Releases', 'open Releases'),
                 @('Restart ElevenClock-rs', 'restart'))) {
             Click-Element $window $action[0]

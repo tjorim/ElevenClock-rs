@@ -165,6 +165,7 @@ pub enum Id {
     Copy,
     Problem,
     LogFolder,
+    UserGuide,
     CheckNow,
     Releases,
     SupportMessage,

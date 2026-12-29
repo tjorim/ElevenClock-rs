@@ -9,7 +9,7 @@ The app makes no network requests, except to check for a newer version, and only
 click **Check now** or turn on automatic checks. There is no telemetry, upload or crash
 reporter. **Copy diagnostics** only copies text to your clipboard.
 
-**GitHub Releases**, **Report a problem**, **What's new** and **Website editor** open a page
+**GitHub Releases**, **Report a problem**, **User guide**, **What's new** and **Website editor** open a page
 in your browser, as does a click on a notification about a new or installed update. The
 privacy rules of that website apply. **Website editor** puts your format in the part of the
 address after `#`, which your browser does not send to the website.

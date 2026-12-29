@@ -274,6 +274,7 @@ pub const REFRESH_STARTED: &str = "Checking the taskbars...";
 pub const SHARE_WITH_IT: &str = "Share diagnostics with your IT administrator.";
 pub const PROBLEM_URL: &str =
     "https://github.com/tjorim/ElevenClock-rs/issues/new?template=taskbar-clock.yml";
+pub const USER_GUIDE_URL: &str = "https://tjorim.github.io/ElevenClock-rs/docs/user-guide/";
 pub const THEMES_NOT_OPENED: &str = "Could not open the themes folder.";
 
 pub fn problem_form_status(opened: bool) -> &'static str {
@@ -281,6 +282,13 @@ pub fn problem_form_status(opened: bool) -> &'static str {
         "Use Copy diagnostics and paste the report into the GitHub form."
     } else {
         "Could not open GitHub. Open ElevenClock-rs Issues in your browser."
+    }
+}
+pub fn user_guide_status(opened: bool) -> &'static str {
+    if opened {
+        "Opened the user guide in your default browser."
+    } else {
+        "Could not open the user guide. Visit tjorim.github.io/ElevenClock-rs in your browser."
     }
 }
 pub fn log_folder_status(opened: bool) -> &'static str {

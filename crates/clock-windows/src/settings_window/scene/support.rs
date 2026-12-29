@@ -64,6 +64,10 @@ pub(super) fn page(b: &mut Builder<'_>, data: &SupportData, x: i32, mut y: i32, 
         actions.push(Press::new(Id::Restart, &data.restart_label, 'e', true));
     }
     actions.push(Press::new(Id::LogFolder, "Open log folder", 'l', true));
+    // A program that contains the clock explains it itself.
+    if !b.contained {
+        actions.push(Press::new(Id::UserGuide, "User guide", 'g', true));
+    }
     buttons(b, (x + pad, &mut y, inner), &actions);
     close_card(b, card, &mut y);
 

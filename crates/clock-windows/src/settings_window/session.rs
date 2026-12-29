@@ -56,6 +56,8 @@ pub enum Open {
     ProblemForm,
     /// The website editor: its own address or a validated template link.
     Website(String),
+    /// `settings_model::USER_GUIDE_URL`.
+    UserGuide,
     LogFolder,
     /// The themes folder, created if need be.
     ThemesFolder,
@@ -1188,6 +1190,10 @@ impl<S: PreferencesStore> Session<S> {
             Id::LogFolder => {
                 let opened = host.open(Open::LogFolder);
                 self.support_feedback = log_folder_status(opened).into();
+            }
+            Id::UserGuide => {
+                let opened = host.open(Open::UserGuide);
+                self.support_feedback = user_guide_status(opened).into();
             }
             Id::CheckNow => {
                 if self.updates(host).is_available() {

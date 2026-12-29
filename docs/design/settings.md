@@ -81,6 +81,13 @@ display.
 | **Exit ElevenClock-rs** | Explicit: removes the overlay, tray icon and helper. Closing never exits |
 | The window fails or cannot be opened | It is logged and closed; the clock keeps running |
 
+## User guide
+
+**User guide** on the Support page opens the [user guide](../user-guide.md) on the website in
+your default browser, also in a managed copy. A page that cannot be opened is reported on the
+page. When the clock is part of another program the button is not there: the guide is about
+ElevenClock-rs, and that program explains its own clock.
+
 ## Version and update checks
 
 The Support page shows the running app version, the same Cargo workspace version as in the
