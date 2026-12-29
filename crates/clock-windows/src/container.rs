@@ -4,39 +4,72 @@
 //! its own, from plain values, so the program needs no drawing or accessibility
 //! code. Every row acts at once, without Apply, because the clock's draft and its
 //! rules know nothing of the program's settings.
-use crate::settings_window::scene::Icon;
+use crate::{settings_window::scene::Icon, theme::Rgb};
 
-/// One row of a page. `id` tells all rows of the program apart; `key` is its access key:
-/// a letter of the title, or of a button's label, and not one of the footer's (`R`,
-/// `C`, `A`, `X`).
+/// How many text rows a program can have. Each has an edit control of its own, so the
+/// `id` of a text row is below this.
+pub const TEXT_ROWS: u16 = 16;
+
+/// What every row with a control has.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Setting {
+    /// Tells all rows of the program apart, whichever page they are on.
+    pub id: u16,
+    pub title: String,
+    pub hint: String,
+    /// The access key: a letter of the title, or of a button's label, and not one of
+    /// the footer's (`R`, `C`, `A`, `X`).
+    pub key: Option<char>,
+    pub enabled: bool,
+}
+
+/// One row of a page.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Row {
     Heading(String),
     Switch {
-        id: u16,
-        title: String,
-        hint: String,
-        key: Option<char>,
+        of: Setting,
         on: bool,
-        enabled: bool,
     },
     Choice {
-        id: u16,
-        title: String,
-        hint: String,
-        key: char,
+        of: Setting,
         choices: Vec<String>,
         selected: Option<usize>,
-        enabled: bool,
+    },
+    Color {
+        of: Setting,
+        color: Rgb,
+    },
+    /// One line of text. Every keystroke is a change, so the program decides when
+    /// what was typed is complete.
+    Text {
+        of: Setting,
+        text: String,
+        /// Below the title, over the whole width.
+        wide: bool,
+        /// What is wrong with the text, if anything.
+        message: String,
     },
     Button {
-        id: u16,
-        title: String,
-        hint: String,
+        of: Setting,
         label: String,
-        key: char,
-        enabled: bool,
     },
+    /// Buttons side by side, each with only its title.
+    Buttons(Vec<Setting>),
+}
+impl Row {
+    /// Its settings: none for a heading, several for a line of buttons.
+    pub fn settings(&self) -> &[Setting] {
+        match self {
+            Self::Heading(_) => &[],
+            Self::Switch { of, .. }
+            | Self::Choice { of, .. }
+            | Self::Color { of, .. }
+            | Self::Text { of, .. }
+            | Self::Button { of, .. } => std::slice::from_ref(of),
+            Self::Buttons(all) => all,
+        }
+    }
 }
 
 /// A page of the program, after those about the clock in the page list.
@@ -48,10 +81,12 @@ pub struct ContainerPage {
 }
 
 /// What the user did on a page of the program.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Change {
     Switch { id: u16, on: bool },
     Choice { id: u16, index: usize },
+    Color { id: u16, color: Rgb },
+    Text { id: u16, text: String },
     Press { id: u16 },
 }
 

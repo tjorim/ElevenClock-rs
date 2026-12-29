@@ -326,6 +326,17 @@ impl<S: PreferencesStore> Session<S> {
         });
     }
 
+    fn container_texts(&self) -> Vec<(u16, String)> {
+        let pages = self.container.iter().flat_map(|program| &program.pages);
+        pages
+            .flat_map(|page| &page.rows)
+            .filter_map(|row| match row {
+                Row::Text { of, text, .. } => Some((of.id, text.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// `text` with the name of the program people started.
     fn named(&self, text: &str) -> String {
         match &self.container {
@@ -337,10 +348,8 @@ impl<S: PreferencesStore> Session<S> {
     fn container_row(&self, id: u16) -> Option<&Row> {
         let program = self.container.as_ref()?;
         let rows = program.pages.iter().flat_map(|page| &page.rows);
-        rows.chain(&program.clock_switch).find(|row| {
-            matches!(row, Row::Switch { id: of, .. } | Row::Choice { id: of, .. }
-                | Row::Button { id: of, .. } if *of == id)
-        })
+        rows.chain(&program.clock_switch)
+            .find(|row| row.settings().iter().any(|of| of.id == id))
     }
 
     /// Tell the program, and show what it made of it.
@@ -447,8 +456,13 @@ impl<S: PreferencesStore> Session<S> {
 
     /// The runtime has moved on: a taskbar answered, a check ran, a policy
     /// changed. Cheap for a page that does not show any of it.
-    pub fn runtime_changed(&mut self, host: &mut dyn Host) {
+    ///
+    /// True if a containing program changed a text of its own, which then has to go into
+    /// its edit control: the control would otherwise hand the old one back.
+    pub fn runtime_changed(&mut self, host: &mut dyn Host) -> bool {
+        let before = self.container_texts();
         self.read_container(host);
+        let texts_changed = before != self.container_texts();
         // The regional format can change while the window is open.
         if self.controller.draft().windows_date_names
             && self
@@ -463,6 +477,7 @@ impl<S: PreferencesStore> Session<S> {
         } else if self.page == Page::General {
             self.environment = host.environment();
         }
+        texts_changed
     }
 
     /// An update check started here or by itself has ended, with what to say.
@@ -550,6 +565,16 @@ impl<S: PreferencesStore> Session<S> {
             Id::ExtraWidth if draft.extra_width != text => self.controller.set_extra_width(text),
             Id::Offset if draft.x_offset != text => self.controller.set_x_offset(text),
             Id::VerticalOffset if draft.y_offset != text => self.controller.set_y_offset(text),
+            // Every edit of any field hands all of them over again.
+            Id::ContainerText(id) => {
+                let same = matches!(self.container_row(id),
+                    Some(Row::Text { text: now, .. }) if now == text);
+                if !same {
+                    let text = text.to_owned();
+                    self.change_container(host, Change::Text { id, text });
+                }
+                return;
+            }
             // These two are not settings.
             Id::SaveName => {
                 text.clone_into(&mut self.save_name);
@@ -925,6 +950,13 @@ impl<S: PreferencesStore> Session<S> {
                 self.edited(host);
                 Vec::new()
             }
+            Act::PickColor(Id::Container(id)) => match self.container_row(id) {
+                Some(Row::Color { color, .. }) => {
+                    let start = FontColor::new(color.r, color.g, color.b);
+                    vec![Effect::PickColor(Id::Container(id), Some(start))]
+                }
+                _ => Vec::new(),
+            },
             Act::PickColor(id) => {
                 let draft = self.controller.draft();
                 let start = if id == Id::Background {
@@ -1316,6 +1348,11 @@ impl<S: PreferencesStore> Session<S> {
     }
 
     pub fn set_color(&mut self, host: &mut dyn Host, id: Id, color: FontColor) {
+        if let Id::Container(id) = id {
+            let color = color.into();
+            self.change_container(host, Change::Color { id, color });
+            return;
+        }
         if id == Id::Background {
             self.controller.set_background_color(Some(color));
         } else {

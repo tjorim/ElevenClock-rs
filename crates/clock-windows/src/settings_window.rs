@@ -170,6 +170,9 @@ pub enum Id {
     SupportMessage,
     /// A row of a container's page.
     Container(u16),
+    /// The field of a text row, and what is wrong with it.
+    ContainerText(u16),
+    ContainerMessage(u16),
     // Below the pages
     Status,
     Reset,
