@@ -44,12 +44,19 @@ thread_local! {
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
-    static OWN_TRAY: Cell<bool> = const { Cell::new(true) };
+    static WITHIN: RefCell<Option<Within>> = const { RefCell::new(None) };
     static QUITTING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
 fn icon() -> HICON { ICON.get() }
+/// The name people know the program by.
+fn name() -> &'static str { WITHIN.with_borrow(|w| w.as_ref().map_or("Blurt", |w| w.name)) }
+fn alone() -> bool { WITHIN.with_borrow(Option::is_none) }
+/// Leave this to the program Blurt runs inside. False if there is none.
+fn elsewhere(what: impl FnOnce() -> Open) -> bool {
+    WITHIN.with_borrow(|w| w.as_ref().map(|w| (w.open)(what())).is_some())
+}
 fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 
 const TRAY: u32 = WM_APP + 1;
@@ -143,6 +150,26 @@ pub fn change_word(old: Option<&Word>, new: Option<Word>) -> std::io::Result<()>
     Ok(())
 }
 
+/// A program that Blurt runs inside. It has its own tray icon, and its own windows for what `Open` lists.
+pub struct Within {
+    pub name: &'static str,
+    /// For Blurt's remaining windows. It has to last as long as the program.
+    pub icon: HICON,
+    /// Called on Blurt's thread, which should not be kept waiting.
+    pub open: Box<dyn Fn(Open)>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    /// The words and options, as `setup` does.
+    Words,
+    /// A new word, with what is already known about it.
+    NewWord(Word),
+    Calendar,
+}
+
+/// Let someone pick a program or document for a word. `owner` cannot be used meanwhile.
+pub fn pick_target(owner: HWND) -> Option<PathBuf> { pick_file(owner, "All files|*.*", None, None) }
+
 /// How a run came to its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
@@ -155,9 +182,9 @@ pub enum End {
 }
 
 /// Run Blurt on this thread until it quits, starting with a line if one is given. The program needs a
-/// manifest that asks for version 6 of the common controls. A program with a tray icon of its own can
-/// leave Blurt's out. To run Blurt again later, use a new thread: its state belongs to the thread.
-pub fn run(line: &str, tray_icon: bool) -> End {
+/// manifest that asks for version 6 of the common controls. A program that
+/// contains Blurt says so with `within`. To run Blurt again later, use a new thread: its state belongs to the thread.
+pub fn run(line: &str, within: Option<Within>) -> End {
     unsafe {
         let once = CreateMutexW(null(), 0, wide("BlurtSingleInstance").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -165,8 +192,9 @@ pub fn run(line: &str, tray_icon: bool) -> End {
             return End::Taken;
         }
         let ole = OleInitialize(null_mut()) >= 0;
-        OWN_TRAY.set(tray_icon);
-        let end = session(line);
+        let theirs = within.as_ref().map(|w| w.icon);
+        WITHIN.set(within);
+        let end = session(line, theirs);
         for h in [FONT.replace(null_mut()), BRUSH.replace(null_mut())] { if !h.is_null() { DeleteObject(h); } }
         if ole { OleUninitialize() }
         CloseHandle(once);
@@ -174,21 +202,21 @@ pub fn run(line: &str, tray_icon: bool) -> End {
     }
 }
 
-fn session(line: &str) -> End {
+fn session(line: &str, icon_of_theirs: Option<HICON>) -> End {
     unsafe {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_DATE_CLASSES | ICC_STANDARD_CLASSES });
         // Window classes last as long as the program and keep using this icon, so there is only ever one.
         static SHARED: OnceLock<usize> = OnceLock::new();
-        ICON.set(*SHARED.get_or_init(|| make_icon() as usize) as HICON);
+        ICON.set(icon_of_theirs.unwrap_or_else(|| *SHARED.get_or_init(|| make_icon() as usize) as HICON));
 
         let dir = data_dir();
         if let Err(e) = load(&dir) {
-            complain(null_mut(), &format!("Blurt could not read its files in {}, so it stopped rather than overwrite them.\n\n{e}", dir.display()));
+            complain(null_mut(), &format!("{} could not read its files in {}, so it stopped rather than overwrite them.\n\n{e}", name(), dir.display()));
             return End::Failed;
         }
         TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         register(BAR_CLASS, Some(bar_proc), icon(), null_mut());
-        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, "Blurt", WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
+        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, name(), WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
         let edit = create(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL as u32, [0; 4], bar, 1);
         send(edit, EM_SETLIMITTEXT, 8000, 0);
         BAR.set(bar);
@@ -285,7 +313,7 @@ fn apply_config() {
         let jot = bind(2, if c.jot { &c.jot_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
         if main.is_none() { flash(&format!("Hotkey {} is not available; change it in setup", c.hotkey)) }
         else if main.as_deref() != Some(&c.hotkey) { flash(&format!("{} is taken, so use {}", c.hotkey, main.as_deref().unwrap_or(""))) }
-        app(|a| a.keys = format!("Blurt: {}\nJot: {}", main.as_deref().unwrap_or("no hotkey"), if c.jot { jot.as_deref().unwrap_or("no hotkey") } else { "off" }));
+        app(|a| a.keys = format!("{}: {}\nJot: {}", name(), main.as_deref().unwrap_or("no hotkey"), if c.jot { jot.as_deref().unwrap_or("no hotkey") } else { "off" }));
         tray(NIM_MODIFY);
     }
     layout();
@@ -364,7 +392,7 @@ fn make_icon() -> HICON {
     unsafe { CreateIcon(GetModuleHandleW(null()), N, N, 1, 32, mask.as_ptr(), bits.as_ptr()) }
 }
 fn tray(what: u32) {
-    if !OWN_TRAY.get() { return }
+    if !alone() { return }
     let tip = app(|a| a.keys.clone());
     unsafe {
         let mut n: NOTIFYICONDATAW = std::mem::zeroed();
@@ -636,7 +664,7 @@ fn ask_clash(owner: HWND, names: &[String]) -> Option<words::Keep> {
         c.nDefaultButton = 101;
         let mut pick = 0;
         if TaskDialogIndirect(&c, &mut pick, null_mut(), null_mut()) < 0 {
-            complain(owner, "Blurt could not ask about clashing words, so nothing was imported.");
+            complain(owner, "The question about clashing words could not be shown, so nothing was imported.");
         }
         match pick { 101 => Some(words::Keep::Mine), 102 => Some(words::Keep::Theirs), 103 => Some(words::Keep::Both), _ => None }
     }

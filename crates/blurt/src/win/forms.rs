@@ -1,5 +1,5 @@
 //! The word editor, the input prompt and the calendar.
-use super::{exec, icon, util::*};
+use super::{Open, exec, icon, util::*};
 use crate::words::{Show, Word};
 use std::{cell::{Cell, RefCell}, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Controls::*, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*}};
@@ -51,6 +51,7 @@ fn item(id: usize) -> HWND { unsafe { GetDlgItem(EDITOR.get(), id as i32) } }
 
 /// Open the editor, on a new word if one is given.
 pub fn editor(new: Option<Word>) {
+    if super::elsewhere(|| new.clone().map_or(Open::Words, Open::NewWord)) { return }
     if EDITOR.get().is_null() { build_editor() }
     unsafe {
         ShowWindow(EDITOR.get(), SW_SHOW);
@@ -100,7 +101,7 @@ fn build_editor() {
     button("E&xport...", [216, 336, 90, 26], EXPORT);
     button("Option&s file", [316, 336, 100, 26], OPTIONS);
     // Inside another program, that program is the one to start.
-    if super::OWN_TRAY.get() {
+    if super::alone() {
         let s = add(0, "BUTTON", "Start Blurt when I sign in to Windows", WS_TABSTOP | BS_AUTOCHECKBOX as u32, [12, 372, 300, 22], STARTUP);
         send(s, BM_SETCHECK, exec::starts_with_windows() as usize, 0);
     }
@@ -215,7 +216,7 @@ unsafe extern "system" fn editor_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
                 }
             }
             (TEST, _) => { let x = form(); if !x.target.is_empty() { super::run_word(&x, "", false) } }
-            (BROWSE, _) => if let Some(p) = pick_file(h, "All files|*.*", None, None) { set_text(item(TARGET), &p.to_string_lossy()) },
+            (BROWSE, _) => if let Some(p) = super::pick_target(h) { set_text(item(TARGET), &p.to_string_lossy()) },
             (IMPORT, _) => super::import(h),
             (EXPORT, _) => super::export(h),
             (OPTIONS, _) => super::edit_options(),
@@ -268,6 +269,7 @@ unsafe extern "system" fn ask_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
 }
 
 pub fn calendar() {
+    if super::elsewhere(|| Open::Calendar) { return }
     let h = dialog(WS_EX_TOPMOST, "BlurtCalendar", "Calendar", Some(calendar_proc), 300, 260);
     let c = create(0, "SysMonthCal32", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | MCS_WEEKNUMBERS, [0; 4], h, 60);
     unsafe {

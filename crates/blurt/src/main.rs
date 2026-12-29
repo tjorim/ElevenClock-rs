@@ -2,7 +2,7 @@
 #[cfg(windows)]
 fn main() {
     let line = blurt::win::command_line();
-    if !blurt::win::hand_over(&line) { blurt::win::run(&line, true); }
+    if !blurt::win::hand_over(&line) { blurt::win::run(&line, None); }
 }
 
 #[cfg(not(windows))]
