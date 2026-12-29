@@ -2,15 +2,16 @@
 //! what the page holds. The rules are `settings_model`'s; this only connects
 //! them to the window. Whatever is not the window's own comes through [`Host`].
 use super::{
-    Id, Page,
+    Id, Page, TITLE,
     scene::{
-        Banner, CalendarData, CalendarPicture, ClockData, Content, GeneralData, PageData,
-        PositionData, PreviewData, SupportData, TooltipPicture,
+        Banner, CalendarData, CalendarPicture, ClockData, ContainerData, Content, GeneralData,
+        PageData, PositionData, PreviewData, SupportData, TooltipPicture,
     },
     view::{Act, TypeAhead, View},
 };
 use crate::{
     calendar::themes::{self, OpeningTheme, Scan, ThemeError},
+    container::{Change, Container, ContainerPage, Row},
     managed,
     preferences_store::PreferencesStore,
     render::scale_dip,
@@ -128,6 +129,19 @@ pub trait Host: ApplyHost {
     fn announcement_ended(&mut self);
     /// **Exit ElevenClock-rs** was chosen.
     fn exit(&mut self);
+
+    /// The program that contains the clock, if any.
+    fn container(&mut self) -> Option<&mut dyn Container> {
+        None
+    }
+}
+
+/// The window's title.
+pub fn title(host: &mut dyn Host) -> String {
+    host.container().map_or_else(
+        || TITLE.to_owned(),
+        |container| format!("{} Settings", container.name()),
+    )
 }
 
 /// What the window has to do after a request.
@@ -174,6 +188,13 @@ struct Shown {
     stale: bool,
 }
 
+/// What the program that contains the clock last said.
+struct Program {
+    name: String,
+    pages: Vec<ContainerPage>,
+    clock_switch: Option<Row>,
+}
+
 /// What the Support page was last written from.
 struct SupportText {
     diagnostics: Diagnostics,
@@ -184,6 +205,7 @@ struct SupportText {
 pub struct Session<S> {
     pub controller: SettingsController<S>,
     page: Page,
+    container: Option<Program>,
     status: String,
     problems: Problems,
     shown: Option<Shown>,
@@ -257,6 +279,7 @@ impl<S: PreferencesStore> Session<S> {
             welcome: controller.first_run(),
             controller,
             page: Page::Clock,
+            container: None,
             status: String::new(),
             problems: Problems::default(),
             shown: None,
@@ -290,8 +313,43 @@ impl<S: PreferencesStore> Session<S> {
     pub(crate) fn read(&mut self, host: &mut dyn Host) {
         self.environment = host.environment();
         self.families = host.font_families();
+        self.read_container(host);
         self.enter(host, Page::Clock);
         self.evaluate(host);
+    }
+
+    fn read_container(&mut self, host: &mut dyn Host) {
+        self.container = host.container().map(|container| Program {
+            name: container.name(),
+            pages: container.pages(),
+            clock_switch: container.clock_switch(),
+        });
+    }
+
+    /// `text` with the name of the program people started.
+    fn named(&self, text: &str) -> String {
+        match &self.container {
+            Some(program) => text.replace("ElevenClock-rs", &program.name),
+            None => text.to_owned(),
+        }
+    }
+
+    fn container_row(&self, id: u16) -> Option<&Row> {
+        let program = self.container.as_ref()?;
+        let rows = program.pages.iter().flat_map(|page| &page.rows);
+        rows.chain(&program.clock_switch).find(|row| {
+            matches!(row, Row::Switch { id: of, .. } | Row::Choice { id: of, .. }
+                | Row::Button { id: of, .. } if *of == id)
+        })
+    }
+
+    /// Tell the program, and show what it made of it.
+    fn change_container(&mut self, host: &mut dyn Host, change: Change) -> Vec<Effect> {
+        if let Some(container) = host.container() {
+            container.changed(change);
+        }
+        self.read_container(host);
+        vec![Effect::Reload]
     }
 
     /// Whether the page waits for an answer that may never come, so that it has
@@ -321,6 +379,7 @@ impl<S: PreferencesStore> Session<S> {
                 }
             }
             Page::Position => {}
+            Page::Container(_) => self.read_container(host),
             Page::Calendar => {
                 if self.themes.is_none() {
                     self.themes = Some(host.themes());
@@ -389,6 +448,7 @@ impl<S: PreferencesStore> Session<S> {
     /// The runtime has moved on: a taskbar answered, a check ran, a policy
     /// changed. Cheap for a page that does not show any of it.
     pub fn runtime_changed(&mut self, host: &mut dyn Host) {
+        self.read_container(host);
         // The regional format can change while the window is open.
         if self.controller.draft().windows_date_names
             && self
@@ -644,6 +704,12 @@ impl<S: PreferencesStore> Session<S> {
             list.iter().position(|(of, _)| of == value)
         }
         Some(match owner {
+            Id::Container(id) => match self.container_row(id)? {
+                Row::Choice {
+                    choices, selected, ..
+                } => (choices.clone(), *selected),
+                _ => return None,
+            },
             Id::StartFrom => self.start(),
             Id::Font => self.fonts(),
             Id::SecondZone => self.zone_choices(),
@@ -698,6 +764,9 @@ impl<S: PreferencesStore> Session<S> {
         let options = self.controller.draft().calendar_options;
         let draft_pending = self.controller.draft().new_theme.is_some();
         match owner {
+            Id::Container(id) => {
+                return self.change_container(host, Change::Choice { id, index });
+            }
             Id::StartFrom => {
                 if !self.controller.select_preset(index) {
                     let template = index
@@ -838,7 +907,9 @@ impl<S: PreferencesStore> Session<S> {
                     _ => Vec::new(),
                 }
             }
-            Act::Choose(owner, index) if editable || owner == Id::SavedList => {
+            Act::Choose(owner, index)
+                if editable || matches!(owner, Id::SavedList | Id::Container(_)) =>
+            {
                 self.choose(host, owner, index)
             }
             Act::Choose(..) => Vec::new(),
@@ -886,6 +957,15 @@ impl<S: PreferencesStore> Session<S> {
 
     fn toggle(&mut self, host: &mut dyn Host, id: Id) -> Vec<Effect> {
         match id {
+            Id::Container(id) => {
+                return match self.container_row(id) {
+                    Some(Row::Switch { on, .. }) => {
+                        let on = !on;
+                        self.change_container(host, Change::Switch { id, on })
+                    }
+                    _ => Vec::new(),
+                };
+            }
             // These two act at once and are not part of the draft.
             Id::Startup => {
                 let on = self.startup.as_ref().is_some_and(|view| view.on);
@@ -974,6 +1054,7 @@ impl<S: PreferencesStore> Session<S> {
 
     fn press(&mut self, host: &mut dyn Host, id: Id) -> Vec<Effect> {
         match id {
+            Id::Container(id) => return self.change_container(host, Change::Press { id }),
             Id::Save => self.save(host),
             Id::Delete => {
                 let (items, selected) = self.saved_choices();
@@ -1339,7 +1420,10 @@ impl<S: PreferencesStore> Session<S> {
             .taskbars
             .iter()
             .any(|bar| matches!(bar.reason, Some(Reason::Overflow(_))));
-        let banner = if self.welcome {
+        // Both speak of ElevenClock-rs as the program.
+        let banner = if self.container.is_some() {
+            None
+        } else if self.welcome {
             Some(Banner::Welcome)
         } else {
             self.controller
@@ -1347,6 +1431,13 @@ impl<S: PreferencesStore> Session<S> {
                 .then(|| Banner::Updated(whats_new::RELEASE.running.to_owned()))
         };
         let content = match self.page {
+            Page::Container(at) => Content::Container(
+                at,
+                self.container
+                    .as_ref()
+                    .and_then(|program| program.pages.get(usize::from(at)))
+                    .map_or_else(Vec::new, |page| page.rows.clone()),
+            ),
             Page::Clock => Content::Clock(Box::new(self.clock_data())),
             Page::Position => Content::Position(self.position_data()),
             Page::Calendar => Content::Calendar(self.calendar_data(host)),
@@ -1360,6 +1451,15 @@ impl<S: PreferencesStore> Session<S> {
             preview: self.preview(host, dpi),
             banner,
             content,
+            container: self.container.as_ref().map(|program| ContainerData {
+                name: program.name.clone(),
+                clock_switch: program.clock_switch.clone(),
+                pages: program
+                    .pages
+                    .iter()
+                    .map(|page| (page.title.clone(), page.icon))
+                    .collect(),
+            }),
         }
     }
 
@@ -1487,9 +1587,13 @@ impl<S: PreferencesStore> Session<S> {
     }
 
     fn general_data(&self) -> GeneralData {
+        let startup = self.startup.as_ref();
         GeneralData {
-            startup: self.startup.clone().unwrap_or_default(),
-            startup_feedback: self.startup_feedback.clone(),
+            startup: StartupView {
+                text: self.named(startup.map_or("", |view| &view.text)),
+                ..startup.cloned().unwrap_or_default()
+            },
+            startup_feedback: self.named(&self.startup_feedback),
             links: link_sentence(self.links).to_owned(),
             links_on: self.links == Some(Links::On),
             links_can_change: !matches!(self.links, None | Some(Links::Taken)),

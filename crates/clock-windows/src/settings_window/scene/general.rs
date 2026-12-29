@@ -73,6 +73,11 @@ pub(super) fn page(b: &mut Builder<'_>, data: &GeneralData, x: i32, mut y: i32, 
     );
     close_card(b, card, &mut y);
 
+    // Links and updates are the containing program's own business.
+    if b.contained {
+        return y;
+    }
+
     switch_row(
         b,
         (x, &mut y, width),

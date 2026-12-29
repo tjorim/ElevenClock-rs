@@ -23,9 +23,11 @@ use crate::{
         CalendarPopup, CloseCause,
         themes::{self, CalendarStyle, OpeningTheme},
     },
-    clock_time, date_names,
+    clock_time,
+    container::Container,
+    date_names,
     events::{self, Notifications, WM_WAKE},
-    instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_SETTINGS},
+    instance::{HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CLOCK, WM_SHOW_SETTINGS},
     interaction::{
         self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION, click_help,
     },
@@ -70,6 +72,8 @@ thread_local! {
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
     static SHOW_RELEASE_NOTES: Cell<bool> = const { Cell::new(false) };
+    /// What the program that contains the clock last asked for.
+    static SHOW_CLOCK: Cell<Option<bool>> = const { Cell::new(None) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static RESTART: Cell<bool> = const { Cell::new(false) };
     /// Timers `SetTimer` refused, with the delay they were meant to have. They are
@@ -96,6 +100,8 @@ pub(crate) fn request_restart() {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExitAction {
     Stop,
+    /// The clock is off and Settings has closed ([`RunOptions::clock`]).
+    Idle,
     Restart,
 }
 
@@ -181,6 +187,8 @@ pub struct NativePlatform {
     info: HashMap<TaskbarKey, TaskbarInfo>,
     notifications: Option<Notifications>,
     tray: Option<Tray>,
+    /// The clock is part of another program.
+    contained: bool,
     worker: DiscoveryWorker,
     renderer: Renderer,
     _class: OverlayClass,
@@ -1018,7 +1026,7 @@ impl Platform for NativePlatform {
             .update_announced
             .then(|| format!("What's new in {}", whats_new::NOTES_VERSION));
         self.dismiss_tooltips();
-        interaction::show_menu(self.host, anchor, paused, news.as_deref())
+        interaction::show_menu(self.host, anchor, paused, news.as_deref(), self.contained)
     }
     fn open_settings(&mut self) {
         // Handled by the loop after the current input, which owns the window.
@@ -1220,6 +1228,10 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             SHOW_SETTINGS.set(true);
             0
         }
+        WM_SHOW_CLOCK => {
+            SHOW_CLOCK.set(Some(wparam != 0));
+            0
+        }
         WM_WAKE | WM_INTERACTION => 0,
         // Notification-area icon (version 4 callback): mouse selection, keyboard
         // selection and the context-menu key all queue the same fixed menu.
@@ -1353,16 +1365,25 @@ fn user_present() -> bool {
 }
 
 /// What a program that contains the clock can change about it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunOptions {
     /// Show the clock's own notification-area icon. Without it the program offers its
     /// own way to Settings and Exit (`WM_SHOW_SETTINGS` and `WM_CLOSE` on the host
     /// window), and notifications, which belong to the icon, are not shown.
     pub tray_icon: bool,
+    /// Start with the clock on. With it off the Windows clock stays, Settings opens at
+    /// once, and closing it ends the run with [`ExitAction::Idle`] unless the clock was
+    /// turned on meanwhile (`instance::WM_SHOW_CLOCK`).
+    pub clock: bool,
+    /// The program itself, for its name and its pages in Settings.
+    pub container: Option<Box<dyn Container>>,
 }
 impl Default for RunOptions {
     fn default() -> Self {
-        Self { tray_icon: true }
+        Self {
+            tray_icon: true,
+            clock: true,
+            container: None,
+        }
     }
 }
 
@@ -1388,7 +1409,8 @@ pub fn run_with<S: PreferencesStore>(
     // The runtime starts from the saved value; Settings keeps the session so that
     // Apply persists through it.
     let initial = session.active().clone();
-    let mut settings = Settings::new(session);
+    let contained = options.container.is_some();
+    let mut settings = Settings::new(session, options.container);
     if launch == LaunchMode::Startup {
         settings.quiet_start();
     }
@@ -1420,6 +1442,7 @@ pub fn run_with<S: PreferencesStore>(
         info: HashMap::new(),
         notifications: Some(notifications),
         tray,
+        contained,
         worker,
         renderer,
         _class: class,
@@ -1439,9 +1462,11 @@ pub fn run_with<S: PreferencesStore>(
     runtime
         .platform_mut()
         .set_update_announced(settings.announces_update());
+    let mut shown = options.clock;
+    runtime.show_clock(shown);
     runtime.start();
     settings.service_updates(&mut runtime);
-    if launch == LaunchMode::Interactive {
+    if launch == LaunchMode::Interactive || !shown {
         settings.show_or_focus(&mut runtime);
     }
     if let Some(design) = crate::templates::take_incoming() {
@@ -1449,7 +1474,12 @@ pub fn run_with<S: PreferencesStore>(
     }
 
     let mut message = MSG::default();
+    let mut idle = false;
     let result = loop {
+        if !shown && !settings.is_open() {
+            idle = true;
+            break Ok(());
+        }
         // SAFETY: standard loop on the thread that owns every window.
         let status = unsafe { GetMessageW(&mut message, None, 0, 0) };
         if status.0 == -1 {
@@ -1478,6 +1508,10 @@ pub fn run_with<S: PreferencesStore>(
         if runtime.is_finished() {
             break Ok(());
         }
+        if let Some(show) = SHOW_CLOCK.take() {
+            shown = show;
+            runtime.show_clock(shown);
+        }
     };
 
     // Teardown order matters: overlays and hooks go before their window/class,
@@ -1491,6 +1525,8 @@ pub fn run_with<S: PreferencesStore>(
     result.map(|()| {
         if restart {
             ExitAction::Restart
+        } else if idle {
+            ExitAction::Idle
         } else {
             ExitAction::Stop
         }
@@ -1593,7 +1629,10 @@ fn pump<S: PreferencesStore>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{events::WM_WAKE, instance::WM_SHOW_SETTINGS};
+    use crate::{
+        events::WM_WAKE,
+        instance::{WM_SHOW_CLOCK, WM_SHOW_SETTINGS},
+    };
 
     /// Every private message the host window understands must be distinct, or one
     /// feature would silently be handled as another.
@@ -1605,6 +1644,7 @@ mod tests {
             WM_DISCOVERY,
             WM_INTERACTION,
             WM_TRAYICON,
+            WM_SHOW_CLOCK,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(*a >= WM_APP as u32, "{a:#x}");

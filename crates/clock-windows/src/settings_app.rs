@@ -11,6 +11,7 @@
 use crate::{
     bindings::*,
     calendar::themes,
+    container::{Container, ContainerPage, Row},
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{font_families, font_family_exists},
@@ -64,11 +65,16 @@ struct Shown {
     environment: Environment,
     checking: bool,
     region: u64,
+    /// The pages of the program that contains the clock.
+    pages: Vec<ContainerPage>,
+    clock_switch: Option<Row>,
 }
 
 /// What the app holds for Settings beside the preferences session.
 #[derive(Default)]
 struct Side {
+    /// The program that contains the clock.
+    container: Option<Box<dyn Container>>,
     /// Gathered when first asked for; the fields below are kept in step here.
     facts: Option<Environment>,
     managed: bool,
@@ -93,6 +99,9 @@ impl Side {
     fn read_access(&mut self) -> UpdateAccess {
         self.managed = managed::detect();
         self.update_policy = update_policy::disables_update_checks();
+        if self.container.is_some() {
+            return UpdateAccess::Contained;
+        }
         UpdateAccess::new(self.managed, self.update_policy)
     }
     /// The facts of the report, with the access as last read.
@@ -100,6 +109,7 @@ impl Side {
         let facts = self.facts.get_or_insert_with(support::detect_environment);
         Environment {
             managed: self.managed,
+            contained: self.container.is_some(),
             update_policy: self.update_policy,
             update_automatic: self.update_automatic,
             update_result: self.update_result.unwrap_or(facts.update_result),
@@ -165,8 +175,14 @@ impl<P: Platform> ApplyHost for AppHost<'_, P> {
     }
 }
 
-fn startup_controller() -> Option<StartupController<RegistryRunKey>> {
-    current_executable().map(|path| StartupController::new(RegistryRunKey::new(), path))
+impl Side {
+    fn startup_controller(&self) -> Option<StartupController<RegistryRunKey>> {
+        let key = match &self.container {
+            Some(container) => RegistryRunKey::named(&container.startup_value()),
+            None => RegistryRunKey::new(),
+        };
+        current_executable().map(|path| StartupController::new(key, path))
+    }
 }
 
 impl<P: Platform> Host for AppHost<'_, P> {
@@ -224,7 +240,7 @@ impl<P: Platform> Host for AppHost<'_, P> {
         themes::folder().map_or_else(|_| Default::default(), |folder| themes::scan(&folder))
     }
     fn startup_state(&mut self) -> Option<Result<StartupState, StartupError>> {
-        let mut controller = startup_controller()?;
+        let mut controller = self.side.startup_controller()?;
         Some(controller.status().map(|(state, program)| {
             // The diagnostics report names the program that starts at sign-in.
             self.side.startup = Some(program);
@@ -233,7 +249,7 @@ impl<P: Platform> Host for AppHost<'_, P> {
     }
     fn change_startup(&mut self, action: StartupAction) -> Result<(), StartupError> {
         // Without the program's path the window offers no change.
-        let Some(mut controller) = startup_controller() else {
+        let Some(mut controller) = self.side.startup_controller() else {
             return Ok(());
         };
         let result = match action {
@@ -251,6 +267,10 @@ impl<P: Platform> Host for AppHost<'_, P> {
         result
     }
     fn template_links(&mut self) -> Option<Links> {
+        // A link starts a program with `--template`, which only this app knows.
+        if self.side.container.is_some() {
+            return None;
+        }
         current_executable().and_then(|exe| template_protocol::state(&exe).ok())
     }
     fn set_template_links(&mut self, enabled: bool) -> Option<bool> {
@@ -302,6 +322,12 @@ impl<P: Platform> Host for AppHost<'_, P> {
     fn exit(&mut self) {
         crate::runtime::native::request_exit();
     }
+    fn container(&mut self) -> Option<&mut dyn Container> {
+        match &mut self.side.container {
+            Some(container) => Some(container.as_mut()),
+            None => None,
+        }
+    }
 }
 
 /// The preferences session, wherever it is; the other fields stay free.
@@ -324,13 +350,19 @@ pub(crate) struct Settings<S: PreferencesStore> {
 }
 
 impl<S: PreferencesStore> Settings<S> {
-    pub(crate) fn new(session: PreferenceSession<S>) -> Self {
+    pub(crate) fn new(
+        session: PreferenceSession<S>,
+        container: Option<Box<dyn Container>>,
+    ) -> Self {
         let controller = Box::new(SettingsController::new(session));
         Self {
-            notification_waiting: controller.notifies_update(),
+            notification_waiting: container.is_none() && controller.notifies_update(),
             notification_refused: 0,
             place: Some(Place::Closed(controller)),
-            side: Side::default(),
+            side: Side {
+                container,
+                ..Side::default()
+            },
             shown: None,
         }
     }
@@ -339,7 +371,7 @@ impl<S: PreferencesStore> Settings<S> {
         holder(&mut self.place)
     }
 
-    fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         matches!(self.place, Some(Place::Open(_)))
     }
 
@@ -482,6 +514,14 @@ impl<S: PreferencesStore> Settings<S> {
             environment: self.side.environment(),
             checking: self.side.update_worker.is_some(),
             region: runtime.region_revision(),
+            pages: match &mut self.side.container {
+                Some(container) => container.pages(),
+                None => Vec::new(),
+            },
+            clock_switch: match &mut self.side.container {
+                Some(container) => container.clock_switch(),
+                None => None,
+            },
         };
         if waiting || self.shown.as_ref() != Some(&now) {
             self.shown = Some(now);
@@ -641,7 +681,7 @@ impl<S: PreferencesStore> Settings<S> {
 
     /// Whether an update is announced.
     pub(crate) fn announces_update(&mut self) -> bool {
-        self.controller().announces_update()
+        self.side.container.is_none() && self.controller().announces_update()
     }
 
     /// Show the update's notification when the moment has come. Cheap once it has

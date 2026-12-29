@@ -1,8 +1,8 @@
 use super::{
     paint::{Align, Cmd, list_metrics, paint, paint_popup},
     scene::{
-        Banner, CalendarData, ClockData, Content, Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE,
-        PageData, PositionData, Scene, layout,
+        Banner, CalendarData, ClockData, Content, Icon, Kind, MINIMUM_SIZE, Measure,
+        PREFERRED_SIZE, PageData, PositionData, Scene, layout,
     },
     session::{Effect, Host, Open, PreviewTaskbar, Session},
     theme::{Appearance, Chrome, SystemColors},
@@ -14,6 +14,7 @@ use crate::{
         CalendarLayout,
         themes::{self, SavedTheme, Scan, ThemeError},
     },
+    container::{Change, Container, ContainerPage, Row},
     preferences_store::{MemoryPreferencesStore, PreferenceSession},
     render::scale_dip,
     runtime::Diagnostics,
@@ -122,6 +123,8 @@ struct FakeHost {
     date_names: Names,
     /// The zones of this PC, with a fixed offset in minutes each.
     zones: Vec<Zone>,
+    /// The program that contains the clock.
+    container: Option<FakeContainer>,
 }
 impl FakeHost {
     fn theme_folder(&mut self) -> &std::path::Path {
@@ -190,6 +193,7 @@ impl Default for FakeHost {
             themes: None,
             theme_error: false,
             date_names: crate::test_names::dutch(),
+            container: None,
             zones: [
                 ("UTC", "(UTC) Coordinated Universal Time", 0),
                 (
@@ -349,6 +353,91 @@ impl Host for FakeHost {
     fn exit(&mut self) {
         self.exited = true;
     }
+    fn container(&mut self) -> Option<&mut dyn Container> {
+        match &mut self.container {
+            Some(container) => Some(container),
+            None => None,
+        }
+    }
+}
+
+/// A program with two pages, that does what it is told unless it refuses.
+#[derive(Default)]
+struct FakeContainer {
+    bar: bool,
+    clock: bool,
+    refuse: bool,
+    corner: usize,
+    asked: Vec<Change>,
+}
+impl Container for FakeContainer {
+    fn name(&self) -> String {
+        "Desk".into()
+    }
+    fn startup_value(&self) -> String {
+        "Desk".into()
+    }
+    fn pages(&mut self) -> Vec<ContainerPage> {
+        let page = |title: &str, rows| ContainerPage {
+            title: title.into(),
+            icon: Icon::Program,
+            rows,
+        };
+        vec![
+            page(
+                "Features",
+                vec![
+                    Row::Heading("Parts".into()),
+                    Row::Switch {
+                        id: 1,
+                        title: "Command bar".into(),
+                        hint: "Runs what you type.".into(),
+                        key: Some('b'),
+                        on: self.bar,
+                        enabled: true,
+                    },
+                    Row::Choice {
+                        id: 2,
+                        title: "Corner".into(),
+                        hint: String::new(),
+                        key: 'n',
+                        choices: vec!["Left".into(), "Right".into()],
+                        selected: Some(self.corner),
+                        enabled: self.bar,
+                    },
+                    Row::Button {
+                        id: 3,
+                        title: "Your words".into(),
+                        hint: String::new(),
+                        label: "Edit\u{2026}".into(),
+                        key: 'd',
+                        enabled: true,
+                    },
+                ],
+            ),
+            page("Notes", Vec::new()),
+        ]
+    }
+    fn clock_switch(&mut self) -> Option<Row> {
+        Some(Row::Switch {
+            id: 4,
+            title: "Taskbar clock".into(),
+            hint: String::new(),
+            key: None,
+            on: self.clock,
+            enabled: true,
+        })
+    }
+    fn changed(&mut self, change: Change) {
+        self.asked.push(change);
+        match change {
+            _ if self.refuse => {}
+            Change::Switch { id: 4, on } => self.clock = on,
+            Change::Switch { on, .. } => self.bar = on,
+            Change::Choice { index, .. } => self.corner = index,
+            Change::Press { .. } => {}
+        }
+    }
 }
 
 type TestSession = Session<MemoryPreferencesStore>;
@@ -385,8 +474,8 @@ impl Window {
         let session = Session::new(controller, &mut host);
         Self {
             host,
+            view: View::at(session.page()),
             session,
-            view: View::default(),
             size: PREFERRED_SIZE,
             dpi: 96,
         }
@@ -682,7 +771,134 @@ fn states() -> Vec<(&'static str, Window)> {
     let store = MemoryPreferencesStore::default();
     let first = SettingsController::new(PreferenceSession::open(store));
     all.push(("welcome", Window::with(FakeHost::default(), first)));
+    // Part of another program.
+    all.push(("contained", contained()));
+    let mut w = contained();
+    w.show(Page::Container(0));
+    all.push(("contained page", w));
+    let mut w = contained();
+    w.show(Page::Container(1));
+    all.push(("contained empty", w));
+    let mut w = contained();
+    w.show(Page::General);
+    all.push(("contained general", w));
     all
+}
+
+/// The window of a program that contains the clock.
+fn contained() -> Window {
+    let host = FakeHost {
+        container: Some(FakeContainer::default()),
+        ..FakeHost::default()
+    };
+    Window::with(host, controller())
+}
+
+#[test]
+fn a_containing_programs_pages_follow_those_about_the_clock() {
+    let mut w = contained();
+    assert_eq!(w.view.page, Page::Clock);
+    let scene = w.scene();
+    let nav: Vec<Page> = scene
+        .widgets
+        .iter()
+        .filter_map(|widget| match widget.id {
+            Id::Nav(page) => Some(page),
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        Page::Clock,
+        Page::Position,
+        Page::Calendar,
+        Page::Container(0),
+        Page::Container(1),
+        Page::General,
+        Page::Support,
+    ];
+    assert_eq!(nav, expected);
+    // The clock's own switch is the first thing on its page.
+    w.click(Id::Container(4));
+    assert!(w.host.container.as_ref().unwrap().clock);
+    let scene = w.scene();
+    let switch = scene.widget(Id::Container(4)).unwrap();
+    assert!(switch.on);
+    assert!(switch.rect.top < scene.widget(Id::Format).unwrap().rect.top);
+    // The clock is not what these pages are about: no preview of it, and no Reset.
+    w.show(Page::Container(0));
+    let scene = w.scene();
+    assert!(scene.widget(Id::Preview).is_none());
+    assert!(!scene.widget(Id::Reset).unwrap().enabled);
+    w.show(Page::Clock);
+    // Ctrl+Tab goes through all of them and round.
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    for page in expected.iter().cycle().skip(1).take(expected.len()) {
+        w.key_with(Key::Tab, ctrl);
+        assert_eq!(w.view.page, *page);
+        assert_eq!(w.session.page(), *page);
+    }
+}
+
+#[test]
+fn a_containing_programs_rows_act_at_once() {
+    let mut w = contained();
+    w.show(Page::Container(0));
+    let on = |w: &mut Window| w.scene().widget(Id::Container(1)).unwrap().on;
+    let before = w.session.controller.draft().clone();
+    assert!(!on(&mut w));
+    assert!(!w.scene().widget(Id::Container(2)).unwrap().enabled);
+    w.click(Id::Container(1));
+    assert!(on(&mut w));
+    assert!(w.scene().widget(Id::Container(2)).unwrap().enabled);
+    w.choose(Id::Container(2), 1);
+    w.click(Id::Container(3));
+    let program = w.host.container.as_mut().unwrap();
+    assert_eq!(
+        program.asked,
+        [
+            Change::Switch { id: 1, on: true },
+            Change::Choice { id: 2, index: 1 },
+            Change::Press { id: 3 },
+        ]
+    );
+    // The clock's draft is not touched, so there is nothing to apply.
+    assert_eq!(*w.session.controller.draft(), before);
+    assert!(w.host.applied.is_empty());
+
+    // The switch shows what the program made of it, not what was clicked.
+    w.host.container.as_mut().unwrap().refuse = true;
+    w.click(Id::Container(1));
+    assert!(on(&mut w));
+    // A change from elsewhere shows as well.
+    w.host.container.as_mut().unwrap().bar = false;
+    w.session.runtime_changed(&mut w.host);
+    assert!(!on(&mut w));
+}
+
+#[test]
+fn a_contained_clock_speaks_of_the_program_that_was_started() {
+    let first = SettingsController::new(PreferenceSession::open(MemoryPreferencesStore::default()));
+    let host = FakeHost {
+        container: Some(FakeContainer::default()),
+        ..FakeHost::default()
+    };
+    let mut w = Window::with(host, first);
+    assert_eq!(super::session::title(&mut w.host), "Desk Settings");
+    assert_eq!(super::session::title(&mut FakeHost::default()), TITLE);
+    assert_eq!(w.data().banner, None);
+    let exit = w.scene().widget(Id::Exit).unwrap().text.clone();
+    assert_eq!(exit, "Exit Desk");
+    w.show(Page::General);
+    let scene = w.scene();
+    assert!(scene.widget(Id::Startup).is_some());
+    assert!(scene.widget(Id::TemplateLinks).is_none());
+    let Content::General(general) = w.data().content else {
+        panic!("not General")
+    };
+    assert!(!general.startup.text.contains("ElevenClock"));
 }
 
 #[test]
@@ -706,7 +922,7 @@ fn every_access_key_is_a_letter_of_its_text_and_is_used_once() {
             }
         }
         // Reset, Cancel, Apply and Exit are always there.
-        assert!(used.len() > 4, "{state}");
+        assert!(used.len() >= 4, "{state}");
     }
 }
 
@@ -1306,6 +1522,24 @@ fn crowded(data: &mut PageData) {
         Content::Support(s) => {
             s.feedback = message();
             s.version = format!("ElevenClock-rs 10.20.30 (managed) {LONG}");
+        }
+        Content::Container(_, rows) => {
+            for row in rows {
+                match row {
+                    Row::Heading(_) => {}
+                    Row::Switch { hint, .. } | Row::Button { hint, .. } => *hint = message(),
+                    Row::Choice {
+                        hint,
+                        choices,
+                        selected,
+                        ..
+                    } => {
+                        *hint = message();
+                        *choices = vec![LONG.into()];
+                        *selected = Some(0);
+                    }
+                }
+            }
         }
     }
 }

@@ -5,6 +5,7 @@
 //! All geometry is in physical pixels of the client area.
 mod calendar;
 mod clock;
+mod container;
 mod general;
 mod position;
 mod support;
@@ -18,6 +19,7 @@ pub use support::SupportData;
 use super::{Font, Id, Page};
 use crate::{
     calendar::{CalendarLayout, themes::CalendarStyle},
+    container::Row,
     render::scale_dip,
     settings_model::{Placement, WELCOME_TEXT},
     theme::Rgb,
@@ -46,10 +48,22 @@ pub struct PageData {
     pub preview: PreviewData,
     pub banner: Option<Banner>,
     pub content: Content,
+    /// The program that contains the clock.
+    pub container: Option<ContainerData>,
+}
+
+/// What every page shows of the program that contains the clock.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContainerData {
+    pub name: String,
+    /// Its pages in the page list.
+    pub pages: Vec<(String, Icon)>,
+    pub clock_switch: Option<Row>,
 }
 impl PageData {
     pub const fn page(&self) -> Page {
         match self.content {
+            Content::Container(index, _) => Page::Container(index),
             Content::Clock(_) => Page::Clock,
             Content::Position(_) => Page::Position,
             Content::Calendar(_) => Page::Calendar,
@@ -78,6 +92,8 @@ impl PageData {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Content {
+    /// The rows of the container's page with this number.
+    Container(u8, Vec<Row>),
     Clock(Box<ClockData>),
     Position(PositionData),
     Calendar(CalendarData),
@@ -209,6 +225,8 @@ pub fn field_of(id: Id) -> Option<&'static Field> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Icon {
+    /// The program that contains the clock.
+    Program,
     Clock,
     Position,
     Calendar,
@@ -410,6 +428,8 @@ struct Builder<'a> {
     widgets: Vec<Widget>,
     scrolls: bool,
     editable: bool,
+    /// The clock is part of another program.
+    contained: bool,
 }
 impl Builder<'_> {
     fn px(&self, dip: i32) -> i32 {
@@ -737,26 +757,14 @@ pub fn layout(
         widgets: Vec::new(),
         scrolls: false,
         editable: data.editable,
+        contained: data.container.is_some(),
     };
     let (width, height) = size;
     let nav = b.px(NAV_WIDTH);
 
-    // The page list.
     let (item, gap, side) = (b.px(36), b.px(2), b.px(8));
     // The banner comes first in the focus order; it is placed with the page.
     let banner_at = b.widgets.len();
-    let mut y = b.px(6);
-    for page in Page::ALL {
-        let widget = b.add(
-            Id::Nav(page),
-            Kind::NavItem(page.icon()),
-            ClientRect::new(side, y, nav - side * 2, item),
-            page.title(),
-        );
-        widget.on = page == data.page();
-        y += item + gap;
-    }
-
     // The footer: the status line where there is room for it, else a line above.
     let button = b.px(BUTTON_HEIGHT);
     let pad = b.px(16);
@@ -788,13 +796,43 @@ pub fn layout(
     let footer_top = height - footer;
     let button_top = height - (b.px(FOOTER_HEIGHT) + button) / 2;
 
+    // The page list.
+    let mut y = b.px(6);
+    let program = data.container.iter().flat_map(|container| {
+        let pages = container.pages.iter().zip(0..);
+        pages.map(|((title, icon), at)| (Page::Container(at), *icon, title.as_str()))
+    });
+    let own = Page::ALL.map(|page| (page, page.icon(), page.title()));
+    // After what the clock looks like, before what is about the program as a whole.
+    let (clock, whole): (Vec<_>, Vec<_>) = own
+        .into_iter()
+        .partition(|(page, ..)| !matches!(page, Page::General | Page::Support));
+    let entries: Vec<_> = clock.into_iter().chain(program).chain(whole).collect();
+    // Closer together where a containing program's pages make the list too long for
+    // a low window; the one more is Exit.
+    let room = (footer_top - y - b.px(6)) / (entries.len() as i32 + 1) - gap;
+    let item = item.min(room.max(b.px(22)));
+    for (page, icon, title) in entries {
+        let widget = b.add(
+            Id::Nav(page),
+            Kind::NavItem(icon),
+            ClientRect::new(side, y, nav - side * 2, item),
+            title,
+        );
+        widget.on = page == data.page();
+        y += item + gap;
+    }
     let exit_top = (footer_top - item - b.px(6)).max(y);
 
     // The preview, above the settings or, in a low window, scrolling with them.
     let content_x = nav;
     let content_width = width - nav - b.px(18);
     let placement = data.preview.placement;
-    let preview_height = b.px(if data.preview.calendar.is_some() {
+    // The clock is not what a containing program's page is about.
+    let previewed = !matches!(data.content, Content::Container(..));
+    let preview_height = b.px(if !previewed {
+        0
+    } else if data.preview.calendar.is_some() {
         CALENDAR_PREVIEW_HEIGHT
     } else if data.page() == Page::Position || placement.top_of_screen || placement.y_offset != 0 {
         RAISED_PREVIEW_HEIGHT
@@ -807,6 +845,7 @@ pub fn layout(
         .preview
         .tooltip
         .as_ref()
+        .filter(|_| previewed)
         .map(|tooltip| tooltip_size(&b, &tooltip.text, content_width));
     let mut preview_height = preview_height;
     if let Some(size) = tooltip {
@@ -830,7 +869,7 @@ pub fn layout(
     let top = b.px(6);
     let banner_height = banner(&mut b, data, content_x, top, content_width);
     let preview_top = top + banner_height;
-    let viewport_top = if pinned {
+    let viewport_top = if pinned && previewed {
         preview_top + preview_height + b.px(10)
     } else {
         0
@@ -858,13 +897,23 @@ pub fn layout(
         (b.widgets.len() - 1, scaled)
     });
     b.scrolls = true;
-    let y = if pinned {
+    let y = if !previewed {
+        viewport_top + b.px(6)
+    } else if pinned {
         viewport_top
     } else {
         preview_top + preview_height + b.px(10)
     };
     let end = match &data.content {
-        Content::Clock(c) => clock::page(&mut b, c, content_x, y, content_width),
+        Content::Container(_, rows) => container::page(&mut b, rows, content_x, y, content_width),
+        Content::Clock(c) => {
+            let switch = data
+                .container
+                .as_ref()
+                .and_then(|c| c.clock_switch.as_ref());
+            let y = container::page(&mut b, switch, content_x, y, content_width);
+            clock::page(&mut b, c, content_x, y, content_width)
+        }
         Content::Position(p) => position::page(&mut b, p, content_x, y, content_width),
         Content::Calendar(c) => calendar::page(&mut b, c, content_x, y, content_width),
         Content::General(g) => general::page(&mut b, g, content_x, y, content_width),
@@ -886,6 +935,9 @@ pub fn layout(
     // The banner's widgets go before the page list, for the focus order.
     let banner_end = preview_index;
     b.widgets[banner_at..banner_end].rotate_right(banner_end - start);
+    if !previewed {
+        b.widgets.remove(preview_index);
+    }
 
     // The footer, after the page in the focus order.
     b.scrolls = false;
@@ -909,7 +961,8 @@ pub fn layout(
         "Reset to defaults",
     );
     widget.access = Some(('R', Id::Reset));
-    widget.enabled = data.editable;
+    // It resets the clock, so not where the clock is out of sight.
+    widget.enabled = data.editable && previewed;
     let mut x = width - pad - right;
     for (id, kind, label, wide, key, enabled) in [
         (Id::Ok, Kind::Primary, "OK", ok, None, true),
@@ -934,11 +987,15 @@ pub fn layout(
         x += wide + gap_button;
     }
     // Last in the focus order, though it sits below the page list.
+    let name = data
+        .container
+        .as_ref()
+        .map_or("ElevenClock-rs", |container| &container.name);
     b.add(
         Id::Exit,
         Kind::Link,
         ClientRect::new(side, exit_top, nav - side * 2, item),
-        "Exit ElevenClock-rs",
+        &format!("Exit {name}"),
     )
     .access = Some(('x', Id::Exit));
 

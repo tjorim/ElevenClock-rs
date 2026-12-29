@@ -32,6 +32,8 @@ pub const TITLE: &str = "ElevenClock-rs Settings";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Page {
+    /// A page of the program that contains the clock.
+    Container(u8),
     Clock,
     Position,
     Calendar,
@@ -39,6 +41,7 @@ pub enum Page {
     Support,
 }
 impl Page {
+    /// The clock's own pages.
     pub const ALL: [Self; 5] = [
         Self::Clock,
         Self::Position,
@@ -48,6 +51,8 @@ impl Page {
     ];
     pub const fn title(self) -> &'static str {
         match self {
+            // Comes with the page.
+            Self::Container(_) => "",
             Self::Clock => "Clock",
             Self::Position => "Position",
             Self::Calendar => "Calendar",
@@ -57,6 +62,7 @@ impl Page {
     }
     const fn icon(self) -> scene::Icon {
         match self {
+            Self::Container(_) => scene::Icon::Program,
             Self::Clock => scene::Icon::Clock,
             Self::Position => scene::Icon::Position,
             Self::Calendar => scene::Icon::Calendar,
@@ -162,6 +168,8 @@ pub enum Id {
     CheckNow,
     Releases,
     SupportMessage,
+    /// A row of a container's page.
+    Container(u16),
     // Below the pages
     Status,
     Reset,
