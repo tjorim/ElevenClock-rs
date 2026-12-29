@@ -40,7 +40,9 @@ Modelled on Worktime's. It comes after the settings window, because it shows the
       on the clock then opens the Windows calendar and notifications. On, it opens the clock's own calendar with
       week numbers, and notifications need Win+N, so say that there. It counts as part of the clock step, so the
       total stays 5.
-- [ ] The same switch goes in the settings window. If a click is set to open a program, turning the switch on
+- [ ] Below that switch, while it is on, a list for the layout: ElevenClock-rs's own **View** choices. The picture
+      follows it. Spacing, theme and the rest stay in the settings.
+- [ ] The same switch and list go in the settings window. If a click is set to open a program, turning the switch on
       replaces that, so ask first.
 - [ ] The questions belong in ElevenClock-rs, so that its own settings can use them too. Its four presets all
       have an ISO week date and none is a plain time and date.
