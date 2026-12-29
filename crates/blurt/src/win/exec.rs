@@ -1,0 +1,182 @@
+//! The parts that act on the system.
+use super::util::*;
+use crate::{engine::{Host, System}, words::Show};
+use std::{path::Path, ptr::{null, null_mut}};
+use windows_sys::Win32::{
+    Foundation::*, Security::*,
+    System::{Environment::*, Power::*, Registry::*, SystemInformation::*, Threading::*},
+    UI::{Shell::*, WindowsAndMessaging::*},
+};
+
+pub struct Real;
+impl Host for Real {
+    fn var(&self, name: &str) -> Option<String> {
+        if name.is_empty() || name.contains(['=', '\0']) { return None }
+        std::env::var(name).ok()
+    }
+    fn clipboard(&self) -> String { clipboard() }
+    fn exe_dir(&self) -> String { exe_dir().to_string_lossy().into_owned() }
+}
+
+pub fn open(target: &str, params: &str, dir: &str, show: Show, admin: bool) -> Result<(), String> {
+    let (file, args, verb) = (wide(target), wide(params), wide("runas"));
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let dir = wide(if dir.is_empty() { &home } else { dir });
+    unsafe {
+        let mut s: SHELLEXECUTEINFOW = std::mem::zeroed();
+        s.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        s.fMask = SEE_MASK_FLAG_NO_UI;
+        s.lpVerb = if admin { verb.as_ptr() } else { null() };
+        s.lpFile = file.as_ptr();
+        s.lpParameters = args.as_ptr();
+        s.lpDirectory = dir.as_ptr();
+        s.nShow = match show { Show::Normal => SW_SHOWNORMAL, Show::Minimized => SW_SHOWMINNOACTIVE, Show::Maximized => SW_SHOWMAXIMIZED };
+        if ShellExecuteExW(&mut s) != 0 { return Ok(()) }
+        match GetLastError() {
+            // The person said no to the elevation prompt.
+            ERROR_CANCELLED => Ok(()),
+            // No program is set for this kind of file: let the person pick one.
+            ERROR_NO_ASSOCIATION if !admin => {
+                let pick = wide("openas");
+                s.lpVerb = pick.as_ptr();
+                s.fMask = 0;
+                ShellExecuteExW(&mut s);
+                Ok(())
+            }
+            e => Err(format!("Could not open {target}: {}", std::io::Error::from_raw_os_error(e as i32))),
+        }
+    }
+}
+
+/// Missing from windows-sys 0.59.
+const SC_SCREENSAVE: usize = 0xF140;
+
+pub fn system(bar: HWND, what: System) -> Result<(), String> {
+    unsafe {
+        match what {
+            System::ScreenSave => { PostMessageW(bar, WM_SYSCOMMAND, SC_SCREENSAVE, 0); }
+            // Closing the desktop shell window brings up the normal shutdown dialog.
+            System::Shutdown => {
+                let desk = FindWindowW(wide("Progman").as_ptr(), null());
+                if desk.is_null() { return Err("Could not find the desktop".into()) }
+                PostMessageW(desk, WM_CLOSE, 0, 0);
+            }
+            System::Standby | System::Hibernate => {
+                let mut token = null_mut();
+                if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) != 0 {
+                    let mut p: TOKEN_PRIVILEGES = std::mem::zeroed();
+                    p.PrivilegeCount = 1;
+                    p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+                    LookupPrivilegeValueW(null(), wide("SeShutdownPrivilege").as_ptr(), &mut p.Privileges[0].Luid);
+                    AdjustTokenPrivileges(token, 0, &p, 0, null_mut(), null_mut());
+                    CloseHandle(token);
+                }
+                if SetSuspendState((what == System::Hibernate) as _, 0, 0) == 0 {
+                    return Err("Windows would not sleep; it may be turned off on this PC".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub fn starts_with_windows() -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("Blurt").as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
+}
+pub fn set_start_with_windows(on: bool) -> bool {
+    unsafe {
+        if !on { return RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("Blurt").as_ptr()) == 0 }
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let v = wide(&format!("\"{}\"", exe.display()));
+        RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("Blurt").as_ptr(), REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32) == 0
+    }
+}
+
+/// Take on changed system settings such as PATH, so programs we start see them too.
+pub fn refresh_environment() {
+    unsafe {
+        let (mut token, mut block) = (null_mut(), null_mut());
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) == 0 { return }
+        if CreateEnvironmentBlock(&mut block, token, 0) != 0 {
+            let mut p = block as *const u16;
+            while *p != 0 {
+                let len = (0..).take_while(|i| *p.add(*i) != 0).count();
+                let line = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+                // Names such as `=C:` are private to the command prompt.
+                if let Some((k, v)) = line.split_once('=').filter(|(k, _)| !k.is_empty()) { std::env::set_var(k, v) }
+                p = p.add(len + 1);
+            }
+            DestroyEnvironmentBlock(block);
+        }
+        CloseHandle(token);
+    }
+}
+
+/// Busy percentage since the last call.
+pub fn cpu(last: &mut (u64, u64)) -> u64 {
+    let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    unsafe {
+        let (mut i, mut k, mut u) = std::mem::zeroed();
+        GetSystemTimes(&mut i, &mut k, &mut u);
+        let (idle, total) = (n(i), n(k) + n(u)); // kernel time includes idle time
+        let (di, dt) = (idle.saturating_sub(last.0), total.saturating_sub(last.1));
+        *last = (idle, total);
+        if dt == 0 { 0 } else { 100 - (di * 100 / dt).min(100) }
+    }
+}
+pub fn fact(name: &str, cpu: u64) -> Option<String> {
+    unsafe {
+        match name {
+            "cpu" => Some(format!("{cpu}%")),
+            "mem" => {
+                let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+                m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+                GlobalMemoryStatusEx(&mut m);
+                Some(format!("{}%", m.dwMemoryLoad))
+            }
+            "battery" => {
+                let mut p: SYSTEM_POWER_STATUS = std::mem::zeroed();
+                GetSystemPowerStatus(&mut p);
+                Some(if p.BatteryLifePercent > 100 { "-".into() } else { format!("{}%", p.BatteryLifePercent) })
+            }
+            "host" => std::env::var("COMPUTERNAME").ok(),
+            "user" => std::env::var("USERNAME").ok(),
+            _ => None,
+        }
+    }
+}
+
+/// First file on a local drive that continues what was typed.
+pub fn complete_path(typed: &str) -> Option<String> {
+    let start = crate::complete::path_start(typed)?;
+    let cut = typed.rfind('\\')? + 1;
+    let mut hits: Vec<String> = std::fs::read_dir(&typed[start..cut]).ok()?.flatten().take(5000)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| crate::complete::starts_with_ci(n, &typed[cut..])).collect();
+    // Programs first: they are what a command line usually wants.
+    hits.sort_by_key(|h| { let h = h.to_lowercase(); (!h.ends_with(".exe"), h) });
+    Some(format!("{}{}", &typed[..cut], hits.first()?))
+}
+
+/// Start Menu shortcuts containing `text`: (label, path).
+pub fn start_menu(text: &str) -> Vec<(String, String)> {
+    fn walk(dir: &Path, depth: u32, needle: &str, out: &mut Vec<(String, String)>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth < 6 { walk(&p, depth + 1, needle, out) }
+            } else if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) && stem.to_lowercase().contains(needle) {
+                    out.push((stem.to_owned(), p.to_string_lossy().into_owned()));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for root in ["APPDATA", "ProgramData"].iter().filter_map(std::env::var_os) {
+        walk(&Path::new(&root).join(r"Microsoft\Windows\Start Menu\Programs"), 0, &text.trim().to_lowercase(), &mut out);
+    }
+    out.sort_by_key(|x| x.0.to_lowercase());
+    out
+}
