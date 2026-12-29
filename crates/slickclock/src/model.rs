@@ -19,27 +19,6 @@ impl Default for Switches {
     }
 }
 
-impl Switches {
-    /// Anything missing or unreadable is on, so a damaged file never hides a feature.
-    pub fn parse(text: &str) -> Self {
-        let mut s = Self::default();
-        for (key, value) in text.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')) {
-            let on = !value.trim().eq_ignore_ascii_case("off");
-            match key.trim() {
-                "clock" => s.clock = on,
-                "command_bar" => s.bar = on,
-                _ => {}
-            }
-        }
-        s
-    }
-
-    pub fn text(self) -> String {
-        let word = |on| if on { "on" } else { "off" };
-        format!("clock={}\r\ncommand_bar={}\r\n", word(self.clock), word(self.bar))
-    }
-}
-
 /// A page of ours in Settings, counted from 0, and the field on it that gets the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -226,18 +205,6 @@ mod tests {
         let mut m = Model::new(Switches::default());
         assert_eq!(m.launch(), [Do::Start(Clock), Do::Start(Bar)]);
         m
-    }
-
-    #[test]
-    fn choices_survive_saving_and_damage() {
-        for clock in [true, false] {
-            for bar in [true, false] {
-                let s = Switches { clock, bar };
-                assert_eq!(Switches::parse(&s.text()), s);
-            }
-        }
-        assert_eq!(Switches::parse(""), Switches::default());
-        assert_eq!(Switches::parse("\u{feff}clock = OFF\nnonsense\ncommand_bar=?"), Switches { clock: false, bar: true });
     }
 
     #[test]

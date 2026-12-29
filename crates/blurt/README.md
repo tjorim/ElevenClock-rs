@@ -1,6 +1,7 @@
 # Blurt
 
-A small floating command line for Windows, written in Rust. Type a word, press Enter, and it opens
+SlickClock's command bar: a small floating command line for Windows, written in Rust. It was a separate program until
+SlickClock 0.3, and the crate kept its name. Type a word, press Enter, and it opens
 a program, folder, file or web page. It also does sums and keeps notes.
 
 Blurt is an independent program inspired by [SlickRun](https://bayden.com/slickrun/) by Eric Lawrence.
@@ -23,15 +24,5 @@ included here.
 
 ## Build
 
-Blurt is part of the SlickClock repository, and still works as a program of its own.
-
-On Windows: `cargo build --release -p blurt`
-
-From Linux:
-
-    sudo apt-get install mingw-w64
-    rustup target add x86_64-pc-windows-gnu
-    cargo build --release -p blurt --target x86_64-pc-windows-gnu
-
-`cargo test -p blurt` runs the logic tests on any system. `src/win` is the Windows interface; the rest of
-`src` is plain logic.
+It is built as part of [SlickClock](../../README.md). `cargo test -p blurt` runs the logic tests on any system.
+`src/win` is the Windows interface and `src/store.rs` the files; the rest of `src` is plain logic.

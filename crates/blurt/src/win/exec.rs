@@ -4,7 +4,7 @@ use crate::{engine::{Host, System}, words::Show};
 use std::{path::Path, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Security::*,
-    System::{Environment::*, Power::*, Registry::*, SystemInformation::*, Threading::*},
+    System::{Environment::*, Power::*, SystemInformation::*, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 
@@ -78,19 +78,6 @@ pub fn system(bar: HWND, what: System) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub fn starts_with_windows() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("Blurt").as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
-}
-pub fn set_start_with_windows(on: bool) -> bool {
-    unsafe {
-        if !on { return RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("Blurt").as_ptr()) == 0 }
-        let Ok(exe) = std::env::current_exe() else { return false };
-        let v = wide(&format!("\"{}\"", exe.display()));
-        RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("Blurt").as_ptr(), REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32) == 0
-    }
 }
 
 /// Take on changed system settings such as PATH, so programs we start see them too.

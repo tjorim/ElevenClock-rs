@@ -1,17 +1,20 @@
-//! `blurt.ini`: read by Blurt, edited by the user. A program that contains Blurt can change one value in
-//! it, which leaves the rest of the file as the user wrote it.
+//! The options of the command bar and notes.
 
 use crate::complete::Sources;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub hotkey: String,
     pub jot: bool,
     pub jot_hotkey: String,
     pub font: String,
     pub font_size: i32,
+    #[serde(with = "hex")]
     pub background: u32,
+    #[serde(with = "hex")]
     pub text: u32,
+    #[serde(with = "hex")]
     pub accent: u32,
     pub opacity: u8,
     pub idle_opacity: u8,
@@ -24,102 +27,79 @@ pub struct Config {
     pub suggest: Sources,
 }
 
-pub const DEFAULT: &str = "\
-; Blurt options. Save this file, then run \"reload\" in Blurt.
-; If a hotkey is taken, Blurt tries Alt (bar) or Win+Shift (jot) with the same letter.
-hotkey=Win+Q
-jot_hotkey=Win+J
-; 0 turns Jot off. Your notes stay where they are.
-jot=1
-
-font=Segoe UI
-font_size=13
-background=#1D2A2E
-text=#F3EEE3
-accent=#FF7A59
-; Percent, 20 to 100
-opacity=100
-idle_opacity=85
-
-; Fields: {time} {time12} {seconds} {date} {isodate} {week} {dayofyear}
-; {days:MM/DD} {cpu} {mem} {battery} {host} {user}
-idle={time}   {date}   cpu {cpu}   mem {mem}
-
-auto_hide=0
-stay_on_top=1
-locked=0
-chase_cursor=0
-
-; What to suggest while typing. Remove any you do not want.
-suggest=history, words, commands, files
-
-; Typing name.ext opens a browser for these endings
-web_extensions=.com,.net,.org,.edu,.gov,.io,.co,.dev,.app,.ai,.ly,.ms,.de,.uk,.nl,.eu,.fr,.jp
-";
-
 impl Default for Config {
     fn default() -> Self {
+        let endings = ".com,.net,.org,.edu,.gov,.io,.co,.dev,.app,.ai,.ly,.ms,.de,.uk,.nl,.eu,.fr,.jp";
         Config {
-            hotkey: String::new(), jot: true, jot_hotkey: String::new(), font: String::new(), font_size: 13, background: 0x1D2A2E,
-            text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: String::new(), auto_hide: false,
-            stay_on_top: true, locked: false, chase_cursor: false, web_extensions: vec![], suggest: Sources::ALL,
+            hotkey: "Win+Q".into(), jot: true, jot_hotkey: "Win+J".into(), font: "Segoe UI".into(), font_size: 13, background: 0x1D2A2E,
+            text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: "{time}   {date}   cpu {cpu}   mem {mem}".into(),
+            auto_hide: false, stay_on_top: true, locked: false, chase_cursor: false,
+            web_extensions: endings.split(',').map(str::to_owned).collect(), suggest: Sources::ALL,
         }
-        .with(DEFAULT)
     }
 }
 
 impl Config {
-    pub fn parse(text: &str) -> Self { Self::default().with(text) }
+    /// Reads `blurt.ini`, which older versions had. Comments start with a semicolon.
+    pub fn parse(text: &str) -> Self {
+        let mut c = Self::default();
+        for (k, v) in pairs(text) { c.set(&k.to_lowercase(), v) }
+        c
+    }
 
-    fn with(mut self, text: &str) -> Self {
-        for (k, v) in pairs(text) {
-            let on = || matches!(v.to_lowercase().as_str(), "1" | "yes" | "true" | "on");
-            let color = |old| v.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(old);
-            let pct = |old| v.parse().map_or(old, |n: i64| n.clamp(20, 100) as u8);
-            match k.to_lowercase().as_str() {
-                "hotkey" => self.hotkey = v.into(),
-                "jot" => self.jot = on(),
-                "jot_hotkey" => self.jot_hotkey = v.into(),
-                "font" if !v.is_empty() => self.font = v.into(),
-                "font_size" => self.font_size = v.parse().map_or(self.font_size, |n: i32| n.clamp(6, 72)),
-                "background" => self.background = color(self.background),
-                "text" => self.text = color(self.text),
-                "accent" => self.accent = color(self.accent),
-                "opacity" => self.opacity = pct(self.opacity),
-                "idle_opacity" => self.idle_opacity = pct(self.idle_opacity),
-                "idle" => self.idle = v.into(),
-                "auto_hide" => self.auto_hide = on(),
-                "stay_on_top" => self.stay_on_top = on(),
-                "locked" => self.locked = on(),
-                "chase_cursor" => self.chase_cursor = on(),
-                "suggest" => self.suggest = Sources::parse(v),
-                "web_extensions" => {
-                    self.web_extensions = v.split(',').map(|s| s.trim().to_lowercase()).filter(|s| s.len() > 1 && s.starts_with('.')).collect()
-                }
-                _ => {}
-            }
+    /// Change one option. A value that makes no sense changes nothing.
+    pub fn set(&mut self, key: &str, v: &str) {
+        let on = || matches!(v.to_lowercase().as_str(), "1" | "yes" | "true" | "on");
+        match key {
+            "hotkey" => self.hotkey = v.into(),
+            "jot" => self.jot = on(),
+            "jot_hotkey" => self.jot_hotkey = v.into(),
+            "font" => self.font = v.into(),
+            "font_size" => self.font_size = v.parse().unwrap_or(self.font_size),
+            "background" => self.background = color(v).unwrap_or(self.background),
+            "text" => self.text = color(v).unwrap_or(self.text),
+            "accent" => self.accent = color(v).unwrap_or(self.accent),
+            "opacity" => self.opacity = v.parse().unwrap_or(self.opacity),
+            "idle_opacity" => self.idle_opacity = v.parse().unwrap_or(self.idle_opacity),
+            "idle" => self.idle = v.into(),
+            "auto_hide" => self.auto_hide = on(),
+            "stay_on_top" => self.stay_on_top = on(),
+            "locked" => self.locked = on(),
+            "chase_cursor" => self.chase_cursor = on(),
+            "suggest" => self.suggest = Sources::parse(v),
+            "web_extensions" => self.web_extensions = v.split(',').map(str::to_owned).collect(),
+            _ => {}
         }
-        self
+        self.tidy();
+    }
+
+    /// Bring values that could make the bar unusable back in range.
+    pub fn tidy(&mut self) {
+        if self.font.trim().is_empty() { self.font = Self::default().font }
+        self.font_size = self.font_size.clamp(6, 72);
+        self.opacity = self.opacity.clamp(20, 100);
+        self.idle_opacity = self.idle_opacity.clamp(20, 100);
+        for e in &mut self.web_extensions { *e = e.trim().to_lowercase() }
+        self.web_extensions.retain(|e| e.len() > 1 && e.starts_with('.'));
     }
 }
 
+fn color(v: &str) -> Option<u32> {
+    v.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok())
+}
+/// Colors are `#RRGGBB` in the file.
+mod hex {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(c: &u32, s: S) -> Result<S::Ok, S::Error> { s.collect_str(&format_args!("#{c:06X}")) }
+    pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<u32, D::Error> {
+        let text = String::deserialize(d)?;
+        super::color(&text).ok_or_else(|| D::Error::custom(format!("\"{text}\" is not a color")))
+    }
+}
+
+/// The lines of an ini file.
 pub fn pairs(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.lines().filter(|l| !l.trim_start().starts_with(';')).filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim()))
-}
-
-/// The same text with one value changed, in the line that decides it, or on a new line if there is none.
-pub fn set(text: &str, key: &str, value: &str) -> String {
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
-    let decides = |l: &String| pairs(l).any(|p| p.0.eq_ignore_ascii_case(key));
-    if let Some(l) = lines.iter_mut().rfind(|l| decides(l)) {
-        let end = &l[l.trim_end_matches(['\r', '\n']).len()..].to_owned();
-        let name = l.split('=').next().unwrap_or(key).to_owned();
-        *l = format!("{name}={value}{end}");
-    } else {
-        let gap = if text.is_empty() || text.ends_with('\n') { "" } else { "\r\n" };
-        lines.push(format!("{gap}{key}={value}\r\n"));
-    }
-    lines.concat()
 }
 
 pub const ALT: u32 = 1;
@@ -152,26 +132,12 @@ mod tests {
     use super::*;
     #[test]
     fn defaults_and_overrides() {
-        let c = Config::parse("opacity=5\n;font=No\nfont_size=x\naccent=#00ff00\nauto_hide=yes\ntext=zz\nidle=a=b");
+        let c = Config::parse("Opacity=5\n;font=No\nfont_size=x\naccent=#00ff00\nauto_hide=yes\ntext=zz\nidle=a=b");
         assert_eq!((c.opacity, c.font.as_str(), c.font_size, c.accent, c.auto_hide), (20, "Segoe UI", 13, 0xFF00, true));
         assert_eq!((c.text, c.idle.as_str()), (0xF3EEE3, "a=b"));
         assert_eq!(c.suggest, Sources::ALL);
         assert!(!Config::parse("suggest=words").suggest.history);
         assert!(c.web_extensions.contains(&".dev".to_string()));
-    }
-    #[test]
-    fn one_value_changes_and_the_rest_stays() {
-        let mine = "; mine\r\n;jot=9\r\njot=1\r\nfont = Arial\r\nJot = yes\r\nidle=a=b";
-        let new = set(mine, "jot", "0");
-        assert_eq!(new, "; mine\r\n;jot=9\r\njot=1\r\nfont = Arial\r\nJot =0\r\nidle=a=b");
-        assert!(Config::parse(mine).jot && !Config::parse(&new).jot);
-        assert_eq!(set(mine, "auto_hide", "1"), format!("{mine}\r\nauto_hide=1\r\n"));
-        assert_eq!(set(&set("", "jot", "0"), "jot", "1"), "jot=1\r\n");
-        for (key, value) in [("jot", "0"), ("auto_hide", "1")] {
-            let changed = set(DEFAULT, key, value);
-            assert_eq!(changed.lines().filter(|l| !DEFAULT.lines().any(|d| d == *l)).count(), 1);
-            assert_ne!(Config::parse(&changed), Config::default());
-        }
     }
     #[test]
     fn hotkeys() {

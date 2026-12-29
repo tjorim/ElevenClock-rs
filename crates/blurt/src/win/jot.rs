@@ -17,8 +17,6 @@ thread_local! {
 const FIND_ID: usize = 10;
 const UNDO_ID: usize = 11;
 
-fn path() -> std::path::PathBuf { data_dir().join("jot.txt") }
-
 pub fn show() {
     unsafe {
         let front = GetForegroundWindow();
@@ -28,8 +26,8 @@ pub fn show() {
             SetForegroundWindow(WIN.get());
             return;
         }
-        let content = match read(&path()) {
-            Ok(t) => t.unwrap_or_default(),
+        let content = match super::store().notes() {
+            Ok(t) => t,
             Err(e) => return complain(null_mut(), &format!("Could not read your notes, so Jot will not open.\n{e}")),
         };
         register("BlurtJot", Some(proc), icon(), (COLOR_BTNFACE + 1) as HBRUSH);
@@ -73,10 +71,10 @@ pub fn insert(s: &str) {
 /// Add text on a line of its own at the end, whether or not the window is open.
 pub fn append(s: &str) -> std::io::Result<()> {
     let open = !WIN.get().is_null();
-    let old = if open { text(PAD.get()) } else { read(&path())?.unwrap_or_default() };
+    let old = if open { text(PAD.get()) } else { super::store().notes()? };
     let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" };
     let new = format!("{gap}{}\r\n", s.trim().replace("\r\n", "\n").replace('\n', "\r\n"));
-    if !open { return write(&path(), &(old + &new)) }
+    if !open { return super::store().save_notes(&(old + &new)) }
     let n = old.encode_utf16().count();
     send(PAD.get(), EM_SETSEL, n, n as isize);
     send(PAD.get(), EM_REPLACESEL, 1, wide(&new).as_ptr() as isize);
@@ -94,7 +92,7 @@ pub fn save() -> bool {
     if WIN.get().is_null() { return true }
     let t = text(PAD.get());
     if SAVED.with_borrow(|s| *s == t) { return true }
-    match write(&path(), &t) {
+    match super::store().save_notes(&t) {
         Ok(()) => { SAVED.set(t); true }
         Err(_) => { set_text(WIN.get(), "Jot - NOT SAVED, will keep trying"); false }
     }
@@ -177,7 +175,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 pub fn show_help() {
     unsafe {
         register("BlurtHelp", Some(help_proc), icon(), (COLOR_WINDOW + 1) as HBRUSH);
-        let h = create(0, "BlurtHelp", "Blurt help", WS_OVERLAPPEDWINDOW, centred(px(620), px(600)), null_mut(), 0);
+        let h = create(0, "BlurtHelp", "SlickClock help", WS_OVERLAPPEDWINDOW, centred(px(620), px(600)), null_mut(), 0);
         let e = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, [0; 4], h, 1);
         send(e, WM_SETFONT, font("Consolas", 10) as usize, 1);
         set_text(e, &include_str!("../../HELP.txt").replace("\r\n", "\n").replace('\n', "\r\n"));

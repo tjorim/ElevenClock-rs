@@ -1,4 +1,4 @@
-use std::{io, path::{Path, PathBuf}, ptr::{null, null_mut}};
+use std::{path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, SystemInformation::GetLocalTime},
@@ -24,10 +24,10 @@ pub fn set_text(h: HWND, s: &str) { unsafe { SetWindowTextW(h, wide(s).as_ptr())
 pub fn send(h: HWND, msg: u32, w: usize, l: isize) -> isize { unsafe { SendMessageW(h, msg, w, l) } }
 
 pub fn complain(owner: HWND, s: &str) {
-    unsafe { MessageBoxW(owner, wide(s).as_ptr(), wide(super::name()).as_ptr(), MB_OK | MB_ICONWARNING); }
+    unsafe { MessageBoxW(owner, wide(s).as_ptr(), wide(super::NAME).as_ptr(), MB_OK | MB_ICONWARNING); }
 }
 pub fn confirm(owner: HWND, s: &str) -> bool {
-    unsafe { MessageBoxW(owner, wide(s).as_ptr(), wide(super::name()).as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
+    unsafe { MessageBoxW(owner, wide(s).as_ptr(), wide(super::NAME).as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
 }
 
 pub fn font(name: &str, points: i32) -> HFONT {
@@ -164,28 +164,4 @@ pub fn pick_file(owner: HWND, filter: &str, start: Option<&Path>, save_as: Optio
 
 pub fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_owned)).unwrap_or_default()
-}
-/// Beside the program if `blurt.ini` is there (portable), otherwise in the user's profile.
-pub fn data_dir() -> PathBuf {
-    let here = exe_dir();
-    if here.join("blurt.ini").exists() { return here }
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or(here).join("Blurt")
-}
-/// None if the file does not exist. Other errors matter: we must not overwrite a file we failed to read.
-pub fn read(path: &Path) -> io::Result<Option<String>> {
-    match std::fs::read(path) {
-        Ok(b) => Ok(Some(crate::words::decode(&b))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-/// Write beside the file, then swap it in, so a crash cannot leave half a file.
-pub fn write(path: &Path, s: &str) -> io::Result<()> {
-    use std::io::Write;
-    let tmp = path.with_extension("tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(s.as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, path)
 }

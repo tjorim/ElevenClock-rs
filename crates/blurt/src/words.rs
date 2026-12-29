@@ -1,6 +1,7 @@
-//! The word library and its on-disk format, which is compatible with `.qrs` word packs.
+//! The word library, and the `.qrs` word packs it can be imported from and exported to.
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Show {
     #[default]
     Normal,
@@ -8,7 +9,8 @@ pub enum Show {
     Maximized,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Word {
     /// Comma-separated aliases.
     pub name: String,
@@ -18,7 +20,7 @@ pub struct Word {
     pub notes: String,
     pub show: Show,
     pub admin: bool,
-    /// Keys we do not understand, kept so that a round trip loses nothing.
+    /// Keys of a word pack that we do not understand, kept so that a round trip loses nothing.
     pub extra: Vec<(String, String)>,
 }
 
@@ -45,7 +47,7 @@ pub fn problem(w: &Word) -> Option<String> {
         return Some("Names cannot contain spaces or square brackets, or start with =.".into());
     }
     w.aliases().find(|a| crate::engine::BUILTINS.iter().any(|b| b.0.eq_ignore_ascii_case(a)))
-        .map(|a| format!("\"{a}\" is one of Blurt's own commands. Pick another name."))
+        .map(|a| format!("\"{a}\" is one of the bar's own commands. Pick another name."))
 }
 
 /// Put `new` in the place of `old`. Without `old` it is added; without `new`, `old` goes.

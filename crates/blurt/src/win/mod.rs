@@ -6,12 +6,12 @@ mod forms;
 mod jot;
 mod util;
 
-use crate::{complete, config::{self, Config}, engine::*, history::History, idle, words::{self, Word}};
-use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, sync::OnceLock, time::{Duration, Instant}};
+use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, write, Place, Store}, words::{self, Word}};
+use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use util::*;
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::*,
-    System::{DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*, LibraryLoader::GetModuleHandleW, Threading::{CreateMutexW, GetCurrentThreadId}},
+    System::{DataExchange::COPYDATASTRUCT, Environment::GetCommandLineW, Ole::*, Threading::{CreateMutexW, GetCurrentThreadId}},
     UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -29,7 +29,6 @@ struct App {
     flash: Option<(String, Instant)>,
     cpu_last: (u64, u64),
     cpu: u64,
-    keys: String,
 }
 
 thread_local! {
@@ -43,7 +42,6 @@ thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
-    static TASKBAR: Cell<u32> = const { Cell::new(0) };
     static WITHIN: RefCell<Option<Within>> = const { RefCell::new(None) };
     static QUITTING: Cell<bool> = const { Cell::new(false) };
 }
@@ -51,21 +49,17 @@ thread_local! {
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
 fn icon() -> HICON { ICON.get() }
 /// The name people know the program by.
-fn name() -> &'static str { WITHIN.with_borrow(|w| w.as_ref().map_or("Blurt", |w| w.name)) }
-fn alone() -> bool { WITHIN.with_borrow(Option::is_none) }
-/// Leave this to the program Blurt runs inside. False if there is none.
-fn elsewhere(what: impl FnOnce() -> Open) -> bool {
-    WITHIN.with_borrow(|w| w.as_ref().map(|w| (w.open)(what())).is_some())
-}
+const NAME: &str = "SlickClock";
+/// Leave this to the rest of SlickClock.
+fn leave(what: Open) { WITHIN.with_borrow(|w| if let Some(w) = w { (w.open)(what) }) }
 fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 
-const TRAY: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
 const MAIL: u32 = WM_APP + 3;
 const RELOAD: u32 = WM_APP + 4;
 /// The bar's window class, for programs that need to find it.
 pub const BAR_CLASS: &str = "BlurtBar";
-/// Marks a WM_COPYDATA message as a command line from another copy of Blurt.
+/// Marks a WM_COPYDATA message as a command line from another thread.
 const LINE: usize = 0x424C_5254;
 const TICK: usize = 1;
 const QUEUE: usize = 2;
@@ -81,9 +75,6 @@ pub fn command_line() -> String {
 }
 
 fn other_bar() -> HWND { unsafe { FindWindowW(wide(BAR_CLASS).as_ptr(), null()) } }
-
-/// Is a bar open, here or in another program?
-pub fn is_running() -> bool { !other_bar().is_null() }
 
 /// Give the line to a bar that is already open, or bring that bar up if the line is empty.
 /// False if there is none.
@@ -101,24 +92,23 @@ pub fn hand_over(line: &str) -> bool {
     true
 }
 
-/// Ask the open bar to quit, as `quit` does. False if there is none.
-pub fn close() -> bool {
-    let bar = other_bar();
-    !bar.is_null() && unsafe { PostMessageW(bar, WM_CLOSE, 0, 0) != 0 }
+/// Where everything is kept.
+pub fn store() -> Store { Store::new(app_data().join(NAME)) }
+fn app_data() -> PathBuf { std::env::var_os("APPDATA").map_or_else(exe_dir, PathBuf::from) }
+
+/// Copy what older versions left behind, the first time. Nothing else may use the files before this.
+pub fn bring_over() -> std::io::Result<()> {
+    // Beside the program if `blurt.ini` is there, which made Blurt portable.
+    let here = exe_dir();
+    store().bring_over(&if here.join("blurt.ini").exists() { here } else { app_data().join("Blurt") })
 }
 
 /// The options as they are in the file, or the usual ones if there is no file yet.
-pub fn options() -> std::io::Result<Config> {
-    Ok(read(&data_dir().join("blurt.ini"))?.map_or_else(Config::default, |t| Config::parse(&t)))
-}
+pub fn options() -> std::io::Result<Config> { Ok(store().settings()?.options) }
 
 /// Change one option in the file, and have the open bar, if there is one, use it at once.
 pub fn set_option(key: &str, value: &str) -> std::io::Result<()> {
-    let dir = data_dir();
-    std::fs::create_dir_all(&dir)?;
-    let ini = dir.join("blurt.ini");
-    let old = read(&ini)?.unwrap_or_else(|| config::DEFAULT.replace('\n', "\r\n"));
-    write(&ini, &config::set(&old, key, value))?;
+    store().change_settings(|s| s.options.set(key, value))?;
     refresh(0);
     Ok(())
 }
@@ -128,39 +118,31 @@ fn refresh(what: WPARAM) {
     if !bar.is_null() { unsafe { PostMessageW(bar, RELOAD, what, 0); } }
 }
 
-/// Where the words are. The file is not there until they are first changed.
-pub fn words_file() -> PathBuf { data_dir().join("words.qrs") }
-
-/// The words as they are in the file, or the first ones if there is no file yet.
-pub fn read_words() -> std::io::Result<Vec<Word>> {
-    Ok(words::parse(&read(&words_file())?.unwrap_or_else(|| words::STARTER.into())))
-}
-
 /// Change, add or remove one word in the file, as `words::change` does, and have the open bar use it at
 /// once. An error of the kind `NotFound` means that `old` is not there any more.
 pub fn change_word(old: Option<&Word>, new: Option<Word>) -> std::io::Result<()> {
-    let path = words_file();
-    let list = words::change(read_words()?, old, new).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "The word was changed elsewhere."))?;
-    std::fs::create_dir_all(data_dir())?;
     // Such changes come a few letters at a time, so keep the words as they were before the first.
-    static KEPT: std::sync::Once = std::sync::Once::new();
-    KEPT.call_once(|| if path.exists() { let _ = std::fs::copy(&path, path.with_extension("bak")); });
-    write(&path, &words::serialize(&list))?;
+    static KEPT: AtomicBool = AtomicBool::new(false);
+    store().change_words(!KEPT.load(Ordering::Relaxed), |list| {
+        words::change(list, old, new).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "The word was changed elsewhere."))
+    })?;
+    KEPT.store(true, Ordering::Relaxed);
     refresh(1);
     Ok(())
 }
 
-/// A program that Blurt runs inside. It has its own tray icon, and its own windows for what `Open` lists.
+/// What the bar needs from the rest of the program.
 pub struct Within {
-    pub name: &'static str,
-    /// For Blurt's remaining windows. It has to last as long as the program.
+    /// For the bar's own windows. It has to last as long as the program.
     pub icon: HICON,
-    /// Called on Blurt's thread, which should not be kept waiting.
+    /// Called on the bar's thread, which should not be kept waiting.
     pub open: Box<dyn Fn(Open)>,
 }
+/// Windows that are not the bar's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Open {
-    /// The words and options, as `setup` does.
+    /// The options, for `setup`.
+    Settings,
     Words,
     /// A new word, with what is already known about it.
     NewWord(Word),
@@ -181,20 +163,20 @@ pub enum End {
     Failed,
 }
 
-/// Run Blurt on this thread until it quits, starting with a line if one is given. The program needs a
-/// manifest that asks for version 6 of the common controls. A program that
-/// contains Blurt says so with `within`. To run Blurt again later, use a new thread: its state belongs to the thread.
-pub fn run(line: &str, within: Option<Within>) -> End {
+/// Run the bar on this thread until it quits. The program needs a manifest that asks for version 6 of the common
+/// controls. To run the bar again later, use a new thread: its state belongs to the thread.
+pub fn run(within: Within) -> End {
     unsafe {
+        // The separate Blurt of before used this name too, and would fight us for the hotkeys.
         let once = CreateMutexW(null(), 0, wide("BlurtSingleInstance").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             CloseHandle(once);
             return End::Taken;
         }
         let ole = OleInitialize(null_mut()) >= 0;
-        let theirs = within.as_ref().map(|w| w.icon);
-        WITHIN.set(within);
-        let end = session(line, theirs);
+        ICON.set(within.icon);
+        WITHIN.set(Some(within));
+        let end = session();
         for h in [FONT.replace(null_mut()), BRUSH.replace(null_mut())] { if !h.is_null() { DeleteObject(h); } }
         if ole { OleUninitialize() }
         CloseHandle(once);
@@ -202,21 +184,18 @@ pub fn run(line: &str, within: Option<Within>) -> End {
     }
 }
 
-fn session(line: &str, icon_of_theirs: Option<HICON>) -> End {
+fn session() -> End {
     unsafe {
-        InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_DATE_CLASSES | ICC_STANDARD_CLASSES });
-        // Window classes last as long as the program and keep using this icon, so there is only ever one.
-        static SHARED: OnceLock<usize> = OnceLock::new();
-        ICON.set(icon_of_theirs.unwrap_or_else(|| *SHARED.get_or_init(|| make_icon() as usize) as HICON));
-
-        let dir = data_dir();
-        if let Err(e) = load(&dir) {
-            complain(null_mut(), &format!("{} could not read its files in {}, so it stopped rather than overwrite them.\n\n{e}", name(), dir.display()));
-            return End::Failed;
-        }
-        TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_STANDARD_CLASSES });
+        let at = match load() {
+            Ok(at) => at,
+            Err(e) => {
+                complain(null_mut(), &format!("The command bar could not read its files, so it stopped rather than overwrite them.\n\n{e}"));
+                return End::Failed;
+            }
+        };
         register(BAR_CLASS, Some(bar_proc), icon(), null_mut());
-        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, name(), WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
+        let bar = create(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, NAME, WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
         let edit = create(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL as u32, [0; 4], bar, 1);
         send(edit, EM_SETLIMITTEXT, 8000, 0);
         BAR.set(bar);
@@ -224,15 +203,13 @@ fn session(line: &str, icon_of_theirs: Option<HICON>) -> End {
         let old = SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize);
         EDIT_PROC.set(std::mem::transmute::<isize, WNDPROC>(old));
 
-        restore_place(&dir);
+        restore_place(at);
         apply_config();
-        tray(NIM_ADD);
         drop::accept(bar, false);
         SetTimer(bar, TICK, 1000, None);
         ShowWindow(bar, SW_SHOWNOACTIVATE);
         stack();
         run_hook("_startup", "");
-        if !line.is_empty() { post(Mail::Line(line.to_owned())) }
 
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -247,7 +224,7 @@ fn session(line: &str, icon_of_theirs: Option<HICON>) -> End {
     End::Quit
 }
 
-/// Jot, the word editor and the like: every window of ours on this thread.
+/// Jot, the help and the like: every window of ours on this thread.
 fn our_windows() -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
         let mut c = [0u16; 32];
@@ -260,27 +237,17 @@ fn our_windows() -> Vec<HWND> {
     list
 }
 
-fn load(dir: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let ini = dir.join("blurt.ini");
-    let cfg = match read(&ini)? { Some(t) => Config::parse(&t), None => { write(&ini, &config::DEFAULT.replace('\n', "\r\n"))?; Config::default() } };
-    let words = read_words()?;
-    let history = History::load(&read(&dir.join("history.txt"))?.unwrap_or_default());
-    app(|a| { a.cfg = cfg; a.words = words; a.history = history });
-    Ok(())
+/// Read the files, and say where the bar was.
+fn load() -> std::io::Result<Option<Place>> {
+    let store = store();
+    let (settings, words, history) = (store.settings()?, store.words()?, History::load(&store.history()?));
+    app(|a| { a.cfg = settings.options; a.words = words; a.history = history });
+    Ok(settings.place)
 }
 
-fn set_words(list: Vec<Word>) -> bool {
-    let path = words_file();
-    if path.exists() { let _ = std::fs::copy(&path, path.with_extension("bak")); }
-    match write(&path, &words::serialize(&list)) {
-        Ok(()) => { app(|a| a.words = list); true }
-        Err(e) => { complain(null_mut(), &format!("Your words could not be saved.\n{e}")); false }
-    }
-}
 fn save_history() {
     let t = app(|a| a.history.dump());
-    if write(&data_dir().join("history.txt"), &t).is_err() { flash("History could not be saved") }
+    if store().save_history(&t).is_err() { flash("History could not be saved") }
 }
 
 // ---- looks and place ----
@@ -310,11 +277,9 @@ fn apply_config() {
             })
         };
         let main = bind(1, &c.hotkey, &|_| config::ALT);
-        let jot = bind(2, if c.jot { &c.jot_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
+        bind(2, if c.jot { &c.jot_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
         if main.is_none() { flash(&format!("Hotkey {} is not available; change it in setup", c.hotkey)) }
         else if main.as_deref() != Some(&c.hotkey) { flash(&format!("{} is taken, so use {}", c.hotkey, main.as_deref().unwrap_or(""))) }
-        app(|a| a.keys = format!("{}: {}\nJot: {}", name(), main.as_deref().unwrap_or("no hotkey"), if c.jot { jot.as_deref().unwrap_or("no hotkey") } else { "off" }));
-        tray(NIM_MODIFY);
     }
     layout();
 }
@@ -361,50 +326,15 @@ fn place(x: i32, y: i32, width: i32) {
     let (w, h) = (width.clamp(px(120), (a.right - a.left).max(px(120))), r.bottom - r.top);
     unsafe { SetWindowPos(BAR.get(), null_mut(), x.min(a.right - w).max(a.left), y.min(a.bottom - h).max(a.top), w, h, SWP_NOZORDER | SWP_NOACTIVATE); }
 }
-fn restore_place(dir: &std::path::Path) {
-    let t = read(&dir.join("place.ini")).ok().flatten().unwrap_or_default();
-    let get = |k: &str| config::pairs(&t).find(|p| p.0 == k).and_then(|p| p.1.parse::<i32>().ok());
-    match (get("x"), get("y"), get("width")) {
-        (Some(x), Some(y), Some(w)) => place(x, y, w),
-        _ => { let a = work_area(POINT { x: 0, y: 0 }); place((a.left + a.right - px(420)) / 2, a.top + (a.bottom - a.top) / 4, px(420)) }
+fn restore_place(at: Option<Place>) {
+    match at {
+        Some(p) => place(p.x, p.y, p.width),
+        None => { let a = work_area(POINT { x: 0, y: 0 }); place((a.left + a.right - px(420)) / 2, a.top + (a.bottom - a.top) / 4, px(420)) }
     }
 }
 fn save_place() {
     let r = rect();
-    let _ = write(&data_dir().join("place.ini"), &format!("x={}\r\ny={}\r\nwidth={}\r\n", r.left, r.top, r.right - r.left));
-}
-
-/// An orange speech bubble, drawn here so there is no icon file.
-fn make_icon() -> HICON {
-    const N: i32 = 32;
-    let mut bits = vec![0u8; (N * N * 4) as usize];
-    for y in 0..N {
-        for x in 0..N {
-            let body = (2..30).contains(&x) && (4..23).contains(&y) && !(!(4..=27).contains(&x) && !(6..=20).contains(&y));
-            let tail = (7..15).contains(&x) && y >= 23 && y - 23 < 15 - x;
-            let line = (y == 10 || y == 11) && (8..24).contains(&x) || (y == 15 || y == 16) && (8..18).contains(&x);
-            let c: [u8; 4] = if line { [0x2E, 0x2A, 0x1D, 255] } else if body || tail { [0x59, 0x7A, 0xFF, 255] } else { [0; 4] };
-            bits[((y * N + x) * 4) as usize..][..4].copy_from_slice(&c);
-        }
-    }
-    // With 32-bit colour the alpha channel decides, but older code still reads the mask.
-    let mask: Vec<u8> = bits.chunks(32).map(|c| c.chunks(4).fold(0, |m, p| m << 1 | (p[3] == 0) as u8)).collect();
-    unsafe { CreateIcon(GetModuleHandleW(null()), N, N, 1, 32, mask.as_ptr(), bits.as_ptr()) }
-}
-fn tray(what: u32) {
-    if !alone() { return }
-    let tip = app(|a| a.keys.clone());
-    unsafe {
-        let mut n: NOTIFYICONDATAW = std::mem::zeroed();
-        n.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-        n.hWnd = BAR.get();
-        n.uID = 1;
-        n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        n.uCallbackMessage = TRAY;
-        n.hIcon = icon();
-        for (d, s) in n.szTip[..127].iter_mut().zip(tip.encode_utf16()) { *d = s }
-        Shell_NotifyIconW(what, &n);
-    }
+    let _ = store().change_settings(|s| s.place = Some(Place { x: r.left, y: r.top, width: r.right - r.left }));
 }
 
 // ---- coming and going ----
@@ -488,7 +418,7 @@ fn open_mail() {
             Mail::Text(s) => {
                 let s = s.trim();
                 if is_url(s) && !s.contains(char::is_whitespace) {
-                    forms::editor(Some(Word { name: link_name(s), target: s.into(), ..Default::default() }));
+                    leave(Open::NewWord(Word { name: link_name(s), target: s.into(), ..Default::default() }));
                 } else if jot_is_on() {
                     match jot::append(s) { Ok(()) => flash("Added to Jot"), Err(e) => flash(&format!("Could not add that to Jot: {e}")) }
                 }
@@ -499,7 +429,7 @@ fn open_mail() {
 fn new_word_for(path: &str) {
     let name: String = PathBuf::from(path).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
         .chars().filter(|c| !c.is_whitespace() && !"[],".contains(*c)).collect();
-    forms::editor(Some(Word { name, target: path.into(), ..Default::default() }));
+    leave(Open::NewWord(Word { name, target: path.into(), ..Default::default() }));
 }
 
 fn submit(line: &str, remember: bool, admin: bool) {
@@ -562,7 +492,7 @@ fn perform(action: Action) {
         },
         Action::System(s) => exec::system(BAR.get(), s),
         Action::SetPos(x, y, w) => { let r = rect(); place(x, y, w.unwrap_or(r.right - r.left)); save_place(); layout(); Ok(()) }
-        Action::Calendar => { forms::calendar(); Ok(()) }
+        Action::Calendar => { leave(Open::Calendar); Ok(()) }
         Action::Ask(w, admin) => { forms::ask(*w, admin); Ok(()) }
         Action::Fail(e) => Err(e),
     };
@@ -570,8 +500,8 @@ fn perform(action: Action) {
 }
 fn builtin(b: Builtin) {
     match b {
-        Builtin::Add => forms::editor(Some(Word::default())),
-        Builtin::Setup => forms::editor(None),
+        Builtin::Add => leave(Open::NewWord(Word::default())),
+        Builtin::Setup => leave(Open::Settings),
         Builtin::Jot => if jot_is_on() { jot::show() },
         Builtin::Help => jot::show_help(),
         Builtin::Import => import(BAR.get()),
@@ -579,8 +509,8 @@ fn builtin(b: Builtin) {
         Builtin::Hide => { dismiss(); unsafe { ShowWindow(BAR.get(), SW_HIDE); } }
         Builtin::Quit => {
             // Asked to quit again while a question below is still open: show that one.
-            if QUITTING.replace(true) { return forms::show_question() }
-            let go = forms::settle() && (jot::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?"));
+            if QUITTING.replace(true) { return show_question() }
+            let go = jot::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?");
             QUITTING.set(false);
             if go { save_place(); unsafe { DestroyWindow(BAR.get()); } }
         }
@@ -594,11 +524,18 @@ fn builtin(b: Builtin) {
         }
         Builtin::SavePos => {
             let r = rect();
-            forms::editor(Some(Word { name: "place".into(), target: "@setpos@".into(), params: format!("{},{},{}", r.left, r.top, r.right - r.left), notes: "Move the bar here".into(), ..Default::default() }));
+            leave(Open::NewWord(Word { name: "place".into(), target: "@setpos@".into(), params: format!("{},{},{}", r.left, r.top, r.right - r.left), notes: "Move the bar here".into(), ..Default::default() }));
         }
-        Builtin::Reload => reload(),
     }
 }
+/// Bring the message that is waiting for an answer to the front.
+fn show_question() {
+    unsafe {
+        let top = GetLastActivePopup(BAR.get());
+        if !top.is_null() && top != BAR.get() { SetForegroundWindow(top); }
+    }
+}
+/// The options changed.
 fn reload() {
     let cfg = match options() { Ok(c) => c, Err(e) => return flash(&format!("Could not read the options: {e}")) };
     let (jot, hide) = (cfg.jot, cfg.auto_hide);
@@ -612,13 +549,9 @@ fn reload() {
 }
 fn jot_is_on() -> bool {
     let on = app(|a| a.cfg.jot);
-    if !on { flash("Jot is off; turn it on in the options") }
+    if !on { flash("Jot is off; turn it on in setup") }
     on
 }
-fn edit_options() {
-    if let Err(e) = exec::open("notepad.exe", &format!("\"{}\"", data_dir().join("blurt.ini").display()), "", Default::default(), false) { flash(&e) }
-}
-
 const PACKS: &str = "Word packs|*.qrs;*.srl|All files|*.*";
 fn import(owner: HWND) {
     // An existing SlickRun library is the most likely thing to bring over.
@@ -628,13 +561,19 @@ fn import(owner: HWND) {
     if found.is_empty() { return complain(owner, "There are no words in that file.") }
     let names = words::clashes(&words(), &found);
     let keep = if names.is_empty() { words::Keep::Mine } else { match ask_clash(owner, &names) { Some(k) => k, None => return } };
-    // The editor remembers a position in the list, which is about to change.
-    if !forms::settle() { return }
-    let r = words::merge(&words(), found, keep);
-    if r.added + r.replaced == 0 || set_words(r.words) {
-        forms::refresh();
-        let parts = [(r.added, "added"), (r.replaced, "replaced"), (r.kept, "left as yours"), (r.same, "already here")];
-        flash(&format!("Import: {}", parts.iter().filter(|p| p.0 > 0).map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(", ")));
+    let mut parts = Vec::new();
+    // Merge with the file: Settings may have changed it a moment ago.
+    let done = store().change_words(true, |mine| {
+        let r = words::merge(&mine, found, keep);
+        parts = vec![(r.added, "added"), (r.replaced, "replaced"), (r.kept, "left as yours"), (r.same, "already here")];
+        Ok(r.words)
+    });
+    match done {
+        Err(e) => complain(owner, &format!("Your words could not be saved.\n{e}")),
+        Ok(list) => {
+            app(|a| a.words = list);
+            flash(&format!("Import: {}", parts.iter().filter(|p| p.0 > 0).map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(", ")));
+        }
     }
 }
 fn ask_clash(owner: HWND, names: &[String]) -> Option<words::Keep> {
@@ -689,13 +628,19 @@ fn menu(items: &[(usize, &str)], at: POINT) -> usize {
 }
 fn main_menu() {
     unsafe { SetForegroundWindow(BAR.get()); }
-    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words and setup..."), (4, "Jot"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit")];
+    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words..."), (10, "Settings..."), (4, "Jot"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit SlickClock")];
     if !app(|a| a.cfg.jot) { items.retain(|i| i.0 != 4) }
-    let pick = menu(&items, cursor());
-    match pick {
+    match menu(&items, cursor()) {
         1 => activate(),
-        5 => forms::calendar(),
-        2 | 3 | 4 | 6..=9 => builtin([Builtin::Add, Builtin::Setup, Builtin::Jot, Builtin::Jot, Builtin::Corner, Builtin::Hide, Builtin::Help, Builtin::Quit][pick - 2]),
+        2 => builtin(Builtin::Add),
+        3 => leave(Open::Words),
+        4 => builtin(Builtin::Jot),
+        5 => leave(Open::Calendar),
+        6 => builtin(Builtin::Corner),
+        7 => builtin(Builtin::Hide),
+        8 => builtin(Builtin::Help),
+        9 => builtin(Builtin::Quit),
+        10 => builtin(Builtin::Setup),
         _ => {}
     }
 }
@@ -750,8 +695,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_HOTKEY => jot::show(),
         WAKE => activate(),
         MAIL => open_mail(),
-        RELOAD if w == 1 => match read_words() {
-            Ok(list) => { app(|a| a.words = list); forms::words_changed() }
+        RELOAD if w == 1 => match store().words() {
+            Ok(list) => app(|a| a.words = list),
             Err(e) => flash(&format!("Could not read the words: {e}")),
         },
         RELOAD => reload(),
@@ -762,7 +707,6 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             post(Mail::Line(s));
             return 1;
         }
-        TRAY => match l as u32 { WM_LBUTTONUP => activate(), WM_RBUTTONUP => main_menu(), _ => {} },
         WM_ACTIVATE => if w & 0xFFFF == 0 { rest() } else { wake_edit() },
         WM_LBUTTONDOWN => activate(),
         WM_RBUTTONUP | WM_NCRBUTTONUP | WM_CONTEXTMENU => main_menu(),
@@ -798,7 +742,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         }
         // Tapping Alt would open a menu we do not have, leaving the bar deaf until the next key.
         WM_SYSCOMMAND if w & 0xFFF0 == SC_KEYMENU as usize => {}
-        // Alt+F4 puts the bar away; `quit` closes Blurt.
+        // Alt+F4 puts the bar away; `quit` closes the program.
         WM_SYSCOMMAND if w & 0xFFF0 == SC_CLOSE as usize => dismiss(),
         WM_CLOSE => builtin(Builtin::Quit),
         WM_SETTINGCHANGE => {
@@ -806,8 +750,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             if l != 0 && wide("Environment").iter().enumerate().all(|(i, c)| *(l as *const u16).add(i) == *c) { exec::refresh_environment() }
         }
         WM_ENDSESSION if w != 0 => { jot::save(); save_place() }
-        WM_DESTROY => { RevokeDragDrop(h); tray(NIM_DELETE); PostQuitMessage(0) }
-        _ if m == TASKBAR.get() && m != 0 => tray(NIM_ADD),
+        WM_DESTROY => { RevokeDragDrop(h); PostQuitMessage(0) }
         _ => return DefWindowProcW(h, m, w, l),
     }
     0

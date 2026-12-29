@@ -1,5 +1,5 @@
-//! Blurt as a library. `win` is the whole Windows program; everything else is logic that runs and is
-//! tested on any OS.
+//! SlickClock's command bar and notes. `win` is everything that needs Windows; the rest is logic that runs and
+//! is tested on any OS.
 pub mod complete;
 pub mod config;
 pub mod engine;
@@ -7,6 +7,7 @@ pub mod history;
 pub mod idle;
 pub mod math;
 pub mod place;
+pub mod store;
 #[cfg(windows)]
 pub mod win;
 pub mod words;

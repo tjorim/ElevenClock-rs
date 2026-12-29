@@ -16,7 +16,6 @@ use std::{
     cell::{Cell, RefCell},
     io,
     panic::catch_unwind,
-    path::PathBuf,
     process::ExitCode,
     ptr::{null, null_mut},
     sync::Mutex,
@@ -136,7 +135,11 @@ fn hand_over(line: &str) -> Result<(), String> {
 }
 
 fn host(line: String) -> Result<(), String> {
-    let switches = load().unwrap_or_default();
+    bar::bring_over().map_err(|e| {
+        format!("SlickClock could not copy your words, notes and options from an older version, so it stopped. The old files are still as they were.\n\n{e}")
+    })?;
+    // The bar says why its files cannot be read; the clock does not need them.
+    let switches = bar::store().settings().map_or_else(|_| Switches::default(), |s| Switches { clock: s.clock, bar: s.command_bar });
     let (class, title, taskbar) = (wide(HOST_CLASS), wide("SlickClock"), wide("TaskbarCreated"));
     // SAFETY: the strings outlive the calls that read them, and this thread owns every window it makes here.
     unsafe {
@@ -272,8 +275,8 @@ fn run_clock(host: usize, on: bool, calendar: bool) -> End {
 }
 
 fn run_bar(host: usize, icon: usize) -> End {
-    let within = Within { name: "SlickClock", icon: icon as HICON, open: Box::new(move |what| tell(host, News::Wanted(what))) };
-    match bar::run("", Some(within)) {
+    let within = Within { icon: icon as HICON, open: Box::new(move |what| tell(host, News::Wanted(what))) };
+    match bar::run(within) {
         bar::End::Quit => End::Quit,
         bar::End::Taken => End::Failed(taken(Feature::Bar)),
         // It has shown its own message.
@@ -308,7 +311,7 @@ fn tell(host: usize, news: News) {
     }
 }
 
-/// The feature's main window, if it is open in this program and not in the separate one.
+/// The feature's main window, if it is open in this program and not in an older, separate one.
 fn window_of(f: Feature) -> Option<HWND> {
     own_window(match f {
         Feature::Clock => instance::HOST_CLASS,
@@ -416,6 +419,7 @@ fn show_settings(at: Option<Place>) {
 /// What the command bar would otherwise show in a window of its own.
 fn wanted(what: Open) {
     match what {
+        Open::Settings => show_settings(Some(settings::bar_options())),
         Open::Words => show_settings(Some(settings::all_words())),
         Open::NewWord(word) => {
             show_settings(Some(settings::new_word(word)));
@@ -600,22 +604,8 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
 
 // ---- files and messages ----
 
-fn file() -> io::Result<PathBuf> {
-    let base = std::env::var_os("APPDATA").ok_or_else(|| io::Error::other("Windows did not say where settings belong."))?;
-    Ok(PathBuf::from(base).join("SlickClock").join("slickclock.ini"))
-}
-
-fn load() -> io::Result<Switches> {
-    Ok(Switches::parse(&String::from_utf8_lossy(&std::fs::read(file()?)?)))
-}
-
-fn save(s: Switches) -> io::Result<()> {
-    let path = file()?;
-    std::fs::create_dir_all(path.with_file_name(""))?;
-    // Swap in a finished file, so that a crash cannot leave half of one.
-    let new = path.with_extension("new");
-    std::fs::write(&new, s.text())?;
-    std::fs::rename(&new, &path)
+fn save(on: Switches) -> io::Result<()> {
+    bar::store().change_settings(|s| (s.clock, s.command_bar) = (on.clock, on.bar))
 }
 
 fn wide(s: &str) -> Vec<u16> {

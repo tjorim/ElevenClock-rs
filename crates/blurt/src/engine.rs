@@ -2,12 +2,12 @@
 use crate::{math, words::{Show, Word}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Builtin { Add, Corner, Export, Help, Hide, Import, Jot, Quit, Reload, SavePos, Setup }
+pub enum Builtin { Add, Corner, Export, Help, Hide, Import, Jot, Quit, SavePos, Setup }
 
-pub const BUILTINS: [(&str, Builtin); 11] = [
+pub const BUILTINS: [(&str, Builtin); 10] = [
     ("add", Builtin::Add), ("corner", Builtin::Corner), ("export", Builtin::Export), ("help", Builtin::Help),
     ("hide", Builtin::Hide), ("import", Builtin::Import), ("jot", Builtin::Jot), ("quit", Builtin::Quit),
-    ("reload", Builtin::Reload), ("savepos", Builtin::SavePos), ("setup", Builtin::Setup),
+    ("savepos", Builtin::SavePos), ("setup", Builtin::Setup),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

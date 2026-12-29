@@ -15,9 +15,13 @@ pub fn names(words: &[Word]) -> Vec<&str> {
 }
 
 /// Where suggestions may come from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Sources { pub history: bool, pub words: bool, pub commands: bool, pub files: bool }
 
+impl Default for Sources {
+    fn default() -> Self { Self::ALL }
+}
 impl Sources {
     pub const ALL: Self = Sources { history: true, words: true, commands: true, files: true };
     /// Reads `history, words, commands, files`. An empty list turns suggestions off.

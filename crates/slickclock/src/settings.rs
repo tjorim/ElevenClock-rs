@@ -70,7 +70,8 @@ const ITEM: u16 = 1000;
 /// More than this is quicker to find by typing, and slow to draw.
 const MOST: usize = 1000;
 
-/// Where the Words page is among ours.
+/// Where these pages are among ours.
+const BAR_PAGE: u8 = 0;
 const WORDS_PAGE: u8 = 1;
 
 /// What a click asks of the main thread.
@@ -141,6 +142,11 @@ pub fn all_words() -> Place {
     with(State::all_words)
 }
 
+/// Show the options of the command bar.
+pub fn bar_options() -> Place {
+    Place { page: BAR_PAGE, field: BAR }
+}
+
 /// Show a new word, with what is known about it.
 pub fn new_word(word: Word) -> Place {
     with(|s| {
@@ -203,7 +209,7 @@ impl State {
         Place { page: WORDS_PAGE, field: NAME }
     }
 
-    /// Files can also be changed by the bar, or by hand. The window asks after every message, so not every time.
+    /// The bar can also change the words, by importing. The window asks after every message, so not every time.
     fn refresh(&mut self) {
         if self.read.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
             return;
@@ -267,11 +273,11 @@ impl State {
 
     /// The options with what was typed over them, as far as it makes sense.
     fn wanted(&self) -> Config {
-        let mut text: String = values(&self.options).into_iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let mut options = self.options.clone();
         for (key, typed) in self.typed.iter().filter(|(k, t)| valid(k, t.trim())) {
-            text += &format!("{key}={}\n", typed.trim());
+            options.set(key, typed.trim());
         }
-        Config::parse(&text)
+        options
     }
 
     /// The text of a field: as typed, or else as in the file.
@@ -547,7 +553,7 @@ impl State {
     }
 }
 
-/// Every option with a row here, as the file has it.
+/// Every option with a row here, as `Config::set` takes it.
 fn values(o: &Config) -> Vec<(&'static str, String)> {
     let flag = |on: bool| if on { "1" } else { "0" }.to_owned();
     let color = |c: u32| format!("#{c:06X}");
@@ -661,14 +667,17 @@ impl<F: Fn(Ask)> Container for Pages<F> {
     }
 }
 
-/// Blurt's files.
+/// The real files.
 #[cfg(all(windows, not(test)))]
 mod files {
     use super::*;
-    pub use blurt::win::{change_word, options, read_words, set_option};
+    pub use blurt::win::{change_word, options, set_option};
 
+    pub fn read_words() -> io::Result<Vec<Word>> {
+        blurt::win::store().words()
+    }
     pub fn words_stamp() -> Option<SystemTime> {
-        std::fs::metadata(blurt::win::words_file()).and_then(|m| m.modified()).ok()
+        blurt::win::store().words_stamp()
     }
     pub fn fonts() -> Vec<String> {
         clock_windows::render::font_families()
@@ -682,7 +691,7 @@ mod files {
     use std::cell::RefCell;
 
     thread_local! {
-        pub static INI: RefCell<String> = RefCell::default();
+        pub static OPTIONS: RefCell<Config> = RefCell::default();
         pub static LIST: RefCell<Vec<Word>> = RefCell::default();
         pub static BROKEN: RefCell<bool> = RefCell::default();
     }
@@ -690,11 +699,11 @@ mod files {
         if BROKEN.with_borrow(|b| *b) { Err(io::Error::other("Disk full.")) } else { Ok(()) }
     }
     pub fn options() -> io::Result<Config> {
-        Ok(Config::parse(&INI.with_borrow(String::clone)))
+        Ok(OPTIONS.with_borrow(Config::clone))
     }
     pub fn set_option(key: &str, value: &str) -> io::Result<()> {
         write()?;
-        INI.with_borrow_mut(|t| *t = config::set(t, key, value));
+        OPTIONS.with_borrow_mut(|o| o.set(key, value));
         Ok(())
     }
     pub fn read_words() -> io::Result<Vec<Word>> {
@@ -717,10 +726,10 @@ mod files {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use files::{BROKEN, INI, LIST as FILE};
+    use files::{BROKEN, LIST as FILE, OPTIONS};
 
     fn state(ini: &str, words: &str) -> State {
-        INI.set(ini.into());
+        OPTIONS.set(Config::parse(ini));
         FILE.set(blurt::words::parse(words));
         BROKEN.set(false);
         let mut s = State { on: Shown { clock: true, bar: true }, ..State::default() };
@@ -777,7 +786,7 @@ mod tests {
 
     #[test]
     fn options_are_saved_when_typing_stops() {
-        let mut s = state("; mine\nhotkey=Win+Q\nfont=Odd One\n", "");
+        let mut s = state("font=Odd One\n", "");
         typed(&mut s, BAR_KEY, "Alt+");
         // Not a hotkey yet: say so, keep the text, save nothing.
         assert!(s.flush());
@@ -790,9 +799,9 @@ mod tests {
         again(&mut s);
         // The space stays in the field while it is there.
         assert_eq!(field(&s, BAR_KEY), ("Alt+K ".into(), String::new()));
-        assert!(INI.with_borrow(|t| t.starts_with("; mine\n")));
-        // By hand, meanwhile.
-        INI.with_borrow_mut(|t| *t = config::set(t, "hotkey", "F12"));
+        assert_eq!(files::options().unwrap().font, "Odd One");
+        // From elsewhere, meanwhile.
+        files::set_option("hotkey", "F12").unwrap();
         again(&mut s);
         assert_eq!(field(&s, BAR_KEY).0, "F12");
     }

@@ -13,19 +13,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      # Build the C runtime in, so the programs need nothing installed.
+      # Build the C runtime in, so the program needs nothing installed.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
       - run: cargo test --workspace --locked
-      - run: cargo build --workspace --release --locked
-      - name: Use Blurt
+      - run: cargo build --release --locked
+      - name: Use the command bar
         shell: pwsh
-        run: ./.github/smoke-blurt.ps1 target/release/blurt.exe
+        run: ./.github/smoke.ps1 target/release/slickclock.exe
       - uses: actions/upload-artifact@v7
         with:
-          name: programs
-          path: |
-            target/release/slickclock.exe
-            target/release/blurt.exe
+          name: slickclock
+          path: target/release/slickclock.exe
           if-no-files-found: error

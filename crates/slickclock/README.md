@@ -3,7 +3,7 @@
 A clock on the Windows 11 taskbar and a command bar, in one program. It is made of two parts:
 
 - [ElevenClock-rs](https://github.com/tjorim/ElevenClock-rs) for the clock and calendar
-- [Blurt](crates/blurt/README.md) for the command bar and notes. It is in this repository, in `crates/blurt`.
+- The command bar and notes, in [`crates/blurt`](crates/blurt/README.md). They used to be a separate program, Blurt.
 
 SlickClock is an independent project. It is not affiliated with or endorsed by SlickRun or ElevenClock.
 
@@ -16,7 +16,7 @@ A switch works at once and is remembered. A feature that is off is not running.
 
 **Settings** in that menu opens one window, also when the clock is off. The clock's own pages come first, starting
 with its switch. **Command bar**, **Words** and **Notes** follow, and save what you change as you go.
-`setup` and `add` in the bar open the Words page, and `cal` opens the clock's calendar, also when the clock is off.
+`setup` in the bar opens the Command bar page, `add` a new word, and `cal` opens the clock's calendar, also when the clock is off.
 **General** has the switch to start SlickClock at sign-in.
 
 **Early days:** SlickClock has only been tried under Wine, where the taskbar clock cannot be seen. See [PLAN.md](PLAN.md).
@@ -29,10 +29,28 @@ with its switch. **Command bar**, **Words** and **Notes** follow, and save what 
 word being edited. The window itself is the clock's, and runs on the clock's thread, so that thread also runs while Settings is open with the clock off.
 
 Starting SlickClock again passes the line to the bar of the copy that is running:
-`slickclock.exe np C:\notes.txt`. The switches are kept in `%APPDATA%\SlickClock\slickclock.ini`.
+`slickclock.exe np C:\notes.txt`.
 
-Everything else is shared with ElevenClock-rs and Blurt. If one of them is running on its own, SlickClock
-leaves that part to it and says so.
+ElevenClock-rs can still run on its own, with the same settings. If it does, SlickClock leaves the clock to it and says so.
+
+## Your files
+
+Everything except the clock's settings is in `%APPDATA%\SlickClock`:
+
+| File | What |
+| --- | --- |
+| `settings.json` | The switches, the options of the command bar and notes, and where the bar is |
+| `words.json` | Your words |
+| `words-backup.qrs` | Your words before the last import, or before the first change since SlickClock started. You can import it. |
+| `notes.txt` | Your notes |
+| `history.txt` | What you typed in the bar |
+
+Change them in the program, not by hand. Words can be exported to and imported from `.qrs` word packs.
+A file that SlickClock cannot read is never overwritten.
+
+The first start of version 0.3 or later copies what Blurt and older versions had, from `%APPDATA%\Blurt` and
+`slickclock.ini`. The old files stay as they are, and are not used again. The clock keeps its settings in
+`%LOCALAPPDATA%\ElevenClock-rs`, also when it runs on its own.
 
 ## Build
 
@@ -46,4 +64,4 @@ From Linux:
 
 ElevenClock-rs is pinned to a commit in `Cargo.toml`.
 
-Blurt can still be built as a program of its own: add `-p blurt`. `cargo test --workspace` tests both.
+`cargo test --workspace` tests the command bar too.

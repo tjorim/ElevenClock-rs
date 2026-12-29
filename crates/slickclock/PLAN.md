@@ -3,14 +3,15 @@
 ## Rules
 
 - Fix and improve the clock in ElevenClock-rs and the bar in `crates/blurt`. SlickClock only joins them.
-- Both programs keep working on their own.
+- ElevenClock-rs keeps working on its own. The command bar is only part of SlickClock.
 
 ## 1. Safe to use every day
 
 - [ ] Try it on real Windows 11, with one and several screens
 - [x] Start at sign-in once, from the settings window
 - [x] Turn off the clock's update check, which looks for ElevenClock-rs releases
-- [ ] Decide whether settings, words and notes stay shared or move to SlickClock's own folder
+- [x] Settings, words and notes in SlickClock's own folder, as JSON and plain text. The clock's settings stay shared
+      with ElevenClock-rs.
 - [ ] Build on GitHub. The workflow is there; GitHub refuses to start it until the account's billing is fixed.
 
 ## 2. One program
@@ -35,7 +36,7 @@
 
 ### One look
 
-Blurt's own windows go, one round at a time. Blurt keeps them when it runs alone.
+Blurt's own windows go, one round at a time.
 
 - [x] Setup, new words and the word list are the Words page. `cal` opens the clock's calendar.
 - [x] The Words page has the list beside the selected word, as Blurt's own window does
@@ -64,7 +65,7 @@ Modelled on Worktime's. It comes after the settings window, because it shows the
 - [ ] The finish page offers to start SlickClock at sign-in, and shows where the tray icon is
 - [ ] Back on every page, and a fixed "Step 2 of 5"
 - [ ] "Maybe later" asks again at the next start. A start at sign-in never opens it.
-- [ ] It starts from the settings that ElevenClock-rs and Blurt already have
+- [ ] It starts from the settings that ElevenClock-rs and older versions already have
 - [ ] It replaces the clock's own welcome text, and can be opened again from the settings
 
 ## Before sharing it
