@@ -1,70 +1,513 @@
-//! SlickClock's page in the settings window, which is the clock's. This runs on the clock's thread, so what
-//! is on comes in through `SHOWN`, and what people click goes out as `News` for the main thread.
-use crate::app::{News, tell};
-use blurt::win as bar;
+//! SlickClock's part of the settings window, which is the clock's: the pages for the command bar, words and notes,
+//! and the switch on top of the Clock page.
+//!
+//! The pages run on the clock's thread and the rest of SlickClock on the main one, so both share `STATE`. Everything
+//! typed is saved a moment later, by a timer on the main thread that calls `flush`. No Windows call that can wait for
+//! another thread may be made while `STATE` is locked.
+use crate::words::{Draft, sorted};
+use blurt::{
+    complete::Sources,
+    config::{self, Config},
+    words::{Show, Word},
+};
 use clock_windows::{
-    container::{Change, Container, ContainerPage, Row},
+    container::{Change, Container, ContainerPage, Row, Setting},
     settings_window::scene::Icon,
+    theme::Rgb,
 };
 use std::{
-    sync::Mutex,
-    time::{Duration, Instant},
+    collections::BTreeMap,
+    io,
+    sync::{Mutex, MutexGuard},
+    time::{Duration, Instant, SystemTime},
 };
 
-const CLOCK: u16 = 1;
-const BAR: u16 = 2;
-const NOTES: u16 = 3;
-const STAY: u16 = 4;
-const WORDS: u16 = 5;
+// Text rows. Their numbers are below `TEXT_ROWS`, the others above it.
+const BAR_KEY: u16 = 0;
+const IDLE: u16 = 1;
+const ENDINGS: u16 = 2;
+const JOT_KEY: u16 = 3;
+const NAME: u16 = 4;
+const TARGET: u16 = 5;
+const PARAMS: u16 = 6;
+const DIR: u16 = 7;
+const NOTE: u16 = 8;
+
+const CLOCK: u16 = 100;
+const BAR: u16 = 101;
+const STAY: u16 = 102;
+const TOP: u16 = 103;
+const LOCKED: u16 = 104;
+const POINTER: u16 = 105;
+const FONT: u16 = 106;
+const SIZE: u16 = 107;
+const OPACITY: u16 = 108;
+const IDLE_OPACITY: u16 = 109;
+const BACKGROUND: u16 = 110;
+const TEXT: u16 = 111;
+const ACCENT: u16 = 112;
+const HISTORY: u16 = 113;
+const WORDS: u16 = 114;
+const COMMANDS: u16 = 115;
+const FILES: u16 = 116;
+const JOT: u16 = 117;
+const OPEN_JOT: u16 = 118;
+const WORD: u16 = 119;
+const WINDOW: u16 = 120;
+const ADMIN: u16 = 121;
+const DELETE: u16 = 122;
+const TRY: u16 = 123;
+const LIST: u16 = 124;
+const IMPORT: u16 = 125;
+const EXPORT: u16 = 126;
+
+/// What a click asks of the main thread.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ask {
+    Clock(bool),
+    Bar(bool),
+    /// Call `flush` once nothing has been typed for a moment.
+    SaveSoon,
+    /// Give this line to the bar.
+    Line(String),
+    /// Ask whether the word with this name may go, and then call `delete`.
+    Delete(String),
+}
 
 /// What the first two switches show.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Shown {
     pub clock: bool,
     pub bar: bool,
 }
-static SHOWN: Mutex<Shown> = Mutex::new(Shown { clock: false, bar: false });
 
-pub fn show(what: Shown) {
-    *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = what;
-}
-fn shown() -> Shown {
-    *SHOWN.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The options of the command bar that have a switch here.
-#[derive(Clone, Copy)]
-struct Options {
-    notes: bool,
-    stay: bool,
-}
-
-pub struct Pages {
-    host: usize,
-    options: Options,
-    /// When `options` was last read. People can also edit the file by hand while the window is open.
+#[derive(Default)]
+struct State {
+    on: Shown,
+    options: Config,
+    /// Options as typed or chosen, until the file says the same.
+    typed: BTreeMap<&'static str, String>,
+    words: Vec<Word>,
+    /// When the words file was last written, as of the last time it was read.
+    stamp: Option<SystemTime>,
+    draft: Draft,
+    /// Why the last change could not be saved.
+    trouble: String,
     read: Option<Instant>,
+    fonts: Vec<String>,
 }
 
-impl Pages {
-    pub fn new(host: usize) -> Self {
-        Self { host, options: Options { notes: true, stay: true }, read: None }
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut state: MutexGuard<'_, Option<State>> = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    f(state.get_or_insert_default())
+}
+
+/// The main thread says what is on.
+pub fn show(on: Shown) {
+    with(|s| s.on = on);
+}
+
+/// Save what was typed. False if that failed; the pages then say why.
+pub fn flush() -> bool {
+    with(State::flush)
+}
+
+/// Remove the word on the Words page.
+pub fn delete() {
+    with(|s| {
+        let result = match s.draft.old() {
+            Some(old) => files::change_word(Some(old), None),
+            None => return,
+        };
+        match result {
+            // Not there any more, which is what was asked for.
+            Err(e) if e.kind() != io::ErrorKind::NotFound => s.trouble = format!("The word could not be removed. {e}"),
+            _ => s.draft = Draft::default(),
+        }
+        s.read = None;
+    });
+}
+
+impl State {
+    /// Files can also be changed by the bar, or by hand. The window asks after every message, so not every time.
+    fn refresh(&mut self) {
+        if self.read.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.read = Some(Instant::now());
+        // Files that cannot be read now keep what was shown.
+        if let Ok(options) = files::options() {
+            for (key, value) in values(&options) {
+                // Someone else changed it, so what was typed here is out of date.
+                let before = values(&self.options).into_iter().find(|v| v.0 == key);
+                if before.is_some_and(|v| v.1 != value) && self.typed.get(key).is_some_and(|t| t.trim() != value) {
+                    self.typed.remove(key);
+                }
+            }
+            self.options = options;
+        }
+        let stamp = files::words_stamp();
+        if (stamp.is_none() || stamp != self.stamp || self.words.is_empty())
+            && let Ok(words) = files::read_words()
+        {
+            self.stamp = stamp;
+            self.words = words;
+            self.draft.check(&self.words);
+        }
+        if self.fonts.is_empty() {
+            self.fonts = files::fonts();
+        }
     }
 
-    fn options(&mut self) -> Options {
-        // The window asks after every message.
-        if self.read.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
-            self.read = Some(Instant::now());
-            // A file that cannot be read now keeps what was shown.
-            if let Ok(c) = bar::options() {
-                self.options = Options { notes: c.jot, stay: !c.auto_hide };
+    fn flush(&mut self) -> bool {
+        let mut trouble = String::new();
+        for (key, now) in values(&self.options) {
+            let Some(typed) = self.typed.get(key).map(|t| t.trim()) else { continue };
+            if typed != now && valid(key, typed) {
+                if let Err(e) = files::set_option(key, typed) {
+                    trouble = format!("The options could not be saved. {e}");
+                }
+                self.read = None;
             }
         }
-        self.options
+        if let Some(new) = self.draft.change() {
+            let mut result = files::change_word(self.draft.old(), Some(new.clone()));
+            if result.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                // Changed elsewhere meanwhile: keep both.
+                result = files::change_word(None, Some(new.clone()));
+            }
+            match result {
+                Ok(()) => self.draft.saved(new),
+                Err(e) => trouble = format!("The word could not be saved. {e}"),
+            }
+            self.read = None;
+        }
+        self.trouble = trouble;
+        self.trouble.is_empty()
+    }
+
+    /// The options with what was typed over them, as far as it makes sense.
+    fn wanted(&self) -> Config {
+        let mut text: String = values(&self.options).into_iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        for (key, typed) in self.typed.iter().filter(|(k, t)| valid(k, t.trim())) {
+            text += &format!("{key}={}\n", typed.trim());
+        }
+        Config::parse(&text)
+    }
+
+    /// The text of a field: as typed, or else as in the file.
+    fn text(&self, key: &str, value: &str) -> String {
+        self.typed.get(key).map_or(value, String::as_str).to_owned()
+    }
+
+    fn pages(&self) -> Vec<ContainerPage> {
+        let page = |title: &str, mut rows: Vec<Row>| {
+            if !self.trouble.is_empty() {
+                rows.insert(0, Row::Heading(self.trouble.clone()));
+            }
+            ContainerPage { title: title.into(), icon: Icon::Program, rows }
+        };
+        vec![page("Command bar", self.bar_page()), page("Words", self.words_page()), page("Notes", self.notes_page())]
+    }
+
+    fn bar_page(&self) -> Vec<Row> {
+        let o = self.wanted();
+        let percent = |id, title: &str, now: u8| {
+            let mut all: Vec<u8> = (20..=100).step_by(10).collect();
+            choice(set(id, title, "", None), with_current(&mut all, now), &now, |p| format!("{p}%"))
+        };
+        let mut fonts = self.fonts.clone();
+        let mut sizes: Vec<i32> = (8..=16).chain([18, 20, 22, 24, 28, 32, 36, 48, 72]).collect();
+        vec![
+            switch(
+                set(BAR, "Command bar", "Type a word and press Enter to open a program, file or web page.", Some('b')),
+                self.on.bar,
+            ),
+            self.hotkey(BAR_KEY, "Hotkey", "Such as Win+Q, Alt+Space or F12.", "hotkey", &o.hotkey, true),
+            Row::Heading("Between commands".into()),
+            switch(set(STAY, "Show the time and CPU", "When off, the bar is hidden until you press its hotkey.", Some('s')), !o.auto_hide),
+            text(
+                set(IDLE, "What it shows", "{time} {time12} {seconds} {date} {isodate} {week} {dayofyear} {days:MM/DD} {cpu} {mem} {battery} {host} {user}", Some('w')),
+                self.text("idle", &o.idle),
+                true,
+            ),
+            Row::Heading("Place".into()),
+            switch(set(TOP, "Stay on top", "Above other windows.", Some('t')), o.stay_on_top),
+            switch(set(LOCKED, "Keep its place and width", "The mouse cannot move or stretch it.", Some('k')), o.locked),
+            switch(set(POINTER, "Open at the pointer", "The hotkey brings the bar to the mouse pointer.", Some('p')), o.chase_cursor),
+            Row::Heading("Looks".into()),
+            choice(set(FONT, "Font", "", Some('f')), with_current(&mut fonts, o.font.clone()), &o.font, String::clone),
+            choice(set(SIZE, "Size", "", Some('z')), with_current(&mut sizes, o.font_size), &o.font_size, i32::to_string),
+            color(set(BACKGROUND, "Background color", "", Some('g')), o.background),
+            color(set(TEXT, "Text color", "", Some('e')), o.text),
+            color(set(ACCENT, "Stripe color", "", None), o.accent),
+            percent(OPACITY, "Opacity while typing", o.opacity),
+            percent(IDLE_OPACITY, "Opacity between commands", o.idle_opacity),
+            Row::Heading("Suggest while typing".into()),
+            switch(set(HISTORY, "What you typed before", "", Some('y')), o.suggest.history),
+            switch(set(WORDS, "Your words", "", Some('u')), o.suggest.words),
+            switch(set(COMMANDS, "The bar's own commands", "", Some('m')), o.suggest.commands),
+            switch(set(FILES, "Files and folders", "", Some('d')), o.suggest.files),
+            text(
+                set(ENDINGS, "Web addresses", "Typing something with one of these endings opens your browser.", None),
+                self.text("web_extensions", &o.web_extensions.join(",")),
+                true,
+            ),
+        ]
+    }
+
+    fn words_page(&self) -> Vec<Row> {
+        let w = &self.draft.now;
+        let order = sorted(&self.words);
+        let at = self.draft.old().and_then(|old| order.iter().position(|i| self.words[*i] == *old));
+        let mut names = vec!["New word".to_owned()];
+        names.extend(order.iter().map(|i| self.words[*i].name.clone()));
+        let saved = self.draft.old().is_some();
+        let problem = self.draft.problem();
+        let unfinished = w.target.trim().is_empty();
+        let field = |id, title: &str, hint: &str, key, now: &str| text(set(id, title, hint, key), now.into(), true);
+        vec![
+            Row::Choice {
+                of: set(WORD, "Word", "Changes are saved as you type.", Some('w')),
+                choices: names,
+                selected: Some(at.map_or(0, |at| at + 1)),
+            },
+            Row::Text {
+                of: set(NAME, "Name", "What you type in the bar. Put commas between several names.", Some('n')),
+                text: w.name.clone(),
+                wide: true,
+                message: if unfinished { String::new() } else { problem.clone() },
+            },
+            Row::Text {
+                of: set(TARGET, "Opens", "A program, file, folder or web address, or a @macro@.", Some('o')),
+                text: w.target.clone(),
+                wide: true,
+                // Not below the name, where it would push this field away just before it is clicked.
+                message: if unfinished { problem } else { String::new() },
+            },
+            field(PARAMS, "Parameters", "$W$ and $I$ ask for input. $W$ suits web addresses.", Some('p'), &w.params),
+            field(DIR, "Start in folder", "", Some('f'), &w.dir),
+            field(NOTE, "Notes", "Shown when the word asks for input.", Some('s'), &w.notes),
+            choice(set(WINDOW, "Window", "", Some('d')), &[Show::Normal, Show::Minimized, Show::Maximized], &w.show, |s| format!("{s:?}")),
+            switch(set(ADMIN, "Run as administrator", "", Some('u')), w.admin),
+            Row::Buttons(vec![
+                Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('t')) },
+                Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
+            ]),
+            Row::Heading("All words".into()),
+            Row::Button {
+                of: Setting { enabled: self.on.bar, ..set(LIST, "Word list", "All words in one window, for when there are many.", Some('h')) },
+                label: "Show\u{2026}".into(),
+            },
+            Row::Buttons(vec![
+                Setting { enabled: self.on.bar, ..set(IMPORT, "Import\u{2026}", "", Some('i')) },
+                Setting { enabled: self.on.bar, ..set(EXPORT, "Export\u{2026}", "", Some('e')) },
+            ]),
+        ]
+    }
+
+    fn notes_page(&self) -> Vec<Row> {
+        let o = self.wanted();
+        let bar = self.on.bar;
+        let hint = if bar {
+            "Jot, a notepad that saves as you type. Turning it off keeps your notes."
+        } else {
+            "Jot, a notepad that saves as you type. It needs the command bar, which is off."
+        };
+        vec![
+            switch(Setting { enabled: bar, ..set(JOT, "Notes", hint, Some('n')) }, o.jot),
+            self.hotkey(JOT_KEY, "Hotkey", "Such as Win+J or Ctrl+Alt+N.", "jot_hotkey", &o.jot_hotkey, bar && o.jot),
+            Row::Button {
+                of: Setting { enabled: bar && o.jot, ..set(OPEN_JOT, "Your notes", "", Some('o')) },
+                label: "Open\u{2026}".into(),
+            },
+        ]
+    }
+
+    fn hotkey(&self, id: u16, title: &str, hint: &str, key: &'static str, value: &str, enabled: bool) -> Row {
+        let text = self.text(key, value);
+        let message = if valid(key, text.trim()) {
+            String::new()
+        } else {
+            "Not saved yet. Use a function key, or a letter, digit or other key with Win, Ctrl or Alt.".into()
+        };
+        Row::Text { of: Setting { enabled, ..set(id, title, hint, Some('h')) }, text, wide: false, message }
+    }
+
+    fn changed(&mut self, change: Change) -> Option<Ask> {
+        // What was typed belongs to the word that was on the page then.
+        if !matches!(change, Change::Text { .. }) {
+            self.flush();
+        }
+        let o = self.wanted();
+        let flag = |on: bool| if on { "1" } else { "0" }.to_owned();
+        let option = match change {
+            Change::Switch { id: CLOCK, on } => {
+                // Show it at once. The main thread corrects it if it turns out otherwise.
+                self.on.clock = on;
+                return Some(Ask::Clock(on));
+            }
+            Change::Switch { id: BAR, on } => {
+                self.on.bar = on;
+                return Some(Ask::Bar(on));
+            }
+            Change::Switch { id: ADMIN, on } => {
+                self.draft.now.admin = on;
+                return Some(Ask::SaveSoon);
+            }
+            Change::Switch { id, on } => match id {
+                STAY => ("auto_hide", flag(!on)),
+                TOP => ("stay_on_top", flag(on)),
+                LOCKED => ("locked", flag(on)),
+                POINTER => ("chase_cursor", flag(on)),
+                JOT => ("jot", flag(on)),
+                HISTORY => ("suggest", sources(Sources { history: on, ..o.suggest })),
+                WORDS => ("suggest", sources(Sources { words: on, ..o.suggest })),
+                COMMANDS => ("suggest", sources(Sources { commands: on, ..o.suggest })),
+                FILES => ("suggest", sources(Sources { files: on, ..o.suggest })),
+                _ => return None,
+            },
+            Change::Choice { id: WORD, index } => {
+                let word = index.checked_sub(1).and_then(|at| sorted(&self.words).get(at).map(|i| self.words[*i].clone()));
+                self.draft = word.map_or_else(Draft::default, Draft::of);
+                return None;
+            }
+            Change::Choice { id: WINDOW, index } => {
+                self.draft.now.show = [Show::Normal, Show::Minimized, Show::Maximized].get(index).copied()?;
+                return Some(Ask::SaveSoon);
+            }
+            Change::Choice { id, index } => {
+                // The entries are what the option holds, a percentage without its sign.
+                let choices = self.bar_page().into_iter().find_map(|row| match row {
+                    Row::Choice { of, choices, .. } if of.id == id => Some(choices),
+                    _ => None,
+                })?;
+                let value = choices.get(index)?.trim_end_matches('%').to_owned();
+                match id {
+                    FONT => ("font", value),
+                    SIZE => ("font_size", value),
+                    OPACITY => ("opacity", value),
+                    IDLE_OPACITY => ("idle_opacity", value),
+                    _ => return None,
+                }
+            }
+            Change::Color { id, color: c } => {
+                let value = format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b);
+                match id {
+                    BACKGROUND => ("background", value),
+                    TEXT => ("text", value),
+                    ACCENT => ("accent", value),
+                    _ => return None,
+                }
+            }
+            Change::Text { id, text } => match id {
+                BAR_KEY => ("hotkey", text),
+                JOT_KEY => ("jot_hotkey", text),
+                IDLE => ("idle", text),
+                ENDINGS => ("web_extensions", text),
+                _ => {
+                    let w = &mut self.draft.now;
+                    *match id {
+                        NAME => &mut w.name,
+                        TARGET => &mut w.target,
+                        PARAMS => &mut w.params,
+                        DIR => &mut w.dir,
+                        NOTE => &mut w.notes,
+                        _ => return None,
+                    } = text;
+                    return Some(Ask::SaveSoon);
+                }
+            },
+            Change::Press { id } => {
+                let name = self.draft.old().and_then(|w| w.aliases().next().map(str::to_owned));
+                return Some(match id {
+                    TRY => Ask::Line(name?),
+                    DELETE => Ask::Delete(name?),
+                    OPEN_JOT => Ask::Line("jot".into()),
+                    LIST => Ask::Line("setup".into()),
+                    IMPORT => Ask::Line("import".into()),
+                    EXPORT => Ask::Line("export".into()),
+                    _ => return None,
+                });
+            }
+        };
+        self.typed.insert(option.0, option.1);
+        Some(Ask::SaveSoon)
     }
 }
 
-impl Container for Pages {
+/// Every option with a row here, as the file has it.
+fn values(o: &Config) -> Vec<(&'static str, String)> {
+    let flag = |on: bool| if on { "1" } else { "0" }.to_owned();
+    let color = |c: u32| format!("#{c:06X}");
+    vec![
+        ("hotkey", o.hotkey.clone()),
+        ("jot", flag(o.jot)),
+        ("jot_hotkey", o.jot_hotkey.clone()),
+        ("font", o.font.clone()),
+        ("font_size", o.font_size.to_string()),
+        ("background", color(o.background)),
+        ("text", color(o.text)),
+        ("accent", color(o.accent)),
+        ("opacity", o.opacity.to_string()),
+        ("idle_opacity", o.idle_opacity.to_string()),
+        ("idle", o.idle.clone()),
+        ("auto_hide", flag(o.auto_hide)),
+        ("stay_on_top", flag(o.stay_on_top)),
+        ("locked", flag(o.locked)),
+        ("chase_cursor", flag(o.chase_cursor)),
+        ("suggest", sources(o.suggest)),
+        ("web_extensions", o.web_extensions.join(",")),
+    ]
+}
+
+/// Whether the option can be saved like this.
+fn valid(key: &str, value: &str) -> bool {
+    !key.ends_with("hotkey") || config::hotkey(value).is_some()
+}
+
+fn sources(s: Sources) -> String {
+    let all = [(s.history, "history"), (s.words, "words"), (s.commands, "commands"), (s.files, "files")];
+    all.iter().filter(|s| s.0).map(|s| s.1).collect::<Vec<_>>().join(", ")
+}
+
+// ---- rows ----
+
+fn set(id: u16, title: &str, hint: &str, key: Option<char>) -> Setting {
+    Setting { id, title: title.into(), hint: hint.into(), key, enabled: true }
+}
+fn switch(of: Setting, on: bool) -> Row {
+    Row::Switch { of, on }
+}
+fn text(of: Setting, text: String, wide: bool) -> Row {
+    Row::Text { of, text, wide, message: String::new() }
+}
+fn color(of: Setting, c: u32) -> Row {
+    let [_, r, g, b] = c.to_be_bytes();
+    Row::Color { of, color: Rgb::new(r, g, b) }
+}
+fn choice<T: PartialEq>(of: Setting, all: &[T], now: &T, name: impl Fn(&T) -> String) -> Row {
+    Row::Choice { of, choices: all.iter().map(name).collect(), selected: all.iter().position(|x| x == now) }
+}
+/// The file can hold a value that is not one of the usual ones.
+fn with_current<T: Ord>(all: &mut Vec<T>, now: T) -> &[T] {
+    if !all.contains(&now) {
+        all.push(now);
+        all.sort();
+    }
+    all
+}
+
+// ---- the window's side ----
+
+pub struct Pages<F> {
+    /// Hands a question to the main thread.
+    pub ask: F,
+}
+
+impl<F: Fn(Ask)> Container for Pages<F> {
     fn name(&self) -> String {
         "SlickClock".into()
     }
@@ -74,67 +517,223 @@ impl Container for Pages {
     }
 
     fn pages(&mut self) -> Vec<ContainerPage> {
-        let (on, options) = (shown(), self.options());
-        let switch = |id, title: &str, hint: &str, key, on, enabled| Row::Switch {
-            id,
-            title: title.into(),
-            hint: hint.into(),
-            key,
-            on,
-            enabled,
-        };
-        let rows = vec![
-            Row::Heading("Features".into()),
-            switch(CLOCK, "Taskbar clock", "Takes the place of the Windows clock. The pages below set it up.", 't', on.clock, true),
-            switch(BAR, "Command bar", "Type a word and press Enter to open a program, file or web page.", 'b', on.bar, true),
-            Row::Heading("Command bar".into()),
-            switch(NOTES, "Notes", "Jot, a notepad that saves as you type. Turning it off keeps your notes.", 'n', options.notes, on.bar),
-            switch(
-                STAY,
-                "Show the time and CPU between commands",
-                "When off, the bar is hidden until you press its hotkey.",
-                's',
-                options.stay,
-                on.bar,
-            ),
-            Row::Button {
-                id: WORDS,
-                title: "Words and options".into(),
-                hint: "The words you can type, and the file with the bar's other options.".into(),
-                label: "Open\u{2026}".into(),
-                key: 'o',
-                enabled: on.bar,
-            },
-        ];
-        vec![ContainerPage { title: "SlickClock".into(), icon: Icon::Program, rows }]
+        with(|s| {
+            s.refresh();
+            s.pages()
+        })
     }
 
-    fn changed(&mut self, _page: usize, change: Change) {
-        // Show the new state at once. The main thread corrects it if it turns out otherwise.
-        let mut now = shown();
-        let news = match change {
-            Change::Switch { id: CLOCK, on } => {
-                now.clock = on;
-                News::Clock(on)
+    fn clock_switch(&mut self) -> Option<Row> {
+        Some(switch(set(CLOCK, "Taskbar clock", "When off, the Windows clock is back.", None), with(|s| s.on.clock)))
+    }
+
+    fn changed(&mut self, change: Change) {
+        if let Some(ask) = with(|s| s.changed(change)) {
+            (self.ask)(ask);
+        }
+    }
+}
+
+/// Blurt's files.
+#[cfg(all(windows, not(test)))]
+mod files {
+    use super::*;
+    pub use blurt::win::{change_word, options, read_words, set_option};
+
+    pub fn words_stamp() -> Option<SystemTime> {
+        std::fs::metadata(blurt::win::words_file()).and_then(|m| m.modified()).ok()
+    }
+    pub fn fonts() -> Vec<String> {
+        clock_windows::render::font_families()
+    }
+}
+
+/// Files that only exist while a test runs, one set for each thread.
+#[cfg(any(not(windows), test))]
+mod files {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub static INI: RefCell<String> = RefCell::default();
+        pub static LIST: RefCell<Vec<Word>> = RefCell::default();
+        pub static BROKEN: RefCell<bool> = RefCell::default();
+    }
+    fn write() -> io::Result<()> {
+        if BROKEN.with_borrow(|b| *b) { Err(io::Error::other("Disk full.")) } else { Ok(()) }
+    }
+    pub fn options() -> io::Result<Config> {
+        Ok(Config::parse(&INI.with_borrow(String::clone)))
+    }
+    pub fn set_option(key: &str, value: &str) -> io::Result<()> {
+        write()?;
+        INI.with_borrow_mut(|t| *t = config::set(t, key, value));
+        Ok(())
+    }
+    pub fn read_words() -> io::Result<Vec<Word>> {
+        Ok(LIST.with_borrow(Vec::clone))
+    }
+    pub fn change_word(old: Option<&Word>, new: Option<Word>) -> io::Result<()> {
+        write()?;
+        let list = blurt::words::change(read_words()?, old, new).ok_or(io::ErrorKind::NotFound)?;
+        LIST.set(list);
+        Ok(())
+    }
+    pub fn words_stamp() -> Option<SystemTime> {
+        None
+    }
+    pub fn fonts() -> Vec<String> {
+        vec!["Arial".into(), "Segoe UI".into()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use files::{BROKEN, INI, LIST as FILE};
+
+    fn state(ini: &str, words: &str) -> State {
+        INI.set(ini.into());
+        FILE.set(blurt::words::parse(words));
+        BROKEN.set(false);
+        let mut s = State { on: Shown { clock: true, bar: true }, ..State::default() };
+        s.refresh();
+        s
+    }
+    fn again(s: &mut State) {
+        s.read = None;
+        s.refresh();
+    }
+    fn typed(s: &mut State, id: u16, text: &str) {
+        assert_eq!(s.changed(Change::Text { id, text: text.into() }), Some(Ask::SaveSoon));
+    }
+    fn find(s: &State, id: u16) -> Row {
+        let all = s.pages().into_iter().flat_map(|p| p.rows);
+        all.into_iter().find(|r| r.settings().iter().any(|of| of.id == id)).unwrap()
+    }
+    fn field(s: &State, id: u16) -> (String, String) {
+        match find(s, id) {
+            Row::Text { text, message, .. } => (text, message),
+            other => panic!("{other:?}"),
+        }
+    }
+    const TWO: &str = "[np]\nFilename=notepad.exe\n[calc]\nFilename=calc.exe";
+
+    #[test]
+    fn rows_have_their_own_numbers_and_letters() {
+        let mut ids = vec![CLOCK];
+        for page in state("", TWO).pages() {
+            // The window's own: Reset, Cancel, Apply and Exit.
+            let mut keys = vec!['r', 'c', 'a', 'x'];
+            for row in &page.rows {
+                for of in row.settings() {
+                    assert!(!ids.contains(&of.id), "{}", of.id);
+                    ids.push(of.id);
+                    assert_eq!(of.id < clock_windows::container::TEXT_ROWS, matches!(row, Row::Text { .. }));
+                    let Some(key) = of.key else { continue };
+                    assert!(!keys.contains(&key), "{}: {key} twice", page.title);
+                    keys.push(key);
+                    let shown = if let Row::Button { label, .. } = row { label } else { &of.title };
+                    assert!(shown.to_lowercase().contains(key), "{key} in {shown}");
+                }
             }
-            Change::Switch { id: BAR, on } => {
-                now.bar = on;
-                News::Bar(on)
+        }
+    }
+
+    #[test]
+    fn options_are_saved_when_typing_stops() {
+        let mut s = state("; mine\nhotkey=Win+Q\nfont=Odd One\n", "");
+        typed(&mut s, BAR_KEY, "Alt+");
+        // Not a hotkey yet: say so, keep the text, save nothing.
+        assert!(s.flush());
+        assert_eq!(field(&s, BAR_KEY).0, "Alt+");
+        assert!(!field(&s, BAR_KEY).1.is_empty());
+        assert_eq!(files::options().unwrap().hotkey, "Win+Q");
+        typed(&mut s, BAR_KEY, "Alt+K ");
+        assert!(s.flush());
+        assert_eq!(files::options().unwrap().hotkey, "Alt+K");
+        again(&mut s);
+        // The space stays in the field while it is there.
+        assert_eq!(field(&s, BAR_KEY), ("Alt+K ".into(), String::new()));
+        assert!(INI.with_borrow(|t| t.starts_with("; mine\n")));
+        // By hand, meanwhile.
+        INI.with_borrow_mut(|t| *t = config::set(t, "hotkey", "F12"));
+        again(&mut s);
+        assert_eq!(field(&s, BAR_KEY).0, "F12");
+    }
+
+    #[test]
+    fn every_switch_choice_and_color_reaches_the_file_and_shows_at_once() {
+        let mut s = state("font=Odd One\nopacity=55\n", "");
+        let before = files::options().unwrap();
+        for page in s.pages() {
+            for row in page.rows {
+                let change = match &row {
+                    Row::Switch { of, on } if ![BAR, ADMIN].contains(&of.id) => Change::Switch { id: of.id, on: !on },
+                    Row::Choice { of, selected, .. } if ![WORD, WINDOW].contains(&of.id) => {
+                        assert!(selected.is_some(), "{}", of.title);
+                        Change::Choice { id: of.id, index: usize::from(*selected == Some(0)) }
+                    }
+                    Row::Color { of, .. } => Change::Color { id: of.id, color: Rgb::new(1, 2, 3) },
+                    _ => continue,
+                };
+                let id = row.settings()[0].id;
+                let was = files::options().unwrap();
+                assert_eq!(s.changed(change), Some(Ask::SaveSoon));
+                assert_ne!(find(&s, id), row, "{id} shows at once");
+                assert!(s.flush());
+                assert_ne!(files::options().unwrap(), was, "{id} is saved");
+                again(&mut s);
+                assert_ne!(find(&s, id), row, "{id} after reading it back");
             }
-            Change::Switch { id: NOTES, on } => {
-                self.options.notes = on;
-                News::Option("jot", on)
-            }
-            Change::Switch { id: STAY, on } => {
-                self.options.stay = on;
-                News::Option("auto_hide", !on)
-            }
-            Change::Press { id: WORDS } => News::Launched("setup".into()),
-            _ => return,
-        };
-        show(now);
-        // Give the main thread time to write the file before it is read again.
-        self.read = Some(Instant::now());
-        tell(self.host, news);
+        }
+        let after = files::options().unwrap();
+        assert!(after.auto_hide && !after.jot && after.background == 0x010203);
+        assert_eq!((after.hotkey, after.idle), (before.hotkey, before.idle));
+    }
+
+    #[test]
+    fn a_word_is_picked_changed_added_and_removed() {
+        let mut s = state("", TWO);
+        let names = || FILE.with_borrow(|w| w.iter().map(|w| format!("{}={}", w.name, w.target)).collect::<Vec<_>>().join(" "));
+        assert_eq!(s.changed(Change::Choice { id: WORD, index: 2 }), None);
+        assert_eq!(field(&s, TARGET).0, "notepad.exe");
+        typed(&mut s, NAME, "np,pad");
+        // Picking another word saves this one first.
+        s.changed(Change::Choice { id: WORD, index: 0 });
+        assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe");
+        again(&mut s);
+        assert_eq!(field(&s, NAME), (String::new(), String::new()));
+        typed(&mut s, NAME, "w");
+        assert!(s.flush() && !field(&s, TARGET).1.is_empty() && field(&s, NAME).1.is_empty());
+        typed(&mut s, TARGET, "wordpad");
+        assert_eq!(field(&s, TARGET).1, "");
+        assert!(s.flush());
+        again(&mut s);
+        assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe w=wordpad");
+        assert!(matches!(find(&s, WORD), Row::Choice { selected: Some(3), .. }));
+        assert_eq!(s.changed(Change::Press { id: TRY }), Some(Ask::Line("w".into())));
+        assert_eq!(s.changed(Change::Press { id: DELETE }), Some(Ask::Delete("w".into())));
+        // Changed elsewhere while it is being changed here: neither is lost.
+        FILE.with_borrow_mut(|w| w[2].notes = "theirs".into());
+        typed(&mut s, TARGET, "write");
+        assert!(s.flush());
+        assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe w=wordpad w=write");
+    }
+
+    #[test]
+    fn a_failure_is_shown_and_tried_again() {
+        let mut s = state("", TWO);
+        BROKEN.set(true);
+        s.changed(Change::Choice { id: WORD, index: 1 });
+        typed(&mut s, NAME, "sum");
+        s.changed(Change::Switch { id: TOP, on: false });
+        assert!(!s.flush());
+        assert!(matches!(&s.pages()[1].rows[0], Row::Heading(t) if t.contains("Disk full")));
+        BROKEN.set(false);
+        assert!(s.flush());
+        assert!(!files::options().unwrap().stay_on_top);
+        assert!(FILE.with_borrow(|w| w.iter().any(|w| w.name == "sum")));
+        assert!(!matches!(&s.pages()[1].rows[0], Row::Heading(_)));
     }
 }

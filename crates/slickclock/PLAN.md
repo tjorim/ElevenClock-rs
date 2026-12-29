@@ -28,7 +28,7 @@
 
 - [ ] Blurt uses `clock-core` for dates, week numbers and time zones
 - [x] One settings window, with all the switches: clock, bar, notes, and the bar's own clock
-- [ ] Words, notes and bar options as pages in it
+- [x] Words, notes and bar options as pages in it
 - [x] "When you click the clock" keeps ElevenClock-rs's full list: Windows calendar (the default), the clock's own
       calendar with its layout, or a program or document. The wizard only has a switch for the calendar.
 

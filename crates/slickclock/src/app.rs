@@ -3,7 +3,7 @@
 use crate::{
     icon,
     model::{Do, End, Feature, Model, Switches},
-    settings::{self, Pages, Shown},
+    settings::{self, Ask, Pages, Shown},
 };
 use blurt::win::{self as bar, BAR_CLASS};
 use clock_windows::{
@@ -39,6 +39,9 @@ const TRAY: u32 = WM_APP + 1;
 const NEWS: u32 = WM_APP + 2;
 const RETRY: usize = 1;
 const RETRY_MS: u32 = 100;
+const SAVE: usize = 3;
+/// How long typing in the settings has to stop before it is saved.
+const SAVE_MS: u32 = 700;
 const SETTLE: usize = 2;
 /// How long the command bar usually needs to close. After that it is probably asking something.
 const SETTLE_MS: u32 = 600;
@@ -47,15 +50,12 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 /// Marks a WM_COPYDATA message as the command line of another copy.
 const LINE: usize = 0x534C_434B;
 
-pub enum News {
+enum News {
     Ended(Feature, End),
     /// Another copy was started with this line, which may be empty.
     Launched(String),
-    /// Switches in the settings window.
-    Clock(bool),
-    Bar(bool),
-    /// An option in the command bar's file.
-    Option(&'static str, bool),
+    /// Something in the settings window.
+    Asked(Ask),
 }
 
 /// News from the features' threads, and from other copies that must not be kept waiting.
@@ -251,7 +251,7 @@ fn run_clock(host: usize, on: bool) -> End {
     };
     // Start quietly: opening the settings every time would be in the way.
     let launch = LaunchMode::Startup;
-    let options = RunOptions { tray_icon: false, clock: on, container: Some(Box::new(Pages::new(host))) };
+    let options = RunOptions { tray_icon: false, clock: on, container: Some(Box::new(Pages { ask: move |ask| tell(host, News::Asked(ask)) })) };
     let exit = match LocalPreferencesStore::new() {
         Ok(store) => clock::run_with(PreferenceSession::open(store), launch, &guard, options),
         Err(_) => clock::run_with(PreferenceSession::open(UnavailableStore), launch, &guard, options),
@@ -292,7 +292,7 @@ fn taken(f: Feature) -> String {
     }
 }
 
-pub fn tell(host: usize, news: News) {
+fn tell(host: usize, news: News) {
     INBOX.lock().unwrap_or_else(|e| e.into_inner()).push(news);
     // SAFETY: posting is allowed from any thread, and a window that is gone only makes it fail.
     unsafe {
@@ -392,6 +392,24 @@ fn open(line: String) {
     }
 }
 
+fn asked(ask: Ask) {
+    match ask {
+        Ask::Clock(on) => switch(Feature::Clock, on),
+        Ask::Bar(on) => switch(Feature::Bar, on),
+        // SAFETY: a timer on our own window, which starts again with every letter.
+        Ask::SaveSoon => unsafe {
+            SetTimer(HOST.get(), SAVE, SAVE_MS, None);
+        },
+        Ask::Line(line) => open(line),
+        Ask::Delete(name) => {
+            if confirm(&format!("Delete the word \"{name}\"?")) {
+                settings::delete();
+                publish(false);
+            }
+        }
+    }
+}
+
 /// Turn a feature on or off, unless it is already that way.
 fn switch(f: Feature, on: bool) {
     if MODEL.with_borrow(|m| m.is_on(f)) != on {
@@ -488,13 +506,7 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                 match n {
                     News::Ended(f, how) => act(MODEL.with_borrow_mut(|m| m.ended(f, how))),
                     News::Launched(line) => open(line),
-                    News::Clock(on) => switch(Feature::Clock, on),
-                    News::Bar(on) => switch(Feature::Bar, on),
-                    News::Option(key, on) => {
-                        if let Err(e) = bar::set_option(key, if on { "1" } else { "0" }) {
-                            show(&format!("SlickClock could not save this choice.\n{e}"));
-                        }
-                    }
+                    News::Asked(ask) => asked(ask),
                 }
             }
         }
@@ -521,8 +533,18 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_TIMER if w == RETRY => deliver(),
         WM_TIMER if w == SETTLE => publish(true),
+        WM_TIMER if w == SAVE => {
+            // SAFETY: a timer on our own window.
+            unsafe { KillTimer(h, SAVE) };
+            settings::flush();
+            publish(false);
+        }
+        WM_ENDSESSION if w != 0 => {
+            settings::flush();
+        }
         WM_CLOSE => act(MODEL.with_borrow_mut(Model::quit)),
         WM_DESTROY => {
+            settings::flush();
             tray(false);
             // SAFETY: ends this thread's own message loop.
             unsafe { PostQuitMessage(0) }
@@ -564,4 +586,10 @@ fn show(message: &str) {
     unsafe {
         MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
     }
+}
+
+fn confirm(question: &str) -> bool {
+    let (text, title) = (wide(question), wide("SlickClock"));
+    // SAFETY: both strings end in a zero and outlive this call, which waits for the person.
+    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
 }

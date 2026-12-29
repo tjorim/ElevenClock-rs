@@ -5,8 +5,10 @@ mod app;
 mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod model;
-#[cfg(windows)]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod settings;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod words;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
