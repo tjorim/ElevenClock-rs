@@ -381,6 +381,10 @@ struct FakeContainer {
     fresh: bool,
     /// How each guide ended.
     ended: Vec<bool>,
+    /// It has rows of its own on the Clock page.
+    extra_rows: bool,
+    chime: bool,
+    ahead: String,
 }
 impl Default for FakeContainer {
     fn default() -> Self {
@@ -397,6 +401,9 @@ impl Default for FakeContainer {
             open: false,
             fresh: true,
             ended: Vec::new(),
+            extra_rows: false,
+            chime: false,
+            ahead: "0".into(),
             asked: Vec::new(),
         }
     }
@@ -530,6 +537,24 @@ impl Container for FakeContainer {
             on: self.clock,
         })
     }
+    fn clock_rows(&mut self) -> Vec<Row> {
+        if !self.extra_rows {
+            return Vec::new();
+        }
+        vec![
+            Row::Heading("Desk".into()),
+            Row::Switch {
+                of: of(8, "Chime", None, true),
+                on: self.chime,
+            },
+            Row::Text {
+                of: of(TEXT_ROWS - 4, "Minutes ahead", None, self.chime),
+                text: self.ahead.clone(),
+                message: String::new(),
+                wide: false,
+            },
+        ]
+    }
     fn guide(&mut self) -> Option<Guide> {
         let step = |number, title: &str, parts| Step {
             number,
@@ -608,6 +633,8 @@ impl Container for FakeContainer {
         match change {
             _ if self.refuse => {}
             Change::Switch { id: 4, on } => self.clock = on,
+            Change::Switch { id: 8, on } => self.chime = on,
+            Change::Text { id, text } if id == TEXT_ROWS - 4 => self.ahead = text,
             Change::Switch { on, .. } => self.bar = on,
             Change::Choice { index, .. } => self.corner = index,
             Change::Color { color, .. } => self.tint = color,
@@ -1253,6 +1280,34 @@ fn a_containing_programs_pages_follow_those_about_the_clock() {
         assert_eq!(w.view.page, *page);
         assert_eq!(w.session.page(), *page);
     }
+}
+
+#[test]
+fn a_containing_programs_rows_follow_the_clocks_own_settings() {
+    let mut w = contained();
+    assert!(w.scene().widget(Id::Container(8)).is_none());
+    w.host.container.as_mut().unwrap().extra_rows = true;
+    w.session.runtime_changed(&mut w.host);
+    let scene = w.scene();
+    let chime = scene.widget(Id::Container(8)).unwrap();
+    assert!(!chime.on);
+    assert!(chime.rect.top > scene.widget(Id::Format).unwrap().rect.top);
+    // No two widgets may share an ID, such as the program's heading and the clock's own.
+    let ids: Vec<Id> = scene.widgets.iter().map(|widget| widget.id).collect();
+    assert!(
+        ids.iter()
+            .enumerate()
+            .all(|(at, id)| !ids[..at].contains(id))
+    );
+    let before = w.session.controller.draft().clone();
+    w.click(Id::Container(8));
+    assert!(w.scene().widget(Id::Container(8)).unwrap().on);
+    // What is typed reaches the program and comes back, and the clock's draft stays.
+    let field = Id::ContainerText(TEXT_ROWS - 4);
+    w.set(field, "5");
+    assert_eq!(w.host.container.as_ref().unwrap().ahead, "5");
+    assert_eq!(w.data().field_text(field), Some("5"));
+    assert_eq!(w.session.controller.draft(), &before);
 }
 
 #[test]

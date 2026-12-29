@@ -205,6 +205,7 @@ struct Program {
     opens_calendar: bool,
     pages: Vec<ContainerPage>,
     clock_switch: Option<Row>,
+    clock_rows: Vec<Row>,
     guide: Option<Guide>,
 }
 
@@ -344,6 +345,7 @@ impl<S: PreferencesStore> Session<S> {
             opens_calendar: container.opens_calendar(),
             pages: container.pages(),
             clock_switch: container.clock_switch(),
+            clock_rows: container.clock_rows(),
             guide: container.guide(),
         });
     }
@@ -351,7 +353,12 @@ impl<S: PreferencesStore> Session<S> {
     fn container_texts(&self) -> Vec<(u16, String)> {
         let pages = self.container.iter().flat_map(|program| &program.pages);
         let search = pages.clone().filter_map(|page| page.list.as_ref());
+        let clock = self
+            .container
+            .iter()
+            .flat_map(|program| &program.clock_rows);
         let rows = pages.flat_map(|page| &page.rows).chain(self.guide_rows());
+        let rows = rows.chain(clock);
         rows.filter_map(|row| match row {
             Row::Text { of, text, .. } => Some((of.id, text.clone())),
             _ => None,
@@ -381,6 +388,7 @@ impl<S: PreferencesStore> Session<S> {
         let program = self.container.as_ref()?;
         let rows = program.pages.iter().flat_map(|page| &page.rows);
         rows.chain(&program.clock_switch)
+            .chain(&program.clock_rows)
             .chain(self.guide_rows())
             .find(|row| row.settings().iter().any(|of| of.id == id))
     }
@@ -1550,6 +1558,7 @@ impl<S: PreferencesStore> Session<S> {
             container: self.container.as_ref().map(|program| ContainerData {
                 name: program.it.name.clone(),
                 clock_switch: program.clock_switch.clone(),
+                clock_rows: program.clock_rows.clone(),
                 pages: program
                     .pages
                     .iter()
