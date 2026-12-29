@@ -3,6 +3,7 @@
 mod drop;
 mod exec;
 mod notes;
+mod sound;
 mod util;
 
 use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, same_text, write, Place, Store, Take}, words::{self, Word}};
@@ -301,6 +302,11 @@ pub fn clear_history() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Put SlickClock's sound events in Windows Sound settings, if they are not there yet.
+pub fn register_sounds() { sound::register() }
+/// The hourly chime: the sound chosen in Windows, or the usual beep if none is.
+pub fn hourly_chime() { sound::chime() }
+
 /// How a run came to its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
@@ -343,6 +349,7 @@ fn session() -> End {
                 return End::Failed;
             }
         };
+        sound::register();
         register(BAR_CLASS, Some(bar_proc), icon(), null_mut());
         let bar = create(alt_tab_ex(app(|a| a.cfg.allow_alt_tab)) | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, NAME, WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
         let edit = create(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL as u32, [0; 4], bar, 1);
@@ -714,13 +721,16 @@ fn open_mail() {
                 enqueue(steps, None);
             }
             Mail::File(f) => new_word_for(&f),
-            Mail::ForNotes(s) => notes::insert(&s),
+            Mail::ForNotes(s) => { if notes::insert(&s) { sound::notes_drop() } }
             Mail::Text(s) => {
                 let s = s.trim();
                 if is_url(s) && !s.contains(char::is_whitespace) {
                     leave(Open::NewWord(Word { name: link_name(s), target: s.into(), ..Default::default() }));
                 } else if notes_are_on() {
-                    match notes::append(s) { Ok(()) => flash("Added to your notes"), Err(e) => flash(&format!("Could not add that to your notes: {e}")) }
+                    match notes::append(s) {
+                        Ok(()) => { sound::notes_drop(); flash("Added to your notes") }
+                        Err(e) => flash(&format!("Could not add that to your notes: {e}")),
+                    }
                 }
             }
         }
@@ -786,6 +796,8 @@ fn pump() {
     }
 }
 fn perform(action: Action, from: Option<String>) {
+    let asking = matches!(action, Action::Ask(..));
+    let mut later = false;
     let result = match action {
         Action::Answer(s) => {
             set_text(EDIT.get(), &s);
@@ -804,12 +816,14 @@ fn perform(action: Action, from: Option<String>) {
                     let steps = engine(|e| e.fallback(&line));
                     if matches!(steps[0].action, Action::Fail(_)) { drop_questions(); set_text(EDIT.get(), &line); activate(); }
                     enqueue(steps, from.clone());
+                    later = true;
                     Ok(())
                 }
             }
             (Err(e), None) => match word.filter(|w| !runs_by_itself(w)) {
                 Some(w) => {
                     failed(from.as_deref());
+                    sound::command_failure();
                     broken(*w, e);
                     return;
                 }
@@ -833,9 +847,14 @@ fn perform(action: Action, from: Option<String>) {
         Action::Ask(w, run_as) => { ask(*w, run_as, from.clone()); Ok(()) }
         Action::Fail(e) => Err(e),
     };
-    if let Err(e) = result {
-        failed(from.as_deref());
-        flash(&e)
+    if later || asking { return }
+    match result {
+        Ok(()) => sound::command_success(),
+        Err(e) => {
+            failed(from.as_deref());
+            sound::command_failure();
+            flash(&e)
+        }
     }
 }
 /// Mark the line in the history, so that it shows in red.

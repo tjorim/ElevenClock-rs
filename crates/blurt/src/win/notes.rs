@@ -211,12 +211,13 @@ fn paint_button(d: &DRAWITEMSTRUCT) {
 
 // ---- text ----
 
-/// Put dropped text in the open window, at the cursor.
-pub fn insert(s: &str) {
-    if WIN.get().is_null() { return }
+/// Put dropped text in the open window, at the cursor. False if the notes are not open.
+pub fn insert(s: &str) -> bool {
+    if WIN.get().is_null() { return false }
     let s = lines(s);
     send(PAD.get(), EM_REPLACESEL, 1, wide(&s).as_ptr() as isize);
     unsafe { SetForegroundWindow(WIN.get()); SetFocus(PAD.get()); }
+    true
 }
 /// Add text on a line of its own at the end, whether or not the window is open.
 pub fn append(s: &str) -> std::io::Result<()> {

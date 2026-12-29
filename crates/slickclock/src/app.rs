@@ -32,7 +32,6 @@ use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::{
         DataExchange::COPYDATASTRUCT,
-        Diagnostics::Debug::MessageBeep,
         LibraryLoader::GetModuleHandleW,
         SystemInformation::GetLocalTime,
         Threading::{CreateMutexW, GetCurrentProcessId},
@@ -152,6 +151,7 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
     bar::bring_over().map_err(|e| {
         format!("SlickClock could not copy your words, notes and options from an older version, so it stopped. The old files are still as they were.\n\n{e}")
     })?;
+    bar::register_sounds();
     // The bar says why its files cannot be read; the clock does not need them.
     let (switches, welcomed, chime, ahead) = bar::store().settings().map_or_else(
         |_| (Switches::default(), true, false, 0),
@@ -716,8 +716,7 @@ fn chime() {
     // Counted from a fixed moment, so it does not go back when the clocks do.
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
     if CHIMING.with_borrow_mut(|c| c.1.due(now, u32::from(local.wMinute), c.0)) {
-        // SAFETY: plays the sound the person chose in Windows for this, and returns at once.
-        unsafe { MessageBeep(MB_ICONASTERISK) };
+        bar::hourly_chime();
         // The bar shows it too, so a muted computer still has the hour.
         bar::chime();
     }

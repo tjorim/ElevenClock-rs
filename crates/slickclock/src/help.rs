@@ -29,7 +29,7 @@ pub const TOPICS: [Topic; 18] = [
             ("Click it", "Opens the Windows calendar and notifications, unless you chose something else on the Calendar page."),
             ("Right-click it", "Opens a menu with Settings and Check taskbars again."),
             ("Look", "Font, size and alignment are on the Clock page. The colors follow the taskbar, unless you choose your own."),
-            ("Hourly chime", "Below the clock's settings. A short sound every hour, or some minutes before it. It works with the clock off too."),
+            ("Hourly chime", "Below the clock's settings. A short sound every hour, or some minutes before it. It works with the clock off too. Windows Sound settings can give it another sound; until then it is the usual beep."),
             ("Save this clock as", "Keeps the format and size, to pick later under Start from a preset."),
             ("Position page", "All displays or one, the left side, a second clock, and moving it a little."),
         ],
@@ -205,6 +205,7 @@ pub const TOPICS: [Topic; 18] = [
             ("Drop a file or link", "On the bar, to make a word for it."),
             ("Drop text", "On the bar, to add it to the end of your notes."),
             ("Drop on the notes", "Adds it where the cursor is."),
+            ("Sounds", "Windows Sound settings has Command success, Command failure, Notes drop and Hourly chime. The first three start silent, so you can pick a sound there."),
         ],
     ),
     topic(

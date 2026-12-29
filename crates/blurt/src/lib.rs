@@ -8,6 +8,7 @@ pub mod idle;
 pub mod math;
 pub mod notes;
 pub mod place;
+pub mod sound;
 pub mod store;
 #[cfg(windows)]
 pub mod win;
