@@ -40,12 +40,19 @@ impl Switches {
     }
 }
 
+/// A page of ours in Settings, counted from 0, and the field on it that gets the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub page: u8,
+    pub field: u16,
+}
+
 /// How a feature's thread came to its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
     /// It was closed, by us or from its own menu.
     Quit,
-    /// The clock was off and its thread only showed Settings, which has been closed.
+    /// The clock was off and its thread only showed Settings or the calendar, which has been closed.
     Idle,
     /// It asked to be started afresh.
     Restart,
@@ -60,7 +67,11 @@ pub enum Do {
     Stop(Feature),
     /// Show or hide the clock, whose thread keeps running because Settings may be open on it.
     ShowClock(bool),
-    ShowSettings,
+    /// Show Settings, at this place if there is one.
+    ShowSettings(Option<Place>),
+    /// Start the clock's thread for its calendar only.
+    StartCalendar,
+    ShowCalendar,
     Tell(String),
     Exit,
 }
@@ -150,15 +161,24 @@ impl Model {
     }
 
     /// The clock's thread runs Settings, also while the clock is off.
-    pub fn settings(&mut self) -> Vec<Do> {
+    pub fn settings(&mut self, at: Option<Place>) -> Vec<Do> {
         self.quitting = false;
         let mut steps = Vec::new();
         if !self.is_running(Feature::Clock) {
             self.clock = Phase::On;
             steps.push(Do::Start(Feature::Clock));
         }
-        steps.push(Do::ShowSettings);
+        steps.push(Do::ShowSettings(at));
         steps
+    }
+
+    /// The clock's thread also draws the calendar, which can be opened while the clock is off.
+    pub fn calendar(&mut self) -> Vec<Do> {
+        if self.is_running(Feature::Clock) {
+            return vec![Do::ShowCalendar];
+        }
+        self.clock = Phase::On;
+        vec![Do::StartCalendar]
     }
 
     /// The bar goes first: it is the one that can refuse, and then the clock should still be there.
@@ -288,10 +308,10 @@ mod tests {
     #[test]
     fn settings_opens_with_the_clock_on_or_off() {
         let mut m = both();
-        assert_eq!(m.settings(), [Do::ShowSettings]);
+        assert_eq!(m.settings(None), [Do::ShowSettings(None)]);
         let mut m = Model::new(Switches { clock: false, bar: false });
         m.launch();
-        assert_eq!(m.settings(), [Do::Start(Clock), Do::ShowSettings]);
+        assert_eq!(m.settings(None), [Do::Start(Clock), Do::ShowSettings(None)]);
         assert!(!m.is_on(Clock));
         // Its Exit closes the program, and so does the menu's Quit while it is open.
         assert_eq!(m.quit(), [Do::Stop(Clock)]);
@@ -311,5 +331,18 @@ mod tests {
         let mut m = both();
         assert_eq!(m.ended(Clock, End::Restart), [Do::Start(Clock)]);
         assert!(m.is_running(Clock));
+    }
+
+    #[test]
+    fn the_calendar_opens_with_and_without_the_clock() {
+        assert_eq!(both().calendar(), [Do::ShowCalendar]);
+        let mut m = Model::new(Switches { clock: false, bar: true });
+        m.launch();
+        assert_eq!(m.calendar(), [Do::StartCalendar]);
+        assert!(!m.is_on(Clock));
+        // Asked for again while it is open, and then closed.
+        assert_eq!(m.calendar(), [Do::ShowCalendar]);
+        assert_eq!(m.ended(Clock, End::Idle), []);
+        assert_eq!(m.calendar(), [Do::StartCalendar]);
     }
 }

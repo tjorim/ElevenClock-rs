@@ -4,7 +4,10 @@
 //! The pages run on the clock's thread and the rest of SlickClock on the main one, so both share `STATE`. Everything
 //! typed is saved a moment later, by a timer on the main thread that calls `flush`. No Windows call that can wait for
 //! another thread may be made while `STATE` is locked.
-use crate::words::{Draft, sorted};
+use crate::{
+    model::Place,
+    words::{Draft, matching},
+};
 use blurt::{
     complete::Sources,
     config::{self, Config},
@@ -32,6 +35,7 @@ const TARGET: u16 = 5;
 const PARAMS: u16 = 6;
 const DIR: u16 = 7;
 const NOTE: u16 = 8;
+const FIND: u16 = 9;
 
 const CLOCK: u16 = 100;
 const BAR: u16 = 101;
@@ -52,14 +56,22 @@ const COMMANDS: u16 = 115;
 const FILES: u16 = 116;
 const JOT: u16 = 117;
 const OPEN_JOT: u16 = 118;
-const WORD: u16 = 119;
+const ALL: u16 = 119;
 const WINDOW: u16 = 120;
 const ADMIN: u16 = 121;
 const DELETE: u16 = 122;
 const TRY: u16 = 123;
-const LIST: u16 = 124;
+const NEW: u16 = 124;
 const IMPORT: u16 = 125;
 const EXPORT: u16 = 126;
+const BROWSE: u16 = 127;
+/// The first word in the list. The others follow.
+const ITEM: u16 = 1000;
+/// More than this is quicker to find by typing, and slow to draw.
+const MOST: usize = 60;
+
+/// Where the Words page is among ours.
+const WORDS_PAGE: u8 = 1;
 
 /// What a click asks of the main thread.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,6 +82,10 @@ pub enum Ask {
     SaveSoon,
     /// Give this line to the bar.
     Line(String),
+    /// Put the keyboard there.
+    Go(Place),
+    /// Let the person pick what the word opens, and then call `set_target`.
+    Browse,
     /// Ask whether the word with this name may go, and then call `delete`.
     Delete(String),
 }
@@ -91,6 +107,10 @@ struct State {
     /// When the words file was last written, as of the last time it was read.
     stamp: Option<SystemTime>,
     draft: Draft,
+    /// Whether the Words page shows that word. Otherwise it shows the list.
+    editing: bool,
+    /// What to look for in the list.
+    find: String,
     /// Why the last change could not be saved.
     trouble: String,
     read: Option<Instant>,
@@ -114,6 +134,24 @@ pub fn flush() -> bool {
     with(State::flush)
 }
 
+/// Show the list of words.
+pub fn all_words() -> Place {
+    with(State::all_words)
+}
+
+/// Show a new word, with what is known about it.
+pub fn new_word(word: Word) -> Place {
+    with(|s| {
+        s.flush();
+        s.edit(Draft::new(word))
+    })
+}
+
+/// The program or document that was picked for the word on the Words page.
+pub fn set_target(path: &str) {
+    with(|s| s.draft.now.target = path.to_owned());
+}
+
 /// Remove the word on the Words page.
 pub fn delete() {
     with(|s| {
@@ -131,6 +169,19 @@ pub fn delete() {
 }
 
 impl State {
+    fn all_words(&mut self) -> Place {
+        self.flush();
+        self.editing = false;
+        self.find.clear();
+        Place { page: WORDS_PAGE, field: FIND }
+    }
+
+    fn edit(&mut self, draft: Draft) -> Place {
+        self.draft = draft;
+        self.editing = true;
+        Place { page: WORDS_PAGE, field: NAME }
+    }
+
     /// Files can also be changed by the bar, or by hand. The window asks after every message, so not every time.
     fn refresh(&mut self) {
         if self.read.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
@@ -209,7 +260,7 @@ impl State {
             }
             ContainerPage { title: title.into(), icon: Icon::Program, rows }
         };
-        vec![page("Command bar", self.bar_page()), page("Words", self.words_page()), page("Notes", self.notes_page())]
+        vec![page("Command bar", self.bar_page()), page("Words", if self.editing { self.word_page() } else { self.list_page() }), page("Notes", self.notes_page())]
     }
 
     fn bar_page(&self) -> Vec<Row> {
@@ -258,24 +309,47 @@ impl State {
         ]
     }
 
-    fn words_page(&self) -> Vec<Row> {
+    fn list_page(&self) -> Vec<Row> {
+        let bar = self.on.bar;
+        let found = matching(&self.words, &self.find);
+        let (n, all) = (found.len(), self.words.len());
+        let count = match n {
+            0 if all == 0 => "No words yet".into(),
+            0 => "No word matches".into(),
+            _ if n < all => format!("{n} of {all} words"),
+            1 => "1 word".into(),
+            _ => format!("{all} words"),
+        };
+        let mut rows = vec![
+            text(set(FIND, "Find a word", "By its name, notes or what it opens.", Some('f')), self.find.clone(), true),
+            Row::Buttons(vec![
+                set(NEW, "New word", "", Some('n')),
+                Setting { enabled: bar, ..set(IMPORT, "Import\u{2026}", "", Some('i')) },
+                Setting { enabled: bar, ..set(EXPORT, "Export\u{2026}", "", Some('e')) },
+            ]),
+            Row::Heading(count),
+        ];
+        rows.extend((ITEM..).zip(found.iter().take(MOST)).map(|(id, at)| {
+            let w = &self.words[*at];
+            // Notes say what a web address with codes in it is for.
+            Row::Item(set(id, &w.name, if w.notes.is_empty() { &w.target } else { &w.notes }, None))
+        }));
+        if n > MOST {
+            rows.push(Row::Heading(format!("And {} more. Type a few letters above to find them.", n - MOST)));
+        }
+        rows
+    }
+
+    fn word_page(&self) -> Vec<Row> {
         let w = &self.draft.now;
-        let order = sorted(&self.words);
-        let at = self.draft.old().and_then(|old| order.iter().position(|i| self.words[*i] == *old));
-        let mut names = vec!["New word".to_owned()];
-        names.extend(order.iter().map(|i| self.words[*i].name.clone()));
         let saved = self.draft.old().is_some();
         let problem = self.draft.problem();
         let unfinished = w.target.trim().is_empty();
         let field = |id, title: &str, hint: &str, key, now: &str| text(set(id, title, hint, key), now.into(), true);
         vec![
-            Row::Choice {
-                of: set(WORD, "Word", "Changes are saved as you type.", Some('w')),
-                choices: names,
-                selected: Some(at.map_or(0, |at| at + 1)),
-            },
+            Row::Buttons(vec![set(ALL, "Back to all words", "", Some('w'))]),
             Row::Text {
-                of: set(NAME, "Name", "What you type in the bar. Put commas between several names.", Some('n')),
+                of: set(NAME, "Name", "What you type in the bar. Put commas between several names. Changes are saved as you type.", Some('n')),
                 text: w.name.clone(),
                 wide: true,
                 message: if unfinished { String::new() } else { problem.clone() },
@@ -287,23 +361,15 @@ impl State {
                 // Not below the name, where it would push this field away just before it is clicked.
                 message: if unfinished { problem } else { String::new() },
             },
+            Row::Buttons(vec![set(BROWSE, "Browse\u{2026}", "", Some('b'))]),
             field(PARAMS, "Parameters", "$W$ and $I$ ask for input. $W$ suits web addresses.", Some('p'), &w.params),
             field(DIR, "Start in folder", "", Some('f'), &w.dir),
-            field(NOTE, "Notes", "Shown when the word asks for input.", Some('s'), &w.notes),
+            field(NOTE, "Notes", "Shown in the list, and when the word asks for input.", Some('s'), &w.notes),
             choice(set(WINDOW, "Window", "", Some('d')), &[Show::Normal, Show::Minimized, Show::Maximized], &w.show, |s| format!("{s:?}")),
             switch(set(ADMIN, "Run as administrator", "", Some('u')), w.admin),
             Row::Buttons(vec![
                 Setting { enabled: saved && self.on.bar, ..set(TRY, "Try it", "", Some('t')) },
                 Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
-            ]),
-            Row::Heading("All words".into()),
-            Row::Button {
-                of: Setting { enabled: self.on.bar, ..set(LIST, "Word list", "All words in one window, for when there are many.", Some('h')) },
-                label: "Show\u{2026}".into(),
-            },
-            Row::Buttons(vec![
-                Setting { enabled: self.on.bar, ..set(IMPORT, "Import\u{2026}", "", Some('i')) },
-                Setting { enabled: self.on.bar, ..set(EXPORT, "Export\u{2026}", "", Some('e')) },
             ]),
         ]
     }
@@ -369,11 +435,6 @@ impl State {
                 FILES => ("suggest", sources(Sources { files: on, ..o.suggest })),
                 _ => return None,
             },
-            Change::Choice { id: WORD, index } => {
-                let word = index.checked_sub(1).and_then(|at| sorted(&self.words).get(at).map(|i| self.words[*i].clone()));
-                self.draft = word.map_or_else(Draft::default, Draft::of);
-                return None;
-            }
             Change::Choice { id: WINDOW, index } => {
                 self.draft.now.show = [Show::Normal, Show::Minimized, Show::Maximized].get(index).copied()?;
                 return Some(Ask::SaveSoon);
@@ -407,6 +468,10 @@ impl State {
                 JOT_KEY => ("jot_hotkey", text),
                 IDLE => ("idle", text),
                 ENDINGS => ("web_extensions", text),
+                FIND => {
+                    self.find = text;
+                    return None;
+                }
                 _ => {
                     let w = &mut self.draft.now;
                     *match id {
@@ -423,10 +488,16 @@ impl State {
             Change::Press { id } => {
                 let name = self.draft.old().and_then(|w| w.aliases().next().map(str::to_owned));
                 return Some(match id {
+                    ALL => Ask::Go(self.all_words()),
+                    NEW => Ask::Go(self.edit(Draft::default())),
+                    ITEM.. => {
+                        let at = *matching(&self.words, &self.find).get(usize::from(id - ITEM))?;
+                        Ask::Go(self.edit(Draft::of(self.words[at].clone())))
+                    }
+                    BROWSE => Ask::Browse,
                     TRY => Ask::Line(name?),
                     DELETE => Ask::Delete(name?),
                     OPEN_JOT => Ask::Line("jot".into()),
-                    LIST => Ask::Line("setup".into()),
                     IMPORT => Ask::Line("import".into()),
                     EXPORT => Ask::Line("export".into()),
                     _ => return None,
@@ -510,6 +581,19 @@ pub struct Pages<F> {
 impl<F: Fn(Ask)> Container for Pages<F> {
     fn name(&self) -> String {
         "SlickClock".into()
+    }
+
+    fn version(&self) -> String {
+        env!("CARGO_PKG_VERSION").into()
+    }
+
+    fn problem_url(&self) -> String {
+        "https://github.com/tjorim/slickclock/issues/new".into()
+    }
+
+    /// For `cal` in the command bar.
+    fn opens_calendar(&self) -> bool {
+        true
     }
 
     fn startup_value(&self) -> String {
@@ -621,8 +705,12 @@ mod tests {
 
     #[test]
     fn rows_have_their_own_numbers_and_letters() {
+        let mut s = state("", TWO);
+        let mut pages = s.pages();
+        s.editing = true;
+        pages.push(s.pages().swap_remove(WORDS_PAGE.into()));
         let mut ids = vec![CLOCK];
-        for page in state("", TWO).pages() {
+        for page in pages {
             // The window's own: Reset, Cancel, Apply and Exit.
             let mut keys = vec!['r', 'c', 'a', 'x'];
             for row in &page.rows {
@@ -670,7 +758,7 @@ mod tests {
             for row in page.rows {
                 let change = match &row {
                     Row::Switch { of, on } if ![BAR, ADMIN].contains(&of.id) => Change::Switch { id: of.id, on: !on },
-                    Row::Choice { of, selected, .. } if ![WORD, WINDOW].contains(&of.id) => {
+                    Row::Choice { of, selected, .. } if of.id != WINDOW => {
                         assert!(selected.is_some(), "{}", of.title);
                         Change::Choice { id: of.id, index: usize::from(*selected == Some(0)) }
                     }
@@ -696,13 +784,17 @@ mod tests {
     fn a_word_is_picked_changed_added_and_removed() {
         let mut s = state("", TWO);
         let names = || FILE.with_borrow(|w| w.iter().map(|w| format!("{}={}", w.name, w.target)).collect::<Vec<_>>().join(" "));
-        assert_eq!(s.changed(Change::Choice { id: WORD, index: 2 }), None);
+        let name = Some(Ask::Go(Place { page: WORDS_PAGE, field: NAME }));
+        // They are listed by name, so this is `np`.
+        assert_eq!(s.changed(Change::Press { id: ITEM + 1 }), name);
         assert_eq!(field(&s, TARGET).0, "notepad.exe");
         typed(&mut s, NAME, "np,pad");
-        // Picking another word saves this one first.
-        s.changed(Change::Choice { id: WORD, index: 0 });
+        // Leaving the word saves it first.
+        assert_eq!(s.changed(Change::Press { id: ALL }), Some(Ask::Go(Place { page: WORDS_PAGE, field: FIND })));
         assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe");
         again(&mut s);
+        assert!(matches!(find(&s, ITEM + 1), Row::Item(of) if of.title == "np,pad" && of.hint == "notepad.exe"));
+        assert_eq!(s.changed(Change::Press { id: NEW }), name);
         assert_eq!(field(&s, NAME), (String::new(), String::new()));
         typed(&mut s, NAME, "w");
         assert!(s.flush() && !field(&s, TARGET).1.is_empty() && field(&s, NAME).1.is_empty());
@@ -711,7 +803,6 @@ mod tests {
         assert!(s.flush());
         again(&mut s);
         assert_eq!(names(), "np,pad=notepad.exe calc=calc.exe w=wordpad");
-        assert!(matches!(find(&s, WORD), Row::Choice { selected: Some(3), .. }));
         assert_eq!(s.changed(Change::Press { id: TRY }), Some(Ask::Line("w".into())));
         assert_eq!(s.changed(Change::Press { id: DELETE }), Some(Ask::Delete("w".into())));
         // Changed elsewhere while it is being changed here: neither is lost.
@@ -722,10 +813,26 @@ mod tests {
     }
 
     #[test]
+    fn typing_narrows_the_list_and_a_long_one_is_cut_short() {
+        let many: String = (0..100).map(|i| format!("[w{i:02}]\nFilename=x{i}\n")).collect();
+        let mut s = state("", &many);
+        let listed = |s: &State| s.list_page().iter().filter(|r| matches!(r, Row::Item(_))).count();
+        assert_eq!(listed(&s), MOST);
+        assert!(matches!(s.list_page().last(), Some(Row::Heading(t)) if t.starts_with("And 40 more.")));
+        assert_eq!(s.changed(Change::Text { id: FIND, text: "W9".into() }), None);
+        assert_eq!(listed(&s), 10);
+        // What is chosen is what is shown.
+        s.changed(Change::Press { id: ITEM + 3 });
+        assert_eq!(field(&s, NAME).0, "w93");
+        s.all_words();
+        assert_eq!((listed(&s), field(&s, FIND).0.as_str()), (MOST, ""));
+    }
+
+    #[test]
     fn a_failure_is_shown_and_tried_again() {
         let mut s = state("", TWO);
         BROKEN.set(true);
-        s.changed(Change::Choice { id: WORD, index: 1 });
+        s.changed(Change::Press { id: ITEM });
         typed(&mut s, NAME, "sum");
         s.changed(Change::Switch { id: TOP, on: false });
         assert!(!s.flush());

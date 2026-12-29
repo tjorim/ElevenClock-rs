@@ -19,7 +19,8 @@
 - [x] Switches for the clock and the command bar
 - [ ] Tell people about the clock's problems and updates, which its own tray icon used to do
 - [x] SlickClock's own name in the settings window
-- [ ] Its own icon there and on `slickclock.exe`, and its own name in the word editor and on the Support page
+- [x] Its own icon there and on `slickclock.exe`
+- [x] Its own name and version on the Support page
 - [ ] Clicking the clock can open the command bar
 - [ ] Words for the clock, such as opening its calendar and settings
 - [ ] Hide the bar's own clock when the taskbar clock is showing
@@ -31,6 +32,15 @@
 - [x] Words, notes and bar options as pages in it
 - [x] "When you click the clock" keeps ElevenClock-rs's full list: Windows calendar (the default), the clock's own
       calendar with its layout, or a program or document. The wizard only has a switch for the calendar.
+
+### One look
+
+Blurt's own windows go, one round at a time. Blurt keeps them when it runs alone.
+
+- [x] Setup, new words and the word list are the Words page. `cal` opens the clock's calendar.
+- [ ] A word that needs input asks in the bar itself, not in a window
+- [ ] Help is a page in Settings
+- [ ] Jot looks like Settings, light and dark. Its options are on the Notes page; the notes keep their own window.
 
 ## 4. Welcome wizard
 

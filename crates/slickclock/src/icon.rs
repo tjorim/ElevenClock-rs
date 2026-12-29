@@ -1,18 +1,17 @@
 //! SlickClock's icon: a clock face with a text cursor beside it, drawn here so there is no icon file.
+//! `build.rs` uses this too, for the icon that Windows shows for the program.
 
-pub const SIZE: usize = 32;
-
-/// Rows from the top, four bytes a pixel: blue, green, red, opacity.
-pub fn pixels() -> Vec<u8> {
+/// `size` pixels wide and high. Rows from the top, four bytes a pixel: blue, green, red, opacity.
+pub fn pixels(size: usize) -> Vec<u8> {
     const STEPS: usize = 4;
-    let mut out = Vec::with_capacity(SIZE * SIZE * 4);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
+    let mut out = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
             // Average a few points in each pixel for smooth edges.
             let mut sum = [0u32; 3];
             let mut hits = 0;
             for i in 0..STEPS * STEPS {
-                let at = |p: usize, i: usize| p as f32 + (i as f32 + 0.5) / STEPS as f32;
+                let at = |p: usize, i: usize| (p as f32 + (i as f32 + 0.5) / STEPS as f32) * 32.0 / size as f32;
                 if let Some(c) = colour(at(x, i % STEPS), at(y, i / STEPS)) {
                     hits += 1;
                     for (s, c) in sum.iter_mut().zip(c) {
@@ -27,6 +26,7 @@ pub fn pixels() -> Vec<u8> {
     out
 }
 
+/// The drawing, on a grid of 32 by 32.
 fn colour(x: f32, y: f32) -> Option<[u8; 3]> {
     const TEAL: [u8; 3] = [0x96, 0x88, 0x0F];
     const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
@@ -54,9 +54,9 @@ mod tests {
     use super::*;
     #[test]
     fn has_a_face_a_cursor_and_clear_corners() {
-        let p = pixels();
-        assert_eq!(p.len(), SIZE * SIZE * 4);
-        let at = |x: usize, y: usize| &p[(y * SIZE + x) * 4..][..4];
+        assert_eq!(pixels(16).len(), 16 * 16 * 4);
+        let p = pixels(32);
+        let at = |x: usize, y: usize| &p[(y * 32 + x) * 4..][..4];
         assert_eq!(at(0, 0)[3], 0);
         assert_eq!(at(9, 20), [255, 255, 255, 255]);
         assert_eq!(at(26, 27), [0x2B, 0xB0, 0xFF, 255]);

@@ -1,14 +1,14 @@
 [package]
 name = "slickclock"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A taskbar clock and a command bar in one Windows program"
 publish = false
 
 # Both are pinned to an exact commit. To take a newer one, change `rev` and run `cargo update`.
 [dependencies]
-blurt = { git = "ssh://git@github.com/tjorim/blurt.git", rev = "874bd4f83ffc0869e027383646a19950749c36e0" }
-clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "b8f84443d15a311a54d0405357f34b5562dd9ca4" }
+blurt = { git = "ssh://git@github.com/tjorim/blurt.git", rev = "56d785dafb190bc51064c48f6dac73807d18394a" }
+clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "d5b52cf7cb9e90171fb5228176570999844d014f" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -18,6 +18,7 @@ windows-sys = { version = "0.59", features = [
 
 [build-dependencies]
 embed-manifest = "1.4"
+embed-resource = "3"
 
 [profile.release]
 opt-level = "s"

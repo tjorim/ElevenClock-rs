@@ -2,10 +2,10 @@
 //! is turned on. Never call Windows while `MODEL` is borrowed: Windows may call straight back in here.
 use crate::{
     icon,
-    model::{Do, End, Feature, Model, Switches},
+    model::{Do, End, Feature, Model, Place, Switches},
     settings::{self, Ask, Pages, Shown},
 };
-use blurt::win::{self as bar, BAR_CLASS};
+use blurt::win::{self as bar, BAR_CLASS, Open, Within};
 use clock_windows::{
     instance::{self, Acquired, LaunchMode, Role},
     preferences_store::{LocalPreferencesStore, PreferenceSession, UnavailableStore},
@@ -56,6 +56,8 @@ enum News {
     Launched(String),
     /// Something in the settings window.
     Asked(Ask),
+    /// The command bar leaves this to us.
+    Wanted(Open),
 }
 
 /// News from the features' threads, and from other copies that must not be kept waiting.
@@ -74,7 +76,8 @@ thread_local! {
 enum Later {
     Stop(Feature),
     ShowClock(bool),
-    ShowSettings,
+    ShowSettings(Option<Place>),
+    ShowCalendar,
     Line(String),
 }
 
@@ -138,10 +141,11 @@ fn host(line: String) -> Result<(), String> {
     // SAFETY: the strings outlive the calls that read them, and this thread owns every window it makes here.
     unsafe {
         let module = GetModuleHandleW(null());
-        let size = icon::SIZE as i32;
-        let pixels = icon::pixels();
+        const SIZE: usize = 32;
+        let size = SIZE as i32;
+        let pixels = icon::pixels(SIZE);
         // The opacity in the pixels decides what shows; the mask is only read by older code.
-        let mask = [0u8; icon::SIZE * icon::SIZE / 8];
+        let mask = [0u8; SIZE * SIZE / 8];
         ICON.set(CreateIcon(module, size, size, 1, 32, mask.as_ptr(), pixels.as_ptr()));
         TASKBAR.set(RegisterWindowMessageW(taskbar.as_ptr()));
         let mut c: WNDCLASSW = std::mem::zeroed();
@@ -180,10 +184,12 @@ fn act(steps: Vec<Do>) {
                     show(&format!("SlickClock could not save this choice, so it will not be remembered.\n{e}"));
                 }
             }
-            Do::Start(f) => start(f),
+            Do::Start(f) => start(f, false),
+            Do::StartCalendar => start(Feature::Clock, true),
             Do::Stop(f) => later(Later::Stop(f)),
             Do::ShowClock(on) => later(Later::ShowClock(on)),
-            Do::ShowSettings => later(Later::ShowSettings),
+            Do::ShowSettings(at) => later(Later::ShowSettings(at)),
+            Do::ShowCalendar => later(Later::ShowCalendar),
             Do::Tell(why) => {
                 // The message stays up until it is read, and the switches should be right meanwhile.
                 publish(false);
@@ -219,21 +225,22 @@ fn publish(settled: bool) {
 
 // ---- features ----
 
-fn start(f: Feature) {
+fn start(f: Feature, calendar: bool) {
     // These were meant for the previous run, and the new one starts with the switch as it is now.
     LATER.with_borrow_mut(|l| {
         l.retain(|x| match x {
             Later::Stop(g) => *g != f,
-            Later::ShowClock(_) => f != Feature::Clock,
+            Later::ShowClock(_) | Later::ShowCalendar => f != Feature::Clock,
             _ => true,
         })
     });
     let host = HOST.get() as usize;
+    let icon = ICON.get() as usize;
     let clock_on = MODEL.with_borrow(|m| m.is_on(Feature::Clock));
     let spawned = thread::Builder::new().spawn(move || {
         let end = catch_unwind(|| match f {
-            Feature::Clock => run_clock(host, clock_on),
-            Feature::Bar => run_bar(),
+            Feature::Clock => run_clock(host, clock_on, calendar),
+            Feature::Bar => run_bar(host, icon),
         });
         let end = end.unwrap_or_else(|_| End::Failed(format!("The {} stopped because of an error in the program.", name(f))));
         tell(host, News::Ended(f, end));
@@ -243,7 +250,7 @@ fn start(f: Feature) {
     }
 }
 
-fn run_clock(host: usize, on: bool) -> End {
+fn run_clock(host: usize, on: bool, calendar: bool) -> End {
     let guard = match instance::acquire() {
         Ok(Acquired::Primary(guard)) => guard,
         Ok(Acquired::Existing(_)) => return End::Failed(taken(Feature::Clock)),
@@ -251,7 +258,7 @@ fn run_clock(host: usize, on: bool) -> End {
     };
     // Start quietly: opening the settings every time would be in the way.
     let launch = LaunchMode::Startup;
-    let options = RunOptions { tray_icon: false, clock: on, container: Some(Box::new(Pages { ask: move |ask| tell(host, News::Asked(ask)) })) };
+    let options = RunOptions { tray_icon: false, clock: on, calendar, container: Some(Box::new(Pages { ask: move |ask| tell(host, News::Asked(ask)) })) };
     let exit = match LocalPreferencesStore::new() {
         Ok(store) => clock::run_with(PreferenceSession::open(store), launch, &guard, options),
         Err(_) => clock::run_with(PreferenceSession::open(UnavailableStore), launch, &guard, options),
@@ -264,8 +271,9 @@ fn run_clock(host: usize, on: bool) -> End {
     }
 }
 
-fn run_bar() -> End {
-    match bar::run("", false) {
+fn run_bar(host: usize, icon: usize) -> End {
+    let within = Within { name: "SlickClock", icon: icon as HICON, open: Box::new(move |what| tell(host, News::Wanted(what))) };
+    match bar::run("", Some(within)) {
         bar::End::Quit => End::Quit,
         bar::End::Taken => End::Failed(taken(Feature::Bar)),
         // It has shown its own message.
@@ -302,10 +310,14 @@ fn tell(host: usize, news: News) {
 
 /// The feature's main window, if it is open in this program and not in the separate one.
 fn window_of(f: Feature) -> Option<HWND> {
-    let class = wide(match f {
+    own_window(match f {
         Feature::Clock => instance::HOST_CLASS,
         Feature::Bar => BAR_CLASS,
-    });
+    })
+}
+
+fn own_window(class: &str) -> Option<HWND> {
+    let class = wide(class);
     let mut at = null_mut();
     loop {
         // SAFETY: the class name outlives the call; a window that closes meanwhile only ends the search.
@@ -338,7 +350,7 @@ fn deliver() {
     for item in LATER.take() {
         let f = match &item {
             Later::Stop(f) => *f,
-            Later::ShowClock(_) | Later::ShowSettings => Feature::Clock,
+            Later::ShowClock(_) | Later::ShowSettings(_) | Later::ShowCalendar => Feature::Clock,
             Later::Line(_) => Feature::Bar,
         };
         if !is_running(f) {
@@ -358,8 +370,13 @@ fn deliver() {
                 PostMessageW(window, instance::WM_SHOW_CLOCK, usize::from(*on), 0);
             },
             // SAFETY: as above.
-            Later::ShowSettings => unsafe {
-                PostMessageW(window, instance::WM_SHOW_SETTINGS, 0, 0);
+            Later::ShowSettings(at) => unsafe {
+                let (page, field) = at.map_or((0, 0), |at| (usize::from(at.page) + 1, isize::from(at.field as i16) + 1));
+                PostMessageW(window, instance::WM_SHOW_SETTINGS, page, field);
+            },
+            // SAFETY: as above.
+            Later::ShowCalendar => unsafe {
+                PostMessageW(window, instance::WM_SHOW_CALENDAR, 0, 0);
             },
             Later::Line(line) => {
                 bar::hand_over(line);
@@ -388,7 +405,23 @@ fn open(line: String) {
     } else if !line.is_empty() {
         show("The command bar is off. Turn it on in SlickClock's settings, then try again.");
     } else {
-        act(MODEL.with_borrow_mut(Model::settings));
+        show_settings(None);
+    }
+}
+
+fn show_settings(at: Option<Place>) {
+    act(MODEL.with_borrow_mut(|m| m.settings(at)));
+}
+
+/// What the command bar would otherwise show in a window of its own.
+fn wanted(what: Open) {
+    match what {
+        Open::Words => show_settings(Some(settings::all_words())),
+        Open::NewWord(word) => {
+            show_settings(Some(settings::new_word(word)));
+            asked(Ask::SaveSoon);
+        }
+        Open::Calendar => act(MODEL.with_borrow_mut(Model::calendar)),
     }
 }
 
@@ -404,6 +437,14 @@ fn asked(ask: Ask) {
         Ask::Delete(name) => {
             if confirm(&format!("Delete the word \"{name}\"?")) {
                 settings::delete();
+                show_settings(Some(settings::all_words()));
+            }
+        }
+        Ask::Go(place) => show_settings(Some(place)),
+        Ask::Browse => {
+            if let Some(path) = bar::pick_target(settings_window()) {
+                settings::set_target(&path.to_string_lossy());
+                asked(Ask::SaveSoon);
                 publish(false);
             }
         }
@@ -462,7 +503,7 @@ fn menu(at: POINT) {
         (BAR, "Command &bar", tick(bar_on)),
         (0, "", 0),
         (TYPE, "&Type a command", need(bar_on)),
-        (WORDS, "&Words and setup...", need(bar_on)),
+        (WORDS, "&Words...", 0),
         (JOT, "&Jot", need(jot_on)),
         (SETTINGS, "&Settings...", 0),
         (0, "", 0),
@@ -490,9 +531,9 @@ fn menu(at: POINT) {
         CLOCK => act(MODEL.with_borrow_mut(|m| m.toggle(Feature::Clock))),
         BAR => act(MODEL.with_borrow_mut(|m| m.toggle(Feature::Bar))),
         TYPE => open(String::new()),
-        WORDS => open("setup".into()),
+        WORDS => wanted(Open::Words),
         JOT => open("jot".into()),
-        SETTINGS => act(MODEL.with_borrow_mut(Model::settings)),
+        SETTINGS => show_settings(None),
         QUIT => act(MODEL.with_borrow_mut(Model::quit)),
         _ => {}
     }
@@ -507,6 +548,7 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                     News::Ended(f, how) => act(MODEL.with_borrow_mut(|m| m.ended(f, how))),
                     News::Launched(line) => open(line),
                     News::Asked(ask) => asked(ask),
+                    News::Wanted(what) => wanted(what),
                 }
             }
         }
@@ -588,8 +630,13 @@ fn show(message: &str) {
     }
 }
 
+/// Null if it is closed.
+fn settings_window() -> HWND {
+    own_window("ElevenClock-rs.Settings").unwrap_or(null_mut())
+}
+
 fn confirm(question: &str) -> bool {
     let (text, title) = (wide(question), wide("SlickClock"));
     // SAFETY: both strings end in a zero and outlive this call, which waits for the person.
-    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
+    unsafe { MessageBoxW(settings_window(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
 }

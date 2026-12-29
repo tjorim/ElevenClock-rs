@@ -16,6 +16,7 @@ A switch works at once and is remembered. A feature that is off is not running.
 
 **Settings** in that menu opens one window, also when the clock is off. The clock's own pages come first, starting
 with its switch. **Command bar**, **Words** and **Notes** follow, and save what you change as you go.
+`setup` and `add` in the bar open the Words page, and `cal` opens the clock's calendar, also when the clock is off.
 **General** has the switch to start SlickClock at sign-in.
 
 **Early days:** SlickClock has only been tried under Wine, where the taskbar clock cannot be seen. See [PLAN.md](PLAN.md).

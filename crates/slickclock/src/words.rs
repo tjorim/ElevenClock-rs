@@ -14,6 +14,11 @@ impl Draft {
         Self { old: Some(word.clone()), now: word }
     }
 
+    /// A word that is not in the file yet.
+    pub fn new(word: Word) -> Self {
+        Self { old: None, now: word }
+    }
+
     pub fn old(&self) -> Option<&Word> {
         self.old.as_ref()
     }
@@ -59,11 +64,17 @@ impl Draft {
     }
 }
 
-/// Positions in `words`, by name.
-pub fn sorted(words: &[Word]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..words.len()).collect();
-    order.sort_by_key(|i| words[*i].name.to_lowercase());
-    order
+/// Positions in `words` of those with `text` in them, by name. Names that start with it come first.
+pub fn matching(words: &[Word], text: &str) -> Vec<usize> {
+    let text = text.trim().to_lowercase();
+    let has = |s: &str| s.to_lowercase().contains(&text);
+    let mut found: Vec<usize> =
+        (0..words.len()).filter(|i| [&words[*i].name, &words[*i].notes, &words[*i].target].into_iter().any(|s| has(s))).collect();
+    found.sort_by_key(|i| {
+        let w = &words[*i];
+        (!w.aliases().any(|a| a.to_lowercase().starts_with(&text)), w.name.to_lowercase())
+    });
+    found
 }
 
 #[cfg(test)]
@@ -113,7 +124,10 @@ mod tests {
     }
 
     #[test]
-    fn words_are_listed_by_name() {
-        assert_eq!(sorted(&[word("b", "1"), word("C", "2"), word("a", "3")]), [2, 0, 1]);
+    fn words_are_listed_by_name_and_found_by_any_part() {
+        let words = [word("b", "1"), word("C", "2"), word("a", "3b"), word("x,Bee", "4")];
+        assert_eq!(matching(&words, ""), [2, 0, 1, 3]);
+        assert_eq!(matching(&words, " B"), [0, 3, 2]);
+        assert!(matching(&words, "zz").is_empty());
     }
 }
