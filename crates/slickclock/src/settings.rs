@@ -1,10 +1,11 @@
-//! SlickClock's part of the settings window, which is the clock's: the pages for the command bar, words and notes,
+//! SlickClock's part of the settings window, which is the clock's: the pages for the command bar, words, notes and help,
 //! and the switch on top of the Clock page.
 //!
 //! The pages run on the clock's thread and the rest of SlickClock on the main one, so both share `STATE`. Everything
 //! typed is saved a moment later, by a timer on the main thread that calls `flush`. No Windows call that can wait for
 //! another thread may be made while `STATE` is locked.
 use crate::{
+    help::{self, TOPICS},
     model::Place,
     words::{Draft, matching},
 };
@@ -36,6 +37,7 @@ const PARAMS: u16 = 6;
 const DIR: u16 = 7;
 const NOTE: u16 = 8;
 const FIND: u16 = 9;
+const FIND_HELP: u16 = 10;
 
 const CLOCK: u16 = 100;
 const BAR: u16 = 101;
@@ -65,6 +67,10 @@ const NEW: u16 = 124;
 const IMPORT: u16 = 125;
 const EXPORT: u16 = 126;
 const BROWSE: u16 = 127;
+const ALL_HELP: u16 = 128;
+/// The first of the help topics.
+const TOPIC: u16 = 900;
+const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
 /// The first of the words. The others follow, in the order of the file.
 const ITEM: u16 = 1000;
 /// More than this is quicker to find by typing, and slow to draw.
@@ -73,6 +79,7 @@ const MOST: usize = 1000;
 /// Where these pages are among ours.
 const BAR_PAGE: u8 = 0;
 const WORDS_PAGE: u8 = 1;
+const HELP_PAGE: u8 = 3;
 
 /// What a click asks of the main thread.
 #[derive(Debug, PartialEq, Eq)]
@@ -114,6 +121,10 @@ struct State {
     open: bool,
     /// What to look for in the list.
     find: String,
+    /// The same three things for the Help page: the topic, whether it shows without the list, and what to look for.
+    topic: usize,
+    topic_open: bool,
+    find_help: String,
     /// Why the last change could not be saved.
     trouble: String,
     read: Option<Instant>,
@@ -145,6 +156,15 @@ pub fn all_words() -> Place {
 /// Show the options of the command bar.
 pub fn bar_options() -> Place {
     Place { page: BAR_PAGE, field: BAR }
+}
+
+/// Show the help topics.
+pub fn help() -> Place {
+    with(|s| {
+        (s.topic, s.topic_open) = (0, false);
+        s.find_help.clear();
+        Place { page: HELP_PAGE, field: FIND_HELP }
+    })
 }
 
 /// Show a new word, with what is known about it.
@@ -293,7 +313,37 @@ impl State {
             ContainerPage { title: title.into(), icon: Icon::Program, list: None, rows }
         };
         let words = ContainerPage { list: Some(self.list()), ..page("Words", self.word_page()) };
-        vec![page("Command bar", self.bar_page()), words, page("Notes", self.notes_page())]
+        vec![page("Command bar", self.bar_page()), words, page("Notes", self.notes_page()), self.help_page()]
+    }
+
+    fn help_page(&self) -> ContainerPage {
+        let found = help::matching(&self.find_help);
+        // The chosen topic, or else the first that has what was typed.
+        let shown = found.iter().find(|(at, _)| *at == self.topic).or(found.first());
+        let rows = match shown {
+            None => vec![],
+            Some((at, facts)) => {
+                let facts = facts.iter().map(|(name, what)| ((*name).into(), (*what).into())).collect();
+                vec![Row::Heading(TOPICS[*at].title.into()), Row::Facts(facts)]
+            }
+        };
+        let note = match found.len() {
+            0 => "Nothing in Help matches".into(),
+            1 => "1 topic".into(),
+            n => format!("{n} topics"),
+        };
+        let entry = |at: usize| set(TOPIC + at as u16, TOPICS[at].title, "", None);
+        let list = List {
+            search: set(FIND_HELP, "Find in Help", "", Some('f')),
+            text: self.find_help.clone(),
+            note,
+            entries: found.iter().map(|(at, _)| entry(*at)).collect(),
+            selected: shown.map(|(at, _)| TOPIC + *at as u16),
+            open: self.topic_open,
+            back: set(ALL_HELP, "Back to all topics", "", Some('b')),
+            ..List::default()
+        };
+        ContainerPage { title: "Help".into(), icon: Icon::Program, list: Some(list), rows }
     }
 
     fn bar_page(&self) -> Vec<Row> {
@@ -511,6 +561,10 @@ impl State {
                     self.find = text;
                     return None;
                 }
+                FIND_HELP => {
+                    self.find_help = text;
+                    return None;
+                }
                 _ => {
                     let w = &mut self.draft.now;
                     *match id {
@@ -529,6 +583,15 @@ impl State {
                 return Some(match id {
                     ALL => {
                         self.open = false;
+                        return None;
+                    }
+                    ALL_HELP => {
+                        self.topic_open = false;
+                        return None;
+                    }
+                    TOPIC..=LAST_TOPIC => {
+                        self.topic = usize::from(id - TOPIC);
+                        self.topic_open = true;
                         return None;
                     }
                     NEW => Ask::Go(self.add(Draft::default())),
@@ -890,6 +953,28 @@ mod tests {
         assert_eq!((field(&s, NAME).0.as_str(), s.list().note.as_str()), ("w1093", "No word matches"));
         s.all_words();
         assert_eq!((s.list().entries.len(), s.list().text.as_str()), (MOST, ""));
+    }
+
+    #[test]
+    fn help_shows_the_chosen_topic_or_what_was_looked_for() {
+        let mut s = state("", "");
+        let shown = |s: &State| {
+            let page = s.help_page();
+            let title = page.rows.first().map(|r| if let Row::Heading(t) = r { t.clone() } else { panic!("{r:?}") });
+            (page.list.unwrap().selected, title.unwrap_or_default())
+        };
+        assert_eq!(shown(&s), (Some(TOPIC), "Start here".into()));
+        assert_eq!(s.changed(Change::Press { id: TOPIC + 2 }), None);
+        assert_eq!(shown(&s), (Some(TOPIC + 2), "Keys".into()));
+        assert!(s.help_page().list.unwrap().open);
+        assert_eq!(s.changed(Change::Text { id: FIND_HELP, text: "@copy@".into() }), None);
+        assert_eq!(shown(&s), (Some(TOPIC + 5), "Macros".into()));
+        assert!(matches!(&s.help_page().rows[1], Row::Facts(f) if f.len() == 1));
+        s.changed(Change::Text { id: FIND_HELP, text: "zzz".into() });
+        assert_eq!(shown(&s), (None, String::new()));
+        // Back to what was chosen.
+        s.changed(Change::Text { id: FIND_HELP, text: String::new() });
+        assert_eq!(shown(&s).1, "Keys");
     }
 
     #[test]

@@ -2,7 +2,6 @@
 //! call straight back into our window procedures, which borrow the same state.
 mod drop;
 mod exec;
-mod forms;
 mod jot;
 mod util;
 
@@ -27,6 +26,8 @@ struct App {
     queue: VecDeque<(Instant, Action)>,
     /// A message under the bar, and when to take it down.
     flash: Option<(String, Instant)>,
+    /// Words that need input, and whether to run them as administrator. The bar asks for the first one.
+    questions: VecDeque<(Word, bool)>,
     cpu_last: (u64, u64),
     cpu: u64,
 }
@@ -144,6 +145,7 @@ pub enum Open {
     /// The options, for `setup`.
     Settings,
     Words,
+    Help,
     /// A new word, with what is already known about it.
     NewWord(Word),
     Calendar,
@@ -213,10 +215,8 @@ fn session() -> End {
 
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-            if !forms::dialog_message(&m) {
-                TranslateMessage(&m);
-                DispatchMessageW(&m);
-            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
         }
         // The program may live on without us, so take the other windows along while OLE is still there.
         for h in our_windows() { DestroyWindow(h); }
@@ -224,7 +224,7 @@ fn session() -> End {
     End::Quit
 }
 
-/// Jot, the help and the like: every window of ours on this thread.
+/// Jot, a question and the like: every window of ours on this thread.
 fn our_windows() -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
         let mut c = [0u16; 32];
@@ -303,14 +303,43 @@ fn rect() -> RECT { unsafe { let mut r = std::mem::zeroed(); GetWindowRect(BAR.g
 fn layout() {
     let (r, line) = (rect(), line_height());
     let row = line + px(12);
-    let h = if app(|a| a.flash.is_some()) { row + line + px(4) } else { row };
+    let h = if note().is_some() { row + line + px(4) } else { row };
     let w = r.right - r.left;
+    let left = px(STRIPE + 9) + prompt_width();
     unsafe {
-        MoveWindow(EDIT.get(), px(STRIPE + 9), px(6), w - px(STRIPE + 18), line, 1);
+        MoveWindow(EDIT.get(), left, px(6), w - left - px(9), line, 1);
         if r.bottom - r.top != h { SetWindowPos(BAR.get(), null_mut(), 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
         InvalidateRect(BAR.get(), null(), 0);
     }
 }
+/// What the line below the bar says, if it is there: a message, or else what the word is for.
+fn note() -> Option<String> {
+    app(|a| match (&a.flash, a.questions.front()) {
+        (Some(f), _) => Some(f.0.clone()),
+        (None, Some((w, _))) if w.notes.trim().is_empty() => Some("Type the rest, then press Enter".into()),
+        (None, Some((w, _))) => Some(w.notes.clone()),
+        (None, None) => None,
+    })
+}
+/// The name of the word that needs input, in front of where it is typed.
+fn prompt() -> Option<String> { app(|a| a.questions.front().map(|(w, _)| w.aliases().next().unwrap_or("").to_owned())) }
+/// How much room that takes, with the gap after it. A long name leaves most of the bar to type in.
+fn prompt_width() -> i32 {
+    let Some(name) = prompt() else { return 0 };
+    let r = rect();
+    let name = wide(&name);
+    let mut size = SIZE { cx: 0, cy: 0 };
+    unsafe {
+        let dc = GetDC(BAR.get());
+        let old = SelectObject(dc, FONT.get());
+        GetTextExtentPoint32W(dc, name.as_ptr(), name.len() as i32 - 1, &mut size);
+        SelectObject(dc, old);
+        ReleaseDC(BAR.get(), dc);
+    }
+    size.cx.min((r.right - r.left) * 2 / 5) + px(10)
+}
+fn asking() -> bool { app(|a| !a.questions.is_empty()) }
+
 fn flash(s: &str) {
     app(|a| a.flash = Some((s.to_owned(), Instant::now() + Duration::from_secs(5))));
     unsafe { ShowWindow(BAR.get(), SW_SHOWNOACTIVATE); }
@@ -366,7 +395,7 @@ fn rest() {
     opacity();
     unsafe {
         ShowWindow(EDIT.get(), SW_HIDE);
-        if app(|a| a.cfg.auto_hide && a.flash.is_none()) { ShowWindow(BAR.get(), SW_HIDE); }
+        if app(|a| a.cfg.auto_hide && a.flash.is_none() && a.questions.is_empty()) { ShowWindow(BAR.get(), SW_HIDE); }
         InvalidateRect(BAR.get(), null(), 0);
     }
 }
@@ -410,7 +439,7 @@ fn open_mail() {
             Mail::Line(s) => {
                 let steps = engine(|e| e.run(&s, false));
                 // An answer is shown in the bar, so bring it up.
-                if steps.iter().any(|s| matches!(s.action, Action::Answer(_))) { activate() }
+                if steps.iter().any(|s| matches!(s.action, Action::Answer(_))) { drop_questions(); activate() }
                 enqueue(steps);
             }
             Mail::File(f) => new_word_for(&f),
@@ -438,10 +467,35 @@ fn submit(line: &str, remember: bool, admin: bool) {
     let steps = engine(|e| e.run(&line, admin));
     if steps.is_empty() { return }
     if remember { app(|a| a.history.push(&line)); save_history(); }
-    let stays = matches!(steps[0].action, Action::Answer(_) | Action::Fail(_));
+    let stays = matches!(steps[0].action, Action::Answer(_) | Action::Fail(_) | Action::Ask(..));
     if !stays { set_text(EDIT.get(), ""); rest(); }
     enqueue(steps);
 }
+/// Ask for a word's input, after any question that is already there.
+fn ask(w: Word, admin: bool) {
+    app(|a| a.questions.push_back((w, admin)));
+    if app(|a| a.questions.len()) == 1 { show_first_question() }
+}
+fn show_first_question() {
+    app(|a| a.history.rewind());
+    unflash();
+    set_text(EDIT.get(), "");
+    layout();
+    // Not when we have the keyboard: the bar could jump to the pointer.
+    if ACTIVE.get() { wake_edit() } else { activate() }
+}
+/// Run the word with what was typed, or without input leave it. Then ask the next question, if any.
+fn answer(input: &str, admin: bool) {
+    let Some((w, always)) = app(|a| a.questions.pop_front()) else { return };
+    set_text(EDIT.get(), "");
+    let more = asking();
+    if more { show_first_question() } else { layout() }
+    // The new program may only come forward while we are in front.
+    if input.is_empty() { if !more { dismiss() } } else { if !more { rest() } run_word(&w, input, admin || always) }
+}
+/// The bar is needed for something else.
+fn drop_questions() { if app(|a| std::mem::take(&mut a.questions)).front().is_some() { layout() } }
+
 fn enqueue(steps: Vec<Step>) {
     app(|a| {
         let mut at = a.queue.back().map_or_else(Instant::now, |q| q.0.max(Instant::now()));
@@ -473,7 +527,7 @@ fn perform(action: Action) {
                 if line.contains(' ') && std::path::Path::new(&line).exists() { exec::open(&line, "", "", show, admin) }
                 else {
                     let steps = engine(|e| e.fallback(&line));
-                    if matches!(steps[0].action, Action::Fail(_)) { set_text(EDIT.get(), &line); activate(); }
+                    if matches!(steps[0].action, Action::Fail(_)) { drop_questions(); set_text(EDIT.get(), &line); activate(); }
                     enqueue(steps);
                     Ok(())
                 }
@@ -493,7 +547,7 @@ fn perform(action: Action) {
         Action::System(s) => exec::system(BAR.get(), s),
         Action::SetPos(x, y, w) => { let r = rect(); place(x, y, w.unwrap_or(r.right - r.left)); save_place(); layout(); Ok(()) }
         Action::Calendar => { leave(Open::Calendar); Ok(()) }
-        Action::Ask(w, admin) => { forms::ask(*w, admin); Ok(()) }
+        Action::Ask(w, admin) => { ask(*w, admin); Ok(()) }
         Action::Fail(e) => Err(e),
     };
     if let Err(e) = result { flash(&e) }
@@ -503,7 +557,7 @@ fn builtin(b: Builtin) {
         Builtin::Add => leave(Open::NewWord(Word::default())),
         Builtin::Setup => leave(Open::Settings),
         Builtin::Jot => if jot_is_on() { jot::show() },
-        Builtin::Help => jot::show_help(),
+        Builtin::Help => leave(Open::Help),
         Builtin::Import => import(BAR.get()),
         Builtin::Export => export(BAR.get()),
         Builtin::Hide => { dismiss(); unsafe { ShowWindow(BAR.get(), SW_HIDE); } }
@@ -542,7 +596,7 @@ fn reload() {
     let hid = app(|a| std::mem::replace(&mut a.cfg, cfg)).auto_hide;
     apply_config();
     // Only when this option changed, so that a bar put away with `hide` stays away.
-    if hide != hid && !ACTIVE.get() && app(|a| a.flash.is_none()) {
+    if hide != hid && !ACTIVE.get() && app(|a| a.flash.is_none() && a.questions.is_empty()) {
         unsafe { ShowWindow(BAR.get(), if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
     }
     if !jot && !jot::shut() { flash("Your notes could not be saved, so Jot stays open") }
@@ -660,7 +714,8 @@ fn paint() {
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(bar, &mut r);
         let n = now();
-        let (cfg, cpu, note) = app(|a| (a.cfg.clone(), a.cpu, a.flash.as_ref().map(|f| f.0.clone())));
+        let (cfg, cpu, message) = app(|a| (a.cfg.clone(), a.cpu, a.flash.is_some()));
+        let (note, prompt, room) = (note(), prompt(), prompt_width());
         FillRect(dc, &r, BRUSH.get());
         let accent = CreateSolidBrush(bgr(cfg.accent));
         FillRect(dc, &RECT { right: px(STRIPE), ..r }, accent);
@@ -668,13 +723,19 @@ fn paint() {
         SetBkMode(dc, TRANSPARENT as _);
         let old = SelectObject(dc, FONT.get());
         let line = line_height();
-        let draw = |s: &str, top: i32, color: u32| {
+        let draw = |s: &str, left: i32, top: i32, right: i32, color: u32| {
             SetTextColor(dc, bgr(color));
-            let mut t = RECT { left: px(STRIPE + 9), top, right: r.right - px(6), bottom: top + line };
+            let mut t = RECT { left, top, right, bottom: top + line };
             DrawTextW(dc, wide(s).as_ptr(), -1, &mut t, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         };
-        if !ACTIVE.get() { draw(&idle::render(&cfg.idle, &n, |k| exec::fact(k, cpu)), px(6), cfg.text) }
-        if let Some(s) = note { draw(&s, line + px(10), cfg.accent) }
+        let (left, right) = (px(STRIPE + 9), r.right - px(6));
+        if let Some(s) = &prompt { draw(s, left, px(6), left + room - px(10), cfg.accent) }
+        if !ACTIVE.get() {
+            // A question that waits shows what was typed so far.
+            let s = if prompt.is_some() { text(EDIT.get()) } else { idle::render(&cfg.idle, &n, |k| exec::fact(k, cpu)) };
+            draw(&s, left + room, px(6), right, cfg.text);
+        }
+        if let Some(s) = note { draw(&s, left, line + px(10), right, if message { cfg.accent } else { cfg.text }) }
         SelectObject(dc, old);
         EndPaint(bar, &ps);
     }
@@ -717,7 +778,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             let over = app(|a| { a.cpu_last = last; a.cpu = busy; a.flash.as_ref().is_some_and(|f| f.1 <= Instant::now()) });
             if over {
                 unflash();
-                if !ACTIVE.get() && app(|a| a.cfg.auto_hide) { ShowWindow(h, SW_HIDE); }
+                if !ACTIVE.get() && app(|a| a.cfg.auto_hide && a.questions.is_empty()) { ShowWindow(h, SW_HIDE); }
             }
             if app(|a| a.cfg.stay_on_top) { above_taskbar() }
             if !ACTIVE.get() { InvalidateRect(h, null(), 0); }
@@ -777,6 +838,7 @@ fn paste() {
 }
 
 fn autocomplete() {
+    if asking() { return }
     let typed = text(EDIT.get());
     let n = typed.chars().count();
     if caret(&typed) != (n, n) { return }
@@ -796,6 +858,17 @@ fn key(k: u16) -> bool {
         };
         if is('/') { put_end(&t.replace('\\', "/")); return true }
         if is('\\') { put_end(&t.replace('/', "\\")); return true }
+    }
+    if asking() {
+        match k {
+            VK_RETURN => { let t = t.trim(); if !t.is_empty() { answer(t, ctrl && shift) } return true }
+            VK_ESCAPE if t.is_empty() => { answer("", false); return true }
+            // These are about commands, and this is not one.
+            VK_UP | VK_DOWN | VK_F3 => return true,
+            VK_DELETE if ctrl => return true,
+            VK_F | VK_M | VK_S if alt && !ctrl => return true,
+            _ => {}
+        }
     }
     match k {
         VK_RETURN if alt => {
@@ -827,7 +900,7 @@ fn key(k: u16) -> bool {
         }
         VK_DELETE if ctrl && shift => { app(|a| a.history.clear()); save_history(); set_text(e, ""); flash("History cleared") }
         VK_DELETE if ctrl => { app(|a| a.history.remove(&t)); save_history(); set_text(e, "") }
-        VK_F1 => { rest(); jot::show_help() }
+        VK_F1 => { rest(); leave(Open::Help) }
         VK_A if ctrl && !alt => put(&t, 0, t.chars().count()),
         VK_C if ctrl && !alt && t.starts_with('=') && { let c = caret(&t); c.0 == c.1 } => { set_clipboard(BAR.get(), &t[1..]); }
         VK_T if ctrl && !alt => put_end(&complete::transpose(&t)),

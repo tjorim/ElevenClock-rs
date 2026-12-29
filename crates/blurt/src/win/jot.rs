@@ -1,4 +1,4 @@
-//! The scratch pad, and a read-only sibling that shows help.
+//! The scratch pad.
 use super::{icon, util::*};
 use std::{cell::{Cell, RefCell}, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
@@ -170,23 +170,4 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ => return DefWindowProcW(h, m, w, l),
     }
     0
-}
-
-pub fn show_help() {
-    unsafe {
-        register("BlurtHelp", Some(help_proc), icon(), (COLOR_WINDOW + 1) as HBRUSH);
-        let h = create(0, "BlurtHelp", "SlickClock help", WS_OVERLAPPEDWINDOW, centred(px(620), px(600)), null_mut(), 0);
-        let e = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, [0; 4], h, 1);
-        send(e, WM_SETFONT, font("Consolas", 10) as usize, 1);
-        set_text(e, &include_str!("../../HELP.txt").replace("\r\n", "\n").replace('\n', "\r\n"));
-        let mut r = std::mem::zeroed();
-        GetClientRect(h, &mut r);
-        MoveWindow(e, px(8), px(8), r.right - px(8), r.bottom - px(8), 1);
-        ShowWindow(h, SW_SHOW);
-        SetForegroundWindow(h);
-    }
-}
-unsafe extern "system" fn help_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if m == WM_SIZE { MoveWindow(GetDlgItem(h, 1), px(8), px(8), (l & 0xFFFF) as i32 - px(8), (l >> 16 & 0xFFFF) as i32 - px(8), 1); }
-    DefWindowProcW(h, m, w, l)
 }

@@ -421,6 +421,7 @@ fn wanted(what: Open) {
     match what {
         Open::Settings => show_settings(Some(settings::bar_options())),
         Open::Words => show_settings(Some(settings::all_words())),
+        Open::Help => show_settings(Some(settings::help())),
         Open::NewWord(word) => {
             show_settings(Some(settings::new_word(word)));
             asked(Ask::SaveSoon);

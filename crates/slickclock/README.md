@@ -15,7 +15,7 @@ Its tray icon has one menu for both, with a switch for each:
 A switch works at once and is remembered. A feature that is off is not running.
 
 **Settings** in that menu opens one window, also when the clock is off. The clock's own pages come first, starting
-with its switch. **Command bar**, **Words** and **Notes** follow, and save what you change as you go.
+with its switch. **Command bar**, **Words** and **Notes** follow, and save what you change as you go. **Help** explains the command bar.
 `setup` in the bar opens the Command bar page, `add` a new word, and `cal` opens the clock's calendar, also when the clock is off.
 **General** has the switch to start SlickClock at sign-in.
 
@@ -25,8 +25,8 @@ with its switch. **Command bar**, **Words** and **Notes** follow, and save what 
 
 `src/app.rs` owns the tray icon and runs each part on a thread of its own, new every time it is turned on.
 `src/model.rs` decides what starts and stops. Quitting from inside either part quits SlickClock.
-`src/settings.rs` adds those three pages and the clock's switch to the settings window, and `src/words.rs` is the
-word being edited. The window itself is the clock's, and runs on the clock's thread, so that thread also runs while Settings is open with the clock off.
+`src/settings.rs` adds those four pages and the clock's switch to the settings window, and `src/words.rs` is the
+word being edited. `src/help.rs` has the text of the Help page. The window itself is the clock's, and runs on the clock's thread, so that thread also runs while Settings is open with the clock off.
 
 Starting SlickClock again passes the line to the bar of the copy that is running:
 `slickclock.exe np C:\notes.txt`.

@@ -2,6 +2,8 @@
 #[cfg(windows)]
 mod app;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod help;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod model;

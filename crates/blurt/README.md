@@ -8,7 +8,7 @@ Blurt is an independent program inspired by [SlickRun](https://bayden.com/slickr
 It contains no SlickRun code or artwork and is not affiliated with it. It can import SlickRun word
 packs (`.qrs`) and libraries (`.srl`).
 
-See [HELP.txt](HELP.txt) for everything it can do.
+See the Help page in Settings, or [its text](../../src/help.rs), for everything it can do.
 
 ## How this was made
 
