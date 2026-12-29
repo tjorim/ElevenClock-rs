@@ -26,8 +26,10 @@
 ## 3. Shared parts
 
 - [ ] Blurt uses `clock-core` for dates, week numbers and time zones
-- [ ] One settings window, with all the switches: clock, bar, notes, calendar, and the bar's own clock
+- [ ] One settings window, with all the switches: clock, bar, notes, and the bar's own clock
 - [ ] Words, notes and bar options as pages in it
+- [ ] "When you click the clock" keeps ElevenClock-rs's full list: Windows calendar (the default), the clock's own
+      calendar with its layout, or a program or document. The wizard only has a switch for the calendar.
 
 ## 4. Welcome wizard
 
@@ -42,8 +44,7 @@ Modelled on Worktime's. It comes after the settings window, because it shows the
       total stays 5.
 - [ ] Below that switch, while it is on, a list for the layout: ElevenClock-rs's own **View** choices. The picture
       follows it. Spacing, theme and the rest stay in the settings.
-- [ ] The same switch and list go in the settings window. If a click is set to open a program, turning the switch on
-      replaces that, so ask first.
+- [ ] If a click is already set to open a program, the switch says so, and asks before replacing that.
 - [ ] The questions belong in ElevenClock-rs, so that its own settings can use them too. Its four presets all
       have an ISO week date and none is a plain time and date.
 - [ ] Each page says what the part is for, has its switch and one or two choices, and says where to change it later
