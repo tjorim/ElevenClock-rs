@@ -33,7 +33,7 @@ use crate::{
     },
     settings_model::{
         LINKS_QUESTION, PROBLEM_URL, PreviewClock, RECOVERY_QUESTION, SettingsController,
-        delete_question,
+        USER_GUIDE_URL, delete_question,
     },
     support::{Clipboard, ClipboardError, WindowsClipboard},
     theme::{self, Rgb, SystemAppearance, TaskbarColors, clock_palette},
@@ -1341,6 +1341,7 @@ fn code(id: Id) -> u32 {
         Id::ContainerText(n) => (93, u32::from(n)),
         Id::ContainerMessage(n) => (94, u32::from(n)),
         Id::Entry(n) => (95, u32::from(n)),
+        Id::UserGuide => (96, 0),
     };
     kind << 16 | value
 }
@@ -2237,6 +2238,7 @@ pub fn open_in_windows(what: &Open) -> bool {
     match what {
         Open::Releases => dialogs::open_url(owner, update_check::RELEASES_URL),
         Open::ReleaseNotes => dialogs::open_url(owner, &whats_new::RELEASE.page()),
+        Open::UserGuide => dialogs::open_url(owner, USER_GUIDE_URL),
         Open::ProblemForm => dialogs::open_url(owner, PROBLEM_URL),
         Open::Website(url) => dialogs::open_url(owner, url),
         Open::LogFolder => dialogs::open_log_folder(owner),

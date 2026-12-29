@@ -1048,6 +1048,19 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
 }
 
 #[test]
+fn the_support_page_opens_the_user_guide_and_says_so() {
+    for managed in [false, true] {
+        let mut w = Window::new();
+        w.host.environment.managed = managed;
+        w.show(Page::Support);
+        w.click(Id::UserGuide);
+        assert_eq!(w.host.asked.last().unwrap(), "open UserGuide");
+        let message = w.scene().widget(Id::SupportMessage).unwrap().text.clone();
+        assert!(message.contains("user guide"), "{message}");
+    }
+}
+
+#[test]
 fn a_contained_clock_speaks_of_the_program_that_was_started() {
     let first = SettingsController::new(PreferenceSession::open(MemoryPreferencesStore::default()));
     let host = FakeHost {
@@ -1079,6 +1092,7 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
     };
     assert_eq!(support.version, "Desk 7.8.9");
     assert!(support.status.starts_with("Desk version 7.8.9"));
+    assert!(w.scene().widget(Id::UserGuide).is_none());
     w.click(Id::Problem);
     assert_eq!(
         w.host.asked.last().unwrap(),
