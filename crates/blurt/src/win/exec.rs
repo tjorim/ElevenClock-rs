@@ -139,7 +139,11 @@ pub fn complete_path(typed: &str) -> Option<String> {
     let start = crate::complete::path_start(typed)?;
     let cut = typed.rfind('\\')? + 1;
     let mut hits: Vec<String> = std::fs::read_dir(&typed[start..cut]).ok()?.flatten().take(5000)
-        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|e| {
+            let mut name = e.file_name().into_string().ok()?;
+            if e.file_type().is_ok_and(|t| t.is_dir()) { name.push('\\') }
+            Some(name)
+        })
         .filter(|n| crate::complete::starts_with_ci(n, &typed[cut..])).collect();
     // Programs first: they are what a command line usually wants.
     hits.sort_by_key(|h| { let h = h.to_lowercase(); (!h.ends_with(".exe"), h) });

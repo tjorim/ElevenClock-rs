@@ -33,9 +33,9 @@ struct App {
     broken: Option<(Word, String)>,
     /// A message under the bar, and when to take it down.
     flash: Option<(String, Instant)>,
-    /// Words that need input, whether to run them as administrator, and their line in the history. The bar asks for
+    /// Words that need input, who to run them as, and their line in the history. The bar asks for
     /// the first one.
-    questions: VecDeque<(Word, bool, Option<String>)>,
+    questions: VecDeque<(Word, RunAs, Option<String>)>,
     cpu_last: (u64, u64),
     cpu: u64,
 }
@@ -593,7 +593,7 @@ fn engine<R>(f: impl FnOnce(&Engine) -> R) -> R {
     let (words, ext) = app(|a| (a.words.clone(), a.cfg.web_extensions.clone()));
     f(&Engine { words: &words, web_extensions: &ext, host: &exec::Real })
 }
-fn run_word(w: &Word, args: &str, admin: bool, from: Option<String>) { enqueue(engine(|e| e.word(w, args, admin)), from) }
+fn run_word(w: &Word, args: &str, run_as: RunAs, from: Option<String>) { enqueue(engine(|e| e.word(w, args, run_as)), from) }
 fn run_hook(name: &str, args: &str) { if let Some(s) = engine(|e| e.named(name, args)) { enqueue(s, None) } }
 
 fn post(m: Mail) {
@@ -604,7 +604,7 @@ fn open_mail() {
     while let Some(m) = app(|a| a.mail.pop_front()) {
         match m {
             Mail::Line(s) => {
-                let steps = engine(|e| e.run(&s, false));
+                let steps = engine(|e| e.run(&s, RunAs::Normal));
                 // An answer is shown in the bar, so bring it up.
                 if steps.iter().any(|s| matches!(s.action, Action::Answer(_))) { drop_questions(); activate() }
                 enqueue(steps, None);
@@ -628,10 +628,10 @@ fn new_word_for(path: &str) {
     leave(Open::NewWord(Word { name, target: path.into(), ..Default::default() }));
 }
 
-fn submit(line: &str, remember: bool, admin: bool) {
+fn submit(line: &str, remember: bool, run_as: RunAs) {
     let line = line.trim().to_owned();
     unflash();
-    let steps = engine(|e| e.run(&line, admin));
+    let steps = engine(|e| e.run(&line, run_as));
     if steps.is_empty() { return }
     if remember { app(|a| a.history.push(&line)); save_history(); }
     let from = remember.then_some(line);
@@ -640,8 +640,8 @@ fn submit(line: &str, remember: bool, admin: bool) {
     enqueue(steps, from);
 }
 /// Ask for a word's input, after any question that is already there.
-fn ask(w: Word, admin: bool, from: Option<String>) {
-    app(|a| a.questions.push_back((w, admin, from)));
+fn ask(w: Word, run_as: RunAs, from: Option<String>) {
+    app(|a| a.questions.push_back((w, run_as, from)));
     if app(|a| a.questions.len()) == 1 { show_first_question() }
 }
 fn show_first_question() {
@@ -653,13 +653,14 @@ fn show_first_question() {
     if ACTIVE.get() { wake_edit() } else { activate() }
 }
 /// Run the word with what was typed, or without input leave it. Then ask the next question, if any.
-fn answer(input: &str, admin: bool) {
+fn answer(input: &str, run_as: RunAs) {
     let Some((w, always, from)) = app(|a| a.questions.pop_front()) else { return };
     set_text(EDIT.get(), "");
     let more = asking();
     if more { show_first_question() } else { layout() }
+    let run_as = if run_as == RunAs::Normal { always } else { run_as };
     // The new program may only come forward while we are in front.
-    if input.is_empty() { if !more { dismiss() } } else { if !more { rest() } run_word(&w, input, admin || always, from) }
+    if input.is_empty() { if !more { dismiss() } } else { if !more { rest() } run_word(&w, input, run_as, from) }
 }
 /// The bar is needed for something else.
 fn drop_questions() { if app(|a| std::mem::take(&mut a.questions)).front().is_some() { layout() } }
@@ -725,7 +726,7 @@ fn perform(action: Action, from: Option<String>) {
         Action::System(s) => exec::system(BAR.get(), s),
         Action::SetPos(x, y, w) => { place(x, y, w); save_place(); layout(); Ok(()) }
         Action::Calendar => { leave(Open::Calendar); Ok(()) }
-        Action::Ask(w, admin) => { ask(*w, admin, from.clone()); Ok(()) }
+        Action::Ask(w, run_as) => { ask(*w, run_as, from.clone()); Ok(()) }
         Action::Fail(e) => Err(e),
     };
     if let Err(e) = result {
@@ -936,7 +937,24 @@ fn main_menu() {
     if app(|a| a.cfg.locked) { items.retain(|i| i.0 != 11) }
     match menu(&items, cursor()) {
         1 => activate(),
-        2 => builtin(Builtin::Add),
+        2 => {
+            let t = text(EDIT.get());
+            let t = t.trim();
+            if t.is_empty() {
+                builtin(Builtin::Add);
+            } else if is_url(t) && !t.contains(char::is_whitespace) {
+                leave(Open::NewWord(Word { name: link_name(t), target: t.into(), ..Default::default() }));
+            } else {
+                let (target, params) = split_command(t);
+                if t.contains(['\\', '/']) {
+                    let name = PathBuf::from(&target).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+                        .chars().filter(|c| !c.is_whitespace() && !"[],".contains(*c)).collect();
+                    leave(Open::NewWord(Word { name, target, params, ..Default::default() }));
+                } else {
+                    leave(Open::NewWord(Word { name: target, ..Default::default() }));
+                }
+            }
+        }
         3 => leave(Open::Words),
         4 => builtin(Builtin::Notes),
         5 => leave(Open::Calendar),
@@ -1204,10 +1222,11 @@ fn key(k: u16) -> bool {
         if is('/') { put_end(&t.replace('\\', "/")); return true }
         if is('\\') { put_end(&t.replace('/', "\\")); return true }
     }
+    let run_as = if ctrl && alt && shift { RunAs::OtherUser } else if ctrl && shift { RunAs::Admin } else { RunAs::Normal };
     if asking() {
         match k {
-            VK_RETURN => { let t = t.trim(); if !t.is_empty() { answer(t, ctrl && shift) } return true }
-            VK_ESCAPE if t.is_empty() => { answer("", false); return true }
+            VK_RETURN => { let t = t.trim(); if !t.is_empty() { answer(t, run_as) } return true }
+            VK_ESCAPE if t.is_empty() => { answer("", RunAs::Normal); return true }
             // These are about commands, and this is not one.
             VK_UP | VK_DOWN | VK_F3 => return true,
             VK_DELETE if ctrl => return true,
@@ -1216,6 +1235,7 @@ fn key(k: u16) -> bool {
         }
     }
     match k {
+        VK_RETURN if ctrl && alt && shift => submit(&t, true, RunAs::OtherUser),
         VK_RETURN if alt => {
             // Alt+Enter hands the line to the `_a` word.
             match engine(|x| x.named("_a", t.trim())) {
@@ -1223,12 +1243,18 @@ fn key(k: u16) -> bool {
                 None => flash("Make a word called _a to use Alt+Enter"),
             }
         }
-        VK_RETURN if ctrl && shift => submit(&t, true, true),
+        VK_RETURN if ctrl && shift => submit(&t, true, RunAs::Admin),
         VK_RETURN if ctrl => {
             let t = t.trim();
-            if !t.is_empty() { submit(&if t.contains(['.', ' ']) { t.to_owned() } else { format!("https://www.{t}.com") }, true, false) }
+            if !t.is_empty() { submit(&if t.contains(['.', ' ']) { t.to_owned() } else { format!("https://www.{t}.com") }, true, RunAs::Normal) }
         }
-        VK_RETURN => submit(&t, !shift, false),
+        VK_RETURN => submit(&t, !shift, RunAs::Normal),
+        VK_BACK if ctrl && !alt => {
+            let (a, b) = caret(&t);
+            let (next, at) = complete::delete_prev_stop(&t, a, b);
+            app(|a| a.history.rewind());
+            put(&next, at, at);
+        }
         VK_ESCAPE => if t.is_empty() { dismiss() } else { set_text(e, ""); unflash(); app(|a| a.history.rewind()) },
         VK_UP | VK_F3 => {
             // Leave out a suggestion that is showing; only the typed part counts.
@@ -1236,12 +1262,20 @@ fn key(k: u16) -> bool {
             if let Some(s) = app(|a| a.history.older(&typed).map(str::to_owned)) { put_end(&s) }
         }
         VK_DOWN => if let Some(s) = app(|a| a.history.newer().map(str::to_owned)) { put_end(&s) },
-        VK_TAB | VK_RIGHT | VK_LEFT if k == VK_TAB || (ctrl && !shift) => {
+        VK_TAB | VK_RIGHT | VK_LEFT if k == VK_TAB || ctrl => {
             let (a, b) = caret(&t);
             let n = t.chars().count();
-            // While a suggestion is showing, step through it and leave the rest suggested.
-            if (k == VK_TAB && shift) || k == VK_LEFT { let p = complete::prev_stop(&t, a); put(&t, p, p) }
-            else { let p = complete::next_stop(&t, a); if a != b { put(&t, p, n) } else { put(&t, p, p) } }
+            if k != VK_TAB && shift {
+                if k == VK_LEFT { put(&t, complete::prev_stop(&t, a), b) }
+                else { put(&t, a, complete::next_stop(&t, b)) }
+            } else if (k == VK_TAB && shift) || k == VK_LEFT {
+                let p = complete::prev_stop(&t, a);
+                put(&t, p, p);
+            } else {
+                // While a suggestion is showing, step through it and leave the rest suggested.
+                let p = complete::next_stop(&t, a);
+                if a != b { put(&t, p, n) } else { put(&t, p, p) }
+            }
         }
         VK_DELETE if ctrl && shift => { app(|a| a.history.clear()); save_history(); set_text(e, ""); flash("History cleared") }
         VK_DELETE if ctrl => { app(|a| a.history.remove(&t)); save_history(); set_text(e, "") }
@@ -1264,7 +1298,7 @@ fn key(k: u16) -> bool {
         }
         VK_S if alt && !ctrl => {
             let list = exec::start_menu(&t);
-            if let Some(i) = choose(&list.iter().map(|x| x.0.clone()).collect::<Vec<_>>()) { submit(&format!("\"{}\"", list[i].1), false, false) }
+            if let Some(i) = choose(&list.iter().map(|x| x.0.clone()).collect::<Vec<_>>()) { submit(&format!("\"{}\"", list[i].1), false, RunAs::Normal) }
         }
         _ => return false,
     }

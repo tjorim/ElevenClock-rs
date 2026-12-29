@@ -13,6 +13,10 @@ pub const BUILTINS: [(&str, Builtin); 10] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System { Shutdown, Standby, Hibernate, ScreenSave }
 
+/// Who to run a command as, when overriding the word's own choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunAs { #[default] Normal, Admin, OtherUser }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Leave this text in the bar.
@@ -31,7 +35,7 @@ pub enum Action {
     SetPos(i32, i32, Option<i32>),
     Calendar,
     /// Ask for input, then call `Engine::word` with it.
-    Ask(Box<Word>, bool),
+    Ask(Box<Word>, RunAs),
     Fail(String),
 }
 
@@ -50,24 +54,24 @@ const MAX_DEPTH: u32 = 8;
 const MAX_STEPS: usize = 200;
 
 impl Engine<'_> {
-    pub fn run(&self, line: &str, admin: bool) -> Vec<Step> { self.line(line, admin, 0) }
+    pub fn run(&self, line: &str, run_as: RunAs) -> Vec<Step> { self.line(line, run_as, 0) }
 
     /// Run every word with this name. None if there is none.
-    pub fn named(&self, name: &str, args: &str) -> Option<Vec<Step>> { self.named_at(name, args, false, 0) }
+    pub fn named(&self, name: &str, args: &str) -> Option<Vec<Step>> { self.named_at(name, args, RunAs::Normal, 0) }
 
-    pub fn word(&self, w: &Word, args: &str, admin: bool) -> Vec<Step> { self.word_at(w, args, admin, 0) }
+    pub fn word(&self, w: &Word, args: &str, run_as: RunAs) -> Vec<Step> { self.word_at(w, args, run_as, 0) }
 
     /// What to do with a line that could not be opened.
     pub fn fallback(&self, line: &str) -> Vec<Step> {
         self.named("_default", line).unwrap_or_else(|| now(Action::Fail(format!("Nothing here is called \"{line}\""))))
     }
 
-    fn named_at(&self, name: &str, args: &str, admin: bool, depth: u32) -> Option<Vec<Step>> {
+    fn named_at(&self, name: &str, args: &str, run_as: RunAs, depth: u32) -> Option<Vec<Step>> {
         let hits: Vec<&Word> = self.words.iter().filter(|w| w.answers_to(name)).collect();
-        (!hits.is_empty()).then(|| hits.iter().flat_map(|w| self.word_at(w, args, admin, depth)).collect())
+        (!hits.is_empty()).then(|| hits.iter().flat_map(|w| self.word_at(w, args, run_as, depth)).collect())
     }
 
-    fn line(&self, line: &str, admin: bool, depth: u32) -> Vec<Step> {
+    fn line(&self, line: &str, run_as: RunAs, depth: u32) -> Vec<Step> {
         let line = line.trim();
         if line.is_empty() { return vec![] }
         if let Some(sum) = line.strip_prefix('=') {
@@ -87,14 +91,18 @@ impl Engine<'_> {
                 _ => {}
             }
         }
-        if let Some(steps) = self.named_at(name, args.trim(), admin, depth) { return steps }
+        if let Some(steps) = self.named_at(name, args.trim(), run_as, depth) { return steps }
         // `?black cats` runs the word `?` with `black cats`, when nothing is called `?black`.
         if let Some((mark, rest)) = punctuation_word(line) {
-            if let Some(steps) = self.named_at(mark, rest.trim(), admin, depth) { return steps }
+            if let Some(steps) = self.named_at(mark, rest.trim(), run_as, depth) { return steps }
         }
 
         let open = |target: String, params: String| {
-            now(Action::Open { target, params, dir: String::new(), show: Show::Normal, admin, other_user: false, typed: Some(line.to_owned()), word: None })
+            now(Action::Open {
+                target, params, dir: String::new(), show: Show::Normal,
+                admin: run_as == RunAs::Admin, other_user: run_as == RunAs::OtherUser,
+                typed: Some(line.to_owned()), word: None,
+            })
         };
         if let Some(url) = self.as_url(line) { return open(url, String::new()) }
         let expanded = self.fill(line, None, false);
@@ -110,10 +118,14 @@ impl Engine<'_> {
         (!line.contains('\\') && (named || (host.starts_with("www.") && host.len() > 4))).then(|| format!("https://{line}"))
     }
 
-    fn word_at(&self, w: &Word, args: &str, admin: bool, depth: u32) -> Vec<Step> {
-        let admin = admin || w.admin;
-        let other_user = !admin && w.other_user;
-        if args.is_empty() && w.wants_input() { return now(Action::Ask(Box::new(w.clone()), admin)) }
+    fn word_at(&self, w: &Word, args: &str, run_as: RunAs, depth: u32) -> Vec<Step> {
+        let (admin, other_user) = match run_as {
+            RunAs::Admin => (true, false),
+            RunAs::OtherUser => (false, true),
+            RunAs::Normal => (w.admin, !w.admin && w.other_user),
+        };
+        let effective = if admin { RunAs::Admin } else if other_user { RunAs::OtherUser } else { RunAs::Normal };
+        if args.is_empty() && w.wants_input() { return now(Action::Ask(Box::new(w.clone()), effective)) }
         let macro_name = w.target.trim().to_lowercase();
         let fill = |s: &str, url: bool| self.fill(s, Some(args), url);
         let takes_args = !args.is_empty() && !w.wants_input();
@@ -122,7 +134,7 @@ impl Engine<'_> {
             match (takes_args, p.is_empty()) { (false, _) => p, (true, true) => args.to_owned(), _ => format!("{p} {args}") }
         };
         now(match macro_name.as_str() {
-            "@multi@" => return self.multi(&fill(&w.params, false), admin, depth),
+            "@multi@" => return self.multi(&fill(&w.params, false), effective, depth),
             "@copy@" => match w.params.trim().strip_prefix("file:") {
                 Some(f) => Action::CopyFile(fill(f, false)),
                 None => Action::Copy(params()),
@@ -158,12 +170,12 @@ impl Engine<'_> {
     }
 
     /// `a@b@@c`: one `@` separates, and each extra one waits a second.
-    fn multi(&self, list: &str, admin: bool, depth: u32) -> Vec<Step> {
+    fn multi(&self, list: &str, run_as: RunAs, depth: u32) -> Vec<Step> {
         if depth >= MAX_DEPTH { return now(Action::Fail("@multi@ words call each other in a loop".into())) }
         let (mut out, mut wait, mut first) = (Vec::new(), 0, true);
         for part in list.split('@') {
             if part.trim().is_empty() { wait += 1; continue }
-            let mut steps = self.line(part, admin, depth + 1);
+            let mut steps = self.line(part, run_as, depth + 1);
             if let Some(s) = steps.first_mut() { s.wait += if first { 0 } else { wait } }
             out.extend(steps);
             if out.len() > MAX_STEPS { return now(Action::Fail("That @multi@ word does too much".into())) }
@@ -184,7 +196,7 @@ impl Engine<'_> {
             let hit = rest[1..].find(mark).and_then(|n| {
                 let key = &rest[1..n + 1];
                 let value = if mark == "%" { self.host.var(key) } else {
-                    match (key, args) {
+                    match (key.to_ascii_uppercase().as_str(), args) {
                         ("W", Some(a)) => Some(encode(a)),
                         ("I", Some(a)) => Some(a.to_owned()),
                         ("C", _) => Some(self.host.clipboard()).map(|c| if url { encode(&c) } else { c }),
@@ -275,7 +287,7 @@ mod tests {
         fn exe_dir(&self) -> String { r"E:\tools".into() }
     }
     fn run(lib: &str, line: &str) -> Vec<Step> {
-        Engine { words: &parse(lib), web_extensions: &[".com".into()], host: &Fake }.run(line, false)
+        Engine { words: &parse(lib), web_extensions: &[".com".into()], host: &Fake }.run(line, RunAs::Normal)
     }
     /// target|params of each step
     fn opened(lib: &str, line: &str) -> Vec<String> {
@@ -400,5 +412,17 @@ mod tests {
         assert_eq!(act("[p]\nFilename=@setpos@\nParams=-5, 10,300", "p"), Action::SetPos(-5, 10, Some(300)));
         assert!(matches!(act("[p]\nFilename=@setpos@\nParams=x", "p"), Action::Fail(_)));
         assert!(run("", "   ").is_empty());
+    }
+
+    #[test]
+    fn lowercase_macros_and_run_as_other_user() {
+        let l = "[g]\nFilename=https://x/?q=$w$\n[a]\nFilename=x.exe\nParams=$i$ $c$ $d$ $srpath$";
+        assert!(matches!(run(l, "g")[0].action, Action::Ask(..)));
+        assert_eq!(opened(l, "g a b"), ["0:https://x/?q=a%20b|"]);
+        assert_eq!(opened(l, "a hi"), [r"0:x.exe|hi a&b $W$ E: E:\tools"]);
+        let w = parse("[a]\nFilename=x.exe");
+        let e = Engine { words: &w, web_extensions: &[], host: &Fake };
+        assert!(matches!(e.run("a", RunAs::OtherUser)[0].action, Action::Open { admin: false, other_user: true, .. }));
+        assert!(matches!(e.run("cmd.exe", RunAs::OtherUser)[0].action, Action::Open { admin: false, other_user: true, .. }));
     }
 }

@@ -78,6 +78,10 @@ impl History {
     pub fn newest_first(&self) -> impl Iterator<Item = &str> {
         self.items.iter().rev().map(String::as_str)
     }
+    /// Entries that did not fail the last time they ran, newest first.
+    pub fn succeeded_newest_first(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().rev().filter(|l| !self.failed.contains(*l)).map(String::as_str)
+    }
 }
 
 #[cfg(test)]

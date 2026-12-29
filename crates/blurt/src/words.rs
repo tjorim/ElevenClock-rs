@@ -65,7 +65,10 @@ impl Word {
     }
     /// True if running this word without arguments should ask for some.
     pub fn wants_input(&self) -> bool {
-        [&self.target, &self.params].iter().any(|s| s.contains("$W$") || s.contains("$I$"))
+        [&self.target, &self.params].iter().any(|s| {
+            let u = s.to_ascii_uppercase();
+            u.contains("$W$") || u.contains("$I$")
+        })
     }
 }
 
@@ -355,6 +358,12 @@ mod tests {
         let mut current = other.clone();
         current.set_run_as(false, false);
         assert!(!parse(&serialize(&[current]))[0].other_user);
+        // Exact format exported by SlickRun 4.6.1 (UTF-8 BOM, StartMode=1, UseRunAs=-1 / RunAsAny=-1).
+        let exported = b"\xEF\xBB\xBF[adm]\r\nFilename=\"cmd.exe\"\r\nGUID={11111111-2222-3333-4444-555555555555}\r\nStartMode=1\r\nUseRunAs=-1\r\n[other]\r\nFilename=\"cmd.exe\"\r\nStartMode=1\r\nRunAsAny=-1\r\n";
+        let words = parse(&decode(exported));
+        assert_eq!(words.len(), 2);
+        assert!(words[0].admin && !words[0].other_user && words[0].show == Show::Normal);
+        assert!(words[1].other_user && !words[1].admin && words[1].show == Show::Normal);
     }
     #[test]
     fn decodes_encodings() {
