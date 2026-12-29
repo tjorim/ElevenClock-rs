@@ -38,6 +38,7 @@ const DIR: u16 = 7;
 const NOTE: u16 = 8;
 const FIND: u16 = 9;
 const FIND_HELP: u16 = 10;
+const CHIME_AHEAD: u16 = 11;
 
 const CLOCK: u16 = 100;
 const BAR: u16 = 101;
@@ -75,6 +76,7 @@ const CLONE: u16 = 132;
 const CLEAR: u16 = 133;
 const FROM: u16 = 134;
 const TAKE: u16 = 135;
+const CHIME: u16 = 136;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -93,6 +95,8 @@ const HELP_PAGE: u8 = 3;
 pub enum Ask {
     Clock(bool),
     Bar(bool),
+    /// Save the chime's options, and time it by them.
+    Chime { on: bool, ahead: u8 },
     /// Call `flush` once nothing has been typed for a moment.
     SaveSoon,
     /// Give this line to the bar.
@@ -125,6 +129,9 @@ pub struct Shown {
 #[derive(Default)]
 struct State {
     on: Shown,
+    /// The chime: whether it sounds, how many minutes early, and that number as typed if it differs.
+    chime: (bool, u8),
+    ahead: Option<String>,
     /// The welcome guide has not been finished yet.
     fresh: bool,
     options: Config,
@@ -162,6 +169,11 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// The main thread says what is on.
 pub fn show(on: Shown) {
     with(|s| s.on = on);
+}
+
+/// The chime's options as saved.
+pub fn set_chime(on: bool, ahead: u8) {
+    with(|s| s.chime = (on, ahead));
 }
 
 /// Whether the welcome guide still has to be finished once.
@@ -699,6 +711,23 @@ impl State {
         Guide { steps, of: 5, fresh: self.fresh }
     }
 
+    /// The chime's rows on the Clock page, below the clock's own.
+    fn chime_rows(&self) -> Vec<Row> {
+        let (on, ahead) = self.chime;
+        let text = self.ahead.clone().unwrap_or_else(|| ahead.to_string());
+        let message = if minutes(&text).is_some() { String::new() } else { "Not saved. Use a number from 0 to 59.".into() };
+        vec![
+            Row::Heading("Chime".into()),
+            switch(set(CHIME, "Hourly chime", "A short sound every hour, also with the taskbar clock off.", None), on),
+            Row::Text {
+                of: Setting { enabled: on, ..set(CHIME_AHEAD, "Minutes early", "0 sounds on the hour, 5 sounds at five to.", None) },
+                text,
+                wide: false,
+                message,
+            },
+        ]
+    }
+
     fn hotkey(&self, id: u16, title: &str, hint: &str, key: &'static str, value: &str, enabled: bool) -> Row {
         let text = self.text(key, value);
         let message = if valid(key, text.trim()) {
@@ -725,6 +754,10 @@ impl State {
             Change::Switch { id: BAR, on } => {
                 self.on.bar = on;
                 return Some(Ask::Bar(on));
+            }
+            Change::Switch { id: CHIME, on } => {
+                self.chime.0 = on;
+                return Some(Ask::Chime { on, ahead: self.chime.1 });
             }
             Change::Switch { id, on } => match id {
                 STAY => ("auto_hide", flag(!on)),
@@ -771,6 +804,13 @@ impl State {
                     ACCENT => ("accent", value),
                     _ => return None,
                 }
+            }
+            Change::Text { id: CHIME_AHEAD, text } => {
+                let ahead = minutes(&text);
+                // Kept as typed, so that the field is not rewritten under the person's hands.
+                self.ahead = Some(text);
+                self.chime.1 = ahead?;
+                return Some(Ask::Chime { on: self.chime.0, ahead: self.chime.1 });
             }
             Change::Text { id, text } => match id {
                 BAR_KEY => ("hotkey", text),
@@ -880,6 +920,11 @@ fn valid(key: &str, value: &str) -> bool {
     !matches!(key, "hotkey" | "jot_hotkey") || config::hotkey(value).is_some()
 }
 
+/// Minutes before the hour, if that is what was typed.
+fn minutes(text: &str) -> Option<u8> {
+    text.trim().parse().ok().filter(|&m| m < 60)
+}
+
 fn run_as(w: &Word) -> &'static str {
     if w.admin { "Administrator" } else if w.other_user { "Another user" } else { "Current user" }
 }
@@ -962,6 +1007,10 @@ impl<F: Fn(Ask)> Container for Pages<F> {
 
     fn clock_switch(&mut self) -> Option<Row> {
         Some(switch(set(CLOCK, "Taskbar clock", "When off, the Windows clock is back.", None), with(|s| s.on.clock)))
+    }
+
+    fn clock_rows(&mut self) -> Vec<Row> {
+        with(|s| s.chime_rows())
     }
 
     fn guide(&mut self) -> Option<Guide> {
@@ -1326,6 +1375,23 @@ mod tests {
         assert!(s.flush());
         again(&mut s);
         assert_eq!(s.list().note, "3 words");
+    }
+
+    #[test]
+    fn the_chime_saves_only_a_number_of_minutes_that_fits() {
+        let mut s = state("", "");
+        let ahead = |s: &State| match &s.chime_rows()[2] {
+            Row::Text { of, text, message, .. } => (of.enabled, text.clone(), message.is_empty()),
+            row => panic!("{row:?}"),
+        };
+        assert_eq!(ahead(&s), (false, "0".into(), true));
+        assert_eq!(s.changed(Change::Switch { id: CHIME, on: true }), Some(Ask::Chime { on: true, ahead: 0 }));
+        assert_eq!(s.changed(Change::Text { id: CHIME_AHEAD, text: "5".into() }), Some(Ask::Chime { on: true, ahead: 5 }));
+        for bad in ["", "60", "-1", "five"] {
+            assert_eq!(s.changed(Change::Text { id: CHIME_AHEAD, text: bad.into() }), None);
+            assert_eq!(ahead(&s), (true, bad.into(), false));
+        }
+        assert_eq!(s.changed(Change::Switch { id: CHIME, on: false }), Some(Ask::Chime { on: false, ahead: 5 }));
     }
 
     #[test]

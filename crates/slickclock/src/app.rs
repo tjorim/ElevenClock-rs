@@ -1,6 +1,7 @@
 //! Owns the tray icon and runs each feature on a thread of its own, which is new every time the feature
 //! is turned on. Never call Windows while `MODEL` is borrowed: Windows may call straight back in here.
 use crate::{
+    chime::Chime,
     icon,
     model::{Do, End, Feature, Model, Place, Switches},
     settings::{self, Ask, Pages, Shown},
@@ -25,13 +26,15 @@ use std::{
     ptr::{null, null_mut},
     sync::Mutex,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::{
         DataExchange::COPYDATASTRUCT,
+        Diagnostics::Debug::MessageBeep,
         LibraryLoader::GetModuleHandleW,
+        SystemInformation::GetLocalTime,
         Threading::{CreateMutexW, GetCurrentProcessId},
     },
     UI::{Shell::*, WindowsAndMessaging::*},
@@ -47,6 +50,9 @@ const SAVE: usize = 3;
 /// How long typing in the settings has to stop before it is saved.
 const SAVE_MS: u32 = 700;
 const SETTLE: usize = 2;
+const CHIME: usize = 4;
+/// How often to look whether the chime is due.
+const CHIME_MS: u32 = 1000;
 /// How long the command bar usually needs to close. After that it is probably asking something.
 const SETTLE_MS: u32 = 600;
 /// Enter or Space on the tray icon. Missing from windows-sys.
@@ -72,6 +78,8 @@ thread_local! {
     static HOST: Cell<HWND> = const { Cell::new(null_mut()) };
     static ICON: Cell<HICON> = const { Cell::new(null_mut()) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
+    /// How many minutes early the chime sounds, and what it remembers.
+    static CHIMING: RefCell<(u8, Chime)> = RefCell::default();
     /// Things to say to a feature whose window may not be there yet.
     static LATER: RefCell<Vec<Later>> = const { RefCell::new(Vec::new()) };
 }
@@ -145,9 +153,11 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
         format!("SlickClock could not copy your words, notes and options from an older version, so it stopped. The old files are still as they were.\n\n{e}")
     })?;
     // The bar says why its files cannot be read; the clock does not need them.
-    let (switches, welcomed) = bar::store()
-        .settings()
-        .map_or_else(|_| (Switches::default(), true), |s| (Switches { clock: s.clock, bar: s.command_bar }, s.welcomed));
+    let (switches, welcomed, chime, ahead) = bar::store().settings().map_or_else(
+        |_| (Switches::default(), true, false, 0),
+        |s| (Switches { clock: s.clock, bar: s.command_bar }, s.welcomed, s.chime, s.chime_ahead.min(59)),
+    );
+    settings::set_chime(chime, ahead);
     settings::set_fresh(!welcomed);
     let (class, title, taskbar) = (wide(HOST_CLASS), wide("SlickClock"), wide("TaskbarCreated"));
     // SAFETY: the strings outlive the calls that read them, and this thread owns every window it makes here.
@@ -172,6 +182,7 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
             return Err(format!("SlickClock could not start.\n{}", io::Error::last_os_error()));
         }
         HOST.set(host);
+        time_chime(chime, ahead);
         tray(true);
         MODEL.set(Model::new(switches));
         act(MODEL.with_borrow_mut(Model::launch));
@@ -482,6 +493,12 @@ fn asked(ask: Ask) {
             SetTimer(HOST.get(), SAVE, SAVE_MS, None);
         },
         Ask::Line(line) => open(line),
+        Ask::Chime { on, ahead } => {
+            time_chime(on, ahead);
+            if let Err(e) = bar::store().change_settings(|s| (s.chime, s.chime_ahead) = (on, ahead)) {
+                show(&format!("SlickClock could not save the chime.\n{e}"));
+            }
+        }
         Ask::Welcomed => {
             if let Err(e) = bar::store().change_settings(|s| s.welcomed = true) {
                 show(&format!("SlickClock could not save that you have seen the guide, so it will open again.\n{e}"));
@@ -645,6 +662,7 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_TIMER if w == RETRY => deliver(),
         WM_TIMER if w == SETTLE => publish(true),
+        WM_TIMER if w == CHIME => chime(),
         WM_TIMER if w == SAVE => {
             // SAFETY: a timer on our own window.
             unsafe { KillTimer(h, SAVE) };
@@ -666,6 +684,36 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     0
+}
+
+// ---- the chime ----
+
+/// It hangs on our own window, so it goes on with the clock and the command bar off.
+fn time_chime(on: bool, ahead: u8) {
+    CHIMING.with_borrow_mut(|c| c.0 = ahead);
+    // SAFETY: a timer on our own window.
+    unsafe {
+        if on {
+            SetTimer(HOST.get(), CHIME, CHIME_MS, None);
+        } else {
+            KillTimer(HOST.get(), CHIME);
+        }
+    }
+}
+
+fn chime() {
+    // SAFETY: fills the structure it is given.
+    let local = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    // Counted from a fixed moment, so it does not go back when the clocks do.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    if CHIMING.with_borrow_mut(|c| c.1.due(now, u32::from(local.wMinute), c.0)) {
+        // SAFETY: plays the sound the person chose in Windows for this, and returns at once.
+        unsafe { MessageBeep(MB_ICONASTERISK) };
+    }
 }
 
 // ---- files and messages ----

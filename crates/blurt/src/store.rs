@@ -17,6 +17,10 @@ pub struct Settings {
     /// Whether the taskbar clock is on.
     pub clock: bool,
     pub command_bar: bool,
+    /// Whether a sound plays every hour, and how many minutes before it. Part of the clock, but of neither
+    /// switch above.
+    pub chime: bool,
+    pub chime_ahead: u8,
     pub options: Config,
     /// Where the bar was last. None until it has been somewhere.
     pub place: Option<Place>,
@@ -28,7 +32,7 @@ pub struct Settings {
 }
 fn yes() -> bool { true }
 impl Default for Settings {
-    fn default() -> Self { Self { version: VERSION, clock: true, command_bar: true, options: Config::default(), place: None, notes_window: None, welcomed: false } }
+    fn default() -> Self { Self { version: VERSION, clock: true, command_bar: true, chime: false, chime_ahead: 0, options: Config::default(), place: None, notes_window: None, welcomed: false } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

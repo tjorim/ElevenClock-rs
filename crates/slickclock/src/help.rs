@@ -29,6 +29,7 @@ pub const TOPICS: [Topic; 18] = [
             ("Click it", "Opens the Windows calendar and notifications, unless you chose something else on the Calendar page."),
             ("Right-click it", "Opens a menu with Settings and Check taskbars again."),
             ("Look", "Font, size and alignment are on the Clock page. The colors follow the taskbar, unless you choose your own."),
+            ("Hourly chime", "Below the clock's settings. A short sound every hour, or some minutes before it. It works with the clock off too."),
             ("Save this clock as", "Keeps the format and size, to pick later under Start from a preset."),
             ("Position page", "All displays or one, the left side, a second clock, and moving it a little."),
         ],
