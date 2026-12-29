@@ -15,8 +15,8 @@ use blurt::{
     words::{Show, Word},
 };
 use clock_windows::{
-    container::{Change, Container, ContainerPage, List, Row, Setting},
-    settings_window::scene::Icon,
+    container::{Change, Container, ContainerPage, Guide, List, Part, Row, Setting, Step},
+    settings_window::{Page, scene::Icon},
     theme::Rgb,
 };
 use std::{
@@ -96,6 +96,8 @@ pub enum Ask {
     Browse,
     /// Ask whether the word with this name may go, and then call `delete`.
     Delete(String),
+    /// Remember that the welcome guide is done.
+    Welcomed,
 }
 
 /// What the first two switches show.
@@ -108,6 +110,8 @@ pub struct Shown {
 #[derive(Default)]
 struct State {
     on: Shown,
+    /// The welcome guide has not been finished yet.
+    fresh: bool,
     options: Config,
     /// Options as typed or chosen, until the file says the same.
     typed: BTreeMap<&'static str, String>,
@@ -141,6 +145,11 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// The main thread says what is on.
 pub fn show(on: Shown) {
     with(|s| s.on = on);
+}
+
+/// Whether the welcome guide still has to be finished once.
+pub fn set_fresh(fresh: bool) {
+    with(|s| s.fresh = fresh);
 }
 
 /// Save what was typed. False if that failed; the pages then say why.
@@ -481,6 +490,116 @@ impl State {
         ]
     }
 
+    /// The welcome guide. Its rows are those of the pages, with fewer words.
+    fn guide(&self) -> Guide {
+        let o = self.wanted();
+        let Shown { clock, bar } = self.on;
+        let mut steps = Vec::new();
+        let mut step = |number, title: &str, text: &str, parts| {
+            steps.push(Step { number, title: title.into(), text: text.into(), parts });
+        };
+        let text = |name: &str, what: &str| Part::Text(name.into(), what.into());
+        let note = |what: &str| Part::Note(what.into());
+        let picture = |line: &str| Part::Bar { text: line.into(), background: rgb(o.background), color: rgb(o.text), stripe: rgb(o.accent) };
+
+        step(
+            1,
+            "Welcome to SlickClock",
+            "It adds two things to Windows. The next pages set them up, and you can turn either one off.",
+            vec![
+                Part::Clock,
+                text(
+                    "A clock that shows the week",
+                    "It takes the place of the Windows clock on your taskbar, with the time and date the way you like them.",
+                ),
+                picture("mail"),
+                text(
+                    "A bar that opens things",
+                    &format!(
+                        "Press {}, type a short word such as mail, and press Enter. It opens the program, folder or website that you gave that word.",
+                        o.hotkey
+                    ),
+                ),
+            ],
+        );
+        step(
+            2,
+            "Your clock",
+            "It shows the week, which the Windows clock cannot. Turn it off, and the Windows clock is back.",
+            vec![
+                Part::Clock,
+                Part::Row(switch(set(CLOCK, "Taskbar clock", "", None), clock)),
+                Part::Questions,
+                note("Later, in Settings: font, colors and position."),
+            ],
+        );
+        if clock {
+            step(
+                2,
+                "When you click the clock",
+                "A calendar with week numbers can pop up above it, like this. Select a day and press Ctrl+C to copy its date, or click elsewhere to close it.",
+                vec![Part::Calendar, note("Later, in Settings: spacing and colors.")],
+            );
+        }
+        let mut parts = vec![
+            picture(if o.auto_hide { "mail" } else { "21:05   Tue 13 Oct   cpu 2%" }),
+            Part::Row(switch(set(BAR, "Command bar", "", Some('c')), bar)),
+            Part::Row(self.hotkey(BAR_KEY, "Hotkey", "", "hotkey", &o.hotkey, bar)),
+            Part::Row(switch(
+                Setting { enabled: bar, ..set(STAY, "Show the time and CPU", "When off, the bar is hidden until you press its hotkey.", Some('s')) },
+                !o.auto_hide,
+            )),
+        ];
+        if files::has_slickrun() {
+            parts.push(Part::Row(Row::Button {
+                of: Setting { enabled: bar, ..set(IMPORT, "Words from SlickRun", "Bring your own words over.", Some('i')) },
+                label: "Import\u{2026}".into(),
+            }));
+        }
+        parts.push(note("Later, in Settings: your words, and how the bar looks."));
+        step(3, "The command bar", "Give a program, folder or website a short word. Type it in the bar and press Enter.", parts);
+
+        let tips = [
+            (clock, "A second time zone", "Show the time somewhere else beside your own: 21:05 / NYC 15:05."),
+            (clock, "The full date", "Point at the clock to see it."),
+            (bar, "Copy a date", "Type cal in the bar, select a day and press Ctrl+C."),
+            (bar, "Calculator", "Type =12*34 in the bar. Ctrl+C copies the answer."),
+            (bar, "Drop to add", "Drop a file or link on the bar to make a word for it."),
+            (bar, "Countdown", "The bar can count the days to a date."),
+            (bar, "More than opening", "A word can also put the computer to sleep, or run other words."),
+        ];
+        let tips: Vec<_> = tips.into_iter().filter(|t| t.0).map(|t| (t.1.into(), t.2.into())).collect();
+        let about = if tips.is_empty() {
+            "Turn on the clock or the command bar to use SlickClock."
+        } else {
+            "A few things you may like later. Help in Settings explains them all."
+        };
+        let mut parts = vec![Part::Tips(tips)];
+        if bar {
+            let hint = format!("A notepad that saves as you type. Press {} to open it.", o.jot_hotkey);
+            parts.push(Part::Row(switch(set(JOT, "Notes", &hint, Some('o')), o.jot)));
+        }
+        step(4, "Also nice to know", about, parts);
+
+        let click = if bar { "Click it for the command bar, or right-click it for Settings." } else { "Right-click it for Settings." };
+        let links = [
+            (clock, "Clock", "Font, colors, tooltip and a second time zone", Page::Clock),
+            (clock, "Position", "Other displays, the left side, or a second clock", Page::Position),
+            (bar, "Words", "Add your own words for the command bar", Page::Container(WORDS_PAGE)),
+            (true, "Help", "Format codes, commands and keys", Page::Container(HELP_PAGE)),
+        ];
+        let mut parts = vec![Part::Startup, text("There is more in Settings", "")];
+        parts.extend(links.into_iter().filter(|l| l.0).map(|(_, title, hint, to)| Part::Link { title: title.into(), hint: hint.into(), to }));
+        parts.push(note("You can open this guide again from the General page."));
+        step(
+            5,
+            "Ready",
+            &format!("SlickClock's icon is at the right of the taskbar, maybe behind the small arrow there. {click}"),
+            parts,
+        );
+        Guide { steps, of: 5, fresh: self.fresh }
+    }
+
     fn hotkey(&self, id: u16, title: &str, hint: &str, key: &'static str, value: &str, enabled: bool) -> Row {
         let text = self.text(key, value);
         let message = if valid(key, text.trim()) {
@@ -668,8 +787,11 @@ fn text(of: Setting, text: String, wide: bool) -> Row {
     Row::Text { of, text, wide, message: String::new() }
 }
 fn color(of: Setting, c: u32) -> Row {
+    Row::Color { of, color: rgb(c) }
+}
+fn rgb(c: u32) -> Rgb {
     let [_, r, g, b] = c.to_be_bytes();
-    Row::Color { of, color: Rgb::new(r, g, b) }
+    Rgb::new(r, g, b)
 }
 fn choice<T: PartialEq>(of: Setting, all: &[T], now: &T, name: impl Fn(&T) -> String) -> Row {
     Row::Choice { of, choices: all.iter().map(name).collect(), selected: all.iter().position(|x| x == now) }
@@ -723,6 +845,19 @@ impl<F: Fn(Ask)> Container for Pages<F> {
         Some(switch(set(CLOCK, "Taskbar clock", "When off, the Windows clock is back.", None), with(|s| s.on.clock)))
     }
 
+    fn guide(&mut self) -> Option<Guide> {
+        Some(with(|s| {
+            s.refresh();
+            s.guide()
+        }))
+    }
+
+    fn guide_ended(&mut self, done: bool) {
+        if done && with(|s| std::mem::take(&mut s.fresh)) {
+            (self.ask)(Ask::Welcomed);
+        }
+    }
+
     fn changed(&mut self, change: Change) {
         if let Some(ask) = with(|s| s.changed(change)) {
             (self.ask)(ask);
@@ -741,6 +876,9 @@ mod files {
     }
     pub fn words_stamp() -> Option<SystemTime> {
         blurt::win::store().words_stamp()
+    }
+    pub fn has_slickrun() -> bool {
+        std::env::var_os("APPDATA").is_some_and(|p| std::path::Path::new(&p).join("SlickRun").exists())
     }
     pub fn fonts() -> Vec<String> {
         clock_windows::render::font_families()
@@ -780,6 +918,9 @@ mod files {
     }
     pub fn words_stamp() -> Option<SystemTime> {
         None
+    }
+    pub fn has_slickrun() -> bool {
+        true
     }
     pub fn fonts() -> Vec<String> {
         vec!["Arial".into(), "Segoe UI".into()]
@@ -845,6 +986,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_guide_is_about_the_parts_that_are_on() {
+        let mut s = state("auto_hide=1\njot=0\n", TWO);
+        let titles = |s: &State| s.guide().steps.iter().map(|s| (s.number, s.title.clone())).collect::<Vec<_>>();
+        assert_eq!(titles(&s).iter().map(|t| t.0).collect::<Vec<_>>(), [1, 2, 2, 3, 4, 5]);
+        let links = |s: &State| {
+            let parts = s.guide().steps.into_iter().flat_map(|s| s.parts);
+            parts.filter_map(|p| if let Part::Link { to, .. } = p { Some(to) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(links(&s), [Page::Clock, Page::Position, Page::Container(1), Page::Container(3)]);
+        let pages = s.pages();
+        assert_eq!((pages[1].title.as_str(), pages[3].title.as_str()), ("Words", "Help"));
+        // Its rows are the ones of the pages, and each letter is used once on a page: Back and Next have two.
+        for step in s.guide().steps {
+            let mut keys = vec!['b', 'n'];
+            for part in &step.parts {
+                match part {
+                    Part::Row(row) => {
+                        let of = &row.settings()[0];
+                        assert!([CLOCK, IMPORT].contains(&of.id) || std::mem::discriminant(&find(&s, of.id)) == std::mem::discriminant(row));
+                        let Some(key) = of.key else { continue };
+                        let shown = if let Row::Button { label, .. } = row { label } else { &of.title };
+                        assert!(!keys.contains(&key) && shown.to_lowercase().contains(key), "{key} in {shown}");
+                        keys.push(key);
+                    }
+                    Part::Questions => keys.extend(['t', 'o', 'w', 'd', 'e', 'i', 'f']),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(s.changed(Change::Switch { id: JOT, on: true }), Some(Ask::SaveSoon));
+        assert!(s.wanted().jot);
+        s.on = Shown { clock: false, bar: false };
+        assert_eq!(titles(&s).len(), 5);
+        assert_eq!(links(&s), [Page::Container(3)]);
+        assert!(s.guide().steps[3].text.starts_with("Turn on"));
     }
 
     #[test]

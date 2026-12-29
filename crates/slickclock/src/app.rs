@@ -81,6 +81,7 @@ enum Later {
     Stop(Feature),
     ShowClock(bool),
     ShowSettings(Option<Place>),
+    ShowGuide,
     ShowCalendar,
     Line(String),
 }
@@ -103,7 +104,7 @@ pub fn main() -> ExitCode {
     let done = match running {
         true if quiet => Ok(()),
         true => hand_over(&line),
-        false => host(line),
+        false => host(line, quiet),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -139,12 +140,15 @@ fn hand_over(line: &str) -> Result<(), String> {
     Err("SlickClock is already running, but did not respond.".into())
 }
 
-fn host(line: String) -> Result<(), String> {
+fn host(line: String, quiet: bool) -> Result<(), String> {
     bar::bring_over().map_err(|e| {
         format!("SlickClock could not copy your words, notes and options from an older version, so it stopped. The old files are still as they were.\n\n{e}")
     })?;
     // The bar says why its files cannot be read; the clock does not need them.
-    let switches = bar::store().settings().map_or_else(|_| Switches::default(), |s| Switches { clock: s.clock, bar: s.command_bar });
+    let (switches, welcomed) = bar::store()
+        .settings()
+        .map_or_else(|_| (Switches::default(), true), |s| (Switches { clock: s.clock, bar: s.command_bar }, s.welcomed));
+    settings::set_fresh(!welcomed);
     let (class, title, taskbar) = (wide(HOST_CLASS), wide("SlickClock"), wide("TaskbarCreated"));
     // SAFETY: the strings outlive the calls that read them, and this thread owns every window it makes here.
     unsafe {
@@ -173,6 +177,9 @@ fn host(line: String) -> Result<(), String> {
         act(MODEL.with_borrow_mut(Model::launch));
         if !line.is_empty() {
             open(line);
+        } else if !welcomed && !quiet {
+            // At sign-in nobody asked for it. It waits for a start by hand.
+            act(MODEL.with_borrow_mut(Model::guide));
         }
 
         let mut m: MSG = std::mem::zeroed();
@@ -197,6 +204,7 @@ fn act(steps: Vec<Do>) {
             Do::Stop(f) => later(Later::Stop(f)),
             Do::ShowClock(on) => later(Later::ShowClock(on)),
             Do::ShowSettings(at) => later(Later::ShowSettings(at)),
+            Do::ShowGuide => later(Later::ShowGuide),
             Do::ShowCalendar => later(Later::ShowCalendar),
             Do::Tell(why) => {
                 // The message stays up until it is read, and the switches should be right meanwhile.
@@ -383,7 +391,7 @@ fn deliver() {
     for item in LATER.take() {
         let f = match &item {
             Later::Stop(f) => *f,
-            Later::ShowClock(_) | Later::ShowSettings(_) | Later::ShowCalendar => Feature::Clock,
+            Later::ShowClock(_) | Later::ShowSettings(_) | Later::ShowGuide | Later::ShowCalendar => Feature::Clock,
             Later::Line(_) => Feature::Bar,
         };
         if !is_running(f) {
@@ -406,6 +414,10 @@ fn deliver() {
             Later::ShowSettings(at) => unsafe {
                 let (page, field) = at.map_or((0, 0), |at| (usize::from(at.page) + 1, isize::from(at.field as i16) + 1));
                 PostMessageW(window, instance::WM_SHOW_SETTINGS, page, field);
+            },
+            // SAFETY: as above.
+            Later::ShowGuide => unsafe {
+                PostMessageW(window, instance::WM_SHOW_GUIDE, 0, 0);
             },
             // SAFETY: as above.
             Later::ShowCalendar => unsafe {
@@ -469,6 +481,11 @@ fn asked(ask: Ask) {
             SetTimer(HOST.get(), SAVE, SAVE_MS, None);
         },
         Ask::Line(line) => open(line),
+        Ask::Welcomed => {
+            if let Err(e) = bar::store().change_settings(|s| s.welcomed = true) {
+                show(&format!("SlickClock could not save that you have seen the guide, so it will open again.\n{e}"));
+            }
+        }
         Ask::Delete(name) => {
             if confirm(&format!("Delete the word \"{name}\"?")) {
                 settings::delete();

@@ -236,7 +236,8 @@ fn session() -> End {
         apply_config();
         drop::accept(bar, false);
         SetTimer(bar, TICK, 1000, None);
-        ShowWindow(bar, SW_SHOWNOACTIVATE);
+        // A message shows it by itself.
+        if app(|a| !a.cfg.auto_hide) { ShowWindow(bar, SW_SHOWNOACTIVATE); }
         stack();
         run_hook("_startup", "");
 

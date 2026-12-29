@@ -19,9 +19,13 @@ pub struct Settings {
     pub options: Config,
     /// Where the bar was last. None until it has been somewhere.
     pub place: Option<Place>,
+    /// Whether the welcome guide is done. Files from before there was one do not say, and need none.
+    #[serde(default = "yes")]
+    pub welcomed: bool,
 }
+fn yes() -> bool { true }
 impl Default for Settings {
-    fn default() -> Self { Self { version: VERSION, clock: true, command_bar: true, options: Config::default(), place: None } }
+    fn default() -> Self { Self { version: VERSION, clock: true, command_bar: true, options: Config::default(), place: None, welcomed: false } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +108,10 @@ impl Store {
         locked(|| {
             if self.settings_file().try_exists()? { return Ok(()) }
             let old = |path: PathBuf| read(&path).map_err(|e| about(&path, e));
+            let before = ["words.qrs", "jot.txt", "history.txt", "blurt.ini", "place.ini"].map(|name| blurt.join(name));
+            let ours = ["words.json", "notes.txt", "history.txt", "slickclock.ini"].map(|name| self.file(name));
+            let mut new = true;
+            for path in before.iter().chain(&ours) { new &= !path.try_exists()? }
             if !self.words_file().try_exists()? {
                 if let Some(t) = old(blurt.join("words.qrs"))? { self.save_words(&words::parse(&t))? }
             }
@@ -112,6 +120,8 @@ impl Store {
                 if let Some(t) = old(blurt.join(from))? { self.save(&self.file(to), &t)? }
             }
             let mut s = Settings::default();
+            // Someone new gets the two main things. The clock already shows the time, and notes can wait.
+            if new { (s.options.auto_hide, s.options.jot) = (true, false) }
             if let Some(t) = old(blurt.join("blurt.ini"))? { s.options = Config::parse(&t) }
             if let Some(t) = old(blurt.join("place.ini"))? {
                 let get = |key: &str| pairs(&t).find(|p| p.0 == key).and_then(|p| p.1.parse().ok());
@@ -229,6 +239,8 @@ mod tests {
         fs::write(s.settings_file(), r#"{"version":1,"new":[1],"options":{"font_size":900,"later":1}}"#).unwrap();
         let o = s.settings().unwrap().options;
         assert_eq!((o.font_size, o.hotkey.as_str()), (72, "Win+Q"));
+        // Whoever has used SlickClock before the guide existed does not get it.
+        assert!(s.settings().unwrap().welcomed);
     }
 
     #[test]
@@ -245,7 +257,7 @@ mod tests {
 
         s.bring_over(&blurt).unwrap();
         let now = s.settings().unwrap();
-        assert!(!now.clock && now.command_bar && !now.options.jot);
+        assert!(!now.clock && now.command_bar && !now.options.jot && !now.options.auto_hide && !now.welcomed);
         assert_eq!((now.options.hotkey.as_str(), now.options.jot_hotkey.as_str()), ("Alt+K", "Win+J"));
         assert_eq!(now.place, Some(Place { x: 1, y: 2, width: 300 }));
         assert_eq!(s.words().unwrap(), words::parse(files[1].1));
@@ -272,6 +284,7 @@ mod tests {
         fs::write(blurt.join("jot.txt"), "notes").unwrap();
         s.bring_over(&blurt).unwrap();
         assert_eq!((s.notes().unwrap().as_str(), s.words().unwrap().len()), ("notes", 1));
+        assert!(s.settings().unwrap().options.jot);
     }
 
     #[test]
@@ -279,8 +292,10 @@ mod tests {
         let t = Temp::new("first");
         let s = t.store();
         s.bring_over(&t.blurt()).unwrap();
-        assert_eq!(s.settings().unwrap(), Settings::default());
-        assert!(s.settings_file().exists() && s.words_stamp().is_none());
+        let mut new = Settings::default();
+        (new.options.auto_hide, new.options.jot) = (true, false);
+        assert_eq!(s.settings().unwrap(), new);
+        assert!(!new.welcomed && s.settings_file().exists() && s.words_stamp().is_none());
         assert_eq!(s.words().unwrap().len(), 6);
     }
 }

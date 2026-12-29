@@ -20,13 +20,16 @@ command bar and the notes.
 `setup` in the bar opens the Command bar page, `add` a new word, and `cal` opens the clock's calendar, also when the clock is off.
 **General** has the switch to start SlickClock at sign-in.
 
+The first start opens a **welcome guide** that sets up the clock and the bar in five steps. "Maybe later" asks again at
+the next start, and a start at sign-in never opens it. The General page can open it again.
+
 **Early days:** SlickClock has only been tried under Wine, where the taskbar clock cannot be seen. See [PLAN.md](PLAN.md).
 
 ## How it works
 
 `src/app.rs` owns the tray icon and runs each part on a thread of its own, new every time it is turned on.
 `src/model.rs` decides what starts and stops. Quitting from inside either part quits SlickClock.
-`src/settings.rs` adds those four pages and the clock's switch to the settings window, and `src/words.rs` is the
+`src/settings.rs` adds those four pages, the clock's switch and the welcome guide to the settings window, and `src/words.rs` is the
 word being edited. `src/help.rs` has the text of the Help page. The window itself is the clock's, and runs on the clock's thread, so that thread also runs while Settings is open with the clock off.
 
 Starting SlickClock again passes the line to the bar of the copy that is running:

@@ -48,6 +48,8 @@ pub enum Do {
     ShowClock(bool),
     /// Show Settings, at this place if there is one.
     ShowSettings(Option<Place>),
+    /// Show the welcome guide.
+    ShowGuide,
     /// Start the clock's thread for its calendar only.
     StartCalendar,
     ShowCalendar,
@@ -141,13 +143,22 @@ impl Model {
 
     /// The clock's thread runs Settings, also while the clock is off.
     pub fn settings(&mut self, at: Option<Place>) -> Vec<Do> {
+        self.window(Do::ShowSettings(at))
+    }
+
+    /// The welcome guide is in the same window.
+    pub fn guide(&mut self) -> Vec<Do> {
+        self.window(Do::ShowGuide)
+    }
+
+    fn window(&mut self, show: Do) -> Vec<Do> {
         self.quitting = false;
         let mut steps = Vec::new();
         if !self.is_running(Feature::Clock) {
             self.clock = Phase::On;
             steps.push(Do::Start(Feature::Clock));
         }
-        steps.push(Do::ShowSettings(at));
+        steps.push(show);
         steps
     }
 
@@ -276,6 +287,7 @@ mod tests {
     fn settings_opens_with_the_clock_on_or_off() {
         let mut m = both();
         assert_eq!(m.settings(None), [Do::ShowSettings(None)]);
+        assert_eq!(m.guide(), [Do::ShowGuide]);
         let mut m = Model::new(Switches { clock: false, bar: false });
         m.launch();
         assert_eq!(m.settings(None), [Do::Start(Clock), Do::ShowSettings(None)]);
