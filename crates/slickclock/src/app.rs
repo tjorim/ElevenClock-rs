@@ -5,12 +5,17 @@ use crate::{
     model::{Do, End, Feature, Model, Place, Switches},
     settings::{self, Ask, Pages, Shown},
 };
-use blurt::win::{self as bar, BAR_CLASS, Open, Within};
+use blurt::win::{self as bar, BAR_CLASS, Looks, Open, Within};
 use clock_windows::{
     instance::{self, Acquired, LaunchMode, Role},
     preferences_store::{LocalPreferencesStore, PreferenceSession, UnavailableStore},
     runtime::native::{self as clock, ExitAction, RunOptions},
+    settings_window::{
+        self,
+        theme::{Appearance, Chrome},
+    },
     taskbar::helper,
+    theme::Rgb,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -275,12 +280,37 @@ fn run_clock(host: usize, on: bool, calendar: bool) -> End {
 }
 
 fn run_bar(host: usize, icon: usize) -> End {
-    let within = Within { icon: icon as HICON, open: Box::new(move |what| tell(host, News::Wanted(what))) };
+    let within = Within { icon: icon as HICON, looks: Box::new(looks), open: Box::new(move |what| tell(host, News::Wanted(what))) };
     match bar::run(within) {
         bar::End::Quit => End::Quit,
         bar::End::Taken => End::Failed(taken(Feature::Bar)),
         // It has shown its own message.
         bar::End::Failed => End::Failed(String::new()),
+    }
+}
+
+/// The colors of the settings window, for the bar's own.
+fn looks() -> Looks {
+    let appearance = settings_window::system_appearance();
+    let c = Chrome::new(appearance);
+    let rgb = |c: Rgb| u32::from_be_bytes([0, c.r, c.g, c.b]);
+    Looks {
+        dark: c.dark,
+        high_contrast: c.high_contrast,
+        window: rgb(c.window),
+        card: rgb(c.card),
+        line: rgb(c.line),
+        text: rgb(c.text),
+        dim: rgb(c.dim),
+        control: rgb(c.control),
+        control_text: rgb(match appearance {
+            Appearance::HighContrast(system) => system.button_text,
+            Appearance::Normal { .. } => c.text,
+        }),
+        edge: rgb(c.control_edge),
+        under: rgb(c.control_under),
+        hover: rgb(c.hover),
+        accent: rgb(c.accent),
     }
 }
 

@@ -964,11 +964,12 @@ mod tests {
             (page.list.unwrap().selected, title.unwrap_or_default())
         };
         assert_eq!(shown(&s), (Some(TOPIC), "Start here".into()));
-        assert_eq!(s.changed(Change::Press { id: TOPIC + 2 }), None);
-        assert_eq!(shown(&s), (Some(TOPIC + 2), "Keys".into()));
+        let row = |title: &str| TOPIC + TOPICS.iter().position(|t| t.title == title).unwrap() as u16;
+        assert_eq!(s.changed(Change::Press { id: row("Keys") }), None);
+        assert_eq!(shown(&s), (Some(row("Keys")), "Keys".into()));
         assert!(s.help_page().list.unwrap().open);
         assert_eq!(s.changed(Change::Text { id: FIND_HELP, text: "@copy@".into() }), None);
-        assert_eq!(shown(&s), (Some(TOPIC + 5), "Macros".into()));
+        assert_eq!(shown(&s), (Some(row("Macros")), "Macros".into()));
         assert!(matches!(&s.help_page().rows[1], Row::Facts(f) if f.len() == 1));
         s.changed(Change::Text { id: FIND_HELP, text: "zzz".into() });
         assert_eq!(shown(&s), (None, String::new()));

@@ -1,4 +1,4 @@
-//! What the Help page says about the command bar and notes.
+//! What the Help page says.
 
 pub struct Topic {
     pub title: &'static str,
@@ -10,15 +10,65 @@ const fn topic(title: &'static str, facts: &'static [(&'static str, &'static str
     Topic { title, facts }
 }
 
-pub const TOPICS: [Topic; 12] = [
+pub const TOPICS: [Topic; 17] = [
     topic(
         "Start here",
+        &[
+            ("", "SlickClock puts your own clock on the taskbar, and has a command bar and notes. Each can be turned off on its page."),
+            ("Tray icon", "Click it for the command bar. Right-click it for everything else."),
+            ("Win+Q", "Brings up the command bar, unless you chose another hotkey on its page."),
+            ("Win+J", "Opens your notes, unless you chose another hotkey on the Notes page."),
+            ("Settings", "The clock's pages change when you choose Apply or OK. The others save as you go."),
+        ],
+    ),
+    topic(
+        "The clock",
+        &[
+            ("", "Your clock lies on top of the Windows clock, which is not changed. Turn yours off, and the Windows clock is back."),
+            ("Point at it", "Shows the full date. Change that under Tooltip format on the Clock page."),
+            ("Click it", "Opens the Windows calendar and notifications, unless you chose something else on the Calendar page."),
+            ("Right-click it", "Opens a menu with Settings and Check taskbars again."),
+            ("Look", "Font, size and alignment are on the Clock page. The colors follow the taskbar, unless you choose your own."),
+            ("Save this clock as", "Keeps the format and size, to pick later under Start from a preset."),
+            ("Position page", "All displays or one, the left side, a second clock, and moving it a little."),
+        ],
+    ),
+    topic(
+        "Clock format",
+        &[
+            ("", "The format on the Clock page says what your clock shows. A code starts with %, and other text shows as you type it. Press Enter for a second line."),
+            ("%H:%M", "Hour and minute, as in 09:05. %S is the second."),
+            ("%I:%M %p", "The 12-hour clock, as in 09:05 AM."),
+            ("%a, %A", "The day, short or in full: Tue, Tuesday."),
+            ("%d/%m/%Y", "Day, month and year, as in 13/10/2026. %y is the year in two digits."),
+            ("%b, %B", "The month, short or in full: Oct, October."),
+            ("%V", "The ISO week number."),
+            ("%g%V.%u", "The ISO week date, as in 2642.2. %u is the day of the week, from Monday as 1. %G is the year of the week in full."),
+            ("%j", "The day of the year."),
+            ("%-d, %-H", "A - leaves out the zero in front. This also works with m, j, I, M, S and V."),
+            ("%{%H:%M%}", "The time in the second time zone, which you choose below the format."),
+            ("%%", "A percent sign."),
+            ("", "Day and month names are English. Use day and month names from Windows gives those of your own language."),
+        ],
+    ),
+    topic(
+        "Calendar",
+        &[
+            ("", "The clock has a calendar with ISO week numbers. To open it with a click, choose it under When you click the clock on the Calendar page."),
+            ("cal", "This word in the command bar opens it too, also when the clock is off."),
+            ("Win+N", "Opens your notifications, when a click on the clock no longer does."),
+            ("Arrow keys", "Go to another day. Page Up and Page Down go to another month."),
+            ("T", "Goes back to today."),
+            ("Ctrl+C", "Copies the selected day in your own format."),
+            ("Esc", "Closes the calendar."),
+        ],
+    ),
+    topic(
+        "The command bar",
         &[
             ("", "Type a word in the command bar and press Enter. A word can open a program, a folder, a file or a web page."),
             ("", "Anything that is not one of your words is tried as a web address or a program."),
             ("", "Some words need input, such as what to search for. Type it after the word, or press Enter and the bar asks for it."),
-            ("Win+Q", "Brings up the bar, unless you chose another hotkey on the Command bar page."),
-            ("Win+J", "Opens your notes, unless you chose another hotkey on the Notes page."),
         ],
     ),
     topic(
@@ -152,6 +202,18 @@ pub const TOPICS: [Topic; 12] = [
             ("history.txt", "What you typed in the bar."),
         ],
     ),
+    topic(
+        "If something is wrong",
+        &[
+            ("Windows clock shows", "Read Status on the Support page. It says why, and what to do. Then try Check taskbars again in the clock's menu."),
+            ("Text does not fit", "Use a shorter format or a smaller size."),
+            ("Gone after a restart", "Turn on Start with Windows on the General page."),
+            ("Not on every screen", "Set Displays to All displays on the Position page."),
+            ("Hotkey does nothing", "Another program may have it. The bar then says which one it uses instead. Choose another on its page."),
+            ("Bar does not start", "Close Blurt if it is running. SlickClock has taken its place."),
+            ("Report a problem", "This button on the Support page opens a form. Copy diagnostics gives you the details to paste there."),
+        ],
+    ),
 ];
 
 /// The topics that say something about `find`, and what each has to show for it: all of it if the title matches.
@@ -168,11 +230,19 @@ mod tests {
 
     #[test]
     fn every_command_is_explained() {
-        let names: Vec<&str> = TOPICS[1].facts.iter().map(|f| f.0).collect();
+        let names: Vec<&str> = TOPICS.iter().find(|t| t.title == "Commands").unwrap().facts.iter().map(|f| f.0).collect();
         for (name, _) in blurt::engine::BUILTINS {
             assert!(names.contains(&name), "{name}");
         }
         assert_eq!(names.len(), blurt::engine::BUILTINS.len());
+    }
+
+    #[test]
+    fn every_format_code_is_explained() {
+        let text: String = TOPICS.iter().find(|t| t.title == "Clock format").unwrap().facts.iter().map(|(name, what)| format!("{name} {what} ")).collect();
+        for (code, _) in clock_windows::settings_model::FORMAT_TOKENS {
+            assert!(text.contains(code), "{code}");
+        }
     }
 
     #[test]
@@ -181,7 +251,8 @@ mod tests {
         let found = |find: &str| matching(find).iter().map(|(at, facts)| (TOPICS[*at].title, facts.len())).collect::<Vec<_>>();
         assert_eq!(found(" clipBOARD "), [("Input in a word", 1)]);
         assert_eq!(found("@multi"), [("Macros", 1)]);
-        assert_eq!(found("macros"), [("Macros", TOPICS[5].facts.len())]);
+        assert_eq!(found("special words"), [("Special words", 5)]);
+        assert_eq!(found("%G"), [("Clock format", 1)]);
         assert!(found("no such thing").is_empty());
     }
 }

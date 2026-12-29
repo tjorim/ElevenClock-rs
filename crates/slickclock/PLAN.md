@@ -42,7 +42,7 @@ Blurt's own windows go, one round at a time.
 - [x] The Words page has the list beside the selected word, as Blurt's own window does
 - [x] A word that needs input asks in the bar itself, not in a window
 - [x] Help is a page in Settings
-- [ ] Jot looks like Settings, light and dark. Its options are on the Notes page; the notes keep their own window.
+- [x] Jot looks like Settings, light and dark. Its options are on the Notes page; the notes keep their own window.
 
 ## 4. Welcome wizard
 

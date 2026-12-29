@@ -53,6 +53,7 @@ fn icon() -> HICON { ICON.get() }
 const NAME: &str = "SlickClock";
 /// Leave this to the rest of SlickClock.
 fn leave(what: Open) { WITHIN.with_borrow(|w| if let Some(w) = w { (w.open)(what) }) }
+fn looks() -> Looks { WITHIN.with_borrow(|w| w.as_ref().map_or(Looks::NONE, |w| (w.looks)())) }
 fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 
 const WAKE: u32 = WM_APP + 2;
@@ -136,8 +137,34 @@ pub fn change_word(old: Option<&Word>, new: Option<Word>) -> std::io::Result<()>
 pub struct Within {
     /// For the bar's own windows. It has to last as long as the program.
     pub icon: HICON,
+    /// The colors of Settings, as Windows wants them now.
+    pub looks: Box<dyn Fn() -> Looks>,
     /// Called on the bar's thread, which should not be kept waiting.
     pub open: Box<dyn Fn(Open)>,
+}
+/// Colors for a window, each `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Looks {
+    pub dark: bool,
+    pub high_contrast: bool,
+    pub window: u32,
+    /// What stands on the window, and its edge.
+    pub card: u32,
+    pub line: u32,
+    pub text: u32,
+    pub dim: u32,
+    /// Fields and buttons, with their edge and the lower edge of a field.
+    pub control: u32,
+    pub control_text: u32,
+    pub edge: u32,
+    pub under: u32,
+    pub hover: u32,
+    pub accent: u32,
+}
+impl Looks {
+    const NONE: Self = Self {
+        dark: false, high_contrast: false, window: 0, card: 0, line: 0, text: 0, dim: 0, control: 0, control_text: 0, edge: 0, under: 0, hover: 0, accent: 0,
+    };
 }
 /// Windows that are not the bar's.
 #[derive(Clone, Debug, PartialEq, Eq)]

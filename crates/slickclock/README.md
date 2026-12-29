@@ -15,7 +15,8 @@ Its tray icon has one menu for both, with a switch for each:
 A switch works at once and is remembered. A feature that is off is not running.
 
 **Settings** in that menu opens one window, also when the clock is off. The clock's own pages come first, starting
-with its switch. **Command bar**, **Words** and **Notes** follow, and save what you change as you go. **Help** explains the command bar.
+with its switch. **Command bar**, **Words** and **Notes** follow, and save what you change as you go. **Help** explains the clock, the
+command bar and the notes.
 `setup` in the bar opens the Command bar page, `add` a new word, and `cal` opens the clock's calendar, also when the clock is off.
 **General** has the switch to start SlickClock at sign-in.
 

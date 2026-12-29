@@ -1,28 +1,39 @@
-//! The scratch pad.
-use super::{icon, util::*};
-use std::{cell::{Cell, RefCell}, ptr::null_mut};
-use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
-use windows_sys::Win32::{System::Ole::RevokeDragDrop, UI::Controls::*};
+//! The notes window: a line to search with, a button and the notes, in the colors of Settings.
+use super::{bgr, icon, util::*, Looks};
+use std::{cell::{Cell, RefCell}, ptr::{null, null_mut}};
+use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
+use windows_sys::Win32::{System::Ole::RevokeDragDrop, UI::{Controls::*, Shell::{DefSubclassProc, SetWindowSubclass}}};
 
 thread_local! {
     static WIN: Cell<HWND> = const { Cell::new(null_mut()) };
     static PAD: Cell<HWND> = const { Cell::new(null_mut()) };
     static FIND: Cell<HWND> = const { Cell::new(null_mut()) };
+    static UNDO: Cell<HWND> = const { Cell::new(null_mut()) };
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
-    static OLD: Cell<WNDPROC> = const { Cell::new(None) };
     static OPENED_AS: RefCell<String> = const { RefCell::new(String::new()) };
     static SAVED: RefCell<String> = const { RefCell::new(String::new()) };
+    static LOOKS: Cell<Looks> = const { Cell::new(Looks::NONE) };
+    /// Behind the line to search with, and behind the notes.
+    static BRUSHES: Cell<[HBRUSH; 2]> = const { Cell::new([null_mut(); 2]) };
+    static FONT: Cell<HFONT> = const { Cell::new(null_mut()) };
+    /// The pointer is on the button.
+    static OVER: Cell<bool> = const { Cell::new(false) };
+    static BAR_SHOWS: Cell<bool> = const { Cell::new(true) };
 }
 const FIND_ID: usize = 10;
 const UNDO_ID: usize = 11;
+const PAD_ID: usize = 12;
+
+/// Scale a 96-dpi length to the screen that this window is on.
+fn dip(n: i32) -> i32 { n * unsafe { GetDpiForWindow(WIN.get()) }.max(96) as i32 / 96 }
 
 pub fn show() {
     unsafe {
         let front = GetForegroundWindow();
         if front != WIN.get() { BEFORE.set(if front == super::BAR.get() { super::BEFORE.get() } else { front }) }
         if !WIN.get().is_null() {
-            ShowWindow(WIN.get(), SW_RESTORE);
+            if IsIconic(WIN.get()) != 0 { ShowWindow(WIN.get(), SW_RESTORE); }
             SetForegroundWindow(WIN.get());
             return;
         }
@@ -30,26 +41,24 @@ pub fn show() {
             Ok(t) => t,
             Err(e) => return complain(null_mut(), &format!("Could not read your notes, so Jot will not open.\n{e}")),
         };
-        register("BlurtJot", Some(proc), icon(), (COLOR_BTNFACE + 1) as HBRUSH);
-        let h = create(0, "BlurtJot", "Jot", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, centred(px(560), px(440)), null_mut(), 0);
-        let f = font("Segoe UI", 10);
-        let find = create(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, [0; 4], h, FIND_ID);
-        send(find, EM_SETCUEBANNER, 1, wide("Find in notes").as_ptr() as isize);
-        let undo = create(0, "BUTTON", "Undo changes", WS_CHILD | WS_VISIBLE | WS_TABSTOP, [0; 4], h, UNDO_ID);
-        let pad = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL) as u32, [0; 4], h, 12);
+        register("BlurtJot", Some(proc), icon(), null_mut());
+        let h = create(0, "BlurtJot", "Jot", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, centred(px(620), px(480)), null_mut(), 0);
+        WIN.set(h);
+        let find = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, [0; 4], h, FIND_ID);
+        let undo = create(0, "BUTTON", "Undo changes", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32, [0; 4], h, UNDO_ID);
+        let pad = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL) as u32, [0; 4], h, PAD_ID);
         send(pad, EM_SETLIMITTEXT, 0, 0);
-        for c in [find, undo, pad] { send(c, WM_SETFONT, f as usize, 1); }
+        PAD.set(pad);
+        FIND.set(find);
+        UNDO.set(undo);
+        BAR_SHOWS.set(true);
+        dress();
+        fit();
         let content = content.replace("\r\n", "\n").replace('\n', "\r\n");
         set_text(pad, &content);
         OPENED_AS.set(content.clone());
         SAVED.set(content);
-        WIN.set(h);
-        PAD.set(pad);
-        FIND.set(find);
-        for c in [find, pad] {
-            let old = SetWindowLongPtrW(c, GWLP_WNDPROC, keys as *const () as isize);
-            OLD.set(std::mem::transmute::<isize, WNDPROC>(old));
-        }
+        for c in [find, undo, pad] { SetWindowSubclass(c, Some(keys), 1, 0); }
         super::drop::accept(h, true);
         SetTimer(h, 1, 2000, None);
         ShowWindow(h, SW_SHOW);
@@ -57,9 +66,143 @@ pub fn show() {
         SetFocus(pad);
         let n = GetWindowTextLengthW(pad) as usize;
         send(pad, EM_SETSEL, n, n as isize);
+        scroll_bar();
         send(pad, EM_SCROLLCARET, 0, 0);
     }
 }
+
+// ---- looks ----
+
+/// Take on the colors that Windows has now.
+fn dress() {
+    let (h, c) = (WIN.get(), super::looks());
+    LOOKS.set(c);
+    unsafe {
+        for old in BRUSHES.replace([CreateSolidBrush(bgr(c.control)), CreateSolidBrush(bgr(c.card))]) { if !old.is_null() { DeleteObject(old); } }
+        let dark = c.dark as BOOL;
+        DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), size_of::<BOOL>() as u32);
+        // For the scroll bar.
+        SetWindowTheme(PAD.get(), wide(if c.dark { "DarkMode_Explorer" } else { "Explorer" }).as_ptr(), null());
+        RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
+    }
+}
+
+/// The frames of the line to search with, the button and the notes.
+fn frames() -> [RECT; 3] {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    unsafe { GetClientRect(WIN.get(), &mut r); }
+    let (edge, tall, button) = (dip(14), dip(32), dip(122));
+    let (right, below) = (r.right - edge, edge + tall);
+    [
+        RECT { left: edge, top: edge, right: right - button - dip(8), bottom: below },
+        RECT { left: right - button, top: edge, right, bottom: below },
+        RECT { left: edge, top: below + dip(10), right, bottom: r.bottom - edge },
+    ]
+}
+
+/// Make the font for this screen.
+fn fit() {
+    unsafe {
+        let f = CreateFontW(-dip(14), 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as _, OUT_DEFAULT_PRECIS as _, CLIP_DEFAULT_PRECIS as _,
+            CLEARTYPE_QUALITY as _, 0, wide("Segoe UI Variable Text").as_ptr());
+        for c in [FIND.get(), UNDO.get(), PAD.get()] { send(c, WM_SETFONT, f as usize, 1); }
+        let old = FONT.replace(f);
+        if !old.is_null() { DeleteObject(old); }
+    }
+    arrange();
+}
+fn arrange() {
+    let [find, undo, pad] = frames();
+    let line = line_height();
+    unsafe {
+        MoveWindow(FIND.get(), find.left + dip(10), (find.top + find.bottom - line) / 2, find.right - find.left - dip(20), line, 1);
+        MoveWindow(UNDO.get(), undo.left, undo.top, undo.right - undo.left, undo.bottom - undo.top, 1);
+        // The scroll bar stands closer to the edge than the text.
+        MoveWindow(PAD.get(), pad.left + dip(12), pad.top + dip(10), pad.right - pad.left - dip(16), pad.bottom - pad.top - dip(20), 1);
+        InvalidateRect(WIN.get(), null(), 0);
+    }
+    scroll_bar();
+}
+fn line_height() -> i32 {
+    unsafe {
+        let dc = GetDC(PAD.get());
+        let old = SelectObject(dc, FONT.get());
+        let mut t: TEXTMETRICW = std::mem::zeroed();
+        GetTextMetricsW(dc, &mut t);
+        SelectObject(dc, old);
+        ReleaseDC(PAD.get(), dc);
+        t.tmHeight.max(1)
+    }
+}
+/// Only show the scroll bar when there is something to scroll. Lines wrap at another place without it, but
+/// they never get shorter with it, so this cannot go back and forth.
+fn scroll_bar() {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    unsafe { GetClientRect(PAD.get(), &mut r); }
+    let wanted = send(PAD.get(), EM_GETLINECOUNT, 0, 0) as i32 > r.bottom / line_height();
+    if BAR_SHOWS.replace(wanted) != wanted { unsafe { ShowScrollBar(PAD.get(), SB_VERT, wanted as BOOL); } }
+}
+
+/// A box with round corners.
+fn frame(dc: HDC, r: RECT, fill: u32, edge: u32) {
+    unsafe {
+        let (brush, pen) = (CreateSolidBrush(bgr(fill)), CreatePen(PS_SOLID, dip(1), bgr(edge)));
+        let (b, p) = (SelectObject(dc, brush), SelectObject(dc, pen));
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, dip(8), dip(8));
+        SelectObject(dc, b);
+        SelectObject(dc, p);
+        DeleteObject(brush);
+        DeleteObject(pen);
+    }
+}
+fn fill(dc: HDC, r: RECT, color: u32) {
+    unsafe {
+        let b = CreateSolidBrush(bgr(color));
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+    }
+}
+fn paint(h: HWND) {
+    unsafe {
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        let (c, mut r) = (LOOKS.get(), std::mem::zeroed());
+        GetClientRect(h, &mut r);
+        // All at once, so that nothing flickers while the window changes size.
+        let (off, bits) = (CreateCompatibleDC(dc), CreateCompatibleBitmap(dc, r.right, r.bottom));
+        let old = SelectObject(off, bits);
+        fill(off, r, c.window);
+        let [find, _, pad] = frames();
+        frame(off, find, c.control, c.edge);
+        // The stronger lower edge that fields have in Settings.
+        let typing = GetFocus() == FIND.get();
+        let tall = dip(if typing { 2 } else { 1 });
+        fill(off, RECT { left: find.left + dip(3), right: find.right - dip(3), top: find.bottom - tall, bottom: find.bottom }, if typing { c.accent } else { c.under });
+        frame(off, pad, c.card, c.line);
+        BitBlt(dc, 0, 0, r.right, r.bottom, off, 0, 0, SRCCOPY);
+        SelectObject(off, old);
+        DeleteObject(bits);
+        DeleteDC(off);
+        EndPaint(h, &ps);
+    }
+}
+fn paint_button(d: &DRAWITEMSTRUCT) {
+    let (c, down, focused) = (LOOKS.get(), d.itemState & ODS_SELECTED != 0, d.itemState & ODS_FOCUS != 0);
+    fill(d.hDC, d.rcItem, c.window);
+    let back = if (OVER.get() || down) && !c.high_contrast { c.hover } else { c.control };
+    let edge = if focused || (OVER.get() && c.high_contrast) { c.accent } else { c.edge };
+    frame(d.hDC, d.rcItem, back, edge);
+    unsafe {
+        let old = SelectObject(d.hDC, FONT.get());
+        SetBkMode(d.hDC, TRANSPARENT as _);
+        SetTextColor(d.hDC, bgr(if down { c.dim } else { c.control_text }));
+        let mut r = d.rcItem;
+        DrawTextW(d.hDC, wide(&text(d.hwndItem)).as_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(d.hDC, old);
+    }
+}
+
+// ---- text ----
 
 /// Put dropped text in the open window, at the cursor.
 pub fn insert(s: &str) {
@@ -118,43 +261,93 @@ fn selection() -> (u32, u32) {
     (a, b)
 }
 
-unsafe extern "system" fn keys(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+unsafe extern "system" fn keys(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     let ctrl = down(VK_CONTROL) && !down(VK_MENU);
-    if m == WM_KEYDOWN {
-        match w as u16 {
+    let (find_box, undo, pad) = (FIND.get(), UNDO.get(), PAD.get());
+    match m {
+        WM_KEYDOWN => match w as u16 {
             VK_ESCAPE => { PostMessageW(WIN.get(), WM_CLOSE, 0, 0); return 0 }
-            VK_F if ctrl => { SetFocus(FIND.get()); send(FIND.get(), EM_SETSEL, 0, -1); return 0 }
-            VK_A if ctrl => { send(h, EM_SETSEL, 0, -1); return 0 }
-            VK_D if ctrl && h == PAD.get() => {
+            VK_F if ctrl => { SetFocus(find_box); send(find_box, EM_SETSEL, 0, -1); return 0 }
+            VK_A if ctrl && h != undo => { send(h, EM_SETSEL, 0, -1); return 0 }
+            VK_D if ctrl && h == pad => {
                 let s = wide(&crate::idle::render("{isodate} {time}", &now(), |_| None));
                 send(h, EM_REPLACESEL, 1, s.as_ptr() as isize);
                 return 0;
             }
             VK_F3 => { find(selection().1 as usize); return 0 }
-            VK_RETURN if h == FIND.get() => { find(selection().1 as usize); return 0 }
-            VK_TAB if h == FIND.get() => { SetFocus(PAD.get()); return 0 }
+            VK_RETURN if h == find_box => { find(selection().1 as usize); return 0 }
+            VK_RETURN if h == undo => { send(h, BM_CLICK, 0, 0); return 0 }
+            // In the notes, Tab types a tab.
+            VK_TAB if h != pad => {
+                let back = down(VK_SHIFT);
+                SetFocus(if h == undo && back { find_box } else if h == find_box && !back { undo } else { pad });
+                return 0;
+            }
             _ => {}
+        },
+        // The matching character messages, which would otherwise beep.
+        WM_CHAR if matches!(w, 1 | 4 | 6 | 27) || (h != pad && matches!(w, 9 | 13)) => return 0,
+        // The hint of an edit control has one gray, which is hard to read when dark.
+        WM_PAINT if h == find_box && GetWindowTextLengthW(h) == 0 => {
+            let done = DefSubclassProc(h, m, w, l);
+            HideCaret(h);
+            let (dc, mut r) = (GetDC(h), std::mem::zeroed());
+            GetClientRect(h, &mut r);
+            let old = SelectObject(dc, FONT.get());
+            SetBkMode(dc, TRANSPARENT as _);
+            SetTextColor(dc, bgr(LOOKS.get().dim));
+            DrawTextW(dc, wide("Find in notes").as_ptr(), -1, &mut r, DT_SINGLELINE | DT_NOPREFIX);
+            SelectObject(dc, old);
+            ReleaseDC(h, dc);
+            ShowCaret(h);
+            return done;
         }
+        // The field has another edge while it is typed in.
+        WM_SETFOCUS | WM_KILLFOCUS if h == find_box => { InvalidateRect(WIN.get(), &frames()[0], 0); }
+        WM_MOUSEMOVE if h == undo && !OVER.replace(true) => {
+            TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
+            InvalidateRect(h, null(), 0);
+        }
+        WM_MOUSELEAVE if h == undo => { OVER.set(false); InvalidateRect(h, null(), 0); }
+        _ => {}
     }
-    // The matching character messages, which would otherwise beep.
-    if m == WM_CHAR && (matches!(w, 1 | 4 | 6 | 27) || (h == FIND.get() && matches!(w, 9 | 13))) { return 0 }
-    CallWindowProcW(OLD.get(), h, m, w, l)
+    DefSubclassProc(h, m, w, l)
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Not while the window is being made.
+    if WIN.get() != h || PAD.get().is_null() { return DefWindowProcW(h, m, w, l) }
     match m {
-        WM_SIZE => {
-            let (cw, ch, top) = ((l & 0xFFFF) as i32, (l >> 16 & 0xFFFF) as i32, px(34));
-            let b = px(110);
-            MoveWindow(GetDlgItem(h, FIND_ID as i32), px(5), px(5), cw - b - px(15), px(24), 1);
-            MoveWindow(GetDlgItem(h, UNDO_ID as i32), cw - b - px(5), px(5), b, px(24), 1);
-            MoveWindow(GetDlgItem(h, 12), 0, top, cw, ch - top, 1);
+        WM_SIZE if w != SIZE_MINIMIZED as usize => arrange(),
+        WM_DPICHANGED => {
+            let r = &*(l as *const RECT);
+            SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            fit();
         }
+        WM_GETMINMAXINFO => (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: dip(320), y: dip(200) },
+        WM_PAINT => paint(h),
+        WM_ERASEBKGND => return 1,
+        WM_DRAWITEM => { paint_button(&*(l as *const DRAWITEMSTRUCT)); return 1 }
+        WM_CTLCOLOREDIT => {
+            let (c, [field, notes]) = (LOOKS.get(), BRUSHES.get());
+            let searching = l as HWND == FIND.get();
+            SetTextColor(w as HDC, bgr(if searching { c.control_text } else { c.text }));
+            SetBkColor(w as HDC, bgr(if searching { c.control } else { c.card }));
+            return if searching { field } else { notes } as isize;
+        }
+        // Light or dark mode, the accent color or high contrast.
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => if super::looks() != LOOKS.get() { dress() },
         WM_SETFOCUS => { SetFocus(PAD.get()); }
-        WM_COMMAND if w & 0xFFFF == FIND_ID && (w >> 16) as u32 == EN_CHANGE && !WIN.get().is_null() => find(selection().0 as usize),
-        WM_COMMAND if w & 0xFFFF == UNDO_ID => {
+        WM_COMMAND if w & 0xFFFF == FIND_ID && (w >> 16) as u32 == EN_CHANGE => {
+            // The hint comes or goes.
+            InvalidateRect(FIND.get(), null(), 1);
+            find(selection().0 as usize)
+        }
+        WM_COMMAND if w & 0xFFFF == PAD_ID && (w >> 16) as u32 == EN_CHANGE => scroll_bar(),
+        WM_COMMAND if w & 0xFFFF == UNDO_ID && (w >> 16) as u32 == BN_CLICKED => {
             if confirm(h, "Put the notes back as they were when you opened Jot?") {
                 set_text(PAD.get(), &OPENED_AS.with_borrow(String::clone));
+                scroll_bar();
             }
             SetFocus(PAD.get());
         }
@@ -166,7 +359,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 DestroyWindow(h);
             }
         }
-        WM_DESTROY => { RevokeDragDrop(h); WIN.set(null_mut()) }
+        WM_DESTROY => {
+            RevokeDragDrop(h);
+            for w in [&WIN, &PAD, &FIND, &UNDO] { w.set(null_mut()) }
+            OVER.set(false);
+        }
         _ => return DefWindowProcW(h, m, w, l),
     }
     0
