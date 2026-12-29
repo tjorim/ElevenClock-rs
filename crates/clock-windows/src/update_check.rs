@@ -190,6 +190,8 @@ pub enum UpdateAccess {
     Managed,
     /// The machine policy turns update checks off ([`crate::update_policy`]).
     Policy,
+    /// The program that contains the clock brings its own copy of it.
+    Contained,
 }
 impl UpdateAccess {
     /// Managed mode wins when both apply: its launcher still provides updates.

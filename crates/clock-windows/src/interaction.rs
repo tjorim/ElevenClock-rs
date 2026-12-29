@@ -91,8 +91,9 @@ pub struct MenuItem<'a> {
 /// The menu for the current state. The pause item names the action it performs.
 /// `news`, the label of an announced update's changes, adds them below Settings. No
 /// label carries an ampersand, so Windows takes each first letter as its key; they
-/// all differ.
-pub fn menu_items(paused: bool, news: Option<&str>) -> Vec<MenuItem<'_>> {
+/// all differ. In a program that contains the clock, that program's own switch takes
+/// the place of the pause, which could only be undone from the clock it hides.
+pub fn menu_items(paused: bool, news: Option<&str>, contained: bool) -> Vec<MenuItem<'_>> {
     let mut items = vec![
         MenuItem {
             command: MenuCommand::Settings,
@@ -128,6 +129,9 @@ pub fn menu_items(paused: bool, news: Option<&str>) -> Vec<MenuItem<'_>> {
                 default: false,
             },
         );
+    }
+    if contained {
+        items.retain(|item| item.command != MenuCommand::TogglePause);
     }
     items
 }
@@ -341,8 +345,8 @@ mod tests {
 
     #[test]
     fn menu_includes_retry_and_state_aware_pause_label() {
-        let running = menu_items(false, None);
-        let paused = menu_items(true, None);
+        let running = menu_items(false, None, false);
+        let paused = menu_items(true, None, false);
         assert_eq!(
             running.iter().map(|item| item.command).collect::<Vec<_>>(),
             [
@@ -366,7 +370,7 @@ mod tests {
     #[test]
     fn an_announced_update_adds_its_changes_below_settings() {
         for paused in [false, true] {
-            let mut items = menu_items(paused, Some("What's new in 0.6.0"));
+            let mut items = menu_items(paused, Some("What's new in 0.6.0"), false);
             assert_eq!(items[1].command, MenuCommand::WhatsNew);
             assert!(!items[1].default);
             assert_eq!(items[1].label, "What's new in 0.6.0");
@@ -380,7 +384,7 @@ mod tests {
             keys.dedup();
             assert_eq!(keys.len(), items.len());
             items.remove(1);
-            assert_eq!(items, menu_items(paused, None));
+            assert_eq!(items, menu_items(paused, None, false));
         }
     }
 

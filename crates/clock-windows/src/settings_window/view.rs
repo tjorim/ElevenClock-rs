@@ -192,6 +192,15 @@ fn group(id: Id) -> Option<u8> {
 }
 
 impl View {
+    /// A window that opens on `page`.
+    pub fn at(page: Page) -> Self {
+        Self {
+            page,
+            focus: Id::Nav(page),
+            ..Self::default()
+        }
+    }
+
     /// The tab order: the focusable widgets, one for each group.
     pub fn tab_stops(&self, scene: &Scene) -> Vec<Id> {
         let mut stops = Vec::new();
@@ -465,15 +474,23 @@ impl View {
             return (self.popup_key(key, modifiers, now_ms), true);
         }
         if modifiers.ctrl && !modifiers.alt {
+            let pages: Vec<Page> = scene
+                .widgets
+                .iter()
+                .filter_map(|widget| match widget.id {
+                    Id::Nav(page) => Some(page),
+                    _ => None,
+                })
+                .collect();
             let step = match key {
-                Key::Tab if modifiers.shift => Page::ALL.len() - 1,
+                Key::Tab if modifiers.shift => pages.len() - 1,
                 Key::Tab | Key::PageDown => 1,
-                Key::PageUp => Page::ALL.len() - 1,
+                Key::PageUp => pages.len() - 1,
                 _ => return (Vec::new(), false),
             };
             self.keyboard = true;
-            let here = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0);
-            let page = Page::ALL[(here + step) % Page::ALL.len()];
+            let here = pages.iter().position(|p| *p == self.page).unwrap_or(0);
+            let page = pages[(here + step) % pages.len()];
             self.page = page;
             self.scroll = 0;
             self.focus = Id::Nav(page);

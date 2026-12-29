@@ -2159,6 +2159,11 @@ impl<P: Platform> Runtime<P> {
         }
     }
 
+    /// The switch of a program that contains the clock.
+    pub fn show_clock(&mut self, shown: bool) {
+        self.set_paused(!shown);
+    }
+
     fn set_paused(&mut self, paused: bool) {
         if self.state().is_paused() == paused {
             return;

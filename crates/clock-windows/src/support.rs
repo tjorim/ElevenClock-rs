@@ -43,6 +43,8 @@ pub struct Environment {
     pub app_architecture: String,
     /// The company launcher sits beside the app (managed mode).
     pub managed: bool,
+    /// The clock is part of another program ([`crate::container`]).
+    pub contained: bool,
     /// The machine policy turns update checks off ([`crate::update_policy`]).
     pub update_policy: bool,
     /// Result vocabulary only; never release data, headers or network errors.
@@ -62,6 +64,7 @@ impl Environment {
             os_architecture: "unknown".to_owned(),
             app_architecture: std::env::consts::ARCH.to_owned(),
             managed: false,
+            contained: false,
             update_policy: false,
             update_automatic: false,
             update_result: crate::update_check::ResultKind::NotChecked,
@@ -70,6 +73,9 @@ impl Environment {
     }
 
     pub fn update_access(&self) -> UpdateAccess {
+        if self.contained {
+            return UpdateAccess::Contained;
+        }
         UpdateAccess::new(self.managed, self.update_policy)
     }
 }
@@ -667,6 +673,7 @@ pub fn report(
         match environment.update_access() {
             UpdateAccess::Managed => "disabled (managed)",
             UpdateAccess::Policy => "disabled (policy)",
+            UpdateAccess::Contained => "disabled (part of another program)",
             UpdateAccess::Available if environment.update_automatic => "automatic",
             UpdateAccess::Available => "manual only",
         }

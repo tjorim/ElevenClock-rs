@@ -11,6 +11,10 @@
 pub const HOST_CLASS: &str = "ElevenClock-rs.Runtime.Host";
 /// Posted to the host window: open or focus the Settings window.
 pub const WM_SHOW_SETTINGS: u32 = 0x8000 + 2;
+/// Posted to the host window by the program that contains the clock: show the clock
+/// (`wparam` 1) or the Windows clock (0). Without a clock and an open Settings
+/// window, the run ends.
+pub const WM_SHOW_CLOCK: u32 = 0x8000 + 6;
 pub const TEMPLATE_MESSAGE_TAG: usize = 0xec01;
 pub const TEMPLATE_MARKER: &str = "--template";
 

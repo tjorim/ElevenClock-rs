@@ -6,7 +6,7 @@
 //! Windows runs a loop of its own, as while the window is being sized;
 //! [`SettingsWindow::service`] acts on the queue outside the callbacks.
 use super::{
-    Font, Id, Page, TITLE,
+    Font, Id, Page,
     paint::{Align, Cmd, edit_rect, list_metrics, paint, paint_popup},
     provider::{
         ENTRY, Element, LIST, Request, Role, SettingsAccessible, Snapshot, WM_SETTINGS_AUTOMATION,
@@ -15,7 +15,7 @@ use super::{
     scene::{
         FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE, PageData, Scene, Widget, layout,
     },
-    session::{Effect, Host, Open, PreviewTaskbar, Session, dimmed},
+    session::{Effect, Host, Open, PreviewTaskbar, Session, dimmed, title},
     theme::{Appearance, Chrome, SystemColors},
     view::{Act, Key, Modifiers, View, place_list},
 };
@@ -1235,7 +1235,13 @@ impl Surface {
 /// A number for each widget, stable across layouts.
 fn code(id: Id) -> u32 {
     let (kind, value) = match id {
-        Id::Nav(page) => (1, page as u32),
+        Id::Nav(page) => (
+            1,
+            match page {
+                Page::Container(at) => 100 + u32::from(at),
+                page => Page::ALL.iter().position(|of| *of == page).unwrap_or(0) as u32,
+            },
+        ),
         Id::Exit => (2, 0),
         Id::Preview => (3, 0),
         Id::Format => (4, 0),
@@ -1326,6 +1332,7 @@ fn code(id: Id) -> u32 {
         Id::TooltipMessage => (89, 0),
         Id::SecondZone => (90, 0),
         Id::ZoneMessage => (91, 0),
+        Id::Container(n) => (92, u32::from(n)),
     };
     kind << 16 | value
 }
@@ -2057,7 +2064,7 @@ fn build<S: PreferencesStore>(
         MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST as u32)
     };
     let area = work_area(monitor);
-    let title = wide(TITLE);
+    let title = wide(&title(host));
     // SAFETY: a hidden window on the target monitor, so that its DPI is known.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -2101,7 +2108,7 @@ fn build<S: PreferencesStore>(
     let (first, second, calendar) = (picture()?, picture()?, picture()?);
 
     session.read(host);
-    let view = View::default();
+    let view = View::at(session.page());
     let data = session.data(host, dpi);
     let appearance = system_appearance();
     let renderer = Renderer::new()?;
