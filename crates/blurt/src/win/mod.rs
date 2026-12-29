@@ -45,6 +45,7 @@ thread_local! {
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
     static OWN_TRAY: Cell<bool> = const { Cell::new(true) };
+    static QUITTING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
@@ -54,6 +55,7 @@ fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 const TRAY: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
 const MAIL: u32 = WM_APP + 3;
+const RELOAD: u32 = WM_APP + 4;
 /// The bar's window class, for programs that need to find it.
 pub const BAR_CLASS: &str = "BlurtBar";
 /// Marks a WM_COPYDATA message as a command line from another copy of Blurt.
@@ -96,6 +98,23 @@ pub fn hand_over(line: &str) -> bool {
 pub fn close() -> bool {
     let bar = other_bar();
     !bar.is_null() && unsafe { PostMessageW(bar, WM_CLOSE, 0, 0) != 0 }
+}
+
+/// The options as they are in the file, or the usual ones if there is no file yet.
+pub fn options() -> std::io::Result<Config> {
+    Ok(read(&data_dir().join("blurt.ini"))?.map_or_else(Config::default, |t| Config::parse(&t)))
+}
+
+/// Change one option in the file, and have the open bar, if there is one, use it at once.
+pub fn set_option(key: &str, value: &str) -> std::io::Result<()> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir)?;
+    let ini = dir.join("blurt.ini");
+    let old = read(&ini)?.unwrap_or_else(|| config::DEFAULT.replace('\n', "\r\n"));
+    write(&ini, &config::set(&old, key, value))?;
+    let bar = other_bar();
+    if !bar.is_null() { unsafe { PostMessageW(bar, RELOAD, 0, 0); } }
+    Ok(())
 }
 
 /// How a run came to its end.
@@ -237,10 +256,10 @@ fn apply_config() {
             })
         };
         let main = bind(1, &c.hotkey, &|_| config::ALT);
-        let jot = bind(2, &c.jot_hotkey, &|_| config::WIN | config::SHIFT);
+        let jot = bind(2, if c.jot { &c.jot_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
         if main.is_none() { flash(&format!("Hotkey {} is not available; change it in setup", c.hotkey)) }
         else if main.as_deref() != Some(&c.hotkey) { flash(&format!("{} is taken, so use {}", c.hotkey, main.as_deref().unwrap_or(""))) }
-        app(|a| a.keys = format!("Blurt: {}\nJot: {}", main.as_deref().unwrap_or("no hotkey"), jot.as_deref().unwrap_or("no hotkey")));
+        app(|a| a.keys = format!("Blurt: {}\nJot: {}", main.as_deref().unwrap_or("no hotkey"), if c.jot { jot.as_deref().unwrap_or("no hotkey") } else { "off" }));
         tray(NIM_MODIFY);
     }
     layout();
@@ -416,7 +435,7 @@ fn open_mail() {
                 let s = s.trim();
                 if is_url(s) && !s.contains(char::is_whitespace) {
                     forms::editor(Some(Word { name: link_name(s), target: s.into(), ..Default::default() }));
-                } else {
+                } else if jot_is_on() {
                     match jot::append(s) { Ok(()) => flash("Added to Jot"), Err(e) => flash(&format!("Could not add that to Jot: {e}")) }
                 }
             }
@@ -499,12 +518,18 @@ fn builtin(b: Builtin) {
     match b {
         Builtin::Add => forms::editor(Some(Word::default())),
         Builtin::Setup => forms::editor(None),
-        Builtin::Jot => jot::show(),
+        Builtin::Jot => if jot_is_on() { jot::show() },
         Builtin::Help => jot::show_help(),
         Builtin::Import => import(BAR.get()),
         Builtin::Export => export(BAR.get()),
         Builtin::Hide => { dismiss(); unsafe { ShowWindow(BAR.get(), SW_HIDE); } }
-        Builtin::Quit => if forms::settle() && (jot::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?")) { save_place(); unsafe { DestroyWindow(BAR.get()); } },
+        Builtin::Quit => {
+            // Asked to quit again while a question below is still open: show that one.
+            if QUITTING.replace(true) { return forms::show_question() }
+            let go = forms::settle() && (jot::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?"));
+            QUITTING.set(false);
+            if go { save_place(); unsafe { DestroyWindow(BAR.get()); } }
+        }
         Builtin::Corner => {
             let r = rect();
             let a = work_area(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
@@ -517,11 +542,24 @@ fn builtin(b: Builtin) {
             let r = rect();
             forms::editor(Some(Word { name: "place".into(), target: "@setpos@".into(), params: format!("{},{},{}", r.left, r.top, r.right - r.left), notes: "Move the bar here".into(), ..Default::default() }));
         }
-        Builtin::Reload => match read(&data_dir().join("blurt.ini")) {
-            Ok(t) => { app(|a| a.cfg = Config::parse(&t.unwrap_or_default())); apply_config() }
-            Err(e) => flash(&format!("Could not read the options: {e}")),
-        },
+        Builtin::Reload => reload(),
     }
+}
+fn reload() {
+    let cfg = match options() { Ok(c) => c, Err(e) => return flash(&format!("Could not read the options: {e}")) };
+    let (jot, hide) = (cfg.jot, cfg.auto_hide);
+    let hid = app(|a| std::mem::replace(&mut a.cfg, cfg)).auto_hide;
+    apply_config();
+    // Only when this option changed, so that a bar put away with `hide` stays away.
+    if hide != hid && !ACTIVE.get() && app(|a| a.flash.is_none()) {
+        unsafe { ShowWindow(BAR.get(), if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
+    }
+    if !jot && !jot::shut() { flash("Your notes could not be saved, so Jot stays open") }
+}
+fn jot_is_on() -> bool {
+    let on = app(|a| a.cfg.jot);
+    if !on { flash("Jot is off; turn it on in the options") }
+    on
 }
 fn edit_options() {
     if let Err(e) = exec::open("notepad.exe", &format!("\"{}\"", data_dir().join("blurt.ini").display()), "", Default::default(), false) { flash(&e) }
@@ -597,7 +635,9 @@ fn menu(items: &[(usize, &str)], at: POINT) -> usize {
 }
 fn main_menu() {
     unsafe { SetForegroundWindow(BAR.get()); }
-    let pick = menu(&[(1, "Type a command"), (2, "New word..."), (3, "Words and setup..."), (4, "Jot"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit")], cursor());
+    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words and setup..."), (4, "Jot"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit")];
+    if !app(|a| a.cfg.jot) { items.retain(|i| i.0 != 4) }
+    let pick = menu(&items, cursor());
     match pick {
         1 => activate(),
         5 => forms::calendar(),
@@ -656,6 +696,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_HOTKEY => jot::show(),
         WAKE => activate(),
         MAIL => open_mail(),
+        RELOAD => reload(),
         WM_COPYDATA => {
             let d = &*(l as *const COPYDATASTRUCT);
             if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 { return 0 }

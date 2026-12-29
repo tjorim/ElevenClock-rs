@@ -99,8 +99,11 @@ fn build_editor() {
     button("&Import...", [112, 336, 90, 26], IMPORT);
     button("E&xport...", [216, 336, 90, 26], EXPORT);
     button("Option&s file", [316, 336, 100, 26], OPTIONS);
-    let s = add(0, "BUTTON", "Start Blurt when I sign in to Windows", WS_TABSTOP | BS_AUTOCHECKBOX as u32, [12, 372, 300, 22], STARTUP);
-    send(s, BM_SETCHECK, exec::starts_with_windows() as usize, 0);
+    // Inside another program, that program is the one to start.
+    if super::OWN_TRAY.get() {
+        let s = add(0, "BUTTON", "Start Blurt when I sign in to Windows", WS_TABSTOP | BS_AUTOCHECKBOX as u32, [12, 372, 300, 22], STARTUP);
+        send(s, BM_SETCHECK, exec::starts_with_windows() as usize, 0);
+    }
     button("Close", [598, 368, 80, 28], IDCANCEL as usize);
     CURRENT.set(None);
     fill_list();
@@ -114,6 +117,16 @@ pub fn settle() -> bool {
     CURRENT.set(None);
     load(&Word::default());
     true
+}
+
+/// Bring the message that is waiting for an answer to the front.
+pub fn show_question() {
+    unsafe {
+        for owner in [EDITOR.get(), super::BAR.get()] {
+            let top = GetLastActivePopup(owner);
+            if !top.is_null() && top != owner { SetForegroundWindow(top); return }
+        }
+    }
 }
 
 pub fn refresh() { if !EDITOR.get().is_null() { fill_list() } }

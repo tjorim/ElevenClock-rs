@@ -51,6 +51,7 @@ FROM ANOTHER PROGRAM
 OPTIONS (setup, then Options file)
   suggest=history, words, commands, files
       what Blurt suggests while you type; remove any you do not want
+  jot=0                 turns Jot off; your notes stay where they are
 
 IN A WORD
   $W$        your input, encoded for a web address

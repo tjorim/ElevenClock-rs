@@ -1,10 +1,12 @@
-//! `blurt.ini`: read by Blurt, edited by the user. Blurt never rewrites it.
+//! `blurt.ini`: read by Blurt, edited by the user. A program that contains Blurt can change one value in
+//! it, which leaves the rest of the file as the user wrote it.
 
 use crate::complete::Sources;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub hotkey: String,
+    pub jot: bool,
     pub jot_hotkey: String,
     pub font: String,
     pub font_size: i32,
@@ -27,6 +29,8 @@ pub const DEFAULT: &str = "\
 ; If a hotkey is taken, Blurt tries Alt (bar) or Win+Shift (jot) with the same letter.
 hotkey=Win+Q
 jot_hotkey=Win+J
+; 0 turns Jot off. Your notes stay where they are.
+jot=1
 
 font=Segoe UI
 font_size=13
@@ -56,7 +60,7 @@ web_extensions=.com,.net,.org,.edu,.gov,.io,.co,.dev,.app,.ai,.ly,.ms,.de,.uk,.n
 impl Default for Config {
     fn default() -> Self {
         Config {
-            hotkey: String::new(), jot_hotkey: String::new(), font: String::new(), font_size: 13, background: 0x1D2A2E,
+            hotkey: String::new(), jot: true, jot_hotkey: String::new(), font: String::new(), font_size: 13, background: 0x1D2A2E,
             text: 0xF3EEE3, accent: 0xFF7A59, opacity: 100, idle_opacity: 85, idle: String::new(), auto_hide: false,
             stay_on_top: true, locked: false, chase_cursor: false, web_extensions: vec![], suggest: Sources::ALL,
         }
@@ -74,6 +78,7 @@ impl Config {
             let pct = |old| v.parse().map_or(old, |n: i64| n.clamp(20, 100) as u8);
             match k.to_lowercase().as_str() {
                 "hotkey" => self.hotkey = v.into(),
+                "jot" => self.jot = on(),
                 "jot_hotkey" => self.jot_hotkey = v.into(),
                 "font" if !v.is_empty() => self.font = v.into(),
                 "font_size" => self.font_size = v.parse().map_or(self.font_size, |n: i32| n.clamp(6, 72)),
@@ -100,6 +105,21 @@ impl Config {
 
 pub fn pairs(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.lines().filter(|l| !l.trim_start().starts_with(';')).filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim()))
+}
+
+/// The same text with one value changed, in the line that decides it, or on a new line if there is none.
+pub fn set(text: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+    let decides = |l: &String| pairs(l).any(|p| p.0.eq_ignore_ascii_case(key));
+    if let Some(l) = lines.iter_mut().rfind(|l| decides(l)) {
+        let end = &l[l.trim_end_matches(['\r', '\n']).len()..].to_owned();
+        let name = l.split('=').next().unwrap_or(key).to_owned();
+        *l = format!("{name}={value}{end}");
+    } else {
+        let gap = if text.is_empty() || text.ends_with('\n') { "" } else { "\r\n" };
+        lines.push(format!("{gap}{key}={value}\r\n"));
+    }
+    lines.concat()
 }
 
 pub const ALT: u32 = 1;
@@ -138,6 +158,20 @@ mod tests {
         assert_eq!(c.suggest, Sources::ALL);
         assert!(!Config::parse("suggest=words").suggest.history);
         assert!(c.web_extensions.contains(&".dev".to_string()));
+    }
+    #[test]
+    fn one_value_changes_and_the_rest_stays() {
+        let mine = "; mine\r\n;jot=9\r\njot=1\r\nfont = Arial\r\nJot = yes\r\nidle=a=b";
+        let new = set(mine, "jot", "0");
+        assert_eq!(new, "; mine\r\n;jot=9\r\njot=1\r\nfont = Arial\r\nJot =0\r\nidle=a=b");
+        assert!(Config::parse(mine).jot && !Config::parse(&new).jot);
+        assert_eq!(set(mine, "auto_hide", "1"), format!("{mine}\r\nauto_hide=1\r\n"));
+        assert_eq!(set(&set("", "jot", "0"), "jot", "1"), "jot=1\r\n");
+        for (key, value) in [("jot", "0"), ("auto_hide", "1")] {
+            let changed = set(DEFAULT, key, value);
+            assert_eq!(changed.lines().filter(|l| !DEFAULT.lines().any(|d| d == *l)).count(), 1);
+            assert_ne!(Config::parse(&changed), Config::default());
+        }
     }
     #[test]
     fn hotkeys() {

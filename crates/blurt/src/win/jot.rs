@@ -83,6 +83,13 @@ pub fn append(s: &str) -> std::io::Result<()> {
     if save() { Ok(()) } else { Err(std::io::Error::other("the notes file could not be written")) }
 }
 
+/// Save and close the window. False if the notes could not be saved, and then it stays open.
+pub fn shut() -> bool {
+    if !save() { return false }
+    if !WIN.get().is_null() { unsafe { DestroyWindow(WIN.get()); } }
+    true
+}
+
 pub fn save() -> bool {
     if WIN.get().is_null() { return true }
     let t = text(PAD.get());
