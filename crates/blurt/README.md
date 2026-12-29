@@ -23,16 +23,15 @@ included here.
 
 ## Build
 
-On Windows: `cargo build --release`
+Blurt is part of the SlickClock repository, and still works as a program of its own.
+
+On Windows: `cargo build --release -p blurt`
 
 From Linux:
 
     sudo apt-get install mingw-w64
     rustup target add x86_64-pc-windows-gnu
-    cargo build --release --target x86_64-pc-windows-gnu
+    cargo build --release -p blurt --target x86_64-pc-windows-gnu
 
-GitHub builds and tests every push on Windows. Pushing a tag such as `v0.3.0`, matching the version in
-`Cargo.toml`, also publishes `blurt.exe` as a pre-release.
-
-`cargo test` runs the logic tests on any system. `src/win` is the Windows interface; the rest of
+`cargo test -p blurt` runs the logic tests on any system. `src/win` is the Windows interface; the rest of
 `src` is plain logic.

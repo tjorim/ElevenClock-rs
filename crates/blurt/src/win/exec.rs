@@ -122,7 +122,7 @@ pub fn cpu(last: &mut (u64, u64)) -> u64 {
         let (idle, total) = (n(i), n(k) + n(u)); // kernel time includes idle time
         let (di, dt) = (idle.saturating_sub(last.0), total.saturating_sub(last.1));
         *last = (idle, total);
-        if dt == 0 { 0 } else { 100 - (di * 100 / dt).min(100) }
+        (di * 100).checked_div(dt).map_or(0, |idle| 100 - idle.min(100))
     }
 }
 pub fn fact(name: &str, cpu: u64) -> Option<String> {

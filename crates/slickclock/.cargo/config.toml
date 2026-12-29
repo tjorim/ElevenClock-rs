@@ -1,3 +1,0 @@
-# Blurt is a private repository, so let git handle signing in.
-[net]
-git-fetch-with-cli = true

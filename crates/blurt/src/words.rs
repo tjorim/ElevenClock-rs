@@ -60,7 +60,7 @@ pub fn change(mut words: Vec<Word>, old: Option<&Word>, new: Option<Word>) -> Op
 /// Decode a text file: UTF-16 or UTF-8 with BOM, plain UTF-8, else Windows-1252.
 pub fn decode(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], f: fn([u8; 2]) -> u16| {
-        String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>())
+        String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| f(*c)).collect::<Vec<_>>())
     };
     match bytes {
         [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),

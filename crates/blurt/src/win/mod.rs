@@ -380,7 +380,7 @@ fn make_icon() -> HICON {
     let mut bits = vec![0u8; (N * N * 4) as usize];
     for y in 0..N {
         for x in 0..N {
-            let body = (2..30).contains(&x) && (4..23).contains(&y) && !((x < 4 || x > 27) && (y < 6 || y > 20));
+            let body = (2..30).contains(&x) && (4..23).contains(&y) && !(!(4..=27).contains(&x) && !(6..=20).contains(&y));
             let tail = (7..15).contains(&x) && y >= 23 && y - 23 < 15 - x;
             let line = (y == 10 || y == 11) && (8..24).contains(&x) || (y == 15 || y == 16) && (8..18).contains(&x);
             let c: [u8; 4] = if line { [0x2E, 0x2A, 0x1D, 255] } else if body || tail { [0x59, 0x7A, 0xFF, 255] } else { [0; 4] };

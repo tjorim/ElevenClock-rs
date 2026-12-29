@@ -1,9 +1,9 @@
 # SlickClock
 
-A clock on the Windows 11 taskbar and a command bar, in one program. It combines two libraries:
+A clock on the Windows 11 taskbar and a command bar, in one program. It is made of two parts:
 
 - [ElevenClock-rs](https://github.com/tjorim/ElevenClock-rs) for the clock and calendar
-- [Blurt](https://github.com/tjorim/blurt) for the command bar and notes
+- [Blurt](crates/blurt/README.md) for the command bar and notes. It is in this repository, in `crates/blurt`.
 
 SlickClock is an independent project. It is not affiliated with or endorsed by SlickRun or ElevenClock.
 
@@ -44,5 +44,6 @@ From Linux:
     rustup target add x86_64-pc-windows-gnu
     cargo build --release --target x86_64-pc-windows-gnu
 
-Blurt is private, so git must be able to sign in to GitHub over SSH. Both libraries are pinned to a commit
-in `Cargo.toml`.
+ElevenClock-rs is pinned to a commit in `Cargo.toml`.
+
+Blurt can still be built as a program of its own: add `-p blurt`. `cargo test --workspace` tests both.

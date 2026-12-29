@@ -3,6 +3,7 @@ name = "blurt"
 version = "0.2.0"
 edition = "2021"
 description = "A small floating command line for Windows"
+publish = false
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -14,10 +15,3 @@ windows-sys = { version = "0.59", features = [
 
 [build-dependencies]
 embed-manifest = "1.4"
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = true
-panic = "abort"
