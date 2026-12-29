@@ -19,7 +19,7 @@ pub use support::SupportData;
 use super::{Font, Id, Page};
 use crate::{
     calendar::{CalendarLayout, themes::CalendarStyle},
-    container::{Row, TEXT_ROWS},
+    container::{ContainerPage, Row, TEXT_ROWS},
     render::scale_dip,
     settings_model::{Placement, WELCOME_TEXT},
     theme::Rgb,
@@ -85,8 +85,11 @@ impl PageData {
             (Content::Calendar(c), Id::Path) => &c.path,
             (Content::Support(s), Id::StatusInfo) => &s.status,
             (Content::Support(s), Id::Report) => &s.report,
-            (Content::Container(_, rows), Id::ContainerText(id)) => {
-                return rows.iter().find_map(|row| match row {
+            (Content::Container(_, page), Id::ContainerText(id)) => {
+                if let Some(list) = page.list.as_ref().filter(|list| list.search.id == id) {
+                    return Some(&list.text);
+                }
+                return page.rows.iter().find_map(|row| match row {
                     Row::Text { of, text, .. } if of.id == id => Some(text.as_str()),
                     _ => None,
                 });
@@ -98,8 +101,8 @@ impl PageData {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Content {
-    /// The rows of the container's page with this number.
-    Container(u8, Vec<Row>),
+    /// The container's page with this number.
+    Container(u8, ContainerPage),
     Clock(Box<ClockData>),
     Position(PositionData),
     Calendar(CalendarData),
@@ -244,9 +247,10 @@ pub fn field_of(id: Id) -> Option<&'static Field> {
     FIELDS.iter().find(|field| field.id == id)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Icon {
     /// The program that contains the clock.
+    #[default]
     Program,
     Clock,
     Position,
@@ -276,8 +280,8 @@ pub enum Kind {
     /// The quiet button at the bottom of the page list.
     Link,
     Button,
-    /// An entry of a list, with what is said after its text.
-    Item {
+    /// An entry of the list beside a page, with what is said after its text.
+    Entry {
         detail: String,
     },
     /// The default button.
@@ -301,13 +305,37 @@ pub enum Kind {
     Preview,
 }
 
+/// The part of the window a widget is in. All but the first scroll, and are clipped.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Area {
+    #[default]
+    Fixed,
+    Page,
+    /// The entries of a list beside the page.
+    List,
+}
+
+/// How far each area is scrolled, in pixels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Scroll {
+    pub page: i32,
+    pub list: i32,
+}
+
+/// An area that scrolls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Pane {
+    pub viewport: ClientRect,
+    pub scroll: i32,
+    pub max_scroll: i32,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Widget {
     pub id: Id,
     pub kind: Kind,
     pub rect: ClientRect,
-    /// Part of the scrolling area: clipped to the viewport.
-    pub scrolls: bool,
+    pub area: Area,
     /// The visible text.
     pub text: String,
     /// The name for a screen reader, where it differs from the text.
@@ -338,7 +366,7 @@ impl Widget {
                 Kind::NavItem(_)
                     | Kind::Link
                     | Kind::Button
-                    | Kind::Item { .. }
+                    | Kind::Entry { .. }
                     | Kind::Primary
                     | Kind::Chip
                     | Kind::Check
@@ -356,10 +384,11 @@ pub struct Scene {
     pub size: (i32, i32),
     pub dpi: u32,
     pub widgets: Vec<Widget>,
-    /// The scrolling area.
-    pub viewport: ClientRect,
-    pub scroll: i32,
-    pub max_scroll: i32,
+    pub page: Pane,
+    /// The entries of the page's list, while they show.
+    pub list: Option<Pane>,
+    /// The page shows as well as its list.
+    pub beside: bool,
     /// Where the clock is drawn inside the preview, and a second one.
     pub clock: ClientRect,
     pub second_clock: Option<ClientRect>,
@@ -376,12 +405,35 @@ impl Scene {
     pub fn widget(&self, id: Id) -> Option<&Widget> {
         self.widgets.iter().find(|widget| widget.id == id)
     }
+    /// The area that scrolls, if it does.
+    pub fn pane(&self, area: Area) -> Option<Pane> {
+        match area {
+            Area::Fixed => None,
+            Area::Page => Some(self.page),
+            Area::List => self.list,
+        }
+    }
+    pub fn scroll(&self) -> Scroll {
+        Scroll {
+            page: self.page.scroll,
+            list: self.list.map_or(0, |pane| pane.scroll),
+        }
+    }
+    /// The entry of the list that is selected, or else the first.
+    pub fn entry(&self) -> Option<&Widget> {
+        let mut entries = self
+            .widgets
+            .iter()
+            .filter(|w| matches!(w.kind, Kind::Entry { .. }));
+        let first = entries.clone().next();
+        entries.find(|w| w.on).or(first)
+    }
     /// The part of `widget` on screen.
     pub fn visible(&self, widget: &Widget) -> Option<ClientRect> {
-        if !widget.scrolls {
+        let Some(pane) = self.pane(widget.area) else {
             return Some(widget.rect);
-        }
-        let (r, v) = (widget.rect, self.viewport);
+        };
+        let (r, v) = (widget.rect, pane.viewport);
         let cut = ClientRect {
             left: r.left.max(v.left),
             top: r.top.max(v.top),
@@ -396,19 +448,17 @@ impl Scene {
             widget.clickable() && self.visible(widget).is_some_and(|r| r.contains(x, y))
         })
     }
-    /// The scroll bar's track and thumb, while the page is longer than its area.
-    pub fn scrollbar(&self) -> Option<(ClientRect, ClientRect)> {
-        if self.max_scroll == 0 {
-            return None;
-        }
+    /// The scroll bar's track and thumb, while the content is longer than its area.
+    pub fn scrollbar(&self, area: Area) -> Option<(ClientRect, ClientRect)> {
+        let pane = self.pane(area).filter(|pane| pane.max_scroll > 0)?;
         let px = |dip| scale_dip(dip, self.dpi);
-        let v = self.viewport;
+        let v = pane.viewport;
         let track = ClientRect::new(v.right - px(12), v.top, px(12), v.height());
-        let content = v.height() + self.max_scroll;
+        let content = v.height() + pane.max_scroll;
         let height = (v.height() * v.height() / content)
             .max(px(32))
             .min(v.height());
-        let top = v.top + (v.height() - height) * self.scroll / self.max_scroll;
+        let top = v.top + (v.height() - height) * pane.scroll / pane.max_scroll;
         Some((
             track,
             ClientRect::new(track.left + px(3), top, px(6), height),
@@ -418,6 +468,8 @@ impl Scene {
 
 /// The client size the window opens with, in 96-DPI units.
 pub const PREFERRED_SIZE: (i32, i32) = (760, 640);
+/// The same for a containing program, whose pages can have a list beside them.
+pub const PREFERRED_CONTAINED_SIZE: (i32, i32) = (920, 640);
 /// The smallest client size it can be given; a 1024 by 768 screen at 150% still
 /// holds it.
 pub const MINIMUM_SIZE: (i32, i32) = (520, 340);
@@ -445,6 +497,9 @@ const TOOLTIP_WIDTH: i32 = 480;
 pub(super) fn taskbar_height(dpi: u32) -> i32 {
     scale_dip(CLOCK_HEIGHT, dpi) + scale_dip(1, dpi) * 2
 }
+/// A list beside the page, and the least it leaves for the page.
+const LIST_WIDTH: i32 = 284;
+const BESIDE_LIST: i32 = 270;
 /// The narrowest a label column beside a control may be.
 const LABEL_WIDTH: i32 = 160;
 
@@ -452,7 +507,7 @@ struct Builder<'a> {
     measure: &'a dyn Measure,
     dpi: u32,
     widgets: Vec<Widget>,
-    scrolls: bool,
+    area: Area,
     editable: bool,
     /// The clock is part of another program.
     contained: bool,
@@ -466,7 +521,7 @@ impl Builder<'_> {
             id,
             kind,
             rect,
-            scrolls: self.scrolls,
+            area: self.area,
             text: text.to_owned(),
             name: String::new(),
             on: false,
@@ -774,14 +829,14 @@ pub fn layout(
     data: &PageData,
     size: (i32, i32),
     dpi: u32,
-    scroll: i32,
+    scroll: Scroll,
     measure: &dyn Measure,
 ) -> Scene {
     let mut b = Builder {
         measure,
         dpi,
         widgets: Vec::new(),
-        scrolls: false,
+        area: Area::Fixed,
         editable: data.editable,
         contained: data.container.is_some(),
     };
@@ -895,7 +950,11 @@ pub fn layout(
     // The banner is above the preview and pinned or scrolling with it. Without a preview
     // it scrolls with the settings.
     let start = b.widgets.len();
-    b.scrolls = !pinned || !previewed;
+    b.area = if pinned && previewed {
+        Area::Fixed
+    } else {
+        Area::Page
+    };
     let top = b.px(6);
     let banner_height = banner(&mut b, data, content_x, top, content_width);
     let preview_top = top + banner_height;
@@ -904,7 +963,7 @@ pub fn layout(
     } else {
         0
     };
-    let viewport = ClientRect {
+    let mut viewport = ClientRect {
         left: nav,
         top: viewport_top,
         right: width,
@@ -926,7 +985,7 @@ pub fn layout(
         b.add(Id::CalendarPreview, Kind::Preview, rect, "").name = picture.name.clone();
         (b.widgets.len() - 1, scaled)
     });
-    b.scrolls = true;
+    b.area = Area::Page;
     let y = if !previewed {
         preview_top
     } else if pinned {
@@ -934,8 +993,36 @@ pub fn layout(
     } else {
         preview_top + preview_height + b.px(10)
     };
+    let mut list = None;
+    let mut beside = false;
     let end = match &data.content {
-        Content::Container(_, rows) => container::page(&mut b, rows, content_x, y, content_width),
+        Content::Container(_, page) => {
+            let (mut x, mut y, mut width) = (content_x, y, content_width);
+            if let Some(of) = &page.list {
+                let (taken, gap) = (b.px(LIST_WIDTH), b.px(14));
+                beside = width >= taken + gap + b.px(BESIDE_LIST);
+                if beside || !of.open {
+                    let place = ClientRect {
+                        left: x,
+                        top: y,
+                        right: x + if beside { taken } else { width },
+                        bottom: footer_top - b.px(4),
+                    };
+                    list = Some(container::list(&mut b, of, place, scroll.list));
+                } else {
+                    y += b.px(4);
+                    container::back(&mut b, &of.back, (x, &mut y, width));
+                }
+                if beside {
+                    (x, width) = (x + taken + gap, width - taken - gap);
+                    viewport.left = x;
+                }
+            }
+            if list.is_none() || beside {
+                y = container::page(&mut b, &page.rows, x, y, width);
+            }
+            y
+        }
         Content::Clock(c) => {
             let switch = data
                 .container
@@ -950,9 +1037,9 @@ pub fn layout(
         Content::Support(s) => support::page(&mut b, s, content_x, y, content_width),
     };
     let max_scroll = (end + b.px(12) - viewport.bottom).max(0);
-    let scroll = scroll.clamp(0, max_scroll);
+    let scroll = scroll.page.clamp(0, max_scroll);
     for widget in &mut b.widgets[start..] {
-        if widget.scrolls {
+        if widget.area == Area::Page {
             widget.rect.top -= scroll;
             widget.rect.bottom -= scroll;
         }
@@ -970,7 +1057,7 @@ pub fn layout(
     }
 
     // The footer, after the page in the focus order.
-    b.scrolls = false;
+    b.area = Area::Fixed;
     if !data.status.is_empty() {
         let rect = if status_above {
             ClientRect::new(pad, footer_top + b.px(8), width - pad * 2, status_height)
@@ -1033,9 +1120,13 @@ pub fn layout(
         size,
         dpi,
         widgets: b.widgets,
-        viewport,
-        scroll,
-        max_scroll,
+        page: Pane {
+            viewport,
+            scroll,
+            max_scroll,
+        },
+        list,
+        beside,
         clock: taskbar.clock,
         second_clock: taskbar.second_clock,
         windows_clock: taskbar.windows_clock,

@@ -239,8 +239,13 @@ own, so that people see one window for one program (`container::Container`):
 
 * Its pages come after Clock, Position and Calendar in the page list, and before General and
   Support. The window opens on Clock, which starts with the program's switch for it. The program
-  describes its pages as plain rows (switch, choice, color, line of text, button, list entry); layout, keys, themes and the screen
-  reader are the window's.
+  describes its pages as plain rows (switch, choice, color, line of text, button); layout, keys,
+  themes and the screen reader are the window's.
+* A page can have a list whose selected entry its rows are about (`container::List`). Both show side
+  by side and scroll on their own, and the arrow keys select as they go. In a window too narrow
+  for both, choosing an entry shows the rows, with a button back to the list; there the arrow keys
+  only move, because the list would go away under the keyboard. The window opens wider inside
+  another program, so that both fit.
 * Those rows act at once. The program keeps its own settings, so Apply, Cancel and Reset stay
   the clock's. The window asks for the rows again after each change and shows what it gets.
   Every keystroke in a line of text is a change, so the program decides when a text is

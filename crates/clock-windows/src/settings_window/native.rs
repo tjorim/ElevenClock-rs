@@ -13,7 +13,8 @@ use super::{
         picture_object,
     },
     scene::{
-        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_SIZE, PageData, Scene, Widget, layout,
+        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_CONTAINED_SIZE, PREFERRED_SIZE,
+        PageData, Scene, Scroll, Widget, layout,
     },
     session::{Effect, Host, Open, PreviewTaskbar, Session, dimmed, title},
     theme::{Appearance, Chrome, SystemColors},
@@ -663,6 +664,9 @@ impl Surface {
         self.text.dpi.set(dpi);
         self.scene = layout(&self.data, size, dpi, self.view.scroll, &self.text);
         self.view.settle(&self.scene);
+        if self.view.scroll != self.scene.scroll() {
+            self.scene = layout(&self.data, size, dpi, self.view.scroll, &self.text);
+        }
         self.place_controls(dpi);
         self.place_previews();
         let cmds = paint(
@@ -1151,12 +1155,10 @@ impl Surface {
         let mut on = widget.on;
         let role = match widget.kind {
             Kind::NavItem(_) => Role::Tab,
-            Kind::Link
-            | Kind::Button
-            | Kind::Item { .. }
-            | Kind::Primary
-            | Kind::Chip
-            | Kind::Step { .. } => Role::Button,
+            Kind::Entry { .. } => Role::ListItem,
+            Kind::Link | Kind::Button | Kind::Primary | Kind::Chip | Kind::Step { .. } => {
+                Role::Button
+            }
             Kind::Swatch(c) => {
                 name = format!("{name}, now #{:02x}{:02x}{:02x}", c.r, c.g, c.b);
                 Role::Button
@@ -1338,6 +1340,7 @@ fn code(id: Id) -> u32 {
         Id::Container(n) => (92, u32::from(n)),
         Id::ContainerText(n) => (93, u32::from(n)),
         Id::ContainerMessage(n) => (94, u32::from(n)),
+        Id::Entry(n) => (95, u32::from(n)),
     };
     kind << 16 | value
 }
@@ -1540,18 +1543,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         }
     }
 
-    /// Show `page`, with the keyboard on it in the page list.
     /// Ask in the name of the program that people started.
     fn confirm(&self, owner: HWND, question: &str) -> bool {
         let title = self.session.named("ElevenClock-rs");
         dialogs::confirm(owner, &title, &self.session.named(question))
     }
 
+    /// Show `page`, with the keyboard on it in the page list or on `at`.
     pub fn show_page(&mut self, host: &mut dyn Host, page: Page, at: Option<Id>) {
         self.pull_edits(host);
         self.session.enter(host, page);
         // From the top, also when the page was already showing something else.
-        with_surface(|surface| surface.view.scroll = 0);
+        with_surface(|surface| surface.view.scroll = Scroll::default());
         self.apply(
             host,
             vec![Effect::Focus {
@@ -1637,7 +1640,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             }
             // Windows would take Alt, released after a key it never saw, as a
             // call for the window menu.
-            WM_SYSKEYUP if message.wParam == VK_MENU as usize => std::mem::take(&mut self.alt_used),
+            // After another key, Alt can be released with either message.
+            WM_SYSKEYUP | WM_KEYUP if message.wParam == VK_MENU as usize => {
+                std::mem::take(&mut self.alt_used)
+            }
             _ => false,
         }
     }
@@ -1802,7 +1808,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     with_surface(|surface| {
                         if surface.view.page != page {
                             surface.view.page = page;
-                            surface.view.scroll = 0;
+                            surface.view.scroll = Scroll::default();
                         }
                     });
                     // The layout has to know about the page and the message first.
@@ -2100,7 +2106,14 @@ fn build<S: PreferencesStore>(
     MAIN.set(hwnd as usize);
     let window = Window(hwnd);
     let dpi = dpi_of(hwnd);
-    let (width, height) = frame_size(PREFERRED_SIZE, dpi);
+    let (width, height) = frame_size(
+        if host.container().is_some() {
+            PREFERRED_CONTAINED_SIZE
+        } else {
+            PREFERRED_SIZE
+        },
+        dpi,
+    );
     let (width, height) = (width.min(area.width()), height.min(area.height()));
     // SAFETY: sizes and centers our own hidden window.
     unsafe {
@@ -2136,7 +2149,7 @@ fn build<S: PreferencesStore>(
         formats: RefCell::new(HashMap::new()),
         dpi: Cell::new(dpi),
     };
-    let scene = layout(&data, client_size(hwnd), dpi, 0, &text);
+    let scene = layout(&data, client_size(hwnd), dpi, Scroll::default(), &text);
     let mut surface = Surface {
         hwnd,
         text,

@@ -3,7 +3,8 @@
 use super::{
     Font, Id,
     scene::{
-        Icon, Kind, Measure, PreviewData, Scene, TOOLTIP_PAD, Widget, field_of, taskbar_height,
+        Area, Icon, Kind, Measure, PreviewData, Scene, TOOLTIP_PAD, Widget, field_of,
+        taskbar_height,
     },
     session::dimmed,
     theme::Chrome,
@@ -247,27 +248,7 @@ impl Painter<'_> {
             }
             Kind::Status => self.text(r, &widget.text, Font::Small, c.text, Align::Left, true),
             Kind::NavItem(icon) => {
-                let color = if widget.on { c.selected_text } else { c.text };
-                if widget.on {
-                    self.fill(r, small + 1, c.selected);
-                    let bar = if c.high_contrast { color } else { c.accent };
-                    self.fill(
-                        ClientRect::new(
-                            r.left,
-                            r.top + self.px(9),
-                            self.px(3),
-                            r.height() - self.px(18),
-                        ),
-                        self.px(1),
-                        bar,
-                    );
-                } else if hover {
-                    if c.high_contrast {
-                        self.outline(r, small + 1, c.accent, self.hairline());
-                    } else {
-                        self.fill(r, small + 1, c.hover);
-                    }
-                }
+                let color = self.chosen(widget, hover, self.px(9));
                 let size = self.px(16);
                 self.icon(
                     *icon,
@@ -303,9 +284,9 @@ impl Painter<'_> {
                 self.boxed(r, small, face, edge);
                 self.caption(widget, Font::Body, text, view.keyboard);
             }
-            Kind::Item { detail } => {
-                self.boxed(r, small, if hover { face } else { c.card }, edge);
-                let (pad, gap) = (self.px(14), self.px(12));
+            Kind::Entry { detail } => {
+                let text = self.chosen(widget, hover, self.px(8));
+                let (pad, gap) = (self.px(12), self.px(10));
                 let inner = r.width() - pad * 2;
                 // A long name leaves some room for what it is about.
                 let most = if detail.is_empty() {
@@ -318,7 +299,7 @@ impl Painter<'_> {
                 self.text(name, &widget.text, Font::Body, text, Align::Left, false);
                 let left = name.left + wide + gap;
                 let rest = ClientRect::new(left, r.top, r.right - pad - left, r.height());
-                let dim = if widget.enabled { c.dim } else { text };
+                let dim = if c.high_contrast { text } else { c.dim };
                 self.text(rest, detail, Font::Small, dim, Align::Left, false);
             }
             Kind::Primary => {
@@ -497,7 +478,7 @@ impl Painter<'_> {
             _ => self.px(5),
         };
         let by = match widget.kind {
-            Kind::NavItem(_) | Kind::Link => 0,
+            Kind::NavItem(_) | Kind::Entry { .. } | Kind::Link => 0,
             _ => self.px(3),
         };
         self.outline(
@@ -547,14 +528,15 @@ pub fn paint(
     let (width, height) = scene.size;
     p.fill(ClientRect::new(0, 0, width, height), 0, chrome.window);
     // The preview strip first, so that the footer covers a scrolled one.
-    for pass in [true, false] {
-        if pass {
-            p.out.push(Cmd::Clip(scene.viewport));
+    for area in [Area::Page, Area::List, Area::Fixed] {
+        let clip = scene.pane(area).map(|pane| pane.viewport);
+        if let Some(viewport) = clip {
+            p.out.push(Cmd::Clip(viewport));
         }
         for widget in scene
             .widgets
             .iter()
-            .filter(|w| w.scrolls == pass && scene.visible(w).is_some())
+            .filter(|w| w.area == area && scene.visible(w).is_some())
         {
             if widget.id == Id::Preview {
                 p.preview(scene, widget, preview);
@@ -573,20 +555,46 @@ pub fn paint(
                 p.focus_ring(widget);
             }
         }
-        if pass {
+        if clip.is_some() {
             p.out.push(Cmd::Unclip);
         }
     }
-    if let Some((_, thumb)) = scene.scrollbar() {
-        p.fill(thumb, thumb.width() / 2, chrome.control_under);
+    for area in [Area::Page, Area::List] {
+        if let Some((_, thumb)) = scene.scrollbar(area) {
+            p.fill(thumb, thumb.width() / 2, chrome.control_under);
+        }
     }
     let line = p.hairline();
     p.fill(
-        ClientRect::new(0, scene.viewport.bottom, width, line),
+        ClientRect::new(0, scene.page.viewport.bottom, width, line),
         0,
         chrome.line,
     );
     p.out
+}
+
+impl Painter<'_> {
+    /// Something out of a list, of which one is chosen. Returns the color of its text.
+    fn chosen(&mut self, widget: &Widget, hover: bool, inset: i32) -> Rgb {
+        let (c, r, small) = (self.chrome, widget.rect, self.px(4));
+        let color = if widget.on { c.selected_text } else { c.text };
+        if widget.on {
+            self.fill(r, small + 1, c.selected);
+            let bar = if c.high_contrast { color } else { c.accent };
+            self.fill(
+                ClientRect::new(r.left, r.top + inset, self.px(3), r.height() - inset * 2),
+                self.px(1),
+                bar,
+            );
+        } else if hover {
+            if c.high_contrast {
+                self.outline(r, small + 1, c.accent, self.hairline());
+            } else {
+                self.fill(r, small + 1, c.hover);
+            }
+        }
+        color
+    }
 }
 
 impl Painter<'_> {

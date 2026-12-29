@@ -7634,6 +7634,7 @@ pub const WM_EXITSIZEMOVE: i32 = 562;
 pub const WM_GETMINMAXINFO: i32 = 36;
 pub const WM_GETOBJECT: i32 = 61;
 pub const WM_KEYDOWN: i32 = 256;
+pub const WM_KEYUP: i32 = 257;
 pub const WM_KILLFOCUS: i32 = 8;
 pub const WM_LBUTTONDOWN: i32 = 513;
 pub const WM_LBUTTONUP: i32 = 514;

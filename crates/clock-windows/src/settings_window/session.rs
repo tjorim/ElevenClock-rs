@@ -334,13 +334,14 @@ impl<S: PreferencesStore> Session<S> {
 
     fn container_texts(&self) -> Vec<(u16, String)> {
         let pages = self.container.iter().flat_map(|program| &program.pages);
-        pages
-            .flat_map(|page| &page.rows)
-            .filter_map(|row| match row {
-                Row::Text { of, text, .. } => Some((of.id, text.clone())),
-                _ => None,
-            })
-            .collect()
+        let search = pages.clone().filter_map(|page| page.list.as_ref());
+        let rows = pages.flat_map(|page| &page.rows);
+        rows.filter_map(|row| match row {
+            Row::Text { of, text, .. } => Some((of.id, text.clone())),
+            _ => None,
+        })
+        .chain(search.map(|list| (list.search.id, list.text.clone())))
+        .collect()
     }
 
     /// `text` with the name of the program people started.
@@ -1092,7 +1093,9 @@ impl<S: PreferencesStore> Session<S> {
 
     fn press(&mut self, host: &mut dyn Host, id: Id) -> Vec<Effect> {
         match id {
-            Id::Container(id) => return self.change_container(host, Change::Press { id }),
+            Id::Container(id) | Id::Entry(id) => {
+                return self.change_container(host, Change::Press { id });
+            }
             Id::Save => self.save(host),
             Id::Delete => {
                 let (items, selected) = self.saved_choices();
@@ -1482,7 +1485,8 @@ impl<S: PreferencesStore> Session<S> {
                 self.container
                     .as_ref()
                     .and_then(|program| program.pages.get(usize::from(at)))
-                    .map_or_else(Vec::new, |page| page.rows.clone()),
+                    .cloned()
+                    .unwrap_or_default(),
             ),
             Page::Clock => Content::Clock(Box::new(self.clock_data())),
             Page::Position => Content::Position(self.position_data()),
