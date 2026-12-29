@@ -34,6 +34,13 @@
 Modelled on Worktime's. It comes after the settings window, because it shows the same controls one page at a time.
 
 - [ ] Five pages: welcome, taskbar clock, command bar, notes, finish
+- [ ] The clock page builds the format from questions: time, date, day name, week number. The preview follows,
+      and nobody has to know codes. "Write it myself" shows them.
+- [ ] After it, only if the clock is on, what a click on the clock opens: the Windows calendar with
+      notifications, or the clock's own pop-up with week numbers, shown as a picture. The pop-up means that
+      notifications need Win+N, so say that there. It counts as part of the clock step, so the total stays 5.
+- [ ] The questions belong in ElevenClock-rs, so that its own settings can use them too. Its four presets all
+      have an ISO week date and none is a plain time and date.
 - [ ] Each page says what the part is for, has its switch and one or two choices, and says where to change it later
 - [ ] The command bar page offers to import words if it finds a SlickRun library
 - [ ] The finish page offers to start SlickClock at sign-in, and shows where the tray icon is
