@@ -56,12 +56,15 @@ pub enum Row {
     },
     /// Buttons side by side, each with only its title.
     Buttons(Vec<Setting>),
+    /// Text to read, together on one card: names, and what each of them is or does. One
+    /// without a name is a paragraph.
+    Facts(Vec<(String, String)>),
 }
 impl Row {
-    /// Its settings: none for a heading, several for a line of buttons.
+    /// Its settings: none for a heading or facts, several for a line of buttons.
     pub fn settings(&self) -> &[Setting] {
         match self {
-            Self::Heading(_) => &[],
+            Self::Heading(_) | Self::Facts(_) => &[],
             Self::Switch { of, .. }
             | Self::Choice { of, .. }
             | Self::Color { of, .. }

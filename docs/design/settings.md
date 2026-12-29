@@ -239,8 +239,8 @@ own, so that people see one window for one program (`container::Container`):
 
 * Its pages come after Clock, Position and Calendar in the page list, and before General and
   Support. The window opens on Clock, which starts with the program's switch for it. The program
-  describes its pages as plain rows (switch, choice, color, line of text, button); layout, keys,
-  themes and the screen reader are the window's.
+  describes its pages as plain rows (switch, choice, color, line of text, button, text to read);
+  layout, keys, themes and the screen reader are the window's.
 * A page can have a list whose selected entry its rows are about (`container::List`). Both show side
   by side and scroll on their own, and the arrow keys select as they go. In a window too narrow
   for both, choosing an entry shows the rows, with a button back to the list; there the arrow keys

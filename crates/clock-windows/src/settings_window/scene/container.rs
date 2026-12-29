@@ -1,7 +1,7 @@
 //! A page of the program that contains the clock.
 use super::{
-    Area, Builder, Kind, Pane, Press, button_width, buttons, close_card, drop_row, edit, heading,
-    message, open_card, row, switch_row,
+    Area, Builder, Kind, LABEL_WIDTH, Pane, Press, button_width, buttons, close_card, drop_row,
+    edit, heading, message, open_card, row, switch_row,
 };
 use crate::{
     container::{List, Row, Setting},
@@ -102,12 +102,52 @@ pub(super) fn page<'a>(
                 presses(b, (x, &mut y, width), all);
                 y += b.px(8);
             }
+            Row::Facts(all) => {
+                let card = open_card(b, x, &mut y, width);
+                facts(b, (x + b.px(14), &mut y, width - b.px(28)), all);
+                close_card(b, card, &mut y);
+            }
         }
         for widget in &mut b.widgets[added..] {
             widget.access = widget.access.filter(|(key, _)| *key != char::default());
         }
     }
     y
+}
+
+/// Names in a column on the left with their explanations beside them, or above them where
+/// that would be too narrow.
+fn facts(b: &mut Builder<'_>, (x, y, width): (i32, &mut i32, i32), all: &[(String, String)]) {
+    let gap = b.px(16);
+    let names = (width * 2 / 5).min(b.px(190));
+    let beside = width >= b.px(LABEL_WIDTH) * 2;
+    let text = |b: &mut Builder<'_>, (x, y, width): (i32, i32, i32), dim: bool, text: &str| {
+        let font = if dim { Font::Small } else { Font::Body };
+        let tall = b.measure.block(text, font, width);
+        b.add(
+            Id::Label(b.widgets.len() as u16),
+            Kind::Text { font, dim },
+            ClientRect::new(x, y, width, tall),
+            text,
+        );
+        tall
+    };
+    // The two sizes of text stand on one line.
+    let lower = (b.measure.line(Font::Body) - b.measure.line(Font::Small)) / 2;
+    for (at, (name, what)) in all.iter().enumerate() {
+        if at > 0 {
+            *y += b.px(8);
+        }
+        *y += if name.is_empty() {
+            text(b, (x, *y, width), true, what)
+        } else if beside {
+            let tall = text(b, (x, *y, names), false, name);
+            let from = names + gap;
+            tall.max(lower + text(b, (x + from, *y + lower, width - from), true, what))
+        } else {
+            b.label((x, *y, width), name, what, None)
+        };
+    }
 }
 
 fn presses(b: &mut Builder<'_>, place: (i32, &mut i32, i32), all: &[Setting]) {
