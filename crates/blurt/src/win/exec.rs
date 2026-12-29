@@ -1,12 +1,49 @@
 //! The parts that act on the system.
 use super::util::*;
-use crate::{engine::{Host, System}, words::Show};
-use std::{path::Path, ptr::{null, null_mut}};
+use crate::{engine::{Host, System}, idle, words::Show};
+use std::{cell::RefCell, path::Path, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Security::*,
+    Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{Environment::*, Power::*, SystemInformation::*, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::*},
 };
+
+thread_local! {
+    /// Last IPv4 address that could be read. Empty until the first look.
+    static IP: RefCell<String> = RefCell::new(String::new());
+}
+
+/// Look up the local IPv4 address again. Call this off the paint path: connecting can wait for a driver.
+pub fn refresh_ip() {
+    if let Some(ip) = idle::local_ip() { IP.with(|slot| *slot.borrow_mut() = ip) }
+}
+
+fn cached_ip() -> String {
+    IP.with(|slot| {
+        let ip = slot.borrow();
+        if ip.is_empty() { "-".into() } else { ip.clone() }
+    })
+}
+
+fn system_drive() -> char {
+    std::env::var("SystemDrive").ok()
+        .and_then(|s| s.chars().next())
+        .map(|c| c.to_ascii_uppercase())
+        .filter(|c| c.is_ascii_alphabetic())
+        .unwrap_or('C')
+}
+
+fn free_bytes(drive: char) -> Option<u64> {
+    let path = wide(&format!("{drive}:\\"));
+    let mut free = 0u64;
+    unsafe { (GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) != 0).then_some(free) }
+}
+
+fn disk_space(name: &str) -> Option<String> {
+    let drive = idle::disk_letter(name)?.unwrap_or_else(system_drive);
+    Some(free_bytes(drive).map(idle::format_disk).unwrap_or_else(|| "-".into()))
+}
 
 pub struct Real;
 impl Host for Real {
@@ -129,7 +166,8 @@ pub fn fact(name: &str, cpu: u64) -> Option<String> {
             }
             "host" => std::env::var("COMPUTERNAME").ok(),
             "user" => std::env::var("USERNAME").ok(),
-            _ => None,
+            "ip" => Some(cached_ip()),
+            _ => disk_space(name),
         }
     }
 }

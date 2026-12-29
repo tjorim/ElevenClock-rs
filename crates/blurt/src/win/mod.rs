@@ -340,6 +340,7 @@ fn session() -> End {
         apply_config();
         drop::accept(bar, false);
         SetTimer(bar, TICK, 1000, None);
+        exec::refresh_ip();
         // A message shows it by itself.
         if app(|a| !a.cfg.auto_hide) { ShowWindow(bar, SW_SHOWNOACTIVATE); }
         stack();
@@ -1102,6 +1103,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_TIMER => {
             let mut last = app(|a| a.cpu_last);
             let busy = exec::cpu(&mut last);
+            exec::refresh_ip();
             let over = app(|a| { a.cpu_last = last; a.cpu = busy; a.flash.as_ref().is_some_and(|f| f.1 <= Instant::now()) });
             if over {
                 unflash();

@@ -75,6 +75,40 @@ fn offset(s: &str) -> Option<i32> {
     (h * 60 + m <= 14 * 60 && m < 60).then_some(sign * (h * 60 + m))
 }
 
+/// The IPv4 address this computer would use to reach the internet. Connecting a UDP socket does not send a packet.
+pub fn local_ip() -> Option<String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.set_nonblocking(true).ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    match sock.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
+/// `disk` is the system drive; `disk:D` or `disk:D:` names a letter. Other names are not disk fields.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn disk_letter(name: &str) -> Option<Option<char>> {
+    if name == "disk" { return Some(None) }
+    let rest = name.strip_prefix("disk:")?;
+    let rest = rest.strip_suffix(':').unwrap_or(rest);
+    let mut chars = rest.chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+    (chars.next().is_none() && letter.is_ascii_alphabetic()).then_some(Some(letter))
+}
+
+/// Free space as a short size such as `42 GB`, using binary units and whole numbers.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn format_disk(bytes: u64) -> String {
+    const UNITS: [(u64, &str); 4] = [(1u64 << 40, "TB"), (1u64 << 30, "GB"), (1u64 << 20, "MB"), (1u64 << 10, "KB")];
+    for (size, name) in UNITS {
+        if bytes >= size {
+            return format!("{} {name}", (bytes + size / 2) / size);
+        }
+    }
+    format!("{bytes} B")
+}
+
 /// Fill in `{name}` fields. `other` supplies machine facts such as `cpu`; unknown names stay as written.
 pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -> String {
     const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -147,5 +181,20 @@ mod tests {
     fn countdown() {
         let n = at(2026, 12, 29);
         assert_eq!(r("{days:12/29} {days:1/1} {days:2026/12/25} {days:2/29} {days:2/30}", n), "0 3 -4 427 {days:2/30}");
+    }
+    #[test]
+    fn ip_and_disk() {
+        let n = at(2026, 12, 29);
+        let other = |k: &str| match k {
+            "ip" => Some("192.168.1.4".into()),
+            "disk" => Some(format_disk(42u64 << 30)),
+            "disk:D" => Some(format_disk(10u64 << 30)),
+            _ => None,
+        };
+        assert_eq!(render("{ip} {disk} {disk:D} {disk:} {nope}", &n, other), "192.168.1.4 42 GB 10 GB {disk:} {nope}");
+        assert_eq!((disk_letter("disk"), disk_letter("disk:D"), disk_letter("disk:d:")), (Some(None), Some(Some('D')), Some(Some('D'))));
+        for bad in ["disk:", "disk:DD", "disk:1", "cpu", "ip"] { assert_eq!(disk_letter(bad), None, "{bad}") }
+        assert_eq!((format_disk(0), format_disk(1536), format_disk(1 << 20), format_disk((1u64 << 40) + (1u64 << 39))), ("0 B".into(), "2 KB".into(), "1 MB".into(), "2 TB".into()));
+        if let Some(ip) = local_ip() { assert!(ip.parse::<std::net::Ipv4Addr>().is_ok(), "{ip}") }
     }
 }

@@ -84,6 +84,8 @@ pub const TOPICS: [Topic; 18] = [
             ("{week} {dayofyear}", "The number of the week and of the day in the year."),
             ("{days:12/25}", "Days until that date, month first. With a year, such as {days:2026/12/25}, it can also be in the past."),
             ("{cpu} {mem} {battery}", "How busy the processor is, how full the memory is, and the battery."),
+            ("{ip}", "The IPv4 address of this computer on the local network."),
+            ("{disk} {disk:D}", "Free space on the system drive, or on the drive named by the letter."),
             ("{host} {user}", "The name of this computer and of your account."),
             ("Only the text", "Leaves out the background and the stripe. To move the bar, press its hotkey first."),
         ],
@@ -271,7 +273,7 @@ mod tests {
     #[test]
     fn every_field_of_the_bar_is_explained() {
         let text: String = TOPICS.iter().find(|t| t.title == "Between commands").unwrap().facts.iter().map(|(name, what)| format!("{name} {what} ")).collect();
-        for field in ["time", "time12", "seconds", "date", "isodate", "week", "dayofyear", "days:12/25", "cpu", "mem", "battery", "host", "user"] {
+        for field in ["time", "time12", "seconds", "date", "isodate", "week", "dayofyear", "days:12/25", "cpu", "mem", "battery", "ip", "disk", "disk:D", "host", "user"] {
             assert!(text.contains(&format!("{{{field}}}")), "{field}");
         }
     }

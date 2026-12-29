@@ -436,7 +436,7 @@ impl State {
             Row::Heading("Between commands".into()),
             switch(set(STAY, "Show the time and CPU", "When off, the bar is hidden until you press its hotkey.", Some('s')), !o.auto_hide),
             text(
-                set(IDLE, "What it shows", "{time} {time:+5:30} {time12} {seconds} {date} {isodate} {week} {dayofyear} {days:MM/DD} {cpu} {mem} {battery} {host} {user}", Some('w')),
+                set(IDLE, "What it shows", "{time} {time:+5:30} {time12} {seconds} {date} {isodate} {week} {dayofyear} {days:MM/DD} {cpu} {mem} {battery} {ip} {disk} {disk:D} {host} {user}", Some('w')),
                 self.text("idle", &o.idle),
                 true,
             ),
