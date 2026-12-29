@@ -3,7 +3,7 @@ members = ["crates/blurt"]
 
 [package]
 name = "slickclock"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "A taskbar clock and a command bar in one Windows program"
 publish = false
