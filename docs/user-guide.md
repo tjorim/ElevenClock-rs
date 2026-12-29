@@ -245,7 +245,7 @@ Your settings are kept.
 ## When something is wrong
 
 Start on the **Support** page. **Status** says whether your clock is showing, and if not,
-why and what to do.
+why and what to do. **User guide** opens this page.
 
 ![The Support page: the status of the clock and the diagnostics report](design/images/settings/support.png)
 
