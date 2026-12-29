@@ -195,6 +195,8 @@ pub const TOPICS: [Topic; 18] = [
             ("Move", "In the bar's menu, then arrow keys. Enter keeps the place, Esc puts it back. Shift+F10 or the menu key opens the menu."),
             ("Right edge", "Drag it to make the bar wider or narrower."),
             ("Right-click", "Opens the bar's menu. Shift+F10 and the menu key do the same."),
+            ("Words", "In the bar's menu, a list of your words. Choose one to run it."),
+            ("Lock position", "In the bar's menu, keeps the bar where it is, or lets you move and stretch it again."),
             ("Drop a file or link", "On the bar, to make a word for it."),
             ("Drop text", "On the bar, to add it to the end of your notes."),
             ("Drop on the notes", "Adds it where the cursor is."),

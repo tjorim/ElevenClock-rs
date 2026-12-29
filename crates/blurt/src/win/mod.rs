@@ -930,12 +930,42 @@ fn menu(items: &[(usize, &str)], at: POINT) -> usize {
         r as usize
     }
 }
+/// First command id of a word in the bar's Words submenu.
+const WORD: usize = 100;
+fn menu_label(s: &str) -> Vec<u16> { wide(&s.replace('&', "&&")) }
 fn main_menu() {
     unsafe { SetForegroundWindow(BAR.get()); }
-    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words..."), (10, "Settings..."), (4, "Notes"), (5, "Calendar"), (0, ""), (11, "Move"), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit SlickClock")];
-    if !app(|a| a.cfg.notes) { items.retain(|i| i.0 != 4) }
-    if app(|a| a.cfg.locked) { items.retain(|i| i.0 != 11) }
-    match menu(&items, cursor()) {
+    let notes = app(|a| a.cfg.notes);
+    let locked = app(|a| a.cfg.locked);
+    let words = words();
+    let aliases: Vec<String> = complete::names(&words).into_iter().map(str::to_owned).collect();
+    let labels: Vec<Vec<u16>> = aliases.iter().map(|n| menu_label(n)).collect();
+    let pick = unsafe {
+        let m = CreatePopupMenu();
+        let add = |id, s: &str| { AppendMenuW(m, MF_STRING, id, wide(s).as_ptr()); };
+        add(1, "Type a command");
+        add(2, "New word...");
+        let sub = CreatePopupMenu();
+        for (i, label) in labels.iter().enumerate() { AppendMenuW(sub, MF_STRING, WORD + i, label.as_ptr()); }
+        AppendMenuW(m, MF_POPUP, sub as usize, wide("Words").as_ptr());
+        add(3, "Words...");
+        add(10, "Settings...");
+        if notes { add(4, "Notes"); }
+        add(5, "Calendar");
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+        if !locked { add(11, "Move"); }
+        AppendMenuW(m, MF_STRING | if locked { MF_CHECKED } else { 0 }, 12, wide("Lock position").as_ptr());
+        add(6, "Move to corner");
+        add(7, "Hide");
+        add(8, "Help");
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+        add(9, "Quit SlickClock");
+        let at = cursor();
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, BAR.get(), null());
+        DestroyMenu(m);
+        r as usize
+    };
+    match pick {
         1 => activate(),
         2 => {
             let t = text(EDIT.get());
@@ -964,6 +994,13 @@ fn main_menu() {
         9 => builtin(Builtin::Quit),
         10 => builtin(Builtin::Setup),
         11 => start_move(),
+        12 => {
+            let on = !app(|a| a.cfg.locked);
+            if let Err(e) = set_option("locked", if on { "1" } else { "0" }) {
+                flash(&format!("Could not save that choice: {e}"));
+            }
+        }
+        n if n >= WORD && n - WORD < aliases.len() => submit(&aliases[n - WORD], false, RunAs::Normal),
         _ => {}
     }
 }

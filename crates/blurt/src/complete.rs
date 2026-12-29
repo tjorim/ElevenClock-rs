@@ -154,6 +154,10 @@ mod tests {
         assert_eq!(matches("docs", true, &h, &lib()), ["my docs", "docs/api"]);
     }
     #[test]
+    fn names_are_sorted_and_skip_hooks() {
+        assert_eq!(names(&lib()), ["docs/api", "help2", "Jotter"]);
+    }
+    #[test]
     fn stops() {
         assert_eq!(next_stop("docs/api x", 0), 5);
         assert_eq!(next_stop("docs/api x", 5), 9);
