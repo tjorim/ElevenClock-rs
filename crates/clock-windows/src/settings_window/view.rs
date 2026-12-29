@@ -2,7 +2,7 @@
 //! drop-down list. It changes no setting; it answers with [`Act`]s.
 use super::{
     Id, Page,
-    scene::{Kind, Scene},
+    scene::{Area, Kind, Scene, Scroll},
 };
 use crate::{
     render::scale_dip,
@@ -157,7 +157,11 @@ pub struct View {
     pub keyboard: bool,
     pub hover: Option<Id>,
     pub pressed: Option<Id>,
-    pub scroll: i32,
+    pub scroll: Scroll,
+    /// The pointer is over the list beside the page.
+    over_list: bool,
+    /// The selected entry of that list, and how many there are.
+    listed: (Option<Id>, usize),
     pub popup: Option<Popup>,
     wheel: Wheel,
     /// The part button that Tab comes back to.
@@ -172,7 +176,9 @@ impl Default for View {
             keyboard: false,
             hover: None,
             pressed: None,
-            scroll: 0,
+            scroll: Scroll::default(),
+            over_list: false,
+            listed: (None, 0),
             popup: None,
             wheel: Wheel::default(),
             part: 0,
@@ -181,12 +187,16 @@ impl Default for View {
     }
 }
 
+/// The group of the entries of a list beside the page.
+const ENTRIES: u8 = 3;
+
 /// Widgets that are one tab stop together and are walked with the arrow keys.
 fn group(id: Id) -> Option<u8> {
     match id {
         Id::Nav(_) => Some(0),
         Id::Insert(_) | Id::More => Some(1),
         Id::Align(_) => Some(2),
+        Id::Entry(_) => Some(ENTRIES),
         _ => None,
     }
 }
@@ -214,6 +224,8 @@ impl View {
                                 || widget.id == Id::More
                                     && usize::from(self.part) >= FORMAT_PARTS.len())
                 }
+                Some(ENTRIES) if group(self.focus) == Some(ENTRIES) => widget.id == self.focus,
+                Some(ENTRIES) => scene.entry().is_some_and(|entry| entry.id == widget.id),
                 Some(_) => widget.on,
                 None => true,
             };
@@ -246,10 +258,13 @@ impl View {
 
     /// Scroll so that `id`, with a little room, is inside the viewport.
     pub fn reveal(&mut self, scene: &Scene, id: Id) {
-        let Some(widget) = scene.widget(id).filter(|w| w.scrolls) else {
+        let Some(widget) = scene.widget(id) else {
             return;
         };
-        let view = scene.viewport;
+        let Some(pane) = scene.pane(widget.area) else {
+            return;
+        };
+        let view = pane.viewport;
         let room = scale_dip(12, scene.dpi);
         let mut rect = widget.rect;
         // A field comes with its card, where the message about it is.
@@ -272,7 +287,18 @@ impl View {
         } else {
             0
         };
-        self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+        self.scroll_by(scene, widget.area, by);
+    }
+
+    fn scroll_by(&mut self, scene: &Scene, area: Area, by: i32) {
+        let Some(pane) = scene.pane(area) else {
+            return;
+        };
+        let to = (pane.scroll + by).clamp(0, pane.max_scroll);
+        match area {
+            Area::List => self.scroll.list = to,
+            _ => self.scroll.page = to,
+        }
     }
 
     /// Keep the focus on something that exists and can have it.
@@ -283,10 +309,33 @@ impl View {
                 Id::Apply => Id::Ok,
                 // The row after it, which is always there.
                 Id::WindowsNames | Id::SecondZone => Id::StartFrom,
-                _ => Id::Nav(self.page),
+                // A narrow window shows the list or what is selected in it.
+                Id::Entry(_) if scene.list.is_none() => scene
+                    .widgets
+                    .iter()
+                    .find(|w| w.area == Area::Page && w.focusable())
+                    .map_or(Id::Nav(self.page), |w| w.id),
+                _ => scene.entry().map_or(Id::Nav(self.page), |w| w.id),
             };
         }
-        self.scroll = self.scroll.clamp(0, scene.max_scroll);
+        self.scroll = scene.scroll();
+        // Something else is selected, or the search found something else.
+        let entries = scene
+            .widgets
+            .iter()
+            .filter(|w| matches!(w.kind, Kind::Entry { .. }));
+        let on = entries.clone().find(|w| w.on).map(|w| w.id);
+        let listed = (on, entries.count());
+        if listed != self.listed {
+            if listed.0 != self.listed.0 {
+                self.scroll.page = 0;
+            }
+            self.listed = listed;
+            self.scroll.list = 0;
+            if let Some(entry) = scene.entry() {
+                self.reveal(scene, entry.id);
+            }
+        }
     }
 
     fn step_focus(&mut self, scene: &Scene, forward: bool) {
@@ -327,7 +376,7 @@ impl View {
         let act = match (id, &widget.kind) {
             (Id::Nav(page), _) => {
                 self.page = page;
-                self.scroll = 0;
+                self.scroll = Scroll::default();
                 Act::ShowPage(page)
             }
             (Id::Exit, _) => Act::Exit,
@@ -342,7 +391,7 @@ impl View {
             (Id::Ok, _) => Act::Ok,
             (Id::Cancel, _) => Act::Cancel,
             (Id::Apply, _) => Act::Apply,
-            (_, Kind::Button | Kind::Item { .. }) => Act::Press(id),
+            (_, Kind::Button | Kind::Entry { .. }) => Act::Press(id),
             _ => return Vec::new(),
         };
         vec![act]
@@ -454,6 +503,17 @@ impl View {
         }
     }
 
+    /// The arrow keys come to `to` in its group. Pages and choices are selected as they are
+    /// walked, unless the list would go away under the keyboard.
+    fn walk(&mut self, scene: &Scene, to: Id) -> Vec<Act> {
+        self.set_focus(scene, to);
+        match group(to) {
+            Some(1) => Vec::new(),
+            Some(ENTRIES) if !scene.beside => Vec::new(),
+            _ => self.activate(scene, to),
+        }
+    }
+
     /// A key while the window has it. `editing` is the edit control with the
     /// keyboard, which keeps every key not handled here.
     ///
@@ -492,7 +552,7 @@ impl View {
             let here = pages.iter().position(|p| *p == self.page).unwrap_or(0);
             let page = pages[(here + step) % pages.len()];
             self.page = page;
-            self.scroll = 0;
+            self.scroll = Scroll::default();
             self.focus = Id::Nav(page);
             return (vec![Act::ShowPage(page)], true);
         }
@@ -537,7 +597,7 @@ impl View {
                 // Enter on a button presses it; elsewhere it is OK.
                 Some(
                     Kind::Button
-                    | Kind::Item { .. }
+                    | Kind::Entry { .. }
                     | Kind::Primary
                     | Kind::Chip
                     | Kind::Link
@@ -549,6 +609,19 @@ impl View {
             // A number field steps with the arrows.
             Key::Up | Key::Down if self.focus == Id::Size => {
                 used(vec![Act::StepSize(key == Key::Up)])
+            }
+            // From the search into what it found.
+            Key::Down
+                if matches!(self.focus, Id::ContainerText(_))
+                    && scene
+                        .widget(self.focus)
+                        .is_some_and(|w| w.area == Area::Fixed) =>
+            {
+                self.keyboard = true;
+                used(match scene.entry().map(|entry| entry.id) {
+                    Some(entry) => self.walk(scene, entry),
+                    None => Vec::new(),
+                })
             }
             _ if editing => (Vec::new(), false),
             Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End
@@ -574,13 +647,7 @@ impl View {
                         let Some(&to) = members.get(to) else {
                             return used(Vec::new());
                         };
-                        self.set_focus(scene, to);
-                        // Pages and choices are selected as they are walked.
-                        used(if of == 1 {
-                            Vec::new()
-                        } else {
-                            self.activate(scene, to)
-                        })
+                        used(self.walk(scene, to))
                     }
                     // Elsewhere they scroll the page.
                     None => {
@@ -588,19 +655,34 @@ impl View {
                         let by = match key {
                             Key::Up => -line,
                             Key::Down => line,
-                            Key::Home => -scene.max_scroll,
-                            Key::End => scene.max_scroll,
+                            Key::Home => -scene.page.max_scroll,
+                            Key::End => scene.page.max_scroll,
                             _ => 0,
                         };
-                        self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+                        self.scroll_by(scene, Area::Page, by);
                         used(Vec::new())
                     }
                 }
             }
             Key::PageUp | Key::PageDown => {
-                let by = scene.viewport.height() * 4 / 5;
-                let by = if key == Key::PageUp { -by } else { by };
-                self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+                let forward = key == Key::PageDown;
+                if let (Some(ENTRIES), Some(pane)) = (group(self.focus), scene.list) {
+                    self.keyboard = true;
+                    let members = Self::members(scene, ENTRIES);
+                    let at = members.iter().position(|id| *id == self.focus).unwrap_or(0);
+                    let step = (pane.viewport.height() / scale_dip(34, scene.dpi)).max(2) - 1;
+                    let to = if forward {
+                        (at + step as usize).min(members.len().saturating_sub(1))
+                    } else {
+                        at.saturating_sub(step as usize)
+                    };
+                    return used(match members.get(to) {
+                        Some(&to) => self.walk(scene, to),
+                        None => Vec::new(),
+                    });
+                }
+                let by = scene.page.viewport.height() * 4 / 5;
+                self.scroll_by(scene, Area::Page, if forward { by } else { -by });
                 used(Vec::new())
             }
             Key::F4 => (Vec::new(), false),
@@ -619,6 +701,7 @@ impl View {
 
     pub fn pointer_move(&mut self, scene: &Scene, x: i32, y: i32) {
         self.hover = scene.hit(x, y).map(|w| w.id);
+        self.over_list = scene.list.is_some_and(|pane| pane.viewport.contains(x, y));
     }
     pub fn pointer_leave(&mut self) {
         self.hover = None;
@@ -659,7 +742,8 @@ impl View {
             Some(popup) => popup.scroll(self.wheel.turn(delta * 3)),
             None => {
                 let by = self.wheel.turn(delta * scale_dip(60, scene.dpi));
-                self.scroll = (scene.scroll + by).clamp(0, scene.max_scroll);
+                let list = scene.list.is_some() && (self.over_list || !scene.beside);
+                self.scroll_by(scene, if list { Area::List } else { Area::Page }, by);
             }
         }
     }

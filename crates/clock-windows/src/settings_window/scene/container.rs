@@ -1,11 +1,11 @@
 //! A page of the program that contains the clock.
 use super::{
-    Builder, Kind, Press, button_width, buttons, close_card, drop_row, edit, heading, message,
-    open_card, row, switch_row,
+    Area, Builder, Kind, Pane, Press, button_width, buttons, close_card, drop_row, edit, heading,
+    message, open_card, row, switch_row,
 };
 use crate::{
-    container::{Row, Setting},
-    settings_window::Id,
+    container::{List, Row, Setting},
+    settings_window::{Font, Id},
     ui::ClientRect,
 };
 
@@ -97,28 +97,9 @@ pub(super) fn page<'a>(
                     widget.enabled = of.enabled;
                 });
             }
-            Row::Item(of) => {
-                let detail = of.hint.clone();
-                let rect = ClientRect::new(x, y, width, b.px(36));
-                let widget = b.add(Id::Container(of.id), Kind::Item { detail }, rect, &of.title);
-                if !of.hint.is_empty() {
-                    widget.name = format!("{}, {}", of.title, of.hint);
-                }
-                widget.enabled = of.enabled;
-                y += b.px(38);
-            }
             Row::Buttons(all) => {
-                let all: Vec<_> = all
-                    .iter()
-                    .map(|of| Press {
-                        id: Id::Container(of.id),
-                        label: &of.title,
-                        key: of.key,
-                        enabled: of.enabled,
-                    })
-                    .collect();
                 y += b.px(4);
-                buttons(b, (x, &mut y, width), &all);
+                presses(b, (x, &mut y, width), all);
                 y += b.px(8);
             }
         }
@@ -127,6 +108,82 @@ pub(super) fn page<'a>(
         }
     }
     y
+}
+
+fn presses(b: &mut Builder<'_>, place: (i32, &mut i32, i32), all: &[Setting]) {
+    let all: Vec<_> = all
+        .iter()
+        .map(|of| Press {
+            id: Id::Container(of.id),
+            label: &of.title,
+            key: of.key,
+            enabled: of.enabled,
+        })
+        .collect();
+    buttons(b, place, &all);
+}
+
+/// The button that goes from the rows back to the list, in a narrow window.
+pub(super) fn back(b: &mut Builder<'_>, of: &Setting, (x, y, width): (i32, &mut i32, i32)) {
+    presses(b, (x, y, width), std::slice::from_ref(of));
+    *y += b.px(10);
+}
+
+/// The list in `place`: its search and buttons, and below them the entries, scrolled.
+pub(super) fn list(b: &mut Builder<'_>, of: &List, place: ClientRect, scroll: i32) -> Pane {
+    b.area = Area::Fixed;
+    let (x, width) = (place.left, place.width());
+    let mut y = place.top + b.px(2);
+    let search = Id::ContainerText(of.search.id);
+    let access = of.search.key.map(|key| (key, search));
+    y += b.label((x, y, width), &of.search.title, "", access) + b.px(4);
+    y += edit(b, search, (x, y, width), 1, &of.text, of.search.enabled) + b.px(8);
+    name_edit(b, &of.search);
+    presses(b, (x, &mut y, width), &of.buttons);
+    y += b.px(8);
+    let tall = b.measure.line(Font::Small);
+    b.add(
+        Id::Label(b.widgets.len() as u16),
+        Kind::Text {
+            font: Font::Small,
+            dim: true,
+        },
+        ClientRect::new(x, y, width, tall),
+        &of.note,
+    );
+    y += tall + b.px(4);
+
+    b.area = Area::List;
+    let viewport = ClientRect { top: y, ..place };
+    let (height, step) = (b.px(32), b.px(34));
+    let max_scroll = (step * of.entries.len() as i32 - viewport.height()).max(0);
+    let scroll = scroll.clamp(0, max_scroll);
+    // Clear of the scroll bar, also while there is none: nothing moves when typing in the
+    // search makes the list shorter.
+    let wide = width - b.px(12);
+    y -= scroll;
+    for entry in &of.entries {
+        let detail = entry.hint.clone();
+        let rect = ClientRect::new(x, y, wide, height);
+        let widget = b.add(
+            Id::Entry(entry.id),
+            Kind::Entry { detail },
+            rect,
+            &entry.title,
+        );
+        if !entry.hint.is_empty() {
+            widget.name = format!("{}, {}", entry.title, entry.hint);
+        }
+        widget.on = of.selected == Some(entry.id);
+        widget.enabled = entry.enabled;
+        y += step;
+    }
+    b.area = Area::Page;
+    Pane {
+        viewport,
+        scroll,
+        max_scroll,
+    }
 }
 
 /// A row with one control beside its title, at most `size` large.

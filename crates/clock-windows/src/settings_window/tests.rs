@@ -1,8 +1,8 @@
 use super::{
     paint::{Align, Cmd, list_metrics, paint, paint_popup},
     scene::{
-        Banner, CalendarData, ClockData, Content, Icon, Kind, MINIMUM_SIZE, Measure,
-        PREFERRED_SIZE, PageData, PositionData, Scene, layout,
+        Area, Banner, CalendarData, ClockData, Content, Icon, Kind, MINIMUM_SIZE, Measure,
+        PREFERRED_CONTAINED_SIZE, PREFERRED_SIZE, PageData, PositionData, Scene, Scroll, layout,
     },
     session::{Effect, Host, Open, PreviewTaskbar, Session},
     theme::{Appearance, Chrome, SystemColors},
@@ -14,7 +14,7 @@ use crate::{
         CalendarLayout,
         themes::{self, SavedTheme, Scan, ThemeError},
     },
-    container::{Change, Container, ContainerPage, Row, Setting, TEXT_ROWS},
+    container::{Change, Container, ContainerPage, List, Row, Setting, TEXT_ROWS},
     preferences_store::{MemoryPreferencesStore, PreferenceSession},
     render::scale_dip,
     runtime::Diagnostics,
@@ -369,6 +369,11 @@ struct FakeContainer {
     clock: bool,
     refuse: bool,
     corner: usize,
+    /// The words on the list: how many, what to look for, and which one shows.
+    many: u16,
+    find: String,
+    chosen: Option<u16>,
+    open: bool,
     asked: Vec<Change>,
 }
 impl Default for FakeContainer {
@@ -380,6 +385,10 @@ impl Default for FakeContainer {
             clock: false,
             refuse: false,
             corner: 0,
+            many: 40,
+            find: String::new(),
+            chosen: Some(100),
+            open: false,
             asked: Vec::new(),
         }
     }
@@ -391,6 +400,30 @@ fn of(id: u16, title: &str, key: Option<char>, enabled: bool) -> Setting {
         hint: String::new(),
         key,
         enabled,
+    }
+}
+impl FakeContainer {
+    fn words(&self) -> List {
+        let entries: Vec<_> = (0..self.many)
+            .map(|at| Setting {
+                hint: format!("program number {at}.exe"),
+                ..of(100 + at, &format!("word{at}"), None, true)
+            })
+            .filter(|word| word.title.contains(&self.find))
+            .collect();
+        List {
+            search: of(TEXT_ROWS - 2, "Find a word", Some('f'), true),
+            text: self.find.clone(),
+            buttons: vec![
+                of(8, "New word", Some('n'), true),
+                of(9, "Import\u{2026}", Some('i'), true),
+            ],
+            note: format!("{} words", entries.len()),
+            entries,
+            selected: self.chosen,
+            open: self.open,
+            back: of(11, "Back to all words", Some('b'), true),
+        }
     }
 }
 impl Container for FakeContainer {
@@ -414,6 +447,7 @@ impl Container for FakeContainer {
             title: title.into(),
             icon: Icon::Program,
             rows,
+            list: None,
         };
         vec![
             page(
@@ -453,10 +487,6 @@ impl Container for FakeContainer {
                         of: of(5, "Tint", Some('t'), true),
                         color: self.tint,
                     },
-                    Row::Item(Setting {
-                        hint: "notepad.exe".into(),
-                        ..of(8, "np", None, true)
-                    }),
                     Row::Buttons(vec![
                         of(6, "Import\u{2026}", Some('m'), true),
                         of(7, "Export\u{2026}", Some('e'), false),
@@ -464,6 +494,21 @@ impl Container for FakeContainer {
                 ],
             ),
             page("Notes", Vec::new()),
+            ContainerPage {
+                list: Some(self.words()),
+                ..page(
+                    "Words",
+                    vec![
+                        Row::Text {
+                            of: of(TEXT_ROWS - 3, "Opens", Some('o'), true),
+                            text: format!("{:?}", self.chosen),
+                            wide: true,
+                            message: String::new(),
+                        },
+                        Row::Buttons(vec![of(10, "Delete", Some('d'), true)]),
+                    ],
+                )
+            },
         ]
     }
     fn clock_switch(&mut self) -> Option<Row> {
@@ -480,7 +525,20 @@ impl Container for FakeContainer {
             Change::Switch { on, .. } => self.bar = on,
             Change::Choice { index, .. } => self.corner = index,
             Change::Color { color, .. } => self.tint = color,
+            Change::Text { id, text } if id == TEXT_ROWS - 2 => self.find = text,
             Change::Text { text, .. } => self.hotkey = text,
+            Change::Press { id: 11 } => self.open = false,
+            Change::Press { id: 10 } => {
+                self.chosen = None;
+                self.open = false;
+            }
+            Change::Press { id: 100.. } => {
+                let Change::Press { id } = change else {
+                    unreachable!()
+                };
+                self.chosen = Some(id);
+                self.open = true;
+            }
             Change::Press { .. } => {}
         }
     }
@@ -501,7 +559,7 @@ fn px((width, height): (i32, i32), dpi: u32) -> (i32, i32) {
     (scale_dip(width, dpi), scale_dip(height, dpi))
 }
 
-fn scene_of(data: &PageData, size: (i32, i32), dpi: u32, scroll: i32) -> Scene {
+fn scene_of(data: &PageData, size: (i32, i32), dpi: u32, scroll: Scroll) -> Scene {
     layout(data, px(size, dpi), dpi, scroll, &Approximate { dpi })
 }
 
@@ -534,7 +592,7 @@ impl Window {
     }
     fn show(&mut self, page: Page) {
         self.view.page = page;
-        self.view.scroll = 0;
+        self.view.scroll = Scroll::default();
         self.view.focus = Id::Nav(page);
         self.session.enter(&mut self.host, page);
     }
@@ -826,6 +884,14 @@ fn states() -> Vec<(&'static str, Window)> {
     w.show(Page::Container(1));
     all.push(("contained empty", w));
     let mut w = contained();
+    w.show(Page::Container(2));
+    all.push(("contained list", w));
+    let mut w = contained();
+    w.show(Page::Container(2));
+    w.host.container.as_mut().unwrap().open = true;
+    w.session.runtime_changed(&mut w.host);
+    all.push(("contained list open", w));
+    let mut w = contained();
     w.show(Page::General);
     all.push(("contained general", w));
     all
@@ -859,6 +925,7 @@ fn a_containing_programs_pages_follow_those_about_the_clock() {
         Page::Calendar,
         Page::Container(0),
         Page::Container(1),
+        Page::Container(2),
         Page::General,
         Page::Support,
     ];
@@ -959,12 +1026,6 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
     assert_eq!(w.scene().widget(tint).unwrap().kind, Kind::Swatch(color));
     w.click(Id::Container(6));
     w.click(Id::Container(7));
-    w.click(Id::Container(8));
-    let entry = w.scene();
-    assert_eq!(
-        entry.widget(Id::Container(8)).unwrap().name(),
-        "np, notepad.exe"
-    );
     let text = |text: &str| Change::Text {
         id: 0,
         text: text.into(),
@@ -976,7 +1037,6 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
             text("F9"),
             Change::Color { id: 5, color },
             Change::Press { id: 6 },
-            Change::Press { id: 8 },
         ]
     );
     assert_eq!(w.session.controller.draft().font_color, None);
@@ -1028,6 +1088,89 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
     assert!(!warned(&w.scene()));
     w.click(Id::WeekNumbers);
     assert!(w.data().can_apply);
+}
+
+#[test]
+fn a_list_shows_beside_what_is_selected_in_it_and_keeps_its_own_place() {
+    let mut w = contained();
+    let chosen = |w: &Window| w.host.container.as_ref().unwrap().chosen;
+    w.size = PREFERRED_CONTAINED_SIZE;
+    w.show(Page::Container(2));
+    let (opens, find) = (
+        Id::ContainerText(TEXT_ROWS - 3),
+        Id::ContainerText(TEXT_ROWS - 2),
+    );
+    let scene = w.scene();
+    assert!(scene.beside && scene.widget(opens).is_some() && scene.widget(find).is_some());
+    assert!(scene.widget(Id::Container(11)).is_none(), "no way back");
+    let first = scene.widget(Id::Entry(100)).unwrap();
+    assert_eq!(first.name(), "word0, program number 0.exe");
+    // The entries are one stop, at the one that is selected.
+    w.click(Id::Entry(101));
+    assert_eq!((chosen(&w), w.view.focus), (Some(101), Id::Entry(101)));
+    w.key(Key::Down);
+    assert_eq!((chosen(&w), w.view.focus), (Some(102), Id::Entry(102)));
+    w.key(Key::Tab);
+    assert_eq!(w.view.focus, opens);
+    w.key_with(Key::Tab, SHIFT);
+    assert_eq!(w.view.focus, Id::Entry(102));
+    // The last one comes into view, and the page beside it stays.
+    w.key(Key::End);
+    assert_eq!(chosen(&w), Some(139));
+    assert!(w.view.scroll.list > 0 && w.view.scroll.page == 0);
+    let shown = |w: &mut Window, id| {
+        let scene = w.scene();
+        scene
+            .widget(id)
+            .is_some_and(|of| scene.visible(of) == Some(of.rect))
+    };
+    assert!(shown(&mut w, Id::Entry(139)));
+    w.key(Key::PageUp);
+    assert!(chosen(&w).is_some_and(|id| id < 138) && !shown(&mut w, Id::Entry(100)));
+    // The wheel turns what the pointer is over.
+    let (scene, before) = (w.scene(), w.view.scroll.list);
+    let list = scene.list.unwrap().viewport;
+    w.view.pointer_move(&scene, list.left + 5, list.top + 5);
+    w.view.wheel(&scene, 120);
+    assert_eq!(w.view.scroll.list, before - 60);
+    // From the search into what it found.
+    w.set(find, "word3");
+    w.view.focus = find;
+    w.key(Key::Down);
+    assert_eq!((chosen(&w), w.view.focus), (Some(103), Id::Entry(103)));
+    assert_eq!(w.data().field_text(find), Some("word3"));
+    // The one that had the keyboard is gone.
+    w.click(Id::Container(10));
+    assert_eq!(chosen(&w), None);
+    w.set(find, "nothing");
+    let scene = w.scene();
+    w.view.focus = Id::Entry(103);
+    w.view.settle(&scene);
+    assert_eq!(w.view.focus, Id::Nav(Page::Container(2)));
+}
+
+#[test]
+fn a_narrow_window_shows_the_list_or_what_is_selected() {
+    let mut w = contained();
+    w.size = (560, 480);
+    w.show(Page::Container(2));
+    let opens = Id::ContainerText(TEXT_ROWS - 3);
+    assert!(!w.scene().beside && w.scene().widget(opens).is_none());
+    w.view.focus = Id::Entry(100);
+    // Going through the list does not take it away; Enter does.
+    w.key(Key::Down);
+    assert_eq!(w.view.focus, Id::Entry(101));
+    assert!(w.host.container.as_ref().unwrap().asked.is_empty());
+    w.key(Key::Enter);
+    let scene = w.scene();
+    assert!(scene.list.is_none() && scene.widget(opens).is_some());
+    assert_eq!(w.view.focus, Id::Container(11));
+    w.key(Key::Enter);
+    assert!(w.scene().list.is_some());
+    assert_eq!(w.view.focus, Id::Entry(101));
+    // Wide enough for both, whichever was showing.
+    w.size = PREFERRED_CONTAINED_SIZE;
+    assert!(w.scene().beside);
 }
 
 #[test]
@@ -1565,7 +1708,7 @@ fn the_banner_of_an_update_comes_first_and_can_be_dismissed() {
         let mut data = w.data();
         data.banner = Some(Banner::Updated("10.20.30".into()));
         check_layout("updated", &data);
-        let scene = scene_of(&data, PREFERRED_SIZE, 96, 0);
+        let scene = scene_of(&data, PREFERRED_SIZE, 96, Scroll::default());
         let first = scene.widgets.iter().find(|w| w.focusable()).unwrap();
         assert_eq!(first.id, Id::BannerWhatsNew);
     }
@@ -1652,14 +1795,11 @@ fn crowded(data: &mut PageData) {
             s.feedback = message();
             s.version = format!("ElevenClock-rs 10.20.30 (managed) {LONG}");
         }
-        Content::Container(_, rows) => {
-            for row in rows {
+        Content::Container(_, page) => {
+            for row in &mut page.rows {
                 match row {
                     Row::Heading(_) | Row::Buttons(_) => {}
-                    Row::Item(of)
-                    | Row::Switch { of, .. }
-                    | Row::Button { of, .. }
-                    | Row::Color { of, .. } => {
+                    Row::Switch { of, .. } | Row::Button { of, .. } | Row::Color { of, .. } => {
                         of.hint = message();
                     }
                     Row::Text {
@@ -1703,7 +1843,7 @@ fn check_layout(state: &str, data: &PageData) {
         {
             for dpi in [96, 120, 144, 192, 240] {
                 for size in [MINIMUM_SIZE, (640, 480), PREFERRED_SIZE, (1200, 900)] {
-                    let scene = scene_of(data, size, dpi, 0);
+                    let scene = scene_of(data, size, dpi, Scroll::default());
                     let measure = Approximate { dpi };
                     let (width, height) = px(size, dpi);
                     let what = format!("{state} {size:?} at {dpi}");
@@ -1711,11 +1851,11 @@ fn check_layout(state: &str, data: &PageData) {
                     for (at, a) in controls.iter().enumerate() {
                         let r = a.rect;
                         assert!(r.left >= 0 && r.right <= width, "{what}: {:?} {r:?}", a.id);
-                        if !a.scrolls {
+                        if a.area == Area::Fixed {
                             assert!(r.top >= 0 && r.bottom <= height, "{what}: {:?} {r:?}", a.id);
                         }
                         for b in &controls[at + 1..] {
-                            if a.scrolls == b.scrolls {
+                            if a.area == b.area {
                                 assert!(!overlaps(r, b.rect), "{what}: {:?} on {:?}", a.id, b.id);
                             }
                         }
@@ -1727,7 +1867,7 @@ fn check_layout(state: &str, data: &PageData) {
                             Kind::Text { .. } | Kind::Message { .. } | Kind::Heading
                         )
                     }) {
-                        for control in controls.iter().filter(|c| c.scrolls == text.scrolls) {
+                        for control in controls.iter().filter(|c| c.area == text.area) {
                             assert!(
                                 !overlaps(text.rect, control.rect),
                                 "{what}: {} under {:?}",
@@ -1757,7 +1897,8 @@ fn check_layout(state: &str, data: &PageData) {
                         assert!(card.rect.right <= width, "{what}");
                     }
                     for widget in scene.widgets.iter().filter(|w| {
-                        matches!(w.kind, Kind::Text { .. } | Kind::Message { .. }) && w.scrolls
+                        matches!(w.kind, Kind::Text { .. } | Kind::Message { .. })
+                            && w.area == Area::Page
                     }) {
                         assert!(
                             cards.iter().any(|c| c.rect.left <= widget.rect.left
@@ -1772,7 +1913,7 @@ fn check_layout(state: &str, data: &PageData) {
                     if let Some(status) = scene.widget(Id::Status) {
                         assert!(
                             status.rect.bottom <= height
-                                && status.rect.top >= scene.viewport.bottom,
+                                && status.rect.top >= scene.page.viewport.bottom,
                             "{what}"
                         );
                         for id in [Id::Reset, Id::Ok] {
@@ -1782,7 +1923,15 @@ fn check_layout(state: &str, data: &PageData) {
                             );
                         }
                     }
-                    assert!(scene.viewport.height() > scale_dip(80, dpi), "{what}");
+                    assert!(scene.page.viewport.height() > scale_dip(80, dpi), "{what}");
+                    // A list shows at least one entry and does not run into the page.
+                    if let Some(list) = scene.list {
+                        assert!(list.viewport.height() >= scale_dip(34, dpi), "{what}");
+                        assert!(
+                            !scene.beside || list.viewport.right < scene.page.viewport.left,
+                            "{what}"
+                        );
+                    }
                 }
             }
         }
@@ -1806,7 +1955,10 @@ fn every_control_can_be_scrolled_into_view_and_has_a_name() {
             let scene = w.scene();
             let widget = scene.widget(id).unwrap();
             // A long text can be taller than a low window shows.
-            if widget.rect.height() <= scene.viewport.height() {
+            if scene
+                .pane(widget.area)
+                .is_none_or(|pane| widget.rect.height() <= pane.viewport.height())
+            {
                 assert_eq!(scene.visible(widget), Some(widget.rect), "{state} {id:?}");
             }
             assert!(!widget.name().is_empty(), "{state} {id:?} has no name");
@@ -1838,7 +1990,7 @@ fn small_turns_of_the_wheel_add_up_to_a_notch() {
     let turn = |w: &mut Window, delta| {
         let scene = w.scene();
         w.view.wheel(&scene, delta);
-        w.view.scroll
+        w.view.scroll.page
     };
     assert_eq!(turn(&mut w, -120), 60);
     assert_eq!(turn(&mut w, 120), 0);
