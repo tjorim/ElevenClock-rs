@@ -1352,12 +1352,37 @@ fn user_present() -> bool {
     !known || state != QUNS_NOT_PRESENT
 }
 
+/// What a program that contains the clock can change about it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RunOptions {
+    /// Show the clock's own notification-area icon. Without it the program offers its
+    /// own way to Settings and Exit (`WM_SHOW_SETTINGS` and `WM_CLOSE` on the host
+    /// window), and notifications, which belong to the icon, are not shown.
+    pub tray_icon: bool,
+}
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self { tray_icon: true }
+    }
+}
+
 /// Run the application until Exit. Returns after every overlay, hook, timer,
 /// helper and window has been released; the native clock is untouched throughout.
 pub fn run<S: PreferencesStore>(
     session: PreferenceSession<S>,
     launch: LaunchMode,
     instance: &InstanceGuard,
+) -> Result<ExitAction, PlatformError> {
+    run_with(session, launch, instance, RunOptions::default())
+}
+
+/// [`run`] inside another program. To run the clock again in the same process, use a
+/// new thread: an earlier run can leave messages and flags on its own.
+pub fn run_with<S: PreferencesStore>(
+    session: PreferenceSession<S>,
+    launch: LaunchMode,
+    instance: &InstanceGuard,
+    options: RunOptions,
 ) -> Result<ExitAction, PlatformError> {
     RESTART.set(false);
     // The runtime starts from the saved value; Settings keeps the session so that
@@ -1387,14 +1412,14 @@ pub fn run<S: PreferencesStore>(
     )
     .map_err(|e| start_error(e.into()))?;
     interaction::set_host(host.hwnd);
-    let tray = Tray::new(host.hwnd, tray_icon());
+    let tray = options.tray_icon.then(|| Tray::new(host.hwnd, tray_icon()));
     let platform = NativePlatform {
         host: host.hwnd,
         started: Instant::now(),
         overlays: HashMap::new(),
         info: HashMap::new(),
         notifications: Some(notifications),
-        tray: Some(tray),
+        tray,
         worker,
         renderer,
         _class: class,
