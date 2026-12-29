@@ -916,6 +916,11 @@ pub unsafe fn IsWindowVisible(hwnd: HWND) -> windows_core::BOOL {
     unsafe { IsWindowVisible(hwnd) }
 }
 #[inline]
+pub unsafe fn IsZoomed(hwnd: HWND) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn IsZoomed(hwnd : HWND) -> windows_core::BOOL);
+    unsafe { IsZoomed(hwnd) }
+}
+#[inline]
 pub unsafe fn KillTimer(hwnd: Option<HWND>, uidevent: UINT_PTR) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn KillTimer(hwnd : HWND, uidevent : UINT_PTR) -> windows_core::BOOL);
     unsafe { KillTimer(hwnd.unwrap_or(core::mem::zeroed()) as _, uidevent) }

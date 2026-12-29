@@ -11,7 +11,7 @@
 use crate::{
     bindings::*,
     calendar::themes,
-    container::{Container, ContainerPage, Row},
+    container::{Container, ContainerPage, Guide, Row},
     logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{font_families, font_family_exists},
@@ -68,6 +68,7 @@ struct Shown {
     /// The pages of the program that contains the clock.
     pages: Vec<ContainerPage>,
     clock_switch: Option<Row>,
+    guide: Option<Guide>,
 }
 
 /// What the app holds for Settings beside the preferences session.
@@ -402,6 +403,11 @@ impl<S: PreferencesStore> Settings<S> {
 
     /// Open the window, or bring the open one forward with its unsaved edits.
     pub(crate) fn show_or_focus<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        self.open_at(runtime, Page::Clock);
+    }
+
+    /// `page` is only for a window that was not open.
+    fn open_at<P: Platform>(&mut self, runtime: &mut Runtime<P>, page: Page) {
         match self.place.take().expect("the preferences have a holder") {
             Place::Open(window) => {
                 window.focus();
@@ -412,17 +418,38 @@ impl<S: PreferencesStore> Settings<S> {
                     runtime,
                     side: &mut self.side,
                 };
-                self.place = Some(match SettingsWindow::open(*controller, &mut host) {
-                    Ok(window) => Place::Open(Box::new(window)),
-                    Err((error, controller)) => {
-                        logging::log(&format!("Settings could not be opened: {error}"));
-                        runtime.platform_mut().notify_settings_failed();
-                        Place::Closed(controller)
-                    }
-                });
+                self.place = Some(
+                    match SettingsWindow::open_at(*controller, &mut host, page) {
+                        Ok(window) => Place::Open(Box::new(window)),
+                        Err((error, controller)) => {
+                            logging::log(&format!("Settings could not be opened: {error}"));
+                            runtime.platform_mut().notify_settings_failed();
+                            Place::Closed(controller)
+                        }
+                    },
+                );
                 self.finish_call(runtime);
             }
         }
+    }
+
+    /// Open the guide of the program that contains the clock.
+    pub(crate) fn show_guide<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        let there = match &mut self.side.container {
+            Some(container) => container.guide().is_some(),
+            None => false,
+        };
+        if !there || self.is_open() {
+            self.show_or_focus(runtime);
+            if there {
+                self.with_window(runtime, |window, host| {
+                    window.show_page(host, Page::Guide, None);
+                });
+                self.finish_call(runtime);
+            }
+            return;
+        }
+        self.open_at(runtime, Page::Guide);
     }
 
     /// Open the window at a page of the program that contains the clock, with the keyboard
@@ -540,6 +567,10 @@ impl<S: PreferencesStore> Settings<S> {
             pages: match &mut self.side.container {
                 Some(container) => container.pages(),
                 None => Vec::new(),
+            },
+            guide: match &mut self.side.container {
+                Some(container) => container.guide(),
+                None => None,
             },
             clock_switch: match &mut self.side.container {
                 Some(container) => container.clock_switch(),

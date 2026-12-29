@@ -273,6 +273,7 @@ Windows.Win32.IsChild
 Windows.Win32.IsIconic
 Windows.Win32.IsWindow
 Windows.Win32.IsWindowVisible
+Windows.Win32.IsZoomed
 Windows.Win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 Windows.Win32.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
 Windows.Win32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

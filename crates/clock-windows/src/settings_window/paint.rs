@@ -234,6 +234,9 @@ impl Painter<'_> {
         let small = self.px(4);
         match &widget.kind {
             Kind::Card => self.boxed(r, self.px(6), c.card, c.line),
+            Kind::Heading if widget.id == Id::GuideTitle => {
+                self.text(r, &widget.text, Font::Title, c.text, Align::Left, true);
+            }
             Kind::Heading => self.text(r, &widget.text, Font::Heading, c.text, Align::Left, false),
             Kind::Text { font, dim } => {
                 let color = if *dim { c.dim } else { c.text };
@@ -246,6 +249,21 @@ impl Painter<'_> {
                 let color = if *error { c.error } else { c.text };
                 self.text(r, &widget.text, Font::Small, color, Align::Left, true);
             }
+            Kind::Progress { at, of } => {
+                let radius = r.height() / 2;
+                self.fill(r, radius, c.line);
+                let done = r.width() * i32::from(*at) / i32::from((*of).max(1));
+                self.fill(
+                    ClientRect::new(r.left, r.top, done, r.height()),
+                    radius,
+                    c.accent,
+                );
+            }
+            Kind::BarPicture {
+                background,
+                color,
+                stripe,
+            } => self.bar_picture(r, &widget.text, [*background, *color, *stripe]),
             Kind::Status => self.text(r, &widget.text, Font::Small, c.text, Align::Left, true),
             Kind::NavItem(icon) => {
                 let color = self.chosen(widget, hover, self.px(9));
@@ -447,6 +465,39 @@ impl Painter<'_> {
             Kind::Preview => {
                 let _ = scene;
             }
+        }
+    }
+
+    /// A bar with `line` on it and a caret after that, over the preview's wallpaper.
+    fn bar_picture(&mut self, r: ClientRect, line: &str, colors: [Rgb; 3]) {
+        let c = self.chrome;
+        let [background, color, stripe] = colors;
+        if c.high_contrast {
+            self.boxed(r, self.px(6), c.window, c.line);
+        } else {
+            let desk = if c.dark {
+                Rgb::new(0x20, 0x3b, 0x58)
+            } else {
+                Rgb::new(0x5a, 0x8a, 0xb8)
+            };
+            self.fill(r, self.px(6), desk);
+        }
+        let (wide, tall) = (self.px(340).min(r.width() - self.px(32)), self.px(32));
+        let left = r.left + (r.width() - wide) / 2;
+        let bar = ClientRect::new(left, r.top + (r.height() - tall) / 2, wide, tall);
+        self.fill(bar, 0, background);
+        self.fill(ClientRect::new(left, bar.top, self.px(5), tall), 0, stripe);
+        let text = ClientRect {
+            left: left + self.px(15),
+            right: bar.right - self.px(8),
+            ..bar
+        };
+        self.text(text, line, Font::Body, color, Align::Left, false);
+        let caret = text.left + self.measure.width(line, Font::Body) + self.px(1);
+        if caret < text.right {
+            let high = self.measure.line(Font::Body);
+            let top = bar.top + (tall - high) / 2;
+            self.fill(ClientRect::new(caret, top, self.hairline(), high), 0, color);
         }
     }
 

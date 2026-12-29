@@ -13,8 +13,8 @@ use super::{
         picture_object,
     },
     scene::{
-        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_CONTAINED_SIZE, PREFERRED_SIZE,
-        PageData, Scene, Scroll, Widget, layout,
+        FIELDS, Field, Kind, MINIMUM_SIZE, Measure, PREFERRED_CONTAINED_SIZE, PREFERRED_GUIDE_SIZE,
+        PREFERRED_SIZE, PageData, Scene, Scroll, Widget, layout,
     },
     session::{Effect, Host, Open, PreviewTaskbar, Session, dimmed, title},
     theme::{Appearance, Chrome, SystemColors},
@@ -864,7 +864,9 @@ impl Surface {
         };
         let strip = visible(Id::Preview);
         let mut moved = false;
-        let rects = [Some(self.scene.clock), self.scene.second_clock];
+        // Without a size while the clock is off.
+        let clock = Some(self.scene.clock).filter(|rect| rect.width() > 0);
+        let rects = [clock, self.scene.second_clock];
         let dpi = self.text.dpi.get();
         let hopeless = self
             .preview
@@ -1171,12 +1173,13 @@ impl Surface {
                 Role::ComboBox
             }
             // Said once, when it appears.
-            Kind::Text { .. } if widget.id == Id::Banner => Role::Live,
+            Kind::Text { .. } if matches!(widget.id, Id::Banner | Id::GuideStep) => Role::Live,
             Kind::Text { .. } => Role::Text,
             Kind::Heading => Role::Heading,
             Kind::Message { .. } | Kind::Status => Role::Live,
-            Kind::Preview => Role::Image,
-            Kind::Card | Kind::Edit { .. } => return None,
+            Kind::Preview | Kind::BarPicture { .. } => Role::Image,
+            // The step is said in words next to it.
+            Kind::Progress { .. } | Kind::Card | Kind::Edit { .. } => return None,
         };
         Some(Element {
             code: code(widget.id),
@@ -1244,10 +1247,22 @@ fn code(id: Id) -> u32 {
             1,
             match page {
                 Page::Container(at) => 100 + u32::from(at),
+                Page::Guide => 99,
                 page => Page::ALL.iter().position(|of| *of == page).unwrap_or(0) as u32,
             },
         ),
         Id::Exit => (2, 0),
+        Id::GuideProgress => (97, 0),
+        Id::GuideStep => (98, 0),
+        Id::GuideTitle => (99, 0),
+        Id::GuideBack => (100, 0),
+        Id::GuideWrite => (101, 0),
+        Id::Question(question) => (102, question as u32),
+        Id::GuideSeconds => (103, 0),
+        Id::GuideCalendar => (104, 0),
+        Id::GuideStartup => (105, 0),
+        Id::GuideLink(n) => (106, u32::from(n)),
+        Id::OpenGuide => (107, 0),
         Id::Preview => (3, 0),
         Id::Format => (4, 0),
         Id::FormatMessage => (5, 0),
@@ -1465,8 +1480,17 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         controller: SettingsController<S>,
         host: &mut dyn Host,
     ) -> Result<Self, (RenderError, Box<SettingsController<S>>)> {
+        Self::open_at(controller, host, Page::Clock)
+    }
+
+    /// The same at another page. The guide gets a window of its own size.
+    pub fn open_at(
+        controller: SettingsController<S>,
+        host: &mut dyn Host,
+        page: Page,
+    ) -> Result<Self, (RenderError, Box<SettingsController<S>>)> {
         let mut session = Session::idle(controller);
-        let built = catch_unwind(AssertUnwindSafe(|| build(&mut session, host)))
+        let built = catch_unwind(AssertUnwindSafe(|| build(&mut session, host, page)))
             .unwrap_or_else(|_| Err(panicked()));
         let (window, classes) = match built {
             Ok(built) => built,
@@ -1552,6 +1576,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// Show `page`, with the keyboard on it in the page list or on `at`.
     pub fn show_page(&mut self, host: &mut dyn Host, page: Page, at: Option<Id>) {
         self.pull_edits(host);
+        // What was not finished of the guide is asked again another time.
+        if page != Page::Guide {
+            self.session.leave_guide(host);
+            if with_surface(|s| s.view.page) == Some(Page::Guide) {
+                grow(self.window.0);
+            }
+        }
         self.session.enter(host, page);
         // From the top, also when the page was already showing something else.
         with_surface(|surface| surface.view.scroll = Scroll::default());
@@ -1559,7 +1590,10 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             host,
             vec![Effect::Focus {
                 page,
-                id: at.unwrap_or(Id::Nav(page)),
+                id: at.unwrap_or(match page {
+                    Page::Guide => Id::Ok,
+                    page => Id::Nav(page),
+                }),
                 selection: None,
             }],
         );
@@ -1834,7 +1868,11 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         take_focus(hwnd, target);
                     }
                 }
-                Effect::Close => self.open = false,
+                Effect::Grow => grow(hwnd),
+                Effect::Close => {
+                    self.session.leave_guide(host);
+                    self.open = false;
+                }
             }
         }
     }
@@ -2063,6 +2101,7 @@ fn panicked() -> RenderError {
 fn build<S: PreferencesStore>(
     session: &mut Session<S>,
     host: &mut dyn Host,
+    page: Page,
 ) -> Result<(Window, Classes), RenderError> {
     if !main_window().is_null() {
         return Err(native("Settings is open")(windows_core::Error::empty()));
@@ -2107,7 +2146,9 @@ fn build<S: PreferencesStore>(
     let window = Window(hwnd);
     let dpi = dpi_of(hwnd);
     let (width, height) = frame_size(
-        if host.container().is_some() {
+        if page == Page::Guide {
+            PREFERRED_GUIDE_SIZE
+        } else if host.container().is_some() {
             PREFERRED_CONTAINED_SIZE
         } else {
             PREFERRED_SIZE
@@ -2134,6 +2175,9 @@ fn build<S: PreferencesStore>(
     let (first, second, calendar) = (picture()?, picture()?, picture()?);
 
     session.read(host);
+    if page != Page::Clock {
+        session.enter(host, page);
+    }
     let view = View::at(session.page());
     let data = session.data(host, dpi);
     let appearance = system_appearance();
@@ -2193,7 +2237,9 @@ fn take_focus(window: HWND, target: HWND) {
 
 /// A banner is said once for each opening, like a status message.
 fn announce_banner(window: HWND) {
-    let announce = with_surface(|surface| surface.data.banner.is_some()) == Some(true);
+    let announce =
+        with_surface(|surface| surface.data.banner.is_some() || surface.view.page == Page::Guide)
+            == Some(true);
     // SAFETY: a plain query.
     if !announce || !unsafe { UiaClientsAreListening() } {
         return;
@@ -2203,6 +2249,33 @@ fn announce_banner(window: HWND) {
             .clone()
     });
     accessible.set(SNAPSHOT.with_borrow(Clone::clone));
+}
+
+/// Give a window that was opened for the guide the size of Settings, around the same
+/// middle and on the screen.
+fn grow(window: HWND) {
+    let area = work_area(monitor_of(window));
+    let (width, height) = frame_size(PREFERRED_CONTAINED_SIZE, dpi_of(window));
+    let mut now = RECT::default();
+    // SAFETY: our own window; `now` is writable.
+    unsafe {
+        if IsZoomed(window).as_bool() || !GetWindowRect(window, &mut now).as_bool() {
+            return;
+        }
+        let width = width.max(now.right - now.left).min(area.width());
+        let height = height.max(now.bottom - now.top).min(area.height());
+        let left = (now.left + now.right - width) / 2;
+        let top = (now.top + now.bottom - height) / 2;
+        let _ = SetWindowPos(
+            window,
+            None,
+            left.min(area.right - width).max(area.left),
+            top.min(area.bottom - height).max(area.top),
+            width,
+            height,
+            (SWP_NOACTIVATE | SWP_NOZORDER) as u32,
+        );
+    }
 }
 
 /// The monitor the open window is on.

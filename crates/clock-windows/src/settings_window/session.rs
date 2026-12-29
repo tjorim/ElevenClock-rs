@@ -1,6 +1,8 @@
 //! The window's draft and everything else it shows: what each request does, and
 //! what the page holds. The rules are `settings_model`'s; this only connects
 //! them to the window. Whatever is not the window's own comes through [`Host`].
+mod guide;
+
 use super::{
     Id, Page, TITLE,
     scene::{
@@ -11,7 +13,7 @@ use super::{
 };
 use crate::{
     calendar::themes::{self, OpeningTheme, Scan, ThemeError},
-    container::{Change, Container, ContainerPage, Row},
+    container::{Change, Container, ContainerPage, Guide, Part, Row},
     preferences_store::PreferencesStore,
     render::scale_dip,
     runtime::{Diagnostics, Reason},
@@ -177,6 +179,8 @@ pub enum Effect {
         id: Id,
         selection: Option<Range<usize>>,
     },
+    /// The guide goes over into Settings, which needs a larger window.
+    Grow,
     Close,
 }
 
@@ -194,6 +198,7 @@ struct Program {
     opens_calendar: bool,
     pages: Vec<ContainerPage>,
     clock_switch: Option<Row>,
+    guide: Option<Guide>,
 }
 
 /// What the Support page was last written from.
@@ -247,6 +252,8 @@ pub struct Session<S> {
     support: Option<SupportText>,
     support_feedback: String,
     refresh: Option<(RefreshWatch, Instant)>,
+    /// Where someone is in the guide, while it shows.
+    guide_at: Option<guide::Progress>,
 }
 
 const CHOOSE_ZONE: &str = "Choose a time zone";
@@ -307,6 +314,7 @@ impl<S: PreferencesStore> Session<S> {
             support: None,
             support_feedback: String::new(),
             refresh: None,
+            guide_at: None,
         }
     }
 
@@ -329,13 +337,14 @@ impl<S: PreferencesStore> Session<S> {
             opens_calendar: container.opens_calendar(),
             pages: container.pages(),
             clock_switch: container.clock_switch(),
+            guide: container.guide(),
         });
     }
 
     fn container_texts(&self) -> Vec<(u16, String)> {
         let pages = self.container.iter().flat_map(|program| &program.pages);
         let search = pages.clone().filter_map(|page| page.list.as_ref());
-        let rows = pages.flat_map(|page| &page.rows);
+        let rows = pages.flat_map(|page| &page.rows).chain(self.guide_rows());
         rows.filter_map(|row| match row {
             Row::Text { of, text, .. } => Some((of.id, text.clone())),
             _ => None,
@@ -352,10 +361,20 @@ impl<S: PreferencesStore> Session<S> {
         }
     }
 
+    fn guide_rows(&self) -> impl Iterator<Item = &Row> {
+        let guide = self.container.iter().filter_map(|c| c.guide.as_ref());
+        let parts = guide.flat_map(|guide| &guide.steps).flat_map(|s| &s.parts);
+        parts.filter_map(|part| match part {
+            Part::Row(row) => Some(row),
+            _ => None,
+        })
+    }
+
     fn container_row(&self, id: u16) -> Option<&Row> {
         let program = self.container.as_ref()?;
         let rows = program.pages.iter().flat_map(|page| &page.rows);
         rows.chain(&program.clock_switch)
+            .chain(self.guide_rows())
             .find(|row| row.settings().iter().any(|of| of.id == id))
     }
 
@@ -395,6 +414,7 @@ impl<S: PreferencesStore> Session<S> {
                 }
             }
             Page::Position => {}
+            Page::Guide => self.enter_guide(host),
             Page::Container(_) => self.read_container(host),
             Page::Calendar => {
                 if self.themes.is_none() {
@@ -742,6 +762,7 @@ impl<S: PreferencesStore> Session<S> {
                 } => (choices.clone(), *selected),
                 _ => return None,
             },
+            Id::Question(question) => self.question_list(question),
             Id::StartFrom => self.start(),
             Id::Font => self.fonts(),
             Id::SecondZone => self.zone_choices(),
@@ -799,6 +820,7 @@ impl<S: PreferencesStore> Session<S> {
             Id::Container(id) => {
                 return self.change_container(host, Change::Choice { id, index });
             }
+            Id::Question(question) => return self.answer(host, question, index),
             Id::StartFrom => {
                 if !self.controller.select_preset(index) {
                     let template = index
@@ -876,6 +898,9 @@ impl<S: PreferencesStore> Session<S> {
 
     pub fn perform(&mut self, host: &mut dyn Host, view: &View, act: Act) -> Vec<Effect> {
         let editable = !self.controller.saving_blocked();
+        if let Some(effects) = self.guide_act(host, view, &act) {
+            return effects;
+        }
         match act {
             Act::ShowPage(page) => {
                 self.enter(host, page);
@@ -1106,6 +1131,14 @@ impl<S: PreferencesStore> Session<S> {
                         Vec::new()
                     }
                 };
+            }
+            Id::OpenGuide => {
+                self.enter(host, Page::Guide);
+                return vec![Effect::Focus {
+                    page: Page::Guide,
+                    id: Id::Ok,
+                    selection: None,
+                }];
             }
             Id::Share => self.share(host),
             Id::Website => {
@@ -1375,7 +1408,10 @@ impl<S: PreferencesStore> Session<S> {
 
     /// Cancel, Escape and the close button: whatever was not applied is dropped.
     pub fn close(&mut self) -> Vec<Effect> {
-        self.controller.finish_first_run();
+        // Someone who puts the guide off gets it another time as if for the first time.
+        if self.guide_at.is_none() {
+            self.controller.finish_first_run();
+        }
         self.controller.discard();
         vec![Effect::Close]
     }
@@ -1493,6 +1529,7 @@ impl<S: PreferencesStore> Session<S> {
             Page::Calendar => Content::Calendar(self.calendar_data(host)),
             Page::General => Content::General(self.general_data()),
             Page::Support => Content::Support(self.support_data(host)),
+            Page::Guide => Content::Guide(Box::new(self.guide_data())),
         };
         PageData {
             status: status_line(&self.status, self.controller.notice(), hidden),
@@ -1650,6 +1687,7 @@ impl<S: PreferencesStore> Session<S> {
             links_can_change: !matches!(self.links, None | Some(Links::Taken)),
             updates: self.environment.update_access(),
             check_automatically: self.controller.draft().update_check_enabled,
+            guide: self.container.as_ref().is_some_and(|c| c.guide.is_some()),
         }
     }
 
@@ -1693,6 +1731,7 @@ impl<S: PreferencesStore> Session<S> {
                 scale_dip(taskbar.slot.1, dpi),
             ),
             placement: self.controller.draft().placement(),
+            off: self.guide_hides_clock(),
             windows_clock: [
                 format!("{:02}:{:02}", now.hour(), now.minute()),
                 format!(
@@ -1728,7 +1767,8 @@ impl<S: PreferencesStore> Session<S> {
         system: SystemAppearance,
     ) -> Option<Box<CalendarPicture>> {
         let draft = self.controller.draft();
-        if self.page != Page::Calendar || !self.calendar_applies() {
+        let shows = self.page == Page::Calendar && self.calendar_applies();
+        if !shows && !self.guide_shows_calendar() {
             return None;
         }
         let format = self.shown.as_ref()?.clock.format.clone();

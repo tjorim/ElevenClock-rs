@@ -28,7 +28,8 @@ use crate::{
     date_names,
     events::{self, Notifications, WM_WAKE},
     instance::{
-        HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CALENDAR, WM_SHOW_CLOCK, WM_SHOW_SETTINGS,
+        HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CALENDAR, WM_SHOW_CLOCK, WM_SHOW_GUIDE,
+        WM_SHOW_SETTINGS,
     },
     interaction::{
         self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION, click_help,
@@ -75,6 +76,8 @@ thread_local! {
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
     /// The container's page to show, and the text row on it.
     static SHOW_PAGE: Cell<Option<(u8, Option<u16>)>> = const { Cell::new(None) };
+    /// The guide of the container.
+    static SHOW_GUIDE: Cell<bool> = const { Cell::new(false) };
     static SHOW_CALENDAR: Cell<bool> = const { Cell::new(false) };
     static SHOW_RELEASE_NOTES: Cell<bool> = const { Cell::new(false) };
     /// What the program that contains the clock last asked for.
@@ -1242,6 +1245,10 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             }
             0
         }
+        WM_SHOW_GUIDE => {
+            SHOW_GUIDE.set(true);
+            0
+        }
         WM_SHOW_CALENDAR => {
             SHOW_CALENDAR.set(true);
             0
@@ -1644,6 +1651,9 @@ fn pump<S: PreferencesStore>(
     if let Some((page, field)) = SHOW_PAGE.take() {
         settings.show_container_page(runtime, page, field);
     }
+    if SHOW_GUIDE.take() {
+        settings.show_guide(runtime);
+    }
     if SHOW_CALENDAR.take() {
         runtime.show_calendar();
     }
@@ -1662,7 +1672,7 @@ mod tests {
     use super::*;
     use crate::{
         events::WM_WAKE,
-        instance::{WM_SHOW_CLOCK, WM_SHOW_SETTINGS},
+        instance::{WM_SHOW_CALENDAR, WM_SHOW_CLOCK, WM_SHOW_GUIDE, WM_SHOW_SETTINGS},
     };
 
     /// Every private message the host window understands must be distinct, or one
@@ -1676,6 +1686,8 @@ mod tests {
             WM_INTERACTION,
             WM_TRAYICON,
             WM_SHOW_CLOCK,
+            WM_SHOW_CALENDAR,
+            WM_SHOW_GUIDE,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(*a >= WM_APP as u32, "{a:#x}");

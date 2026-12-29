@@ -1,5 +1,7 @@
 //! The General page: starting with Windows, template links and updates.
-use super::{Builder, Kind, Press, buttons, close_card, message, open_card, switch_row};
+use super::{
+    Builder, Kind, Press, button_width, buttons, close_card, message, open_card, row, switch_row,
+};
 use crate::{
     settings_model::{RUNNING_TEXT, StartupView, UPDATE_POLICY_TEXT},
     settings_window::{Font, Id},
@@ -19,6 +21,8 @@ pub struct GeneralData {
     pub links_can_change: bool,
     pub updates: UpdateAccess,
     pub check_automatically: bool,
+    /// The containing program has a guide that can be opened again.
+    pub guide: bool,
 }
 
 pub(super) fn page(b: &mut Builder<'_>, data: &GeneralData, x: i32, mut y: i32, width: i32) -> i32 {
@@ -75,6 +79,20 @@ pub(super) fn page(b: &mut Builder<'_>, data: &GeneralData, x: i32, mut y: i32, 
 
     // Links and updates are the containing program's own business.
     if b.contained {
+        if data.guide {
+            let size = (button_width(b, "Open"), b.px(32));
+            let place = (
+                "Welcome guide",
+                "The pages that you saw at the first start.",
+                None,
+            );
+            row(b, x, &mut y, width, place, size, None, |b, x, y| {
+                let rect = ClientRect::new(x, y, size.0, size.1);
+                let widget = b.add(Id::OpenGuide, Kind::Button, rect, "Open");
+                widget.name = "Open the welcome guide".into();
+                widget.access = Some(('o', Id::OpenGuide));
+            });
+        }
         return y;
     }
 

@@ -39,6 +39,8 @@ pub enum Page {
     Calendar,
     General,
     Support,
+    /// The guide of the program that contains the clock (`container::Guide`).
+    Guide,
 }
 impl Page {
     /// The clock's own pages.
@@ -52,7 +54,7 @@ impl Page {
     pub const fn title(self) -> &'static str {
         match self {
             // Comes with the page.
-            Self::Container(_) => "",
+            Self::Container(_) | Self::Guide => "",
             Self::Clock => "Clock",
             Self::Position => "Position",
             Self::Calendar => "Calendar",
@@ -62,7 +64,7 @@ impl Page {
     }
     const fn icon(self) -> scene::Icon {
         match self {
-            Self::Container(_) => scene::Icon::Program,
+            Self::Container(_) | Self::Guide => scene::Icon::Program,
             Self::Clock => scene::Icon::Clock,
             Self::Position => scene::Icon::Position,
             Self::Calendar => scene::Icon::Calendar,
@@ -175,6 +177,24 @@ pub enum Id {
     /// The field of a text row, and what is wrong with it.
     ContainerText(u16),
     ContainerMessage(u16),
+    // The guide of the containing program
+    /// How far along it is.
+    GuideProgress,
+    GuideStep,
+    GuideTitle,
+    GuideBack,
+    /// Between the questions and the format itself.
+    GuideWrite,
+    /// One of the questions that make the format.
+    Question(Question),
+    GuideSeconds,
+    /// A click on the clock opens the ElevenClock calendar.
+    GuideCalendar,
+    GuideStartup,
+    /// The link with this place among the parts of the step.
+    GuideLink(u8),
+    /// Opens the guide again, on the General page.
+    OpenGuide,
     // Below the pages
     Status,
     Reset,
@@ -186,12 +206,23 @@ pub enum Id {
     Label(u16),
 }
 
+/// What the guide asks about the clock, each with a list of answers.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Question {
+    Time,
+    Week,
+    Weekday,
+    Date,
+}
+
 /// The text styles of the window, in 96-DPI pixel sizes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Font {
     Body,
     Small,
     Heading,
+    /// Of a page of the guide.
+    Title,
     /// The format editor's.
     Mono,
 }
@@ -200,6 +231,7 @@ impl Font {
         match self {
             Self::Body | Self::Heading => 14,
             Self::Small => 12,
+            Self::Title => 20,
             Self::Mono => 14,
         }
     }
@@ -210,6 +242,6 @@ impl Font {
         }
     }
     pub const fn bold(self) -> bool {
-        matches!(self, Self::Heading)
+        matches!(self, Self::Heading | Self::Title)
     }
 }
