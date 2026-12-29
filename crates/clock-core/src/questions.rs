@@ -101,14 +101,9 @@ impl WeekStyle {
     }
 }
 
-fn join(parts: [&str; 2]) -> String {
-    let shown: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    shown.join(" ")
-}
-
 impl Answers {
-    /// The format, on one or two lines because a taskbar has room for two; `None` when
-    /// everything is hidden.
+    /// The format, with the time, the week and the day each on a line of its own, as in
+    /// the presets; `None` when everything is hidden.
     pub fn format(self) -> Option<String> {
         let time = match (self.time, self.seconds) {
             (TimeStyle::Hidden, _) => "",
@@ -117,18 +112,17 @@ impl Answers {
             (TimeStyle::Hours12, false) => "%-I:%M %p",
             (TimeStyle::Hours12, true) => "%-I:%M:%S %p",
         };
-        let (weekday, date, week) = (self.weekday.code(), self.date.code(), self.week.code());
-        // The week goes on the shorter line: that of the time, or without a date that of
-        // the weekday.
-        let lines = if date.is_empty() {
-            [time.to_owned(), join([weekday, week])]
-        } else if time.is_empty() {
-            [join([weekday, date]), week.to_owned()]
-        } else {
-            [join([time, week]), join([weekday, date])]
+        let shown = |parts: &[&str], between: &str| {
+            let parts: Vec<&str> = parts
+                .iter()
+                .copied()
+                .filter(|part| !part.is_empty())
+                .collect();
+            parts.join(between)
         };
-        let shown: Vec<String> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        (!shown.is_empty()).then(|| shown.join("\n"))
+        let day = shown(&[self.weekday.code(), self.date.code()], " ");
+        let format = shown(&[time, self.week.code(), &day], "\n");
+        (!format.is_empty()).then_some(format)
     }
 
     /// The answers that make exactly this format, if there are any.
@@ -181,7 +175,6 @@ mod tests {
                 continue;
             };
             CompiledFormat::parse(&format).unwrap();
-            assert!(format.lines().count() <= 2, "{format}");
             assert_eq!(Answers::of(&format), Some(answers), "{format}");
             assert!(seen.insert(format));
         }
@@ -189,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn the_week_goes_where_there_is_room() {
+    fn each_part_has_a_line_of_its_own() {
         let plain = Answers::default();
         assert_eq!(shown(plain), ["21:05", "13/10/2026"]);
         let full = Answers {
@@ -199,18 +192,18 @@ mod tests {
             date: DateStyle::Named,
             week: WeekStyle::Number,
         };
-        assert_eq!(shown(full), ["9:05:07 PM W42", "Tue 13 Oct 2026"]);
+        assert_eq!(shown(full), ["9:05:07 PM", "W42", "Tue 13 Oct 2026"]);
         let no_date = Answers {
             date: DateStyle::Hidden,
             ..full
         };
-        assert_eq!(shown(no_date), ["9:05:07 PM", "Tue W42"]);
+        assert_eq!(shown(no_date), ["9:05:07 PM", "W42", "Tue"]);
         let no_time = Answers {
             time: TimeStyle::Hidden,
             seconds: false,
             ..full
         };
-        assert_eq!(shown(no_time), ["Tue 13 Oct 2026", "W42"]);
+        assert_eq!(shown(no_time), ["W42", "Tue 13 Oct 2026"]);
     }
 
     #[test]
@@ -220,6 +213,6 @@ mod tests {
         }
         // The presets that fit the questions can be changed with them.
         let known = PRESETS.map(|preset| Answers::of(preset.format).is_some());
-        assert_eq!(known, [true, false, true, false]);
+        assert_eq!(known, [true, false, true, true]);
     }
 }
