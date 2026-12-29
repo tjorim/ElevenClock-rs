@@ -224,7 +224,7 @@ fn now(action: Action) -> Vec<Step> { vec![Step { wait: 0, action }] }
 fn punctuation_word(line: &str) -> Option<(&str, &str)> {
     let mut chars = line.chars();
     let c = chars.next()?;
-    if c.is_alphanumeric() || c.is_whitespace() || matches!(c, '=' | '\\' | '/' | '.' | '"' | '%' | '$' | '~') {
+    if c.is_alphanumeric() || c.is_whitespace() || matches!(c, '=' | '\\' | '.' | '"' | '%' | '$' | '~') {
         return None;
     }
     let n = c.len_utf8();
@@ -391,6 +391,11 @@ mod tests {
         assert_eq!(opened("[?]\nFilename=q.exe", r"C:\x"), [r"0:C:\x|"]);
         assert_eq!(opened("[?]\nFilename=q.exe", r"\foo"), [r"0:\foo|"]);
         assert_eq!(opened("[?]\nFilename=q.exe", "/foo"), ["0:/foo|"]);
+        assert_eq!(opened("[/]\nFilename=https://x/?q=$W$", "/cats"), ["0:https://x/?q=cats|"]);
+        assert_eq!(opened("[/]\nFilename=https://x/?q=$W$", "/ cats"), ["0:https://x/?q=cats|"]);
+        assert_eq!(opened("[/]\nFilename=slash.exe\n[/cats]\nFilename=other.exe", "/cats"), ["0:other.exe|"]);
+        assert_eq!(opened("[/]\nFilename=slash.exe", "/foo"), ["0:slash.exe|foo"]);
+        assert_eq!(opened("", "/foo"), ["0:/foo|"]);
         assert_eq!(opened("[?]\nFilename=q.exe", "\"C:\\a b\""), [r#"0:C:\a b|"#]);
         assert_eq!(opened("[?]\nFilename=q.exe", "%temp%"), ["0:C:\\T|"]);
         assert_eq!(opened("[!]\nFilename=bang.exe\nParams=$I$", "!now"), ["0:bang.exe|now"]);
