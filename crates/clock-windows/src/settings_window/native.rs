@@ -32,8 +32,8 @@ use crate::{
         scale_dip,
     },
     settings_model::{
-        LINKS_QUESTION, PROBLEM_URL, PreviewClock, RECOVERY_QUESTION, SettingsController,
-        delete_question,
+        GUIDE_QUESTION, LINKS_QUESTION, PROBLEM_URL, PreviewClock, RECOVERY_QUESTION,
+        SettingsController, delete_question,
     },
     support::{Clipboard, ClipboardError, WindowsClipboard},
     theme::{self, Rgb, SystemAppearance, TaskbarColors, clock_palette},
@@ -1467,6 +1467,8 @@ pub struct SettingsWindow<S: PreferencesStore> {
     _classes: Classes,
     session: Session<S>,
     open: bool,
+    /// The page of the window to open once this one is closed.
+    next: Option<Page>,
     /// An access key was used while Alt is still down.
     alt_used: bool,
     started: Instant,
@@ -1483,7 +1485,8 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         Self::open_at(controller, host, Page::Clock)
     }
 
-    /// The same at another page. The guide gets a window of its own size.
+    /// The same at another page. The guide is a window of its own, which never turns into
+    /// Settings: see [`Self::next`].
     pub fn open_at(
         controller: SettingsController<S>,
         host: &mut dyn Host,
@@ -1502,6 +1505,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             _classes: classes,
             session,
             open: true,
+            next: None,
             alt_used: false,
             started: Instant::now(),
         };
@@ -1536,6 +1540,24 @@ impl<S: PreferencesStore> SettingsWindow<S> {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Once it has closed: the page to open in a new window.
+    pub fn next(&self) -> Option<Page> {
+        self.next
+    }
+
+    /// Whether it shows the guide and not Settings.
+    pub fn is_guide(&self) -> bool {
+        self.session.page() == Page::Guide
+    }
+
+    /// Close in favor of a window with `page`, after asking about edits that would be lost.
+    pub fn open_instead(&mut self, host: &mut dyn Host, page: Page) {
+        self.pull_edits(host);
+        // Whoever leaves the guide has it asked again another time.
+        let ask = !self.is_guide() && self.session.controller.is_dirty();
+        self.apply(host, vec![Effect::OpenInstead { page, ask }]);
     }
 
     /// Whether [`Self::runtime_changed`] is wanted although nothing changed.
@@ -1576,13 +1598,6 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// Show `page`, with the keyboard on it in the page list or on `at`.
     pub fn show_page(&mut self, host: &mut dyn Host, page: Page, at: Option<Id>) {
         self.pull_edits(host);
-        // What was not finished of the guide is asked again another time.
-        if page != Page::Guide {
-            self.session.leave_guide(host);
-            if with_surface(|s| s.view.page) == Some(Page::Guide) {
-                grow(self.window.0);
-            }
-        }
         self.session.enter(host, page);
         // From the top, also when the page was already showing something else.
         with_surface(|surface| surface.view.scroll = Scroll::default());
@@ -1590,10 +1605,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             host,
             vec![Effect::Focus {
                 page,
-                id: at.unwrap_or(match page {
-                    Page::Guide => Id::Ok,
-                    page => Id::Nav(page),
-                }),
+                id: at.unwrap_or(Id::Nav(page)),
                 selection: None,
             }],
         );
@@ -1868,7 +1880,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                         take_focus(hwnd, target);
                     }
                 }
-                Effect::Grow => grow(hwnd),
+                Effect::OpenInstead { page, ask } => {
+                    if !ask || self.confirm(hwnd, GUIDE_QUESTION) {
+                        self.session.leave_guide(host);
+                        self.open = false;
+                        self.next = Some(page);
+                    }
+                }
                 Effect::Close => {
                     self.session.leave_guide(host);
                     self.open = false;
@@ -2122,7 +2140,7 @@ fn build<S: PreferencesStore>(
         MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST as u32)
     };
     let area = work_area(monitor);
-    let title = wide(&title(host));
+    let title = wide(&title(host, page));
     // SAFETY: a hidden window on the target monitor, so that its DPI is known.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -2249,33 +2267,6 @@ fn announce_banner(window: HWND) {
             .clone()
     });
     accessible.set(SNAPSHOT.with_borrow(Clone::clone));
-}
-
-/// Give a window that was opened for the guide the size of Settings, around the same
-/// middle and on the screen.
-fn grow(window: HWND) {
-    let area = work_area(monitor_of(window));
-    let (width, height) = frame_size(PREFERRED_CONTAINED_SIZE, dpi_of(window));
-    let mut now = RECT::default();
-    // SAFETY: our own window; `now` is writable.
-    unsafe {
-        if IsZoomed(window).as_bool() || !GetWindowRect(window, &mut now).as_bool() {
-            return;
-        }
-        let width = width.max(now.right - now.left).min(area.width());
-        let height = height.max(now.bottom - now.top).min(area.height());
-        let left = (now.left + now.right - width) / 2;
-        let top = (now.top + now.bottom - height) / 2;
-        let _ = SetWindowPos(
-            window,
-            None,
-            left.min(area.right - width).max(area.left),
-            top.min(area.bottom - height).max(area.top),
-            width,
-            height,
-            (SWP_NOACTIVATE | SWP_NOZORDER) as u32,
-        );
-    }
 }
 
 /// The monitor the open window is on.

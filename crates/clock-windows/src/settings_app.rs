@@ -12,7 +12,7 @@ use crate::{
     bindings::*,
     calendar::themes,
     container::{Container, ContainerPage, Guide, Row},
-    logging, managed,
+    interaction, logging, managed,
     preferences_store::{PreferenceSession, PreferencesStore},
     render::{font_families, font_family_exists},
     runtime::{Diagnostics, Input, Platform, Runtime, TaskbarReading},
@@ -439,17 +439,23 @@ impl<S: PreferencesStore> Settings<S> {
             Some(container) => container.guide().is_some(),
             None => false,
         };
-        if !there || self.is_open() {
+        if !there || self.shows_guide() {
             self.show_or_focus(runtime);
-            if there {
-                self.with_window(runtime, |window, host| {
-                    window.show_page(host, Page::Guide, None);
-                });
-                self.finish_call(runtime);
-            }
-            return;
+        } else if self.is_open() {
+            self.open_instead(runtime, Page::Guide);
+        } else {
+            self.open_at(runtime, Page::Guide);
         }
-        self.open_at(runtime, Page::Guide);
+    }
+
+    fn shows_guide(&self) -> bool {
+        matches!(&self.place, Some(Place::Open(window)) if window.is_guide())
+    }
+
+    /// Replace the open window by one with `page`.
+    fn open_instead<P: Platform>(&mut self, runtime: &mut Runtime<P>, page: Page) {
+        self.with_window(runtime, |window, host| window.open_instead(host, page));
+        self.finish_call(runtime);
     }
 
     /// Open the window at a page of the program that contains the clock, with the keyboard
@@ -460,6 +466,9 @@ impl<S: PreferencesStore> Settings<S> {
         page: u8,
         field: Option<u16>,
     ) {
+        if self.shows_guide() {
+            self.open_instead(runtime, Page::Clock);
+        }
         self.show_or_focus(runtime);
         self.with_window(runtime, |window, host| {
             let there = host
@@ -523,7 +532,14 @@ impl<S: PreferencesStore> Settings<S> {
         if let Some(Place::Open(window)) = &self.place
             && !window.is_open()
         {
+            let next = window.next();
+            if next.is_some() {
+                interaction::hold_foreground();
+            }
             self.close_window();
+            if let Some(page) = next {
+                self.open_at(runtime, page);
+            }
         }
     }
 

@@ -28,6 +28,16 @@ pub fn clear_host() {
     let _ = take_interactions();
 }
 
+/// Keep the keyboard with this thread while one window of ours takes the place of another.
+/// Without an active window in between, Windows would hand it to another program.
+pub(crate) fn hold_foreground() {
+    let host = HOST.load(Ordering::Acquire);
+    if host != 0 {
+        // SAFETY: the host window outlives Settings, on the same thread; failing changes nothing.
+        let _ = unsafe { SetForegroundWindow(host as *mut _) };
+    }
+}
+
 /// Queue an interaction and wake the loop. Non-blocking apart from the brief
 /// queue lock; safe from window procedures and from the UIA provider thread.
 pub(crate) fn post_interaction(interaction: Interaction) {

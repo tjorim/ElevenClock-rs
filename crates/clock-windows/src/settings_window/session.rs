@@ -138,11 +138,12 @@ pub trait Host: ApplyHost {
 }
 
 /// The window's title.
-pub fn title(host: &mut dyn Host) -> String {
-    host.container().map_or_else(
-        || TITLE.to_owned(),
-        |container| format!("{} Settings", container.name()),
-    )
+pub fn title(host: &mut dyn Host, page: Page) -> String {
+    match host.container().map(|container| container.name()) {
+        None => TITLE.to_owned(),
+        Some(name) if page == Page::Guide => format!("Welcome to {name}"),
+        Some(name) => format!("{name} Settings"),
+    }
 }
 
 /// What the window has to do after a request.
@@ -179,8 +180,12 @@ pub enum Effect {
         id: Id,
         selection: Option<Range<usize>>,
     },
-    /// The guide goes over into Settings, which needs a larger window.
-    Grow,
+    /// Close this window and open the one with that page: the guide is a window of its own.
+    /// `ask` first, because what was not applied is dropped.
+    OpenInstead {
+        page: Page,
+        ask: bool,
+    },
     Close,
 }
 
@@ -1133,11 +1138,9 @@ impl<S: PreferencesStore> Session<S> {
                 };
             }
             Id::OpenGuide => {
-                self.enter(host, Page::Guide);
-                return vec![Effect::Focus {
+                return vec![Effect::OpenInstead {
                     page: Page::Guide,
-                    id: Id::Ok,
-                    selection: None,
+                    ask: self.controller.is_dirty(),
                 }];
             }
             Id::Share => self.share(host),

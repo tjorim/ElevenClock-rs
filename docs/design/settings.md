@@ -254,8 +254,11 @@ own, so that people see one window for one program (`container::Container`):
   and the clock's calendar without a clock. Both are messages to the host window, like its
   other requests, so that they come after whatever the clock is doing. With the clock off,
   the run lasts until both are closed.
-* The program can have a guide for new users (`container::Guide`): pages in the same window, one
-  at a time, with Back and Next instead of the page list and the footer. A page is made of the
+* The program can have a guide for new users (`container::Guide`): a window of its own with one
+  page at a time, and Back and Next instead of the page list and the footer. It is built from the
+  same parts as Settings, but neither turns into the other: a link in the guide, or its button on
+  **General**, closes the one and opens the other, and asks first if edits would be lost. Only one
+  is open at a time, because both change the same draft. A page is made of the
   program's rows, pictures and text, and of parts that are the clock's: the preview, the calendar,
   **Start with Windows**, and questions that write the format (`clock_core::questions`). Text has
   no border, so that it does not look like a button.

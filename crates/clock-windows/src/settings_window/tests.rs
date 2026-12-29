@@ -1177,14 +1177,24 @@ fn a_link_of_the_guide_finishes_it_and_opens_the_page() {
     let mut w = guide(true);
     w.next(5);
     let effects = w.click(Id::GuideLink(1));
-    assert!(effects.contains(&Effect::Grow));
-    assert_eq!(w.session.page(), Page::Container(0));
+    let settings = Effect::OpenInstead {
+        page: Page::Container(0),
+        ask: false,
+    };
+    assert_eq!(effects, [settings]);
     assert_eq!(w.host.container.as_ref().unwrap().ended, [true]);
-    // The General page opens it again, from its first page.
+    // The General page opens it again.
     w.show(Page::General);
-    w.click(Id::OpenGuide);
-    assert_eq!(w.view.focus, Id::Ok);
-    assert_eq!(w.scene().widget(Id::GuideStep).unwrap().text, "Step 1 of 5");
+    let guide = |ask| Effect::OpenInstead {
+        page: Page::Guide,
+        ask,
+    };
+    assert_eq!(w.click(Id::OpenGuide), [guide(false)]);
+    // Edits that were not applied are not dropped without asking.
+    w.show(Page::Position);
+    w.click(Id::SecondClock);
+    w.show(Page::General);
+    assert_eq!(w.click(Id::OpenGuide), [guide(true)]);
 }
 
 /// The window of a program that contains the clock.
@@ -1340,8 +1350,18 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
         ..FakeHost::default()
     };
     let mut w = Window::with(host, first);
-    assert_eq!(super::session::title(&mut w.host), "Desk Settings");
-    assert_eq!(super::session::title(&mut FakeHost::default()), TITLE);
+    assert_eq!(
+        super::session::title(&mut w.host, Page::Clock),
+        "Desk Settings"
+    );
+    assert_eq!(
+        super::session::title(&mut w.host, Page::Guide),
+        "Welcome to Desk"
+    );
+    assert_eq!(
+        super::session::title(&mut FakeHost::default(), Page::Clock),
+        TITLE
+    );
     assert_eq!(w.data().banner, None);
     let exit = w.scene().widget(Id::Exit).unwrap().text.clone();
     assert_eq!(exit, "Exit Desk");

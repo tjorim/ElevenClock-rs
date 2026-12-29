@@ -243,15 +243,10 @@ impl<S: PreferencesStore> Session<S> {
                 });
                 let to = to?;
                 if self.guide_done(host, view) {
-                    self.enter(host, to);
-                    return Some(vec![
-                        Effect::Grow,
-                        Effect::Focus {
-                            page: to,
-                            id: Id::Nav(to),
-                            selection: None,
-                        },
-                    ]);
+                    return Some(vec![Effect::OpenInstead {
+                        page: to,
+                        ask: false,
+                    }]);
                 }
             }
             Act::Toggle(Id::GuideSeconds) => {
