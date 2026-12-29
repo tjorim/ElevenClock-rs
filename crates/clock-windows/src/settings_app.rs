@@ -68,6 +68,7 @@ struct Shown {
     /// The pages of the program that contains the clock.
     pages: Vec<ContainerPage>,
     clock_switch: Option<Row>,
+    clock_rows: Vec<Row>,
     guide: Option<Guide>,
 }
 
@@ -591,6 +592,10 @@ impl<S: PreferencesStore> Settings<S> {
             clock_switch: match &mut self.side.container {
                 Some(container) => container.clock_switch(),
                 None => None,
+            },
+            clock_rows: match &mut self.side.container {
+                Some(container) => container.clock_rows(),
+                None => Vec::new(),
             },
         };
         if waiting || self.shown.as_ref() != Some(&now) {

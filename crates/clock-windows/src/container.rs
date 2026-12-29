@@ -197,6 +197,13 @@ pub trait Container {
     /// The switch of the clock itself, first on the Clock page. That page uses
     /// nearly every letter as an access key, so it is best left without one.
     fn clock_switch(&mut self) -> Option<Row>;
+    /// Settings of the program that belong with the clock, below the clock's own on
+    /// the Clock page. Begin with a [`Row::Heading`] to say whose they are. Like the
+    /// program's other rows, they act at once, not with Apply or OK, and that page
+    /// has no letters left for access keys.
+    fn clock_rows(&mut self) -> Vec<Row> {
+        Vec::new()
+    }
     fn changed(&mut self, change: Change);
     /// The guide for someone new, with its values now; `None` without one. A step may only
     /// come or go after the page whose rows decide about it.

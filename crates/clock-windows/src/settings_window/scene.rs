@@ -61,6 +61,7 @@ pub struct ContainerData {
     /// Its pages in the page list.
     pub pages: Vec<(String, Icon)>,
     pub clock_switch: Option<Row>,
+    pub clock_rows: Vec<Row>,
 }
 impl PageData {
     pub const fn page(&self) -> Page {
@@ -85,6 +86,9 @@ impl PageData {
                     _ => None,
                 });
             }
+            (Content::Clock(_), Id::ContainerText(id)) => {
+                return row_text(&self.container.as_ref()?.clock_rows, id);
+            }
             (Content::Clock(c), Id::TooltipFormat) => &c.tooltip_format,
             (Content::Clock(c), Id::Size) => &c.size,
             (Content::Clock(c), Id::SaveName) => &c.save_name,
@@ -99,10 +103,7 @@ impl PageData {
                 if let Some(list) = page.list.as_ref().filter(|list| list.search.id == id) {
                     return Some(&list.text);
                 }
-                return page.rows.iter().find_map(|row| match row {
-                    Row::Text { of, text, .. } if of.id == id => Some(text.as_str()),
-                    _ => None,
-                });
+                return row_text(&page.rows, id);
             }
             _ => return None,
         })
@@ -216,6 +217,14 @@ const fn text_box(id: Id, label: &'static str, mono: bool) -> Field {
 }
 const fn digits(of: Field) -> Field {
     Field { digits: true, ..of }
+}
+
+/// What the text row `id` among `rows` holds.
+fn row_text(rows: &[Row], id: u16) -> Option<&str> {
+    rows.iter().find_map(|row| match row {
+        Row::Text { of, text, .. } if of.id == id => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 /// The edit controls of the clock's own pages. The first two exist from the start.
@@ -1056,7 +1065,9 @@ pub fn layout(
                 .as_ref()
                 .and_then(|c| c.clock_switch.as_ref());
             let y = container::page(&mut b, switch, content_x, y, content_width);
-            clock::page(&mut b, c, content_x, y, content_width)
+            let y = clock::page(&mut b, c, content_x, y, content_width);
+            let rows = data.container.iter().flat_map(|c| &c.clock_rows);
+            container::page(&mut b, rows, content_x, y, content_width)
         }
         Content::Position(p) => position::page(&mut b, p, content_x, y, content_width),
         Content::Calendar(c) => calendar::page(&mut b, c, content_x, y, content_width),
