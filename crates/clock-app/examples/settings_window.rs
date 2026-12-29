@@ -473,7 +473,7 @@ mod app {
                 .into_iter()
                 .find(|page| page.title().eq_ignore_ascii_case(wanted))
         {
-            window.show_page(&mut host, page);
+            window.show_page(&mut host, page, None);
         }
         window
             .run_until_closed(&mut host)

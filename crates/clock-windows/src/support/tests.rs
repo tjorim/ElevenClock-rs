@@ -12,7 +12,7 @@ fn environment() -> Environment {
         os_architecture: "x64".into(),
         app_architecture: "x64".into(),
         managed: false,
-        contained: false,
+        program: None,
         update_policy: false,
         update_automatic: false,
         update_result: crate::update_check::ResultKind::NotChecked,
@@ -670,5 +670,42 @@ fn a_theme_that_cannot_be_read_leaves_no_file_name_or_path_in_the_report() {
     );
     for hidden in ["Private", ".json", &directory.path().to_string_lossy()] {
         assert!(!text.contains(hidden), "{hidden} is in the report:\n{text}");
+    }
+}
+
+#[test]
+fn a_containing_program_speaks_for_itself_and_the_report_names_the_clock() {
+    let own = environment();
+    let inside = Environment {
+        program: Some(Program {
+            name: "Desk".into(),
+            version: "7.8.9".into(),
+        }),
+        ..environment()
+    };
+    let paused = Diagnostics {
+        paused: true,
+        ..diagnostics(Vec::new())
+    };
+    let unverified = diagnostics(vec![bar(
+        1,
+        OverlayState::Unavailable,
+        Some(Reason::ClockPositionUnverified),
+    )]);
+    for state in [&paused, &unverified] {
+        assert!(status_text(&own, state).contains("tray menu"));
+        let text = status_text(&inside, state);
+        assert!(text.starts_with("Desk version 7.8.9\n"), "{text}");
+        assert!(!text.contains("ElevenClock-rs"), "{text}");
+        assert!(!text.contains("tray menu"), "{text}");
+        let report = report(&inside, state, generated());
+        assert!(report.starts_with("Desk diagnostics\n"));
+        assert!(report.contains("App version: 7.8.9\n"));
+        let clock = format!(
+            "Clock: ElevenClock-rs {}, commit {}\n",
+            inside.app_version, inside.commit
+        );
+        assert!(report.contains(&clock));
+        assert_eq!(report.matches("ElevenClock-rs").count(), 1, "{report}");
     }
 }

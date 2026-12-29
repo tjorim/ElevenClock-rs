@@ -371,8 +371,8 @@ pub enum ClockSlot {
 /// The open pop-up: which window it belongs to and what it was given.
 #[derive(Clone, Debug)]
 struct OpenPopup {
-    key: TaskbarKey,
-    slot: ClockSlot,
+    /// The clock that was clicked; none for a calendar that was asked for otherwise.
+    clock: Option<(TaskbarKey, ClockSlot)>,
     anchor: PhysicalRect,
     look: PopupLook,
 }
@@ -484,6 +484,10 @@ pub trait Platform {
     }
     /// Create and show the calendar pop-up beside `anchor`, with the keyboard.
     /// On failure nothing is left behind; the caller opens the Windows calendar.
+    /// Where the calendar goes without a clock to put it beside.
+    fn calendar_place(&mut self) -> Option<PhysicalRect> {
+        None
+    }
     fn open_popup(&mut self, _anchor: PhysicalRect, _look: &PopupLook) -> Result<(), String> {
         Err("no calendar pop-up on this platform".into())
     }
@@ -1978,7 +1982,7 @@ impl<P: Platform> Runtime<P> {
             && self
                 .popup
                 .as_ref()
-                .is_some_and(|popup| popup.key == key && popup.slot == slot);
+                .is_some_and(|popup| popup.clock == Some((key, slot)));
         self.close_popup();
         if toggled_off {
             self.activation.record(now);
@@ -2047,12 +2051,36 @@ impl<P: Platform> Runtime<P> {
         let look = self.popup_look();
         self.platform.open_popup(anchor, &look)?;
         self.popup = Some(OpenPopup {
-            key,
-            slot,
+            clock: Some((key, slot)),
             anchor,
             look,
         });
         Ok(())
+    }
+
+    /// Open the calendar for the program that contains the clock. No clock has to be
+    /// showing, and what a click on one does makes no difference.
+    pub fn show_calendar(&mut self) {
+        self.close_popup();
+        let look = self.popup_look();
+        let opened = match self.platform.calendar_place() {
+            Some(anchor) => self.platform.open_popup(anchor, &look).map(|()| anchor),
+            None => Err("there is no place for it".into()),
+        };
+        match opened {
+            Ok(anchor) => {
+                self.popup = Some(OpenPopup {
+                    clock: None,
+                    anchor,
+                    look,
+                });
+            }
+            Err(reason) => logging::log(&format!("calendar pop-up could not open: {reason}")),
+        }
+    }
+
+    pub fn calendar_is_open(&self) -> bool {
+        self.popup.is_some()
     }
 
     fn close_popup(&mut self) {
@@ -2083,23 +2111,25 @@ impl<P: Platform> Runtime<P> {
         let Some(popup) = self.popup.clone() else {
             return;
         };
-        // An auto-hide taskbar slides away when the pointer moves to the pop-up,
-        // so that alone does not close it.
-        let shown = matches!(
-            self.state().overlay_state(popup.key),
-            OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
-        );
-        let moved = self.anchor(popup.key, popup.slot) != Some(popup.anchor);
-        if !shown
-            || *self.state().preferences().click_action() != ClickAction::AppCalendar
-            || self.faults.contains_key(&popup.key)
-            || moved
-        {
-            if moved {
-                logging::log("calendar pop-up closed: its clock moved");
+        if let Some((key, slot)) = popup.clock {
+            // An auto-hide taskbar slides away when the pointer moves to the pop-up,
+            // so that alone does not close it.
+            let shown = matches!(
+                self.state().overlay_state(key),
+                OverlayState::Visible | OverlayState::Hidden(HiddenReason::TaskbarHidden)
+            );
+            let moved = self.anchor(key, slot) != Some(popup.anchor);
+            if !shown
+                || *self.state().preferences().click_action() != ClickAction::AppCalendar
+                || self.faults.contains_key(&key)
+                || moved
+            {
+                if moved {
+                    logging::log("calendar pop-up closed: its clock moved");
+                }
+                self.close_popup();
+                return;
             }
-            self.close_popup();
-            return;
         }
         let look = self.popup_look();
         if look == popup.look {

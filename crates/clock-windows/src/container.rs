@@ -54,6 +54,9 @@ pub enum Row {
         of: Setting,
         label: String,
     },
+    /// One entry of a list, over the whole width: the title, and the hint after it in one
+    /// line. Choosing it is a [`Change::Press`].
+    Item(Setting),
     /// Buttons side by side, each with only its title.
     Buttons(Vec<Setting>),
 }
@@ -66,6 +69,7 @@ impl Row {
             | Self::Choice { of, .. }
             | Self::Color { of, .. }
             | Self::Text { of, .. }
+            | Self::Item(of)
             | Self::Button { of, .. } => std::slice::from_ref(of),
             Self::Buttons(all) => all,
         }
@@ -95,6 +99,15 @@ pub enum Change {
 pub trait Container {
     /// Used in the window's title and for its Exit.
     fn name(&self) -> String;
+    /// Used on the Support page and in the report, which also names the clock's version.
+    fn version(&self) -> String;
+    /// The web page that **Report a problem** opens.
+    fn problem_url(&self) -> String;
+    /// Whether the program itself opens the clock's calendar (`instance::WM_SHOW_CALENDAR`).
+    /// Its settings then apply whatever a click on the clock does.
+    fn opens_calendar(&self) -> bool {
+        false
+    }
     /// The name of the program's own `Run` value, for **Start with Windows**.
     fn startup_value(&self) -> String;
     /// The pages with their values now. Asked for after every message while the

@@ -365,6 +365,9 @@ impl Platform for Fake {
         }
         Ok(())
     }
+    fn calendar_place(&mut self) -> Option<PhysicalRect> {
+        PhysicalRect::new(1800, 1032, 76, 48).ok()
+    }
     fn update_popup(&mut self, look: &PopupLook) -> Result<(), String> {
         self.calls.push(Call::UpdatePopup(look.clone()));
         if self.popup_fails {
@@ -3958,6 +3961,26 @@ fn a_second_click_on_the_clock_closes_the_popup_and_does_not_reopen_it() {
         popup_calls(&take(&mut runtime)),
         vec![Call::OpenPopup(anchor)]
     );
+}
+
+#[test]
+fn a_calendar_that_was_asked_for_needs_no_clock() {
+    // The Windows calendar is what a click opens, and the clock is off.
+    let mut runtime = shown(Monitors::All);
+    runtime.show_clock(false);
+    take(&mut runtime);
+    runtime.show_calendar();
+    assert!(runtime.calendar_is_open());
+    assert!(matches!(
+        popup_calls(&take(&mut runtime))[..],
+        [Call::OpenPopup(..)]
+    ));
+    // Nothing about clocks closes it.
+    runtime.show_clock(true);
+    runtime.handle(Input::Timer);
+    assert!(runtime.calendar_is_open());
+    runtime.handle(Input::PopupClosed(CloseCause::Requested));
+    assert!(!runtime.calendar_is_open());
 }
 
 #[test]

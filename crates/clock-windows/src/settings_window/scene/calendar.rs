@@ -11,8 +11,10 @@ pub struct CalendarData {
     pub click: String,
     /// A click opens a program or document.
     pub launch: bool,
-    /// A click opens the ElevenClock calendar, whose settings apply.
+    /// Something opens the ElevenClock calendar, so its settings apply.
     pub calendar: bool,
+    /// A click on the clock opens it, and so not the Windows notifications.
+    pub replaces_notifications: bool,
     pub path: String,
     pub path_message: String,
     pub view: String,
@@ -50,7 +52,7 @@ pub(super) fn page(
         ("When you click the clock", hint, 'l'),
         (&data.click, editable),
     );
-    if data.calendar {
+    if data.replaces_notifications {
         let card = open_card(b, x, &mut y, width);
         let text = "A click then no longer opens Windows notifications. Press Win+N to open them.";
         let tall = b.measure.block(text, Font::Small, inner);

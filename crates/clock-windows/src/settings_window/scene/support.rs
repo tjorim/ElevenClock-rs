@@ -14,6 +14,7 @@ pub struct SupportData {
     pub report: String,
     /// Discovery stopped trying: only a restart starts it again.
     pub restart: bool,
+    pub restart_label: String,
     /// How the last action of this page went.
     pub feedback: String,
     /// The version, marked for a managed copy.
@@ -60,7 +61,7 @@ pub(super) fn page(b: &mut Builder<'_>, data: &SupportData, x: i32, mut y: i32, 
     y += b.px(8);
     let mut actions = vec![Press::new(Id::Refresh, "Refresh status", 'f', true)];
     if data.restart {
-        actions.push(Press::new(Id::Restart, "Restart ElevenClock-rs", 'e', true));
+        actions.push(Press::new(Id::Restart, &data.restart_label, 'e', true));
     }
     actions.push(Press::new(Id::LogFolder, "Open log folder", 'l', true));
     buttons(b, (x + pad, &mut y, inner), &actions);

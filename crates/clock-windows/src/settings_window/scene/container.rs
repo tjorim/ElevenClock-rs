@@ -97,6 +97,16 @@ pub(super) fn page<'a>(
                     widget.enabled = of.enabled;
                 });
             }
+            Row::Item(of) => {
+                let detail = of.hint.clone();
+                let rect = ClientRect::new(x, y, width, b.px(36));
+                let widget = b.add(Id::Container(of.id), Kind::Item { detail }, rect, &of.title);
+                if !of.hint.is_empty() {
+                    widget.name = format!("{}, {}", of.title, of.hint);
+                }
+                widget.enabled = of.enabled;
+                y += b.px(38);
+            }
             Row::Buttons(all) => {
                 let all: Vec<_> = all
                     .iter()
