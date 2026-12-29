@@ -36,9 +36,12 @@ Modelled on Worktime's. It comes after the settings window, because it shows the
 - [ ] Five pages: welcome, taskbar clock, command bar, notes, finish
 - [ ] The clock page builds the format from questions: time, date, day name, week number. The preview follows,
       and nobody has to know codes. "Write it myself" shows them.
-- [ ] After it, only if the clock is on, what a click on the clock opens: the Windows calendar with
-      notifications, or the clock's own pop-up with week numbers, shown as a picture. The pop-up means that
-      notifications need Win+N, so say that there. It counts as part of the clock step, so the total stays 5.
+- [ ] After it, only if the clock is on, a switch for the calendar pop-up, with a picture. Off by default: a click
+      on the clock then opens the Windows calendar and notifications. On, it opens the clock's own calendar with
+      week numbers, and notifications need Win+N, so say that there. It counts as part of the clock step, so the
+      total stays 5.
+- [ ] The same switch goes in the settings window. If a click is set to open a program, turning the switch on
+      replaces that, so ask first.
 - [ ] The questions belong in ElevenClock-rs, so that its own settings can use them too. Its four presets all
       have an ISO week date and none is a plain time and date.
 - [ ] Each page says what the part is for, has its switch and one or two choices, and says where to change it later
