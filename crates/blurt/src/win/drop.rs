@@ -1,4 +1,4 @@
-//! Dropping text, links and files. A hand-written COM `IDropTarget`: one for the bar, one for Jot.
+//! Dropping text, links and files. A hand-written COM `IDropTarget`: one for the bar, one for the notes.
 use super::{post, util::*, Mail};
 use std::{ffi::c_void, ptr::null_mut};
 use windows_sys::{

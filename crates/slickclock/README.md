@@ -10,7 +10,7 @@ SlickClock is an independent project. It is not affiliated with or endorsed by S
 Its tray icon has one menu for both, with a switch for each:
 
 - **Taskbar clock.** Off gives you the normal Windows clock.
-- **Command bar.** Off removes the bar, its hotkeys and Jot. Your words and notes stay.
+- **Command bar.** Off removes the bar, its hotkeys and the notes window. Your words and notes stay.
 
 A switch works at once and is remembered. A feature that is off is not running.
 
@@ -43,7 +43,7 @@ Everything except the clock's settings is in `%APPDATA%\SlickClock`:
 
 | File | What |
 | --- | --- |
-| `settings.json` | The switches, the options of the command bar and notes, and where the bar is |
+| `settings.json` | The switches, the options of the command bar and notes, and where the bar and the notes window are |
 | `words.json` | Your words |
 | `words-backup.qrs` | Your words before the last import, or before the first change since SlickClock started. You can import it. |
 | `notes.txt` | Your notes |

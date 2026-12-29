@@ -42,7 +42,9 @@ Blurt's own windows go, one round at a time.
 - [x] The Words page has the list beside the selected word, as Blurt's own window does
 - [x] A word that needs input asks in the bar itself, not in a window
 - [x] Help is a page in Settings
-- [x] Jot looks like Settings, light and dark. Its options are on the Notes page; the notes keep their own window.
+- [x] The notes look like Settings, light and dark. Their options are on the Notes page, but they keep a window
+      of their own, which opens where it was last.
+- [x] They are called Notes everywhere. `jot` is still what you type in the bar.
 
 ## 4. Welcome wizard
 
@@ -76,6 +78,21 @@ Modelled on Worktime's. It comes after the settings window, because it shows the
 - [x] "Maybe later" asks again at the next start. A start at sign-in never opens it.
 - [x] It starts from the settings that ElevenClock-rs and older versions already have
 - [x] It replaces the clock's own welcome text, and can be opened again from the settings
+
+## 5. A crate for windows
+
+First step before any new feature. The settings window is part of the clock, so whatever SlickClock needs in it
+takes a change in ElevenClock-rs first, and Settings runs on the clock's thread even when the clock is off.
+Do this after the open pull requests are merged and SlickClock has been tried on real Windows.
+
+- [ ] A crate with the controls, layout, drawing, keyboard, screen reader support and the window itself, and nothing
+      about clocks. It starts in the ElevenClock-rs repository, because the clock also has to work on its own.
+- [ ] The list of controls and the window code no longer name the clock's own pages
+- [ ] The clock's settings, SlickClock's pages and the welcome guide use it, and look and work as before
+- [ ] Settings no longer needs the clock's thread
+- [ ] Perhaps the notes window too. The command bar keeps its own code: it is one line that has to open at once.
+
+No general plugin system: with two features, it would be a guess at what a third one needs.
 
 ## Before sharing it
 

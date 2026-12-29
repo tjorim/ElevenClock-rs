@@ -80,6 +80,13 @@ pub fn monitor(p: POINT) -> RECT {
         m.rcMonitor
     }
 }
+/// Where `r` can go now, or None if no screen shows any of it.
+pub fn still_there(r: [i32; 4]) -> Option<[i32; 4]> {
+    let all = RECT { left: r[0], top: r[1], right: r[0].saturating_add(r[2]), bottom: r[1].saturating_add(r[3]) };
+    if unsafe { MonitorFromRect(&all, MONITOR_DEFAULTTONULL) }.is_null() { return None }
+    let a = work_area(POINT { x: r[0].saturating_add(r[2] / 2), y: r[1].saturating_add(r[3] / 2) });
+    Some(crate::place::within(r, [a.left, a.top, a.right, a.bottom]))
+}
 /// Position for a window of this size, centred where the mouse is but not under the bar.
 pub fn centred(w: i32, h: i32) -> [i32; 4] {
     let a = work_area(cursor());

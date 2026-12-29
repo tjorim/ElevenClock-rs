@@ -252,7 +252,7 @@ fn session() -> End {
     End::Quit
 }
 
-/// Jot, a question and the like: every window of ours on this thread.
+/// The notes, a question and the like: every window of ours on this thread.
 fn our_windows() -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
         let mut c = [0u16; 32];
@@ -477,7 +477,7 @@ fn open_mail() {
                 if is_url(s) && !s.contains(char::is_whitespace) {
                     leave(Open::NewWord(Word { name: link_name(s), target: s.into(), ..Default::default() }));
                 } else if jot_is_on() {
-                    match jot::append(s) { Ok(()) => flash("Added to Jot"), Err(e) => flash(&format!("Could not add that to Jot: {e}")) }
+                    match jot::append(s) { Ok(()) => flash("Added to your notes"), Err(e) => flash(&format!("Could not add that to your notes: {e}")) }
                 }
             }
         }
@@ -627,11 +627,11 @@ fn reload() {
     if hide != hid && !ACTIVE.get() && app(|a| a.flash.is_none() && a.questions.is_empty()) {
         unsafe { ShowWindow(BAR.get(), if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
     }
-    if !jot && !jot::shut() { flash("Your notes could not be saved, so Jot stays open") }
+    if !jot && !jot::shut() { flash("Your notes could not be saved, so they stay open") }
 }
 fn jot_is_on() -> bool {
     let on = app(|a| a.cfg.jot);
-    if !on { flash("Jot is off; turn it on in setup") }
+    if !on { flash("Notes are off; turn them on in setup") }
     on
 }
 const PACKS: &str = "Word packs|*.qrs;*.srl|All files|*.*";
@@ -710,7 +710,7 @@ fn menu(items: &[(usize, &str)], at: POINT) -> usize {
 }
 fn main_menu() {
     unsafe { SetForegroundWindow(BAR.get()); }
-    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words..."), (10, "Settings..."), (4, "Jot"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit SlickClock")];
+    let mut items = vec![(1, "Type a command"), (2, "New word..."), (3, "Words..."), (10, "Settings..."), (4, "Notes"), (5, "Calendar"), (0, ""), (6, "Move to corner"), (7, "Hide"), (8, "Help"), (0, ""), (9, "Quit SlickClock")];
     if !app(|a| a.cfg.jot) { items.retain(|i| i.0 != 4) }
     match menu(&items, cursor()) {
         1 => activate(),

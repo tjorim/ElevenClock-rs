@@ -1,4 +1,5 @@
 //! The notes window: a line to search with, a button and the notes, in the colors of Settings.
+use crate::store::Frame;
 use super::{bgr, icon, util::*, Looks};
 use std::{cell::{Cell, RefCell}, ptr::{null, null_mut}};
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
@@ -39,10 +40,12 @@ pub fn show() {
         }
         let content = match super::store().notes() {
             Ok(t) => t,
-            Err(e) => return complain(null_mut(), &format!("Could not read your notes, so Jot will not open.\n{e}")),
+            Err(e) => return complain(null_mut(), &format!("Could not read your notes, so they will not open.\n{e}")),
         };
         register("BlurtJot", Some(proc), icon(), null_mut());
-        let h = create(0, "BlurtJot", "Jot", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, centred(px(620), px(480)), null_mut(), 0);
+        let last = super::store().settings().ok().and_then(|s| s.notes_window);
+        let at = last.and_then(|f| still_there([f.x, f.y, f.width, f.height])).unwrap_or_else(|| centred(px(620), px(480)));
+        let h = create(0, "BlurtJot", "Notes", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, at, null_mut(), 0);
         WIN.set(h);
         let find = create(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, [0; 4], h, FIND_ID);
         let undo = create(0, "BUTTON", "Undo changes", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32, [0; 4], h, UNDO_ID);
@@ -61,7 +64,7 @@ pub fn show() {
         for c in [find, undo, pad] { SetWindowSubclass(c, Some(keys), 1, 0); }
         super::drop::accept(h, true);
         SetTimer(h, 1, 2000, None);
-        ShowWindow(h, SW_SHOW);
+        ShowWindow(h, if last.is_some_and(|f| f.maximized) { SW_SHOWMAXIMIZED } else { SW_SHOW });
         SetForegroundWindow(h);
         SetFocus(pad);
         let n = GetWindowTextLengthW(pad) as usize;
@@ -224,6 +227,29 @@ pub fn append(s: &str) -> std::io::Result<()> {
     if save() { Ok(()) } else { Err(std::io::Error::other("the notes file could not be written")) }
 }
 
+/// Remember where the window is, and where it goes back to if it fills the screen or is minimized.
+fn keep_place(h: HWND) {
+    let (frame, maximized) = unsafe {
+        let mut p: WINDOWPLACEMENT = std::mem::zeroed();
+        p.length = size_of::<WINDOWPLACEMENT>() as u32;
+        if GetWindowPlacement(h, &mut p) == 0 { return }
+        let mut r = p.rcNormalPosition;
+        let away = IsIconic(h) != 0;
+        if IsZoomed(h) == 0 && !away {
+            if GetWindowRect(h, &mut r) == 0 { return }
+        } else {
+            // This one is counted from the corner of the work area.
+            let middle = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+            let (work, all) = (work_area(middle), monitor(middle));
+            OffsetRect(&mut r, work.left - all.left, work.top - all.top);
+        }
+        (r, IsZoomed(h) != 0 || away && p.flags & WPF_RESTORETOMAXIMIZED != 0)
+    };
+    let at = Frame { x: frame.left, y: frame.top, width: frame.right - frame.left, height: frame.bottom - frame.top, maximized };
+    // It is only where a window goes, so nobody needs to hear that it failed.
+    let _ = super::store().change_settings(|s| s.notes_window = Some(at));
+}
+
 /// Save and close the window. False if the notes could not be saved, and then it stays open.
 pub fn shut() -> bool {
     if !save() { return false }
@@ -237,7 +263,7 @@ pub fn save() -> bool {
     if SAVED.with_borrow(|s| *s == t) { return true }
     match super::store().save_notes(&t) {
         Ok(()) => { SAVED.set(t); true }
-        Err(_) => { set_text(WIN.get(), "Jot - NOT SAVED, will keep trying"); false }
+        Err(_) => { set_text(WIN.get(), "Notes - NOT SAVED, will keep trying"); false }
     }
 }
 
@@ -345,13 +371,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_COMMAND if w & 0xFFFF == PAD_ID && (w >> 16) as u32 == EN_CHANGE => scroll_bar(),
         WM_COMMAND if w & 0xFFFF == UNDO_ID && (w >> 16) as u32 == BN_CLICKED => {
-            if confirm(h, "Put the notes back as they were when you opened Jot?") {
+            if confirm(h, "Put the notes back as they were when you opened them?") {
                 set_text(PAD.get(), &OPENED_AS.with_borrow(String::clone));
                 scroll_bar();
             }
             SetFocus(PAD.get());
         }
-        WM_TIMER => { if save() { set_text(h, "Jot") } }
+        WM_TIMER => { if save() { set_text(h, "Notes") } }
         WM_CLOSE => {
             if save() || confirm(h, "Your notes could not be saved. Close and lose the changes?") {
                 // Otherwise Windows hands the keyboard to our own bar.
@@ -359,7 +385,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 DestroyWindow(h);
             }
         }
+        // Windows can end the program without closing the window.
+        WM_EXITSIZEMOVE => keep_place(h),
         WM_DESTROY => {
+            keep_place(h);
             RevokeDragDrop(h);
             for w in [&WIN, &PAD, &FIND, &UNDO] { w.set(null_mut()) }
             OVER.set(false);

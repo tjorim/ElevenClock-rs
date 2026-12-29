@@ -476,9 +476,9 @@ impl State {
         let o = self.wanted();
         let bar = self.on.bar;
         let hint = if bar {
-            "Jot, a notepad that saves as you type. Turning it off keeps your notes."
+            "A notepad that saves as you type. Turning it off keeps your notes."
         } else {
-            "Jot, a notepad that saves as you type. It needs the command bar, which is off."
+            "A notepad that saves as you type. It needs the command bar, which is off."
         };
         vec![
             switch(Setting { enabled: bar, ..set(JOT, "Notes", hint, Some('n')) }, o.jot),

@@ -19,17 +19,22 @@ pub struct Settings {
     pub options: Config,
     /// Where the bar was last. None until it has been somewhere.
     pub place: Option<Place>,
+    /// The same of the notes window.
+    pub notes_window: Option<Frame>,
     /// Whether the welcome guide is done. Files from before there was one do not say, and need none.
     #[serde(default = "yes")]
     pub welcomed: bool,
 }
 fn yes() -> bool { true }
 impl Default for Settings {
-    fn default() -> Self { Self { version: VERSION, clock: true, command_bar: true, options: Config::default(), place: None, welcomed: false } }
+    fn default() -> Self { Self { version: VERSION, clock: true, command_bar: true, options: Config::default(), place: None, notes_window: None, welcomed: false } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place { pub x: i32, pub y: i32, pub width: i32 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frame { pub x: i32, pub y: i32, pub width: i32, pub height: i32, pub maximized: bool }
 
 #[derive(Serialize, Deserialize)]
 struct WordFile { version: u32, words: Vec<Word> }
@@ -201,10 +206,12 @@ mod tests {
             s.options.accent = 0x00FF0A;
             s.options.suggest.files = false;
             s.place = Some(Place { x: -5, y: 7, width: 420 });
+            s.notes_window = Some(Frame { x: 1, y: 2, width: 3, height: 4, maximized: true });
         }).unwrap();
         let now = s.settings().unwrap();
         assert!(!now.clock && now.command_bar && now.options.accent == 0xFF0A && !now.options.suggest.files);
         assert_eq!(now.place, Some(Place { x: -5, y: 7, width: 420 }));
+        assert_eq!(now.notes_window, Some(Frame { x: 1, y: 2, width: 3, height: 4, maximized: true }));
         assert!(read(&s.settings_file()).unwrap().unwrap().contains("\"#00FF0A\""));
         let w = Word {
             name: "a,b".into(), target: r"C:\é".into(), params: "\"1\"\n2".into(), show: words::Show::Maximized, admin: true,

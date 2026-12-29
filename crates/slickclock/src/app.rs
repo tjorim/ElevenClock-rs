@@ -556,7 +556,7 @@ fn menu(at: POINT) {
         (0, "", 0),
         (TYPE, "&Type a command", need(bar_on)),
         (WORDS, "&Words...", 0),
-        (JOT, "&Jot", need(jot_on)),
+        (JOT, "&Notes", need(jot_on)),
         (SETTINGS, "&Settings...", 0),
         (0, "", 0),
         (QUIT, "&Quit SlickClock", 0),
