@@ -19,7 +19,7 @@ pub use support::SupportData;
 use super::{Font, Id, Page};
 use crate::{
     calendar::{CalendarLayout, themes::CalendarStyle},
-    container::Row,
+    container::{Row, TEXT_ROWS},
     render::scale_dip,
     settings_model::{Placement, WELCOME_TEXT},
     theme::Rgb,
@@ -85,6 +85,12 @@ impl PageData {
             (Content::Calendar(c), Id::Path) => &c.path,
             (Content::Support(s), Id::StatusInfo) => &s.status,
             (Content::Support(s), Id::Report) => &s.report,
+            (Content::Container(_, rows), Id::ContainerText(id)) => {
+                return rows.iter().find_map(|row| match row {
+                    Row::Text { of, text, .. } if of.id == id => Some(text.as_str()),
+                    _ => None,
+                });
+            }
             _ => return None,
         })
     }
@@ -196,8 +202,8 @@ const fn digits(of: Field) -> Field {
     Field { digits: true, ..of }
 }
 
-/// Every edit control of the window. The first two exist from the start.
-pub const FIELDS: [Field; 11] = [
+/// The edit controls of the clock's own pages. The first two exist from the start.
+const OWN_FIELDS: [Field; 11] = [
     Field {
         multiline: true,
         mono: true,
@@ -218,6 +224,21 @@ pub const FIELDS: [Field; 11] = [
         ..field(Id::TooltipFormat, "Tooltip format", 0)
     },
 ];
+
+/// Every edit control of the window, those of a containing program last.
+pub const FIELDS: [Field; OWN_FIELDS.len() + TEXT_ROWS as usize] = {
+    let mut all = [field(Id::ContainerText(0), "", 8000); OWN_FIELDS.len() + TEXT_ROWS as usize];
+    let mut at = 0;
+    while at < all.len() {
+        if at < OWN_FIELDS.len() {
+            all[at] = OWN_FIELDS[at];
+        } else {
+            all[at].id = Id::ContainerText((at - OWN_FIELDS.len()) as u16);
+        }
+        at += 1;
+    }
+    all
+};
 
 pub fn field_of(id: Id) -> Option<&'static Field> {
     FIELDS.iter().find(|field| field.id == id)

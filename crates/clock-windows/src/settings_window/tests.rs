@@ -14,7 +14,7 @@ use crate::{
         CalendarLayout,
         themes::{self, SavedTheme, Scan, ThemeError},
     },
-    container::{Change, Container, ContainerPage, Row},
+    container::{Change, Container, ContainerPage, Row, Setting, TEXT_ROWS},
     preferences_store::{MemoryPreferencesStore, PreferenceSession},
     render::scale_dip,
     runtime::Diagnostics,
@@ -362,13 +362,36 @@ impl Host for FakeHost {
 }
 
 /// A program with two pages, that does what it is told unless it refuses.
-#[derive(Default)]
 struct FakeContainer {
+    hotkey: String,
+    tint: Rgb,
     bar: bool,
     clock: bool,
     refuse: bool,
     corner: usize,
     asked: Vec<Change>,
+}
+impl Default for FakeContainer {
+    fn default() -> Self {
+        Self {
+            hotkey: "Win+Q".into(),
+            tint: Rgb::new(1, 2, 3),
+            bar: false,
+            clock: false,
+            refuse: false,
+            corner: 0,
+            asked: Vec::new(),
+        }
+    }
+}
+fn of(id: u16, title: &str, key: Option<char>, enabled: bool) -> Setting {
+    Setting {
+        id,
+        title: title.into(),
+        hint: String::new(),
+        key,
+        enabled,
+    }
 }
 impl Container for FakeContainer {
     fn name(&self) -> String {
@@ -389,30 +412,42 @@ impl Container for FakeContainer {
                 vec![
                     Row::Heading("Parts".into()),
                     Row::Switch {
-                        id: 1,
-                        title: "Command bar".into(),
-                        hint: "Runs what you type.".into(),
-                        key: Some('b'),
+                        of: of(1, "Command bar", Some('b'), true),
                         on: self.bar,
-                        enabled: true,
                     },
                     Row::Choice {
-                        id: 2,
-                        title: "Corner".into(),
-                        hint: String::new(),
-                        key: 'n',
+                        of: of(2, "Corner", Some('n'), self.bar),
                         choices: vec!["Left".into(), "Right".into()],
                         selected: Some(self.corner),
-                        enabled: self.bar,
                     },
                     Row::Button {
-                        id: 3,
-                        title: "Your words".into(),
-                        hint: String::new(),
+                        of: of(3, "Your words", Some('d'), true),
                         label: "Edit\u{2026}".into(),
-                        key: 'd',
-                        enabled: true,
                     },
+                    Row::Text {
+                        of: of(0, "Hotkey", Some('h'), true),
+                        text: self.hotkey.clone(),
+                        wide: false,
+                        message: if self.hotkey.is_empty() {
+                            "Type a hotkey.".into()
+                        } else {
+                            String::new()
+                        },
+                    },
+                    Row::Text {
+                        of: of(TEXT_ROWS - 1, "Greeting", Some('g'), self.bar),
+                        text: "Hello".into(),
+                        wide: true,
+                        message: String::new(),
+                    },
+                    Row::Color {
+                        of: of(5, "Tint", Some('t'), true),
+                        color: self.tint,
+                    },
+                    Row::Buttons(vec![
+                        of(6, "Import\u{2026}", Some('m'), true),
+                        of(7, "Export\u{2026}", Some('e'), false),
+                    ]),
                 ],
             ),
             page("Notes", Vec::new()),
@@ -420,21 +455,19 @@ impl Container for FakeContainer {
     }
     fn clock_switch(&mut self) -> Option<Row> {
         Some(Row::Switch {
-            id: 4,
-            title: "Taskbar clock".into(),
-            hint: String::new(),
-            key: None,
+            of: of(4, "Taskbar clock", None, true),
             on: self.clock,
-            enabled: true,
         })
     }
     fn changed(&mut self, change: Change) {
-        self.asked.push(change);
+        self.asked.push(change.clone());
         match change {
             _ if self.refuse => {}
             Change::Switch { id: 4, on } => self.clock = on,
             Change::Switch { on, .. } => self.bar = on,
             Change::Choice { index, .. } => self.corner = index,
+            Change::Color { color, .. } => self.tint = color,
+            Change::Text { text, .. } => self.hotkey = text,
             Change::Press { .. } => {}
         }
     }
@@ -876,6 +909,57 @@ fn a_containing_programs_rows_act_at_once() {
     w.host.container.as_mut().unwrap().bar = false;
     w.session.runtime_changed(&mut w.host);
     assert!(!on(&mut w));
+}
+
+#[test]
+fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
+    let mut w = contained();
+    w.show(Page::Container(0));
+    let field = Id::ContainerText(0);
+    assert_eq!(w.data().field_text(field), Some("Win+Q"));
+    assert_eq!(w.scene().widget(field).unwrap().name(), "Hotkey");
+    // The window hands over every field at each edit; only a change is one.
+    w.set(field, "Win+Q");
+    assert!(w.host.container.as_ref().unwrap().asked.is_empty());
+    w.set(field, "");
+    assert!(w.scene().widget(Id::ContainerMessage(0)).is_some());
+    w.set(field, "F9");
+    assert_eq!(w.data().field_text(field), Some("F9"));
+    assert!(w.scene().widget(Id::ContainerMessage(0)).is_none());
+    // Enter there does not close the window.
+    let scene = w.scene();
+    w.view.set_focus(&scene, field);
+    assert_eq!(w.key(Key::Enter), []);
+
+    // Only a text that the program changed itself has to go into the control again.
+    assert!(!w.session.runtime_changed(&mut w.host));
+    w.host.container.as_mut().unwrap().hotkey = "F10".into();
+    assert!(w.session.runtime_changed(&mut w.host));
+    assert_eq!(w.data().field_text(field), Some("F10"));
+
+    let start = FontColor::new(1, 2, 3);
+    let tint = Id::Container(5);
+    assert_eq!(w.click(tint), [Effect::PickColor(tint, Some(start))]);
+    w.session
+        .set_color(&mut w.host, tint, FontColor::new(9, 8, 7));
+    let color = Rgb::new(9, 8, 7);
+    assert_eq!(w.scene().widget(tint).unwrap().kind, Kind::Swatch(color));
+    w.click(Id::Container(6));
+    w.click(Id::Container(7));
+    let text = |text: &str| Change::Text {
+        id: 0,
+        text: text.into(),
+    };
+    assert_eq!(
+        w.host.container.as_ref().unwrap().asked,
+        [
+            text(""),
+            text("F9"),
+            Change::Color { id: 5, color },
+            Change::Press { id: 6 },
+        ]
+    );
+    assert_eq!(w.session.controller.draft().font_color, None);
 }
 
 #[test]
@@ -1526,15 +1610,22 @@ fn crowded(data: &mut PageData) {
         Content::Container(_, rows) => {
             for row in rows {
                 match row {
-                    Row::Heading(_) => {}
-                    Row::Switch { hint, .. } | Row::Button { hint, .. } => *hint = message(),
+                    Row::Heading(_) | Row::Buttons(_) => {}
+                    Row::Switch { of, .. } | Row::Button { of, .. } | Row::Color { of, .. } => {
+                        of.hint = message();
+                    }
+                    Row::Text {
+                        of, message: wrong, ..
+                    } => {
+                        of.hint = message();
+                        *wrong = message();
+                    }
                     Row::Choice {
-                        hint,
+                        of,
                         choices,
                         selected,
-                        ..
                     } => {
-                        *hint = message();
+                        of.hint = message();
                         *choices = vec![LONG.into()];
                         *selected = Some(0);
                     }
