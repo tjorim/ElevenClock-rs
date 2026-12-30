@@ -1,6 +1,10 @@
 // Win32 APIs used by clock-windows and clock-app; one name per line, sorted.
 // COM interfaces list only the methods called (`IFoo::{A, B}`), inherited ones on their base.
 // After editing, run `cargo run -p clock-bindgen` to regenerate src/bindings/generated.rs.
+Windows.Win32.ABM_NEW
+Windows.Win32.ABM_REMOVE
+Windows.Win32.ABN_FULLSCREENAPP
+Windows.Win32.APPBARDATA
 Windows.Win32.AllowSetForegroundWindow
 Windows.Win32.AppendMenuW
 Windows.Win32.AreDpiAwarenessContextsEqual
@@ -383,6 +387,7 @@ Windows.Win32.RegisterWindowMessageW
 Windows.Win32.ReleaseCapture
 Windows.Win32.RtlNtStatusToDosError
 Windows.Win32.SE_FILE_OBJECT
+Windows.Win32.SHAppBarMessage
 Windows.Win32.SHCNE_ASSOCCHANGED
 Windows.Win32.SHCNF_IDLIST
 Windows.Win32.SHChangeNotify

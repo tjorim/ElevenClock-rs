@@ -18,7 +18,7 @@ a cheap recovery poll stands behind them. The timers, all one-shots:
 | Timer | When |
 | --- | --- |
 | Recovery poll, 2 s | Always. Shell identity (PID and creation time), then one observation per taskbar. 60 s while the session is locked |
-| Transition poll, 100 ms, a bounded number | After a taskbar WinEvent, while it animates |
+| Transition poll, 100 ms, a bounded number | After a taskbar WinEvent, while it animates, and after Explorer reports that a full-screen window came or went |
 | Topology settle, 250 ms, and discovery backoff up to 60 s | While a discovery is due |
 | Clock | At the next local second or minute boundary. Not while the session is locked |
 | [Tooltip](interaction.md#tooltip) | Only while one is on screen |

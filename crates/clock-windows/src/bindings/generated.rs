@@ -1368,6 +1368,11 @@ pub unsafe fn RtlNtStatusToDosError(status: windows_core::NTSTATUS) -> ULONG {
     unsafe { RtlNtStatusToDosError(status) }
 }
 #[inline]
+pub unsafe fn SHAppBarMessage(dwmessage: DWORD, pdata: PAPPBARDATA) -> UINT_PTR {
+    windows_core::link!("shell32.dll" "system" fn SHAppBarMessage(dwmessage : DWORD, pdata : PAPPBARDATA) -> UINT_PTR);
+    unsafe { SHAppBarMessage(dwmessage, pdata as _) }
+}
+#[inline]
 pub unsafe fn SHChangeNotify(
     weventid: LONG,
     uflags: UINT,
@@ -2069,6 +2074,9 @@ pub unsafe fn WindowFromPoint(point: POINT) -> HWND {
     windows_core::link!("user32.dll" "system" fn WindowFromPoint(point : POINT) -> HWND);
     unsafe { WindowFromPoint(point) }
 }
+pub const ABM_NEW: i32 = 0;
+pub const ABM_REMOVE: i32 = 1;
+pub const ABN_FULLSCREENAPP: i32 = 2;
 pub type ACCESS_MASK = u32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2078,6 +2086,48 @@ pub struct ACL {
     pub AclSize: WORD,
     pub AceCount: WORD,
     pub Sbz2: WORD,
+}
+#[repr(C, packed(1))]
+#[cfg(target_arch = "x86")]
+#[derive(Clone, Copy)]
+pub struct APPBARDATA {
+    pub cbSize: DWORD,
+    pub hWnd: HWND,
+    pub uCallbackMessage: UINT,
+    pub uEdge: UINT,
+    pub rc: RECT,
+    pub lParam: LPARAM,
+}
+#[cfg(target_arch = "x86")]
+impl Default for APPBARDATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct APPBARDATA {
+    pub cbSize: DWORD,
+    pub hWnd: HWND,
+    pub uCallbackMessage: UINT,
+    pub uEdge: UINT,
+    pub rc: RECT,
+    pub lParam: LPARAM,
+}
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+impl Default for APPBARDATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
 }
 pub type ATOM = u16;
 #[repr(C)]
@@ -7542,6 +7592,7 @@ pub struct OVERLAPPED_0_0 {
 }
 pub const OWNER_SECURITY_INFORMATION: i32 = 1;
 pub type PACL = *mut ACL;
+pub type PAPPBARDATA = *mut APPBARDATA;
 pub type PATTERNID = i32;
 pub const PBT_APMRESUMEAUTOMATIC: i32 = 18;
 pub const PBT_APMRESUMESUSPEND: i32 = 7;
