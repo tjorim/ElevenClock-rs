@@ -122,6 +122,8 @@ pub enum Ask {
     Copy(String),
     /// Remember that the welcome guide is done.
     Welcomed,
+    /// Settings has closed, so the memory it used is free.
+    Closed,
 }
 
 /// What the first two switches show.
@@ -1060,6 +1062,7 @@ impl<F: Fn(Ask)> Container for Pages<F> {
 
     fn settings_closed(&mut self) {
         with(State::closed);
+        (self.ask)(Ask::Closed);
     }
 
     fn changed(&mut self, change: Change) {
@@ -1485,6 +1488,21 @@ mod tests {
         }
         let all = FILE.with_borrow(|w| w.iter().map(|w| format!("{}={}", w.name, w.target)).collect::<Vec<_>>());
         assert_eq!(all, ["mine=changed.exe", "calc=calc.exe", "mine=new.exe"]);
+    }
+
+    #[test]
+    fn every_close_of_the_window_is_told_once() {
+        let asks = std::cell::RefCell::new(Vec::new());
+        let mut pages = Pages { ask: |ask| asks.borrow_mut().push(ask) };
+        let (s, ()) = shared_state(state("", TWO), || {
+            for _ in 0..2 {
+                pages.settings_closed();
+                assert_eq!(asks.take(), [Ask::Closed]);
+                assert!(!pages.pages().is_empty() && asks.take().is_empty());
+            }
+            pages.settings_closed();
+        });
+        assert!(s.words.is_empty());
     }
 
     #[test]

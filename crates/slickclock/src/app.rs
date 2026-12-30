@@ -33,7 +33,9 @@ use windows_sys::Win32::{
     System::{
         DataExchange::COPYDATASTRUCT,
         LibraryLoader::GetModuleHandleW,
+        Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation},
         SystemInformation::GetLocalTime,
+        SystemServices::{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION},
         Threading::{CreateMutexW, GetCurrentProcessId},
     },
     UI::{Shell::*, WindowsAndMessaging::*},
@@ -50,6 +52,9 @@ const SAVE: usize = 3;
 const SAVE_MS: u32 = 700;
 const SETTLE: usize = 2;
 const CHIME: usize = 4;
+const RELEASE: usize = 5;
+/// How long Settings stays closed before its free memory is given back: right after a close it is often opened again.
+const RELEASE_MS: u32 = 5000;
 /// How often to look whether the chime is due.
 const CHIME_MS: u32 = 1000;
 /// How long the command bar usually needs to close. After that it is probably asking something.
@@ -505,6 +510,10 @@ fn asked(ask: Ask) {
                 show(&format!("SlickClock could not save that you have seen the guide, so it will open again.\n{e}"));
             }
         }
+        // SAFETY: a timer on our own window, which starts again with every close.
+        Ask::Closed => unsafe {
+            SetTimer(HOST.get(), RELEASE, RELEASE_MS, None);
+        },
         Ask::Delete(name) => {
             if confirm(&format!("Delete the word \"{name}\"?")) {
                 settings::delete();
@@ -675,6 +684,14 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             settings::flush();
             publish(false);
         }
+        WM_TIMER if w == RELEASE => {
+            // SAFETY: a timer on our own window.
+            unsafe { KillTimer(h, RELEASE) };
+            // One that is open again needs it, and asks again when it closes.
+            if settings_window().is_null() {
+                release_free_memory();
+            }
+        }
         WM_ENDSESSION if w != 0 => {
             settings::flush();
         }
@@ -690,6 +707,16 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     0
+}
+
+/// Give memory that is free, but that the heap still holds, back to Windows. Settings leaves a lot of it.
+fn release_free_memory() {
+    let how = HEAP_OPTIMIZE_RESOURCES_INFORMATION { Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, Flags: 0 };
+    // SAFETY: a live structure of the length given, which is only read, and the process heap, which always exists.
+    // A refusal leaves the heap as it is.
+    unsafe {
+        HeapSetInformation(GetProcessHeap(), HeapOptimizeResources, (&raw const how).cast(), size_of_val(&how));
+    }
 }
 
 // ---- the chime ----
