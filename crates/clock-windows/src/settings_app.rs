@@ -829,7 +829,18 @@ mod tests {
     use super::*;
     use crate::{preferences_store::MemoryPreferencesStore, runtime};
     use clock_core::Monitors;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        sync::{Mutex, MutexGuard, PoisonError},
+    };
+
+    /// Hold this while a test has a real window: Windows knows the window's classes by
+    /// name for the whole process, so a second thread cannot open one.
+    fn one_window() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Asked {
@@ -872,6 +883,7 @@ mod tests {
     /// With real windows, however one goes away.
     #[test]
     fn the_program_hears_once_that_each_window_has_closed() {
+        let _one = one_window();
         let asked = Rc::new(RefCell::new(Vec::new()));
         let settings = |fails| {
             let session = PreferenceSession::open(MemoryPreferencesStore::default());
@@ -936,10 +948,11 @@ mod tests {
     /// With real windows. The dates of a long format are over a megabyte.
     #[test]
     fn the_dates_of_a_draft_go_with_the_window() {
-        use crate::runtime::tests::{a_draft_is_sampled, runtime};
-        let store = crate::preferences_store::MemoryPreferencesStore::default();
+        use runtime::tests::a_draft_is_sampled;
+        let _one = one_window();
+        let store = MemoryPreferencesStore::default();
         let mut settings = Settings::new(PreferenceSession::open(store), None);
-        let mut runtime = runtime(clock_core::Monitors::All);
+        let mut runtime = runtime::tests::runtime(Monitors::All);
         assert!(a_draft_is_sampled(&mut runtime));
         settings.show_or_focus(&mut runtime);
         a_draft_is_sampled(&mut runtime);
