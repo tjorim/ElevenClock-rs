@@ -2351,4 +2351,4 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

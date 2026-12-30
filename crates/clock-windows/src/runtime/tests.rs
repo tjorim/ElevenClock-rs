@@ -85,7 +85,7 @@ enum Call {
     Stop,
 }
 
-struct Fake {
+pub(crate) struct Fake {
     health: Health,
     calls: Vec<Call>,
     mono: Duration,
@@ -426,7 +426,7 @@ impl Platform for Fake {
     }
 }
 
-fn runtime(monitors: Monitors) -> Runtime<Fake> {
+pub(crate) fn runtime(monitors: Monitors) -> Runtime<Fake> {
     let mut runtime = Runtime::new(Fake::new(), prefs(monitors));
     runtime.start();
     runtime
