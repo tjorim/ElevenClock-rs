@@ -232,6 +232,16 @@ fn punctuation_word(line: &str) -> Option<(&str, &str)> {
     (!rest.is_empty()).then_some((&line[..n], rest))
 }
 
+/// Whether this path leads to another computer. `drive` says so for a drive letter.
+pub fn on_network(path: &str, drive: impl Fn(char) -> bool) -> bool {
+    let mut c = path.trim_start_matches([' ', '"']).chars();
+    match (c.next(), c.next()) {
+        (Some('\\' | '/'), Some('\\' | '/')) => true,
+        (Some(d), Some(':')) if d.is_ascii_alphabetic() => drive(d),
+        _ => false,
+    }
+}
+
 pub fn is_url(s: &str) -> bool {
     match s.split_once(':') {
         // One letter before the colon is a drive.
@@ -370,6 +380,12 @@ mod tests {
         assert_eq!(opened("", r"C:\x.com"), [r"0:C:\x.com|"]);
         assert_eq!(opened("", r#""C:\a b\c.exe" -d "e f""#), [r#"0:C:\a b\c.exe|-d "e f""#]);
         assert_eq!(opened("", r"%temp%\x.txt"), [r"0:C:\T\x.txt|"]);
+    }
+    #[test]
+    fn network_paths() {
+        let far = |p: &str| on_network(p, |d| d.eq_ignore_ascii_case(&'s'));
+        for p in [r"\\srv\share\x.exe", "//srv/share/x", r"S:\x.exe", "s:x", "S:", r#""S:\a b\c.exe" -d"#, r#""\\srv\a b""#] { assert!(far(p), "{p}") }
+        for p in ["", "s", "notepad", r"C:\x.exe", r"\x", "/x", "https://s:80/", "sms:1", "mailto:s:x", r"x S:\y", "é:x", "1:x"] { assert!(!far(p), "{p}") }
     }
     #[test]
     fn fallback_uses_default_word() {

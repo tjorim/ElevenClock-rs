@@ -9,6 +9,7 @@ pub mod idle;
 pub mod math;
 pub mod notes;
 pub mod place;
+pub mod queue;
 pub mod sound;
 pub mod store;
 #[cfg(windows)]

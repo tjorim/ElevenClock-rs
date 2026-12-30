@@ -5,9 +5,11 @@ use std::{cell::RefCell, path::Path, ptr::{null, null_mut}, sync::Mutex, time::I
 use windows_sys::Win32::{
     Foundation::*, Graphics::Gdi::InvalidateRect, Security::*,
     Storage::FileSystem::GetDiskFreeSpaceExW,
-    System::{Environment::*, Power::*, SystemInformation::*, Threading::*},
+    System::{Com::*, Environment::*, Power::*, SystemInformation::*, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::*},
 };
+use crate::engine::{on_network, Action};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 thread_local! {
     /// Last IPv4 address that could be read. Empty until the first look.
@@ -70,13 +72,16 @@ impl Host for Real {
 }
 
 pub fn open(target: &str, params: &str, dir: &str, show: Show, admin: bool, other_user: bool) -> Result<(), String> {
+    open_with(target, params, dir, show, admin, other_user, 0)
+}
+fn open_with(target: &str, params: &str, dir: &str, show: Show, admin: bool, other_user: bool, flags: u32) -> Result<(), String> {
     let (file, args, verb) = (wide(target), wide(params), wide(if other_user { "runasuser" } else { "runas" }));
     let home = std::env::var("USERPROFILE").unwrap_or_default();
     let dir = wide(if dir.is_empty() { &home } else { dir });
     unsafe {
         let mut s: SHELLEXECUTEINFOW = std::mem::zeroed();
         s.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-        s.fMask = SEE_MASK_FLAG_NO_UI;
+        s.fMask = SEE_MASK_FLAG_NO_UI | flags;
         s.lpVerb = if admin || other_user { verb.as_ptr() } else { null() };
         s.lpFile = file.as_ptr();
         s.lpParameters = args.as_ptr();
@@ -90,13 +95,50 @@ pub fn open(target: &str, params: &str, dir: &str, show: Show, admin: bool, othe
             ERROR_NO_ASSOCIATION if !admin && !other_user => {
                 let pick = wide("openas");
                 s.lpVerb = pick.as_ptr();
-                s.fMask = 0;
+                s.fMask = flags;
                 ShellExecuteExW(&mut s);
                 Ok(())
             }
             e => Err(format!("Could not open {target}: {}", std::io::Error::from_raw_os_error(e as i32))),
         }
     }
+}
+
+/// Whether opening this has to wait for the network. Windows knows the kind of a drive without asking the drive. One that
+/// is not there may be a network drive that is still to be connected.
+pub fn far(path: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    // Missing from windows-sys 0.59.
+    const DRIVE_NO_ROOT_DIR: u32 = 1;
+    const DRIVE_REMOTE: u32 = 4;
+    on_network(path, |drive| matches!(unsafe { GetDriveTypeW(wide(&format!("{drive}:\\")).as_ptr()) }, DRIVE_REMOTE | DRIVE_NO_ROOT_DIR))
+}
+
+/// What came of opening something, and the line that is still to be tried in another way if it failed.
+pub type Outcome = (Result<(), String>, Option<String>);
+
+/// Threads that are opening something. A bar has one at most, but one that hangs outlives a bar that is turned off.
+static OPENING: AtomicUsize = AtomicUsize::new(0);
+
+/// Do an `Action::Open` on another thread, and call `done` there. False if there can be no thread now.
+pub fn open_far(action: Action, done: impl FnOnce(Outcome) + Send + 'static) -> bool {
+    let Action::Open { target, params, dir, show, admin, other_user, typed, .. } = action else { return false };
+    let job = move || {
+        // Parts of Windows that open files need COM. The thread ends after this, so nothing may be left for later.
+        let com = unsafe { CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) } >= 0;
+        let open = |target: &str, params: &str, dir: &str| open_with(target, params, dir, show, admin, other_user, SEE_MASK_NOASYNC);
+        let outcome = match (open(&target, &params, &dir), typed) {
+            // The whole line may be a path with spaces in it.
+            (Err(_), Some(line)) if line.contains(' ') && Path::new(&line).exists() => (open(&line, "", ""), None),
+            other => other,
+        };
+        if com { unsafe { CoUninitialize() } }
+        OPENING.fetch_sub(1, Ordering::Relaxed);
+        done(outcome);
+    };
+    let started = OPENING.fetch_add(1, Ordering::Relaxed) < 4 && std::thread::Builder::new().spawn(job).is_ok();
+    if !started { OPENING.fetch_sub(1, Ordering::Relaxed); }
+    started
 }
 
 /// Missing from windows-sys 0.59.
