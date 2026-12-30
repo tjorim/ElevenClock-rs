@@ -275,6 +275,9 @@ pub(crate) mod tooltip;
 pub const TOPOLOGY_SETTLE: Duration = Duration::from_millis(250);
 /// Longest wait between discovery retries after repeated failures.
 pub const RETRY_CAP: Duration = Duration::from_secs(60);
+/// How long Settings stays closed before its free memory is given back: right after a
+/// close it is often opened again.
+const RELEASE_DELAY: Duration = Duration::from_secs(5);
 /// Successful shell inventories can precede usable clock controls during startup.
 /// Retry four times (2, 4, 8, 16 seconds), then leave unsupported layouts alone.
 pub const UNVERIFIED_RETRIES: u32 = 4;
@@ -546,6 +549,8 @@ pub trait Platform {
     fn arm_timer(&mut self, delay: Duration);
     /// Replace the single outstanding shell poll timer.
     fn arm_poll(&mut self, delay: Duration);
+    /// Give memory that is free, but that the heap still holds, back to the system.
+    fn release_free_memory(&mut self) {}
     /// Cancel timers and discovery. Called once when the runtime finishes.
     fn stop(&mut self);
 }
@@ -748,6 +753,9 @@ pub struct Runtime<P: Platform> {
     activation: ActivationGate,
     menu: ActivationGate,
     popup: Option<OpenPopup>,
+    settings_open: bool,
+    /// Settings has closed: when to give back what its window leaves free.
+    release_due: Option<Duration>,
     finished: bool,
     update_suspended: bool,
     update_epoch: u64,
@@ -877,6 +885,8 @@ impl<P: Platform> Runtime<P> {
             activation: ActivationGate::default(),
             menu: ActivationGate::default(),
             popup: None,
+            settings_open: false,
+            release_due: None,
             finished: false,
             update_suspended: false,
             update_epoch: 0,
@@ -976,6 +986,17 @@ impl<P: Platform> Runtime<P> {
     /// How often the regional format has changed since the start.
     pub fn region_revision(&self) -> u64 {
         self.region_revision
+    }
+
+    /// Whether Settings is open, told after every message. Some time after it has
+    /// closed, a poll gives its free memory back; one that is opened again needs it.
+    pub fn settings_open(&mut self, open: bool) {
+        if open {
+            self.release_due = None;
+        } else if self.settings_open {
+            self.release_due = Some(self.platform.monotonic() + RELEASE_DELAY);
+        }
+        self.settings_open = open;
     }
 
     /// Run on `preferences`, with Windows' names where they ask for them.
@@ -1532,6 +1553,11 @@ impl<P: Platform> Runtime<P> {
             self.transition.observed(changed);
         }
         self.check_taskbars(now);
+        // Not while the calendar is drawing.
+        if self.popup.is_none() && self.release_due.is_some_and(|due| due <= now) {
+            self.release_due = None;
+            self.platform.release_free_memory();
+        }
     }
 
     // ---- taskbar color ----------------------------------------------------

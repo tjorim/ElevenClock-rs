@@ -28,6 +28,10 @@ the status line are live regions.
 
 Nothing of Settings exists while it is closed: no window, window class, renderer, timer, or
 list of fonts, themes or saved clocks. A page reads what only it needs when it is shown.
+Windows keeps some of the memory that the window used in the process heap, although it is free.
+Some seconds after a close, a [recovery poll](lifecycle.md#fallback-polling-rates-and-timers)
+asks it to give that back (`HeapOptimizeResources`): not at once, because Settings is often opened
+again soon. Inside another program this is not done, because the heap is also that program's.
 
 ### Custom background colour
 

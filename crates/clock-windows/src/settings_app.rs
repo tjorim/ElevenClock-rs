@@ -584,6 +584,11 @@ impl<S: PreferencesStore> Settings<S> {
     /// Call after the runtime has handled the pending work: the open window
     /// follows what has changed.
     pub(crate) fn refresh<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        // The heap is also that of a program that contains the clock, which knows
+        // best when to clean it up.
+        if self.side.container.is_none() {
+            runtime.settings_open(self.is_open());
+        }
         let Some(Place::Open(window)) = &self.place else {
             return;
         };
@@ -824,7 +829,18 @@ mod tests {
     use super::*;
     use crate::{preferences_store::MemoryPreferencesStore, runtime};
     use clock_core::Monitors;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        sync::{Mutex, MutexGuard, PoisonError},
+    };
+
+    /// Hold this while a test has a real window: Windows knows the window's classes by
+    /// name for the whole process, so a second thread cannot open one.
+    fn one_window() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Asked {
@@ -867,6 +883,7 @@ mod tests {
     /// With real windows, however one goes away.
     #[test]
     fn the_program_hears_once_that_each_window_has_closed() {
+        let _one = one_window();
         let asked = Rc::new(RefCell::new(Vec::new()));
         let settings = |fails| {
             let session = PreferenceSession::open(MemoryPreferencesStore::default());
@@ -902,6 +919,32 @@ mod tests {
         fails.show_or_focus(&mut runtime);
         assert!(!fails.is_open());
         assert_eq!(heard(), [Asked::Pages, Asked::Closed]);
+    }
+
+    /// With real windows. The heap is also that of a program that contains the clock.
+    #[test]
+    fn a_closed_window_gives_free_memory_back_only_without_another_program() {
+        use crate::events::RECOVERY_POLL;
+        let _one = one_window();
+        let minute = Duration::from_secs(60);
+        let releases = |container: Option<Box<dyn Container>>| {
+            let session = PreferenceSession::open(MemoryPreferencesStore::default());
+            let mut settings = Settings::new(session, container);
+            let mut runtime = runtime::tests::runtime(Monitors::All);
+            settings.show_or_focus(&mut runtime);
+            settings.refresh(&mut runtime);
+            // Another page in a new window, as with the guide.
+            settings.open_instead(&mut runtime, Page::Support);
+            settings.refresh(&mut runtime);
+            assert!(settings.is_open());
+            let while_open = runtime::tests::releases(&mut runtime, minute, RECOVERY_POLL);
+            assert_eq!(while_open, 0);
+            settings.shutdown();
+            settings.refresh(&mut runtime);
+            runtime::tests::releases(&mut runtime, minute, RECOVERY_POLL)
+        };
+        assert_eq!(releases(None), 1);
+        assert_eq!(releases(Some(Box::new(Desk::default()))), 0);
     }
 
     #[test]
