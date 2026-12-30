@@ -7,7 +7,7 @@
 use crate::{
     help::{self, TOPICS},
     model::Place,
-    words::{Draft, marks, matching, taken},
+    words::{Draft, Library},
 };
 use blurt::{
     complete::Sources,
@@ -142,9 +142,7 @@ struct State {
     options: Config,
     /// Options as typed or chosen, until the file says the same.
     typed: BTreeMap<&'static str, String>,
-    words: Vec<Word>,
-    /// What the list says about those that share a name.
-    marks: Vec<String>,
+    words: Library,
     /// When the words file was last written, as of the last time it was read.
     stamp: Option<SystemTime>,
     draft: Draft,
@@ -162,6 +160,8 @@ struct State {
     trouble: String,
     read: Option<Instant>,
     fonts: Vec<String>,
+    /// Whether there are words of SlickRun to import.
+    slickrun: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -213,7 +213,7 @@ pub fn help() -> Place {
 /// The words that Find a word is listing, for Export these N words.
 pub fn listed_words() -> Vec<Word> {
     with(|s| {
-        matching(&s.words, &s.marks, &s.find).into_iter().take(MOST).map(|i| s.words[i].clone()).collect()
+        s.words.matching(&s.find).iter().take(MOST).map(|i| s.words[*i].clone()).collect()
     })
 }
 
@@ -254,7 +254,7 @@ pub fn delete() {
             Err(e) if e.kind() != io::ErrorKind::NotFound => s.trouble = format!("The word could not be removed. {e}"),
             _ => {
                 // On to the one after it in the list, or else the one before.
-                let listed = matching(&s.words, &s.marks, &s.find);
+                let listed = s.words.matching(&s.find);
                 let at = listed.iter().position(|i| s.selected() == Some(*i));
                 let next = at.and_then(|at| listed.get(at + 1).or_else(|| listed.get(at.checked_sub(1)?)));
                 s.draft = next.map_or_else(Draft::default, |i| Draft::of(s.words[*i].clone()));
@@ -321,18 +321,18 @@ impl State {
             && let Ok(words) = files::read_words()
         {
             self.stamp = stamp;
-            self.marks = marks(&words);
-            self.words = words;
+            self.words = Library::new(words);
             self.draft.check(&self.words);
         }
         if self.blank()
-            && let Some(first) = matching(&self.words, &self.marks, "").first()
+            && let Some(first) = self.words.matching("").first()
         {
             self.draft = Draft::of(self.words[*first].clone());
         }
         if self.fonts.is_empty() {
             self.fonts = files::fonts();
         }
+        self.slickrun = files::has_slickrun();
     }
 
     fn flush(&mut self) -> bool {
@@ -485,7 +485,7 @@ impl State {
 
     fn list(&self) -> List {
         let bar = self.on.bar;
-        let found = matching(&self.words, &self.marks, &self.find);
+        let found = self.words.matching(&self.find);
         let (n, all) = (found.len(), self.words.len());
         let note = match n {
             // A narrow window has no other place for it.
@@ -495,7 +495,7 @@ impl State {
             _ if n > MOST => format!("The first {MOST} of {n} words"),
             _ if n < all => format!("{n} of {all} words"),
             1 => "1 word".into(),
-            _ => match self.marks.iter().filter(|m| !m.is_empty()).count() {
+            _ => match self.words.marks().iter().filter(|m| !m.is_empty()).count() {
                 0 => format!("{all} words"),
                 same => format!("{all} words, {same} share a name"),
             },
@@ -509,7 +509,7 @@ impl State {
             let w = &self.words[at];
             // Notes say what a web address with codes in it is for.
             let about = if w.notes.is_empty() { &w.target } else { &w.notes };
-            let hint = match &self.marks[at] {
+            let hint = match &self.words.marks()[at] {
                 mark if mark.is_empty() => about.clone(),
                 mark => format!("{mark} \u{b7} {about}"),
             };
@@ -524,7 +524,7 @@ impl State {
                 Setting { enabled: bar && (self.find.trim().is_empty() || n > 0), ..set(EXPORT, &export, "", Some('e')) },
             ],
             note,
-            entries: found.into_iter().take(MOST).filter_map(entry).collect(),
+            entries: found.iter().copied().take(MOST).filter_map(entry).collect(),
             selected: self.selected().and_then(number),
             open: self.open,
             back: set(ALL, "Back to all words", "", Some('w')),
@@ -539,7 +539,6 @@ impl State {
         let saved = self.draft.old().is_some();
         let problem = self.draft.problem();
         let this = self.selected();
-        let others = self.words.iter().enumerate().filter(|(at, _)| Some(*at) != this).map(|(_, w)| w);
         let unfinished = w.target.trim().is_empty();
         let field = |id, title: &str, hint: &str, key, now: &str| text(set(id, title, hint, key), now.into(), true);
         let mut rows = vec![
@@ -572,7 +571,7 @@ impl State {
                 Setting { enabled: saved, ..set(DELETE, "Delete word\u{2026}", "", Some('l')) },
             ]),
         ];
-        let taken = taken(w, others);
+        let taken = self.words.taken(w, this);
         if !taken.is_empty() {
             // Below the name, and not as its message: that is for what is wrong, and this is allowed.
             rows.insert(1, Row::Facts(vec![(String::new(), taken)]));
@@ -672,7 +671,7 @@ impl State {
                 !o.auto_hide,
             )),
         ];
-        if files::has_slickrun() {
+        if self.slickrun {
             parts.push(Part::Row(Row::Button {
                 of: Setting { enabled: bar, ..set(IMPORT, "Words from SlickRun", "Bring your own words over.", Some('i')) },
                 label: "Import\u{2026}".into(),
@@ -1081,6 +1080,8 @@ mod files {
     thread_local! {
         pub static OPTIONS: RefCell<Config> = RefCell::default();
         pub static LIST: RefCell<Vec<Word>> = RefCell::default();
+        /// Changes with every write, once it is there.
+        pub static STAMP: RefCell<Option<SystemTime>> = RefCell::default();
         pub static BROKEN: RefCell<bool> = RefCell::default();
         pub static HISTORY: RefCell<String> = RefCell::new("np".into());
     }
@@ -1101,11 +1102,15 @@ mod files {
     pub fn change_word(old: Option<&Word>, new: Option<Word>) -> io::Result<()> {
         write()?;
         let list = blurt::words::change(read_words()?, old, new).ok_or(io::ErrorKind::NotFound)?;
-        LIST.set(list);
+        set_words(list);
         Ok(())
     }
+    pub fn set_words(list: Vec<Word>) {
+        LIST.set(list);
+        STAMP.with_borrow_mut(|s| *s = s.map(|s| s + Duration::from_secs(1)));
+    }
     pub fn words_stamp() -> Option<SystemTime> {
-        None
+        STAMP.with_borrow(|s| *s)
     }
     pub fn has_slickrun() -> bool {
         true
@@ -1211,6 +1216,10 @@ mod tests {
                 }
             }
         }
+        let import = |s: &State| s.guide().steps.iter().flat_map(|s| &s.parts).any(|p| matches!(p, Part::Row(row) if row.settings()[0].id == IMPORT));
+        assert!(import(&s));
+        s.slickrun = false;
+        assert!(!import(&s));
         assert_eq!(s.changed(Change::Switch { id: NOTES, on: true }), Some(Ask::SaveSoon));
         assert!(s.wanted().notes);
         s.on = Shown { clock: false, bar: false };
@@ -1371,6 +1380,63 @@ mod tests {
     }
 
     #[test]
+    fn what_is_kept_of_the_words_is_never_out_of_date() {
+        // As with real files: only read again after a change.
+        files::STAMP.set(Some(SystemTime::UNIX_EPOCH));
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut any = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) as usize % n
+        };
+        const TEXTS: [&str; 10] = ["", "a", "A", "b", "ab", "a,b", "B, c", " c", "same", "zz"];
+        let mut s = state("", TWO);
+        let (mut shared, mut narrowed) = (0, 0);
+        for _ in 0..5000 {
+            let text = TEXTS[any(TEXTS.len())].to_owned();
+            let word = Word { name: text.clone(), target: "x".into(), notes: TEXTS[any(TEXTS.len())].into(), ..Word::default() };
+            match any(16) {
+                0..=2 => drop(s.changed(Change::Text { id: FIND, text })),
+                3..=5 => drop(s.changed(Change::Text { id: [NAME, TARGET, NOTE][any(3)], text })),
+                6..=7 => drop(s.changed(Change::Press { id: ITEM + any(6) as u16 })),
+                8 => drop(s.changed(Change::Press { id: [NEW, CLONE, ALL][any(3)] })),
+                9 => drop(s.add(Draft::new(word))),
+                10 => {
+                    let at = any(s.words.len().max(1));
+                    if let Some(w) = s.words.get(at).cloned() {
+                        s.edit(w);
+                    }
+                }
+                11 => {
+                    *STATE.lock().unwrap() = Some(s);
+                    delete();
+                    s = STATE.lock().unwrap().take().unwrap();
+                }
+                // The file is changed elsewhere: one word more, or all others.
+                12 => files::change_word(None, Some(word)).unwrap(),
+                13 => files::set_words((0..any(8)).map(|i| Word { name: TEXTS[any(TEXTS.len())].into(), target: format!("{i}"), ..Word::default() }).collect()),
+                14 => s.on.bar = !s.on.bar,
+                _ => drop(s.all_words()),
+            }
+            // The pages are also asked for before the file is read again.
+            if any(2) == 0 {
+                again(&mut s);
+                assert_eq!(s.words[..], FILE.with_borrow(Vec::clone));
+            }
+            let pages = s.pages();
+            let listed = s.words.matching(&s.find);
+            let fresh = Library::new(s.words.to_vec());
+            let kept = std::mem::replace(&mut s.words, fresh);
+            assert_eq!((pages, listed), (s.pages(), s.words.matching(&s.find)));
+            s.words = kept;
+            shared += usize::from(!s.words.taken(&s.draft.now, s.selected()).is_empty());
+            narrowed += usize::from((1..s.words.len()).contains(&s.words.matching(&s.find).len()));
+        }
+        assert!(shared > 500 && narrowed > 500, "{shared} {narrowed}");
+    }
+
+    #[test]
     fn a_word_is_picked_changed_added_and_removed() {
         let mut s = state("", TWO);
         let names = || FILE.with_borrow(|w| w.iter().map(|w| format!("{}={}", w.name, w.target)).collect::<Vec<_>>().join(" "));
@@ -1485,7 +1551,7 @@ mod tests {
         assert_eq!((s.list().entries.len(), s.list().note.as_str()), (10, "10 of 1100 words"));
         assert_eq!(s.list().buttons.iter().find(|b| b.id == EXPORT).unwrap().title, "Export these 10 words");
         assert_eq!(s.changed(Change::Press { id: EXPORT }), Some(Ask::ExportListed));
-        assert_eq!(matching(&s.words, &s.marks, &s.find).len(), 10);
+        assert_eq!(s.words.matching(&s.find).len(), 10);
         // What is chosen is what is shown, and stays when the list no longer has it.
         s.changed(Change::Press { id: s.list().entries[3].id });
         assert_eq!(field(&s, NAME).0, "w1093");

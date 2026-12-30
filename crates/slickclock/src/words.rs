@@ -1,5 +1,6 @@
 //! The word on the Words page. It has no Save button: a change counts as soon as the word makes sense.
 use blurt::words::{self, Word};
+use std::{cell::RefCell, ops::Deref, sync::Arc};
 
 #[derive(Debug, Default)]
 pub struct Draft {
@@ -64,8 +65,64 @@ impl Draft {
     }
 }
 
+/// The words of the file, and what was last worked out from them. The settings window asks for that after every message.
+/// Other words need a new `Library`, so that nothing kept can be about the old ones.
+#[derive(Default)]
+pub struct Library {
+    words: Vec<Word>,
+    marks: Vec<String>,
+    /// The text last looked for, and where it is.
+    found: RefCell<Option<(String, Arc<[usize]>)>>,
+    /// The names last looked for in all words but the one at that position, and what to know about them.
+    taken: RefCell<Option<(String, Option<usize>, String)>>,
+}
+
+impl Library {
+    pub fn new(words: Vec<Word>) -> Self {
+        Self { marks: marks(&words), words, ..Self::default() }
+    }
+
+    /// What the list says about those that share a name.
+    pub fn marks(&self) -> &[String] {
+        &self.marks
+    }
+
+    pub fn matching(&self, text: &str) -> Arc<[usize]> {
+        let mut kept = self.found.borrow_mut();
+        if let Some((of, found)) = &*kept
+            && of == text
+        {
+            return found.clone();
+        }
+        let found: Arc<[usize]> = matching(&self.words, &self.marks, text).into();
+        *kept = Some((text.to_owned(), found.clone()));
+        found
+    }
+
+    /// What to know about the names of `word`, which is the one at `this` if it is there already.
+    pub fn taken(&self, word: &Word, this: Option<usize>) -> String {
+        let mut kept = self.taken.borrow_mut();
+        if let Some((name, at, about)) = &*kept
+            && (name, *at) == (&word.name, this)
+        {
+            return about.clone();
+        }
+        let others = self.words.iter().enumerate().filter(|(at, _)| Some(*at) != this).map(|(_, w)| w);
+        let about = taken(word, others);
+        *kept = Some((word.name.clone(), this, about.clone()));
+        about
+    }
+}
+
+impl Deref for Library {
+    type Target = [Word];
+    fn deref(&self) -> &[Word] {
+        &self.words
+    }
+}
+
 /// What the list says about each word that shares a name with another. Empty for the rest.
-pub fn marks(words: &[Word]) -> Vec<String> {
+fn marks(words: &[Word]) -> Vec<String> {
     let mark = |names: Vec<String>| {
         if names.is_empty() { String::new() } else { format!("Same name: {}", names.join(", ")) }
     };
@@ -73,7 +130,7 @@ pub fn marks(words: &[Word]) -> Vec<String> {
 }
 
 /// What to know about the first name of `word` that one of the `others` has too. Empty if there is none.
-pub fn taken<'a>(word: &Word, others: impl Iterator<Item = &'a Word> + Clone) -> String {
+fn taken<'a>(word: &Word, others: impl Iterator<Item = &'a Word> + Clone) -> String {
     for name in word.aliases() {
         let mut same = others.clone().filter(|w| w.answers_to(name));
         let Some(first) = same.next() else { continue };
@@ -92,12 +149,12 @@ pub fn taken<'a>(word: &Word, others: impl Iterator<Item = &'a Word> + Clone) ->
 }
 
 /// Positions in `words` of those with `text` in them or their mark, by name. Names that start with it come first.
-pub fn matching(words: &[Word], marks: &[String], text: &str) -> Vec<usize> {
+fn matching(words: &[Word], marks: &[String], text: &str) -> Vec<usize> {
     let text = text.trim().to_lowercase();
     let has = |s: &str| s.to_lowercase().contains(&text);
     let mut found: Vec<usize> =
         (0..words.len()).filter(|i| [&words[*i].name, &words[*i].notes, &words[*i].target, &marks[*i]].into_iter().any(|s| has(s))).collect();
-    found.sort_by_key(|i| {
+    found.sort_by_cached_key(|i| {
         let w = &words[*i];
         (!w.aliases().any(|a| a.to_lowercase().starts_with(&text)), w.name.to_lowercase())
     });
@@ -157,6 +214,9 @@ mod tests {
         assert_eq!(find(""), [2, 0, 1, 3]);
         assert_eq!(find(" B"), [0, 3, 2]);
         assert!(find("zz").is_empty());
+        // Those with the same name stay in the order of the file.
+        let words = [word("b", "1"), word("A", "2"), word("B", "3"), word("a", "4"), word("b", "5")];
+        assert_eq!(matching(&words, &marks(&words), ""), [1, 3, 0, 2, 4]);
     }
 
     #[test]
