@@ -2,28 +2,31 @@
 //!
 //! A character's width depends on the font and, through kerning and ligatures, on the
 //! characters beside it. The thousands of candidates of a date share a few hundred of
-//! those surroundings. One long layout measures them all, additions then give the width
-//! of every candidate, and only those that can decide the answer are laid out.
+//! those surroundings. One long layout of some of the candidates measures them all,
+//! additions then give the width of every candidate, and only those that can decide the
+//! answer are laid out by themselves.
 //!
-//! The answer is that of laying out everything if a character's width depends on no
-//! more than [`REACH`] characters on each side, the farther one counting only as "a
-//! digit" if it is one, and if only the first and last character of a text know that
-//! they are, each depending on its one neighbour. Every candidate that is laid out
-//! checks this. [`widest`] gives `None` when a check fails, and when it cannot be true
-//! from the start: a script that joins, reorders or stacks its letters, or characters
-//! that one font does not have. A font that breaks the rule only in candidates that are
-//! not laid out can still give a wrong width; the clock measures the text it draws too.
+//! This counts on a character's width depending on no more than [`REACH`] characters on
+//! each side, the farther one only as "a digit" if it is one, and on only the first and
+//! last character of a text knowing that they are. The long layout has every surroundings
+//! and, apart from which digits it has, every candidate, and a character must be as wide
+//! wherever its surroundings are the same. So a font rule that reaches farther shows,
+//! unless it also depends on which digits the text has. Then the width may be wrong; the
+//! clock measures the text it draws too.
+//!
+//! [`widest`] gives `None` when a check fails, and when this cannot be true from the
+//! start: a script that joins, reorders or stacks its letters, or characters that one
+//! font does not have.
 use super::{RenderError, TextMeasurer, ceil_px};
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::collections::{HashMap, HashSet};
 
 const REACH: usize = 2;
 /// Below this many candidates, laying them out costs about the same.
 const FEW: usize = 16;
 /// How far, in pixels, an addition may be from the layout: rounding of floats only.
 const ROUNDING: f64 = 1.0 / 64.0;
+/// The same for one character. Many small differences must not hide in a sum.
+const SAME: f32 = 1.0 / 1024.0;
 
 /// Width and height in whole pixels over all `texts`, or `None` if each must be laid
 /// out. Quickest when texts that start alike are neighbours, as in a sorted list.
@@ -34,11 +37,11 @@ pub(super) fn widest<M: TextMeasurer>(
     if texts.len() <= FEW || !texts.iter().all(|text| text.chars().all(is_simple)) {
         return Ok(None);
     }
-    let pieces = Pieces::of(texts);
-    let Some(advances) = measurer.advances(&pieces.sample)? else {
+    let sample = Sample::of(texts);
+    let Some(advances) = measurer.advances(&sample.text)? else {
         return Ok(None);
     };
-    let Some(sums) = pieces.sums(&advances) else {
+    let Some(sums) = sample.sums(&advances) else {
         return Ok(None);
     };
     let Some(first) = (0..sums.len()).max_by(|a, b| sums[*a].width.total_cmp(&sums[*b].width))
@@ -67,7 +70,7 @@ pub(super) fn widest<M: TextMeasurer>(
     // A line is as tall as its fonts. One font should have them all, but that is asked
     // of the font and not of the layout, which may choose another for a symbol.
     // No candidate can be taller than all characters on one line.
-    let all: String = pieces.characters.into_iter().collect();
+    let all: String = sample.characters.into_iter().collect();
     let tallest = ceil_px(measurer.measure_line(&all)?.height)?;
     Ok((height == tallest).then_some((width, height)))
 }
@@ -105,15 +108,26 @@ fn surroundings(line: &[char], at: usize) -> u128 {
     })
 }
 
-struct Pieces {
-    /// Each distinct surroundings once, in as few and short lines as is easy.
-    sample: String,
-    /// Where in `sample`, in characters, each surroundings has its middle.
-    middles: Vec<usize>,
-    /// Per text: how many characters start like the text before it, and the number of
-    /// the surroundings of each character after those.
-    texts: Vec<(usize, Vec<u32>)>,
+/// Candidates that together have every surroundings and every order of characters, any
+/// digit being like any other.
+struct Sample {
+    text: String,
+    /// Of `text`, in characters.
+    length: usize,
+    places: Vec<Place>,
+    /// How many different surroundings there are.
+    count: usize,
+    /// Per candidate: how many characters start like the one before it, and the number
+    /// of the surroundings of each character after those.
+    candidates: Vec<(usize, Vec<u32>)>,
     characters: HashSet<char>,
+}
+/// Where in the sample, in characters, which surroundings has its middle.
+struct Place {
+    at: usize,
+    number: usize,
+    /// The first or last character of a candidate that is not beside a break.
+    beside_space: bool,
 }
 #[derive(Clone, Copy)]
 struct Sum {
@@ -121,72 +135,99 @@ struct Sum {
     /// Hash of the advances added, in order.
     advances: u64,
 }
-impl Pieces {
-    fn of(texts: &[&str]) -> Self {
-        let mut pieces = Self {
-            sample: String::new(),
-            middles: Vec::new(),
-            texts: Vec::with_capacity(texts.len()),
+fn mix(hash: u64, value: u32) -> u64 {
+    (hash.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
+impl Sample {
+    fn of(candidates: &[&str]) -> Self {
+        let mut sample = Self {
+            text: String::new(),
+            length: 0,
+            places: Vec::new(),
+            count: 0,
+            candidates: Vec::with_capacity(candidates.len()),
             characters: HashSet::new(),
         };
         let mut numbers: HashMap<u128, u32> = HashMap::new();
-        let mut length = 0;
-        let mut before: Vec<char> = Vec::new();
-        for text in texts {
-            let line: Vec<char> = text.chars().collect();
+        let mut orders: HashSet<u64> = HashSet::new();
+        let mut own_line = Vec::new();
+        // Of the candidate at hand: its characters, the numbers of their surroundings
+        // and a hash of the order up to each.
+        let mut line: Vec<char> = Vec::new();
+        let mut around: Vec<u32> = Vec::new();
+        let mut order: Vec<u64> = vec![0];
+        for candidate in candidates {
+            let before = std::mem::replace(&mut line, candidate.chars().collect());
             let same = line.iter().zip(&before).take_while(|(a, b)| a == b).count();
             // The last ones before the difference have it in their surroundings.
             let same = same.saturating_sub(REACH);
-            // The part of this line that the sample ends with.
-            let mut copied: Option<Range<usize>> = None;
-            let mut new = Vec::with_capacity(line.len() - same);
-            for at in same..line.len() {
-                let last = at + 1 == line.len();
-                let around = surroundings(&line, at);
-                if let Some(known) = numbers.get(&around) {
-                    new.push(*known);
-                    continue;
-                }
-                let needed = at.saturating_sub(REACH)..line.len().min(at + REACH + 1);
-                let mut part = match copied.take() {
-                    Some(part) if needed.start <= part.end => part,
-                    _ => {
-                        // Only a break keeps the first character apart from the last
-                        // ones: a font can take a space and a letter together.
-                        pieces.sample.push(if at == 0 { '\n' } else { ' ' });
-                        length += 1;
-                        needed.start..needed.start
-                    }
-                };
-                let more = &line[part.end..needed.end];
-                pieces.sample.extend(more);
-                pieces.characters.extend(more);
-                length += more.len();
-                part.end = needed.end;
-                let number = pieces.middles.len() as u32;
-                pieces.middles.push(length - (part.end - at));
-                numbers.insert(around, number);
-                new.push(number);
-                if last {
-                    pieces.sample.push('\n');
-                    length += 1;
-                } else {
-                    copied = Some(part);
-                }
+            around.truncate(same);
+            order.truncate(same + 1);
+            let known = numbers.len() as u32;
+            for (at, c) in line.iter().enumerate().skip(same) {
+                let next = numbers.len() as u32;
+                around.push(*numbers.entry(surroundings(&line, at)).or_insert(next));
+                let c = if c.is_ascii_digit() { '0' } else { *c };
+                order.push(mix(order[at], u32::from(c)));
             }
-            pieces.texts.push((same, new));
-            before = line;
+            sample.candidates.push((same, around[same..].to_vec()));
+            let new = around[same..].iter().any(|number| *number >= known);
+            let (Some(first), Some(last)) = (around.first(), around.last()) else {
+                continue;
+            };
+            if !orders.insert(order[line.len()]) && !new {
+                continue;
+            }
+            // Beside a space the first and last character can be wider than at an end: a
+            // font may kern with it, or take a space and a letter together. But breaks
+            // are slow, so only a new end gets a copy on a line of its own. Beside a
+            // space the ends only have to be the same each time.
+            if *first >= known || *last >= known {
+                own_line.push((*candidate, around.clone()));
+            }
+            sample.add(' ', candidate, &around);
+            sample.characters.extend(&line);
         }
-        pieces
+        sample.text.push(' ');
+        sample.length += 1;
+        for (candidate, around) in own_line {
+            sample.add('\n', candidate, &around);
+        }
+        sample.count = numbers.len();
+        sample
     }
-    /// The width of every text, from the advance of every character of the sample.
+    fn add(&mut self, separator: char, candidate: &str, around: &[u32]) {
+        self.text.push(separator);
+        self.text.push_str(candidate);
+        for (at, number) in around.iter().enumerate() {
+            let end = at == 0 || at + 1 == around.len();
+            self.places.push(Place {
+                at: self.length + 1 + at,
+                number: *number as usize,
+                beside_space: end && separator == ' ',
+            });
+        }
+        self.length += 1 + around.len();
+    }
+    /// The width of every candidate, from the advance of every character of the sample.
+    /// `None` if the same surroundings are not everywhere as wide.
     fn sums(&self, advances: &[f32]) -> Option<Vec<Sum>> {
-        let middles: Option<Vec<f32>> = self
-            .middles
-            .iter()
-            .map(|at| advances.get(*at).copied())
-            .collect();
-        let middles = middles?;
+        let mut middles: Vec<Option<f32>> = vec![None; self.count];
+        let mut beside_space = middles.clone();
+        for place in &self.places {
+            let advance = *advances.get(place.at)?;
+            let middles = if place.beside_space {
+                &mut beside_space
+            } else {
+                &mut middles
+            };
+            let known = *middles[place.number].get_or_insert(advance);
+            if (known - advance).abs() > SAME {
+                return None;
+            }
+        }
+        let middles: Vec<f32> = middles.into_iter().collect::<Option<_>>()?;
         // The sum up to each character of the text at hand.
         let mut sums = vec![Sum {
             width: 0.0,
@@ -198,13 +239,12 @@ impl Pieces {
             for number in new {
                 let advance = middles[*number as usize];
                 sum.width += f64::from(advance);
-                sum.advances = (sum.advances.rotate_left(5) ^ u64::from(advance.to_bits()))
-                    .wrapping_mul(0x517c_c1b7_2722_0a95);
+                sum.advances = mix(sum.advances, advance.to_bits());
                 sums.push(sum);
             }
             sum
         };
-        Some(self.texts.iter().map(total).collect())
+        Some(self.candidates.iter().map(total).collect())
     }
 }
 
@@ -221,6 +261,8 @@ mod tests {
         tabular: bool,
         /// What a whole line is wider than its characters.
         extra: f32,
+        /// The first word is much wider if the second comes at most 4 characters later.
+        far: Option<[&'static str; 2]>,
         /// Characters that come from another, taller font.
         tall: &'static str,
         layouts: usize,
@@ -231,6 +273,7 @@ mod tests {
                 seed,
                 tabular: seed.is_multiple_of(2),
                 extra: 0.0,
+                far: None,
                 tall: "",
                 layouts: 0,
             }
@@ -255,7 +298,13 @@ mod tests {
                     Some(next) if !(digit(c) && digit(next)) => self.random(c, next) - 0.5,
                     _ => 0.0,
                 };
-                4.0 + 6.0 * self.random(if digit(c) { '0' } else { c }, '\0') + kerning
+                let far = self.far.is_some_and(|[word, later]| {
+                    let rest: String = line[i..].iter().collect();
+                    let rest = rest.strip_prefix(word).unwrap_or_default();
+                    rest.find(later).is_some_and(|at| at <= 4)
+                });
+                let far = if far { 90.0 } else { 0.0 };
+                4.0 + 6.0 * self.random(if digit(c) { '0' } else { c }, '\0') + kerning + far
             };
             (0..line.len()).map(width).collect()
         }
@@ -308,6 +357,23 @@ mod tests {
             ..Font::new(1)
         };
         assert_eq!(both(font, &dates("%A %d %B")).0, None);
+    }
+    #[test]
+    fn a_rule_that_reaches_far_is_seen_in_whichever_date_it_is() {
+        let dates = dates("%A %-d %B");
+        let weekdays = ["maandag", "dinsdag", "woensdag", "vrijdag", "zondag"];
+        for word in weekdays {
+            for later in ["mei", "juni", "maart", "december"] {
+                let font = |far| Font {
+                    far,
+                    ..Font::new(2)
+                };
+                let (plain, _, _) = both(font(None), &dates);
+                let (quick, all, _) = both(font(Some([word, later])), &dates);
+                assert!(plain.unwrap().0 < all.0, "this date is now the widest");
+                assert_eq!(quick, None, "{word} {later}");
+            }
+        }
     }
     #[test]
     fn a_taller_font_for_some_names_is_not_overlooked() {
