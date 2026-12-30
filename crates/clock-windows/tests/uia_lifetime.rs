@@ -9,6 +9,9 @@
 //!   as such in the evidence. A `sleep` before COM is never used.
 //! * The production inventory code (`taskbar::uia::inventory`) runs under the
 //!   production supervisor (`taskbar::worker::run_helper`).
+//! * The production inventory is compared with a walk that asks for every property on
+//!   its own, on a fixture window with child windows and, where there is one, on the
+//!   real taskbar (read only).
 //! * **Real Explorer** scenario (opt-in, `ELEVENCLOCK_RS_UIA_EXPLORER=1`, because it
 //!   restarts the user's shell): a client makes continuous UIA calls on the taskbar;
 //!   Explorer is killed while a call is demonstrably outstanding; the call's
@@ -30,8 +33,13 @@ fn main() {
 mod imp {
     use clock_windows::bindings::{
         COINIT_MULTITHREADED, CUIAutomation, CheckHandle, CoInitializeEx, CreateWindowExW,
-        DispatchMessageW, FindWindowW, HWND, IUIAutomation, IUIAutomationElement, MSG, PM_REMOVE,
-        PeekMessageW, TranslateMessage, TreeScope_Children, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        DefWindowProcW, DispatchMessageW, FindWindowW, GetModuleHandleW, HWND,
+        IRawElementProviderSimple, IRawElementProviderSimple_Impl, IUIAutomation,
+        IUIAutomationElement, LPARAM, LRESULT, MSG, PATTERNID, PM_REMOVE, PROPERTYID, PeekMessageW,
+        ProviderOptions, ProviderOptions_ServerSideProvider, RegisterClassW, TranslateMessage,
+        TreeScope_Children, UIA_AutomationIdPropertyId, UiaHostProviderFromHwnd,
+        UiaReturnRawElementProvider, UiaRootObjectId, VARIANT, WM_GETOBJECT, WNDCLASSW, WPARAM,
+        WS_CHILD, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
     };
     use clock_windows::taskbar::{
         probe, uia,
@@ -45,7 +53,7 @@ mod imp {
         process::{Child, Command, Stdio},
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
-    use windows_core::w;
+    use windows_core::{HRESULT, IUnknown, Interface, implement, w};
 
     fn micros() -> u64 {
         SystemTime::now()
@@ -62,15 +70,97 @@ mod imp {
 
     // ------------------------------------------------------------------ roles
 
+    /// The root of a `broken` fixture: one of its properties always fails.
+    #[implement(IRawElementProviderSimple)]
+    struct Broken(usize);
+    impl IRawElementProviderSimple_Impl for Broken_Impl {
+        fn ProviderOptions(&self) -> windows_core::Result<ProviderOptions> {
+            Ok(ProviderOptions_ServerSideProvider)
+        }
+        fn GetPatternProvider(&self, _: PATTERNID) -> windows_core::Result<IUnknown> {
+            Err(windows_core::Error::empty())
+        }
+        fn GetPropertyValue(&self, id: PROPERTYID) -> windows_core::Result<VARIANT> {
+            if id == UIA_AutomationIdPropertyId {
+                return Err(HRESULT(0x8000_FFFFu32 as i32).into());
+            }
+            Ok(VARIANT::default())
+        }
+        fn HostRawElementProvider(&self) -> windows_core::Result<IRawElementProviderSimple> {
+            // SAFETY: plain query; a destroyed window returns an error.
+            unsafe { UiaHostProviderFromHwnd(self.0 as HWND) }
+        }
+    }
+
+    unsafe extern "system" fn broken(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_GETOBJECT as u32 && lp as i32 == UiaRootObjectId {
+            let provider: IRawElementProviderSimple = Broken(hwnd as usize).into();
+            // SAFETY: a live COM object; UI Automation takes its own reference.
+            return unsafe { UiaReturnRawElementProvider(hwnd, wp, lp, &provider) };
+        }
+        // SAFETY: forwards the call's own arguments.
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    /// Child windows of several kinds: nested, empty, hidden and off the screen.
+    fn add_children(root: HWND) {
+        let add = |parent: HWND, class, x, width, style: i32| {
+            // SAFETY: a child window of a live window on this thread.
+            unsafe {
+                CreateWindowExW(
+                    0,
+                    class,
+                    w!("child"),
+                    WS_CHILD as u32 | style as u32,
+                    x,
+                    0,
+                    width,
+                    20,
+                    Some(parent),
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .ok()
+            .expect("child window")
+        };
+        let visible = WS_VISIBLE;
+        let mut nested = add(root, w!("STATIC"), 0, 100, visible);
+        for _ in 0..3 {
+            nested = add(nested, w!("STATIC"), 0, 80, visible);
+        }
+        add(nested, w!("BUTTON"), 0, 40, visible);
+        add(root, w!("BUTTON"), 100, 40, visible);
+        add(root, w!("BUTTON"), 140, 0, visible);
+        add(root, w!("BUTTON"), 140, 40, 0);
+        add(root, w!("EDIT"), 20_000, 40, visible);
+    }
+
     /// Fixture provider. `normal` pumps messages; `hang` creates its window and then
-    /// never services it, so calls into the window block.
+    /// never services it, so calls into the window block. `tree` adds child windows and
+    /// `broken` answers one property with an error; both pump messages.
     fn run_provider(args: &[String]) -> ! {
         let (mode, file) = (args[0].as_str(), &args[1]);
-        // SAFETY: creates one top-level STATIC window on this thread.
+        let class = if mode == "broken" {
+            // SAFETY: a class of this process, with a procedure that lives as long.
+            unsafe {
+                RegisterClassW(&WNDCLASSW {
+                    lpfnWndProc: Some(broken),
+                    hInstance: GetModuleHandleW(None),
+                    lpszClassName: w!("ElevenClockBrokenFixture"),
+                    ..Default::default()
+                });
+            }
+            w!("ElevenClockBrokenFixture")
+        } else {
+            w!("STATIC")
+        };
+        // SAFETY: creates one top-level window on this thread.
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW as u32,
-                w!("STATIC"),
+                class,
                 w!("elevenclock-rs-uia-fixture"),
                 WS_POPUP | WS_VISIBLE as u32,
                 40,
@@ -85,6 +175,9 @@ mod imp {
         }
         .ok()
         .expect("fixture window");
+        if mode == "tree" {
+            add_children(hwnd);
+        }
         fs::write(file, (hwnd as usize).to_string()).unwrap();
         if mode == "hang" {
             std::thread::sleep(Duration::from_secs(300));
@@ -117,6 +210,104 @@ mod imp {
             "calls": inventory.calls.len(),
         });
         println!("{summary}");
+        std::process::exit(0)
+    }
+
+    type Row = (Option<usize>, String, String, String, i32, i32, bool, Value);
+
+    /// The raw view in the inventory's order, with one call for every property.
+    fn direct_walk(hwnd: HWND) -> windows_core::Result<Vec<Row>> {
+        // SAFETY: interfaces stay on this thread and nothing is invoked.
+        unsafe {
+            let automation: IUIAutomation = clock_windows::bindings::CoCreateInstance(
+                &CUIAutomation,
+                None,
+                clock_windows::bindings::CLSCTX_INPROC_SERVER as u32,
+            )?;
+            let walker = automation.RawViewWalker()?;
+            // The bindings turn "no such element" (S_OK and null) into an error.
+            let related = |node: &IUIAutomationElement, child: bool| {
+                let table = walker.vtable();
+                let mut found = std::ptr::null_mut();
+                let call = if child {
+                    table.GetFirstChildElement
+                } else {
+                    table.GetNextSiblingElement
+                };
+                call(walker.as_raw(), node.as_raw(), &mut found).ok()?;
+                windows_core::Result::Ok(
+                    (!found.is_null()).then(|| IUIAutomationElement::from_raw(found)),
+                )
+            };
+            let mut rows: Vec<Row> = Vec::new();
+            let mut stack = vec![(automation.ElementFromHandle(hwnd.cast())?, None)];
+            while let Some((node, parent)) = stack.pop() {
+                let index = rows.len();
+                rows.push((
+                    parent,
+                    node.CurrentAutomationId()?.display().to_string(),
+                    node.CurrentClassName()?.display().to_string(),
+                    node.CurrentFrameworkId()?.display().to_string(),
+                    node.CurrentControlType()?,
+                    node.CurrentProcessId()?,
+                    node.CurrentIsOffscreen()?.as_bool(),
+                    json!(format!(
+                        "{:?}",
+                        probe::physical_rect(node.CurrentBoundingRectangle()?)
+                    )),
+                ));
+                if parent.is_some()
+                    && let Some(sibling) = related(&node, false)?
+                {
+                    stack.push((sibling, parent));
+                }
+                if let Some(child) = related(&node, true)? {
+                    stack.push((child, Some(index)));
+                }
+            }
+            Ok(rows)
+        }
+    }
+
+    /// Both walks over one window; prints what each found.
+    fn run_compare(args: &[String]) -> ! {
+        let hwnd = args[0].parse::<usize>().unwrap() as *mut _;
+        // SAFETY: this client owns its MTA apartment for the whole process.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED as u32).ok();
+        }
+        let started = Instant::now();
+        let direct = direct_walk(hwnd);
+        let direct_micros = started.elapsed().as_micros() as u64;
+        let found = uia::inventory(hwnd);
+        let rows: Vec<Row> = found
+            .elements
+            .iter()
+            .map(|e| {
+                (
+                    e.parent,
+                    e.automation_id.clone(),
+                    e.class.clone(),
+                    e.framework.clone(),
+                    e.control_type,
+                    e.process_id,
+                    e.offscreen,
+                    json!(format!("{:?}", e.rect)),
+                )
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "direct_micros": direct_micros,
+                "direct_failure": direct.as_ref().err().map(|e| hex(e.code().0)),
+                "direct": direct.unwrap_or_default(),
+                "inventory_micros": found.elapsed_micros as u64,
+                "inventory_failures": found.failures,
+                "inventory_truncated": found.truncated,
+                "inventory": rows,
+            })
+        );
         std::process::exit(0)
     }
 
@@ -361,9 +552,17 @@ mod imp {
         hwnd: usize,
         deadline: Duration,
     ) -> (Result<Value, String>, Duration, Stats) {
+        supervised("--inventory", hwnd, deadline)
+    }
+
+    fn supervised(
+        role: &str,
+        hwnd: usize,
+        deadline: Duration,
+    ) -> (Result<Value, String>, Duration, Stats) {
         let spec = HelperSpec {
             program: exe(),
-            args: vec!["--inventory".into(), hwnd.to_string().into()],
+            args: vec![role.into(), hwnd.to_string().into()],
             env: Vec::new(),
             handshake: Vec::new(),
         };
@@ -441,6 +640,65 @@ mod imp {
         );
         assert!(summary["elements"].as_u64().unwrap() >= 1, "{summary}");
         provider.kill();
+    }
+
+    // The inventory gets an element's properties together with the element. It must
+    // find what a walk with one call for every property finds.
+    fn inventory_equals_a_walk_that_asks_for_every_property() {
+        let dir = scratch();
+        let compare = |hwnd| supervised("--compare", hwnd, Duration::from_secs(20)).0;
+        let mut tree = Provider::start("tree", dir.path());
+        let found = compare(tree.hwnd).expect("both walks");
+        tree.kill();
+        evidence("walks-of-child-windows", found.clone());
+        assert_eq!(found["direct_failure"], Value::Null);
+        assert_eq!(found["inventory_failures"], json!([]));
+        // How many of the windows are elements is up to UI Automation.
+        assert!(found["direct"].as_array().unwrap().len() > 3, "{found}");
+        assert_eq!(found["inventory"], found["direct"]);
+
+        // A property that fails never gives a made-up value: the inventory is
+        // incomplete, or the property is empty, which no clock has.
+        let mut broken = Provider::start("broken", dir.path());
+        let found = compare(broken.hwnd).expect("both walks");
+        broken.kill();
+        evidence("walks-of-a-failing-property", found.clone());
+        assert!(
+            found["inventory_failures"] != json!([]) || found["inventory"][0][1] == "",
+            "{found}"
+        );
+
+        // The taskbar can change between the two walks, so it gets a few attempts.
+        let Some(taskbar) = target("taskbar") else {
+            println!("no taskbar to compare");
+            return;
+        };
+        let mut compared = false;
+        for _ in 0..8 {
+            let Ok(found) = compare(taskbar as usize) else {
+                continue;
+            };
+            // Counts only: the elements say which programs this user has open.
+            let count = |walk: &str| found[walk].as_array().map_or(0, Vec::len);
+            evidence(
+                "walks-of-the-taskbar",
+                json!({
+                    "direct": count("direct"), "direct_micros": found["direct_micros"],
+                    "direct_failure": found["direct_failure"],
+                    "inventory": count("inventory"), "inventory_micros": found["inventory_micros"],
+                    "inventory_failures": found["inventory_failures"],
+                    "equal": found["inventory"] == found["direct"],
+                }),
+            );
+            if found["direct_failure"].is_null() && found["inventory_failures"] == json!([]) {
+                if found["inventory"] == found["direct"] {
+                    return;
+                }
+                compared = true;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(!compared, "the walks of the taskbar never agreed");
     }
 
     // Case 2: a genuinely hung provider. The production supervisor bounds the call,
@@ -838,12 +1096,17 @@ mod imp {
         match args.first().map(String::as_str) {
             Some("--provider") => run_provider(&args[1..]),
             Some("--inventory") => run_inventory(&args[1..]),
+            Some("--compare") => run_compare(&args[1..]),
             Some("--trace") => run_trace(&args[1..]),
             _ => {}
         }
         type TestFn = fn();
         let tests: Vec<(&str, TestFn)> = vec![
             ("healthy_window_inventory", healthy_window_inventory),
+            (
+                "inventory_equals_a_walk_that_asks_for_every_property",
+                inventory_equals_a_walk_that_asks_for_every_property,
+            ),
             (
                 "hung_provider_is_bounded_and_recovers",
                 hung_provider_is_bounded_and_recovers,

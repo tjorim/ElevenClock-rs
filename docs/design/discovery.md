@@ -18,6 +18,10 @@ in a subtree whose bounds also hold the notification and Show Desktop buttons.
   rectangle, and the Windows clock is left alone.
 - Inventories are bounded: 2,048 native children, and 2,048 UI Automation elements to a
   depth of 64. The report is capped at 256 KiB. Reaching a bound fails closed.
+- Every step to the next UI Automation element brings that element's properties along,
+  since each question on its own is a round trip to Explorer. One request for the whole
+  tree would need fewer still, but could not stop at a bound, and a part of the tree that
+  it missed might not show as an error.
 - A shell is identified by its process ID **and** creation time, since Windows reuses IDs.
   It is checked before and after discovery, and again when the report is delivered.
 - The shell is the process that owns the first `Shell_TrayWnd` window, whichever program
