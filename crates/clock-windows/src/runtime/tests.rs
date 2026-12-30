@@ -2384,7 +2384,8 @@ fn settings_fit_checks_on_several_displays_sample_and_measure_only_what_changed(
     discover(&mut runtime, 0, vec![bar(0, 1, true), bar(0, 2, true)]);
     runtime.platform.fit_needs_width = Some(150);
     let now = wall("2026-10-13T09:15:00+02:00");
-    let format = fit_format();
+    // Not the clock's own format, whose sweep is shared.
+    let format = CompiledFormat::parse("%H:%M\n%d/%m/%Y").unwrap();
     let builds = WorstCase::builds();
 
     let first = runtime.check(
@@ -2588,6 +2589,103 @@ fn a_transient_measurement_failure_is_retried_not_held_as_a_fit() {
         now.into(),
     );
     assert_eq!(measured(&runtime), 8, "the success is held");
+}
+
+/// Ask whether `format` fits every taskbar, as Settings does for its draft.
+fn check_fit(runtime: &mut Runtime<Fake>, format: &CompiledFormat) -> Vec<FitProblem> {
+    let query = FitQuery {
+        monitors: Monitors::All,
+        extra_width_dip: 0,
+        x_offset_dip: 0,
+        cover_notifications: false,
+        clock_on_left: false,
+        cover_windows_clock: true,
+        second_clock: false,
+        location: ClockLocation::Taskbar,
+        y_offset_dip: 0,
+    };
+    let now = runtime.platform.now;
+    runtime.check(format, 9, TextStyle::default(), None, query, now.into())
+}
+
+/// For `settings_app`: check a draft, and say if its dates had to be sampled.
+#[cfg(windows)]
+pub(crate) fn a_draft_is_sampled(runtime: &mut Runtime<Fake>) -> bool {
+    if runtime.snapshots.is_empty() {
+        discover(runtime, 0, vec![bar(0, 1, true)]);
+    }
+    let builds = WorstCase::builds();
+    check_fit(runtime, &CompiledFormat::parse("%A").unwrap());
+    WorstCase::builds() > builds
+}
+
+#[test]
+fn the_clock_and_the_fit_check_share_the_dates_of_one_format() {
+    let mut runtime = runtime(Monitors::All);
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    runtime.platform.fit_needs_width = Some(150);
+    let shared = |runtime: &Runtime<Fake>| {
+        let cache = runtime.fit_cache.as_ref().unwrap();
+        cache.worst_case.is_shared_with(&runtime.worst_case)
+    };
+    let shown = runtime.state().preferences().format().clone();
+    let builds = WorstCase::builds();
+    assert_eq!(check_fit(&mut runtime, &shown).len(), 1);
+    assert_eq!(WorstCase::builds(), builds, "the clock's own dates");
+    assert!(shared(&runtime));
+
+    let draft = Preferences {
+        format: "%A %d %B".into(),
+        ..all_monitors()
+    };
+    let format = CompiledFormat::parse(&draft.format).unwrap();
+    check_fit(&mut runtime, &format);
+    assert_eq!(WorstCase::builds(), builds + 1);
+    assert!(!shared(&runtime));
+    assert!(
+        runtime.worst_case == WorstCase::for_format(&shown),
+        "a draft leaves the clock's dates alone"
+    );
+    let builds = WorstCase::builds();
+    apply(&mut runtime, draft);
+    let calls = measured(&runtime);
+    check_fit(&mut runtime, &format);
+    assert_eq!(WorstCase::builds(), builds, "Apply takes the draft's dates");
+    assert_eq!(measured(&runtime), calls, "and the verdict stands");
+    assert!(shared(&runtime));
+
+    // Closing Settings leaves the clock its dates; the next check measures again.
+    runtime.forget_fit();
+    assert!(runtime.fit_cache.is_none());
+    assert_eq!(check_fit(&mut runtime, &format).len(), 1);
+    assert_eq!(WorstCase::builds(), builds);
+    assert_eq!(measured(&runtime), calls + 1);
+    assert!(runtime.worst_case == WorstCase::for_format(&format));
+}
+
+#[test]
+fn shared_dates_are_never_those_of_other_names() {
+    let mut runtime = Runtime::new(Fake::new(), named(true).validate().unwrap());
+    runtime.start();
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    runtime.platform.fit_needs_width = Some(150);
+    let plain = CompiledFormat::parse("%A %d %B").unwrap();
+    let dutch = plain.clone().with_names(crate::test_names::dutch());
+    let checked = |runtime: &mut Runtime<Fake>, format: &CompiledFormat| {
+        check_fit(runtime, format);
+        runtime.fit_cache.as_ref().unwrap().worst_case.clone()
+    };
+    assert!(checked(&mut runtime, &dutch).is_shared_with(&runtime.worst_case));
+    // The same text in a draft that turns the names of Windows off.
+    assert!(checked(&mut runtime, &plain) == WorstCase::for_format(&plain));
+    assert!(runtime.worst_case == WorstCase::for_format(&dutch));
+
+    // Windows' names change while the check still has those of before.
+    checked(&mut runtime, &dutch);
+    runtime.platform.date_names = Names::default();
+    region_changed(&mut runtime);
+    assert!(runtime.worst_case == WorstCase::for_format(&plain));
+    assert!(checked(&mut runtime, &plain).is_shared_with(&runtime.worst_case));
 }
 
 #[test]

@@ -545,17 +545,22 @@ impl<S: PreferencesStore> Settings<S> {
         if std::mem::take(&mut self.side.check_requested) {
             self.start_update(runtime);
         }
+        let mut next = None;
         if let Some(Place::Open(window)) = &self.place
             && !window.is_open()
         {
-            let next = window.next();
+            next = window.next();
             if next.is_some() {
                 interaction::hold_foreground();
             }
             self.close_window();
-            if let Some(page) = next {
-                self.open_at(runtime, page);
-            }
+        }
+        // Also after an error closed it, or it could not open.
+        if !self.is_open() {
+            runtime.forget_fit();
+        }
+        if let Some(page) = next {
+            self.open_at(runtime, page);
         }
     }
 
@@ -824,7 +829,18 @@ mod tests {
     use super::*;
     use crate::{preferences_store::MemoryPreferencesStore, runtime};
     use clock_core::Monitors;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        sync::{Mutex, MutexGuard, PoisonError},
+    };
+
+    /// Hold this while a test has a real window: Windows knows the window's classes by
+    /// name for the whole process, so a second thread cannot open one.
+    fn one_window() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Asked {
@@ -867,6 +883,7 @@ mod tests {
     /// With real windows, however one goes away.
     #[test]
     fn the_program_hears_once_that_each_window_has_closed() {
+        let _one = one_window();
         let asked = Rc::new(RefCell::new(Vec::new()));
         let settings = |fails| {
             let session = PreferenceSession::open(MemoryPreferencesStore::default());
@@ -926,5 +943,30 @@ mod tests {
         let facts = inside.environment();
         assert_eq!((facts.managed, facts.update_policy), real);
         assert_eq!(facts.update_access(), UpdateAccess::Contained);
+    }
+
+    /// With real windows. The dates of a long format are over a megabyte.
+    #[test]
+    fn the_dates_of_a_draft_go_with_the_window() {
+        use runtime::tests::a_draft_is_sampled;
+        let _one = one_window();
+        let store = MemoryPreferencesStore::default();
+        let mut settings = Settings::new(PreferenceSession::open(store), None);
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+        assert!(a_draft_is_sampled(&mut runtime));
+        settings.show_or_focus(&mut runtime);
+        a_draft_is_sampled(&mut runtime);
+        settings.service(&mut runtime);
+        assert!(settings.is_open());
+        assert!(!a_draft_is_sampled(&mut runtime), "kept while it is open");
+
+        settings.open_instead(&mut runtime, Page::Support);
+        assert!(settings.is_open());
+        assert!(a_draft_is_sampled(&mut runtime), "another window");
+
+        settings.with_window(&mut runtime, |_, _| panic!("for the test"));
+        settings.service(&mut runtime);
+        assert!(!settings.is_open());
+        assert!(a_draft_is_sampled(&mut runtime), "closed by an error");
     }
 }

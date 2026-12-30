@@ -11,6 +11,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 pub const BASE_DPI: u32 = 96;
@@ -155,7 +156,8 @@ type Candidates = [BTreeSet<String>; 2];
 /// the notification area in September, on a leap day or at New Year.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorstCase {
-    lines: Vec<Candidates>,
+    /// Shared by the copies: with a long format it is over a megabyte.
+    lines: Arc<[Candidates]>,
     fingerprint: u64,
 }
 impl WorstCase {
@@ -220,7 +222,7 @@ impl WorstCase {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         lines.hash(&mut hasher);
         Self {
-            lines,
+            lines: lines.into(),
             fingerprint: hasher.finish(),
         }
     }
@@ -243,6 +245,11 @@ impl WorstCase {
     }
     pub fn line_count(&self) -> usize {
         self.lines.len()
+    }
+    /// Whether both are one list in memory.
+    #[cfg(test)]
+    pub(crate) fn is_shared_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.lines, &other.lines)
     }
     /// How many times `for_format` ran on the calling test thread.
     #[cfg(test)]
@@ -376,7 +383,7 @@ mod tests {
         let format = clock_core::CompiledFormat::parse("%A %d %B")
             .unwrap()
             .with_names(crate::test_names::dutch());
-        let [lines, _] = WorstCase::for_format(&format).lines.remove(0);
+        let [lines, _] = WorstCase::for_format(&format).lines[0].clone();
         assert!(lines.contains("donderdag 17 september"));
         assert!(lines.iter().any(|line| line.starts_with("woensdag ")));
         assert!(lines.iter().all(|line| !line.contains("day ")));
