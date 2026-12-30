@@ -973,6 +973,23 @@ impl<P: Platform> Runtime<P> {
             .clone()
     }
 
+    /// The worst case of `format`: the clock's or the fit check's if either has it.
+    /// It follows from the format, with its names, alone.
+    fn worst_case_for(&self, format: &CompiledFormat) -> WorstCase {
+        if self.state().preferences().format() == format {
+            return self.worst_case.clone();
+        }
+        match &self.fit_cache {
+            Some(cache) if cache.format == *format => cache.worst_case.clone(),
+            _ => WorstCase::for_format(format),
+        }
+    }
+
+    /// For when Settings is not open: nothing asks whether a draft fits.
+    pub fn forget_fit(&mut self) {
+        self.fit_cache = None;
+    }
+
     /// How often the regional format has changed since the start.
     pub fn region_revision(&self) -> u64 {
         self.region_revision
@@ -986,10 +1003,7 @@ impl<P: Platform> Runtime<P> {
         } else {
             preferences.with_names(Names::default())
         };
-        let current = self.state().preferences();
-        if current.format() != preferences.format() {
-            self.worst_case = WorstCase::for_format(preferences.format());
-        }
+        self.worst_case = self.worst_case_for(preferences.format());
         if self.state().preferences().font_family() != preferences.font_family() {
             self.platform.set_font_family(preferences.font_family());
         }
@@ -2302,7 +2316,7 @@ impl<P: Platform> LayoutCheck for Runtime<P> {
         {
             self.fit_cache = Some(FitCache {
                 format: format.clone(),
-                worst_case: WorstCase::for_format(format),
+                worst_case: self.worst_case_for(format),
                 verdict: None,
             });
         }
