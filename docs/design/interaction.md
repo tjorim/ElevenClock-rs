@@ -81,6 +81,9 @@ the covered notification area. It is drawn by the app
   opens the Windows calendar. If it stops drawing later, it logs that and closes.
 - The window, its class and its Direct2D surface exist only while it is open, and it has no
   timer or thread: it is redrawn by the wake-ups of the clock that exist anyway.
+- Input that is already waiting is taken before a frame is drawn, because drawing can be
+  slow, as without a graphics card. While more input keeps coming, a frame waits 33 ms at
+  most. So one frame can show several changes, but a screen reader is told of each.
 
 ### Performance limits
 

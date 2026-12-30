@@ -39,7 +39,7 @@ use std::{
     marker::PhantomData,
     rc::Rc,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use time::Date;
 use windows_core::{PCWSTR, w};
@@ -48,6 +48,9 @@ const CLASS_NAME: PCWSTR = w!("ElevenClock-rs.CalendarPopup");
 const CYCLE_TIMER_ID: usize = 1;
 /// Ends [`CalendarPopup::serve_for`]; taken from the queue, never dispatched.
 const SERVE_TIMER_ID: usize = 2;
+/// A frame waits for input that is already queued, but while more keeps coming no
+/// longer than this.
+const LONGEST_WAIT: Duration = Duration::from_millis(33);
 /// Longer than any month's name in any font.
 const MEASURE_LENGTH: f32 = 10_000.0;
 /// Posted to our own window so that a message loop blocked in `GetMessageW`
@@ -1290,6 +1293,8 @@ pub struct CalendarPopup {
     active: bool,
     dismiss_on_focus_loss: bool,
     open: bool,
+    /// Since when what is on screen is out of date.
+    outdated: Option<Instant>,
 }
 impl CalendarPopup {
     /// Create, place, paint and show the pop-up beside `anchor`.
@@ -1492,6 +1497,7 @@ impl CalendarPopup {
             active,
             dismiss_on_focus_loss,
             open,
+            outdated: None,
         })
     }
 
@@ -1573,6 +1579,7 @@ impl CalendarPopup {
     }
 
     fn repaint(&mut self, renderer: &Renderer) -> Result<(), RenderError> {
+        self.outdated = None;
         self.surface.paint(
             renderer,
             &self.state,
@@ -1616,13 +1623,14 @@ impl CalendarPopup {
         self.open
     }
 
-    /// Drain queued window events, update state and repaint as needed. Returns
-    /// why the pop-up closed, or `None` while it stays open.
+    /// Drain queued window events, update state and draw or ask for a frame as
+    /// needed. Returns why the pop-up closed, or `None` while it stays open.
     pub fn service(&mut self, renderer: &Renderer) -> Result<Option<CloseCause>, RenderError> {
         if !self.open {
             return Ok(Some(CloseCause::Requested));
         }
         let mut need_paint = false;
+        let mut asked = false;
         let mut closed = None;
         let mut invoked = Vec::new();
         let copies = self.day.attempts();
@@ -1631,7 +1639,7 @@ impl CalendarPopup {
             match event {
                 PopupEvent::Paint => {
                     self.surface.mark_dirty();
-                    need_paint = true;
+                    asked = true;
                 }
                 PopupEvent::MouseMove { x, y } => {
                     self.pointer = Some((x, y));
@@ -1742,8 +1750,17 @@ impl CalendarPopup {
         }
         self.day.follow(&self.format, self.state.selected());
         self.publish(&invoked);
-        if need_paint {
+        let overdue = self
+            .outdated
+            .is_some_and(|since| since.elapsed() >= LONGEST_WAIT);
+        if asked || overdue {
             self.repaint(renderer)?;
+        } else if need_paint {
+            // Windows asks for a frame once no input is waiting, and once for any
+            // number of changes: slow drawing does not fall behind the input.
+            self.outdated.get_or_insert_with(Instant::now);
+            // SAFETY: invalidates our own window on its UI thread.
+            let _ = unsafe { InvalidateRect(Some(self.window.hwnd), None, false) };
         }
         Ok(None)
     }
@@ -2167,6 +2184,99 @@ mod tests {
             assert_eq!(popup.state().shown(), month.shift_months(1));
             assert_eq!(popup.focus, Focus::Grid);
         }
+    }
+
+    /// What the last frame shows.
+    fn on_screen(popup: &CalendarPopup) -> &PaintKey {
+        popup.surface.painted.as_ref().expect("drawn when opened")
+    }
+
+    fn post(popup: &CalendarPopup, message: i32, wp: WPARAM, lp: LPARAM) {
+        // SAFETY: a message to our own window.
+        unsafe { PostMessageW(Some(popup.window.hwnd), message as u32, wp, lp) }
+            .ok()
+            .unwrap();
+    }
+
+    /// Queued input is all taken before the frame that shows it, and that frame
+    /// always comes. While input keeps coming there is one now and then.
+    #[test]
+    fn queued_input_shares_a_frame_and_the_last_state_is_drawn() {
+        let _only = only_popup();
+        let renderer = Renderer::new().unwrap();
+        let today = Date::from_calendar_date(2026, time::Month::December, 27).unwrap();
+        let mut popup = CalendarPopup::open_with_dismiss(
+            &renderer,
+            default_anchor().unwrap(),
+            today,
+            CalendarColors::DARK.into(),
+            CalendarOptions::default(),
+            &CompiledFormat::parse("%g%V.%u").unwrap(),
+            false,
+        )
+        .unwrap();
+        let notch = (-120i16 as u16 as usize) << 16;
+        let quiet = std::time::Duration::from_millis(50);
+        popup.serve_for(&renderer, quiet).unwrap();
+        let first = popup.state().shown();
+
+        for _ in 0..12 {
+            post(&popup, WM_MOUSEWHEEL, notch as WPARAM, 0);
+        }
+        post(&popup, WM_KEYDOWN, VK_RIGHT as WPARAM, 0);
+        let rect = popup.layout.day_rect(&popup.state, 0, 2, 2);
+        let over = (rect.left + 1) as LPARAM | ((rect.top + 1) as LPARAM) << 16;
+        post(&popup, WM_MOUSEMOVE, 0, over);
+        popup.serve_for(&renderer, quiet).unwrap();
+        assert_eq!(popup.state().shown(), first.shift_months(12));
+        assert_eq!(on_screen(&popup).state, *popup.state());
+        assert_eq!(on_screen(&popup).hover, popup.hover);
+        assert_eq!(on_screen(&popup).focus, popup.focus);
+        assert!(on_screen(&popup).keys && popup.outdated.is_none());
+
+        // Taken while more is waiting: not drawn yet, but known to a client.
+        let shown = *popup.state();
+        let turn = |popup: &CalendarPopup| {
+            // SAFETY: a message to our own window on its thread.
+            unsafe {
+                SendMessageW(popup.window.hwnd, WM_MOUSEWHEEL as u32, notch as WPARAM, 0);
+            }
+        };
+        turn(&popup);
+        popup.service(&renderer).unwrap();
+        assert_eq!(on_screen(&popup).state, shown);
+        assert_eq!(
+            SNAPSHOT.with_borrow(|known| known.as_ref().unwrap().state),
+            *popup.state()
+        );
+        // Windows has still not asked after the longest wait.
+        popup.outdated = Instant::now().checked_sub(LONGEST_WAIT);
+        turn(&popup);
+        popup.service(&renderer).unwrap();
+        assert_eq!(popup.state().shown(), first.shift_months(14));
+        assert_eq!(on_screen(&popup).state, *popup.state());
+
+        // Other colors are drawn at once, with what was still to be drawn.
+        turn(&popup);
+        popup.service(&renderer).unwrap();
+        let (options, format) = (popup.layout.options, popup.format.clone());
+        popup
+            .update(
+                &renderer,
+                today,
+                CalendarColors::LIGHT.into(),
+                options,
+                &format,
+            )
+            .unwrap();
+        assert_eq!(on_screen(&popup).state, *popup.state());
+        assert_eq!(on_screen(&popup).colors, CalendarColors::LIGHT);
+
+        // Closing does not wait for a frame.
+        turn(&popup);
+        post(&popup, WM_CLOSE, 0, 0);
+        popup.run_until_closed(&renderer).unwrap();
+        assert!(!popup.is_open());
     }
 
     /// Every part of the strip holds its month's name, in the sizes a strip can
