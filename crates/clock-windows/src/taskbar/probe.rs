@@ -76,7 +76,10 @@ unsafe extern "system" fn taskbars(hwnd: HWND, param: LPARAM) -> BOOL {
 }
 
 /// Cheap top-level window inventory; no child enumeration or UI Automation.
-pub(crate) fn taskbar_handles() -> windows_core::Result<Vec<HWND>> {
+/// Only the taskbars that the process `shell` owns: another program can have a window
+/// of the same class. The app and its helper both count with this function, because
+/// the app starts discovery again for as long as the two differ.
+pub(crate) fn taskbar_handles(shell: Option<u32>) -> windows_core::Result<Vec<HWND>> {
     let mut handles = Vec::<HWND>::new();
     // SAFETY: synchronous callback/vector ownership; class strings are static.
     // Direct lookup supplements EnumWindows, which can omit modern shell roots
@@ -102,6 +105,12 @@ pub(crate) fn taskbar_handles() -> windows_core::Result<Vec<HWND>> {
             }
         }
     }
+    handles.retain(|hwnd| {
+        let mut pid = 0;
+        // SAFETY: read-only query on a potentially stale window.
+        unsafe { GetWindowThreadProcessId(*hwnd, Some(&mut pid)) };
+        shell == Some(pid)
+    });
     // HWNDs are internal only; ordinal IDs remain generation-scoped. Changes
     // in unrelated window z-order must not invalidate an otherwise stable set.
     handles.sort_by_key(|hwnd| *hwnd as usize);
@@ -236,7 +245,7 @@ pub fn collect_with(
     with_uia: bool,
     uia_starting: &mut dyn FnMut(),
 ) -> windows_core::Result<Vec<TaskbarObservation>> {
-    let handles = taskbar_handles()?;
+    let handles = taskbar_handles(current_shell().map(|s| s.0))?;
     let initial: Vec<_> = handles
         .iter()
         .map(|hwnd| native_epoch(*hwnd))
@@ -321,7 +330,7 @@ pub fn collect_with(
         observation.native_inventory_incomplete = observation.native_children.len() >= 2048
             || observation.native_children.iter().any(|c| !c.measured);
     }
-    let final_handles = taskbar_handles()?;
+    let final_handles = taskbar_handles(current_shell().map(|s| s.0))?;
     let final_state: Vec<_> = final_handles
         .iter()
         .map(|hwnd| native_epoch(*hwnd))
@@ -333,4 +342,62 @@ pub fn collect_with(
         ));
     }
     Ok(observations)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This test process plays the other program: its window has a taskbar's class,
+    /// but the shell does not own it.
+    #[test]
+    fn a_taskbar_of_another_program_is_not_the_shells() {
+        unsafe extern "system" fn procedure(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            // SAFETY: forwards the call's own arguments.
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        let name = w!("Shell_SecondaryTrayWnd");
+        // SAFETY: the class and the hidden window live in this process and are
+        // removed below, on the same thread.
+        let window = unsafe {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: GetModuleHandleW(None),
+                lpszClassName: name,
+                ..Default::default()
+            });
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW as u32,
+                name,
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                48,
+                None,
+                None,
+                Some(GetModuleHandleW(None)),
+                None,
+            )
+        };
+        assert!(!window.is_invalid());
+        let ours = taskbar_handles(Some(std::process::id()));
+        let shells = taskbar_handles(current_shell().map(|s| s.0));
+        let without_shell = taskbar_handles(None);
+        let reported = collect_with(ShellGeneration(1), false, &mut || {});
+        // SAFETY: created above on this thread.
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        assert_eq!(ours.unwrap(), [window]);
+        assert!(!shells.unwrap().contains(&window));
+        assert!(without_shell.unwrap().is_empty());
+        let reported = reported.unwrap();
+        assert!(reported.iter().all(|o| o.hwnd != window as usize));
+    }
 }
