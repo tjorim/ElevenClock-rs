@@ -278,6 +278,8 @@ own, so that people see one window for one program (`container::Container`):
     again brings back what a click did before.
   * The program opens the guide with `WM_SHOW_GUIDE`, and hears whether it was finished
     (`Container::guide_ended`). **General** has a button to open it again.
+* The program hears when the window has closed (`Container::settings_closed`), so that it can let go
+  of what only its pages need. Only the clock knows this: the window is not the program's own.
 * The title and Exit carry the program's name, and **Start with Windows** uses its `Run` value.
 * Update checks, template links and the banners are left out, because they are about
   ElevenClock-rs as a program. So is Pause in the clock's menu: the program has a switch.

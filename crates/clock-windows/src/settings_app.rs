@@ -97,6 +97,15 @@ struct Side {
 }
 
 impl Side {
+    /// Tell the program that contains the clock. A failure in it must not end the clock.
+    fn tell_closed(&mut self) {
+        if let Some(container) = &mut self.container
+            && catch_unwind(AssertUnwindSafe(|| container.settings_closed())).is_err()
+        {
+            logging::log("The program failed after Settings closed");
+        }
+    }
+
     /// Who may check for updates now. Asked after every message, so inside another
     /// program, where neither fact changes the answer, only the report reads them.
     fn read_access(&mut self) -> UpdateAccess {
@@ -430,6 +439,7 @@ impl<S: PreferencesStore> Settings<S> {
                         Err((error, controller)) => {
                             logging::log(&format!("Settings could not be opened: {error}"));
                             runtime.platform_mut().notify_settings_failed();
+                            self.side.tell_closed();
                             Place::Closed(controller)
                         }
                     },
@@ -568,6 +578,7 @@ impl<S: PreferencesStore> Settings<S> {
         }
         self.side.library = None;
         self.shown = None;
+        self.side.tell_closed();
     }
 
     /// Call after the runtime has handled the pending work: the open window
@@ -811,8 +822,20 @@ impl<S: PreferencesStore> Settings<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{preferences_store::MemoryPreferencesStore, runtime};
+    use clock_core::Monitors;
+    use std::{cell::RefCell, rc::Rc};
 
-    struct Desk;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Asked {
+        Pages,
+        Closed,
+    }
+    #[derive(Default)]
+    struct Desk {
+        asked: Rc<RefCell<Vec<Asked>>>,
+        fails: bool,
+    }
     impl Container for Desk {
         fn name(&self) -> String {
             "Desk".into()
@@ -827,12 +850,58 @@ mod tests {
             "Desk".into()
         }
         fn pages(&mut self) -> Vec<ContainerPage> {
+            self.asked.borrow_mut().push(Asked::Pages);
+            assert!(!self.fails, "for the test");
             Vec::new()
         }
         fn clock_switch(&mut self) -> Option<Row> {
             None
         }
         fn changed(&mut self, _change: crate::container::Change) {}
+        fn settings_closed(&mut self) {
+            self.asked.borrow_mut().push(Asked::Closed);
+            assert!(!self.fails, "for the test");
+        }
+    }
+
+    /// With real windows, however one goes away.
+    #[test]
+    fn the_program_hears_once_that_each_window_has_closed() {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let settings = |fails| {
+            let session = PreferenceSession::open(MemoryPreferencesStore::default());
+            let asked = asked.clone();
+            Settings::new(session, Some(Box::new(Desk { asked, fails })))
+        };
+        // In turn, without how often the pages were asked for.
+        let heard = || {
+            let mut asked = asked.take();
+            asked.dedup_by(|a, b| (*a, *b) == (Asked::Pages, Asked::Pages));
+            asked
+        };
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+
+        let mut works = settings(false);
+        works.shutdown();
+        assert_eq!(heard(), []);
+        works.show_or_focus(&mut runtime);
+        works.service(&mut runtime);
+        works.refresh(&mut runtime);
+        assert!(works.is_open());
+        assert_eq!(heard(), [Asked::Pages]);
+        works.open_instead(&mut runtime, Page::Support);
+        assert!(works.is_open());
+        assert_eq!(heard(), [Asked::Closed, Asked::Pages]);
+        works.shutdown();
+        works.refresh(&mut runtime);
+        works.shutdown();
+        assert_eq!(heard(), [Asked::Closed]);
+
+        // A program that fails takes nothing else down with it.
+        let mut fails = settings(true);
+        fails.show_or_focus(&mut runtime);
+        assert!(!fails.is_open());
+        assert_eq!(heard(), [Asked::Pages, Asked::Closed]);
     }
 
     #[test]
@@ -849,7 +918,7 @@ mod tests {
         assert_eq!(alone.read_access(), UpdateAccess::new(real.0, real.1));
         assert_eq!((alone.managed, alone.update_policy), real);
 
-        let mut inside = side(Some(Box::new(Desk)));
+        let mut inside = side(Some(Box::new(Desk::default())));
         assert_eq!(inside.read_access(), UpdateAccess::Contained);
         assert_eq!((inside.managed, inside.update_policy), (!real.0, !real.1));
         // The report has them all the same.
