@@ -85,7 +85,7 @@ pub const TOPICS: [Topic; 18] = [
             ("{week} {dayofyear}", "The number of the week and of the day in the year."),
             ("{days:12/25}", "Days until that date, month first. With a year, such as {days:2026/12/25}, it can also be in the past."),
             ("{cpu} {mem} {battery}", "How busy the processor is, how full the memory is, and the battery."),
-            ("{ip}", "The IPv4 address of this computer on the local network."),
+            ("{ip}", "The IPv4 address of this computer on the local network, or - without a network."),
             ("{disk} {disk:D}", "Free space on the system drive, or on the drive named by the letter."),
             ("{host} {user}", "The name of this computer and of your account."),
             ("Only the text", "Leaves out the background and the stripe. To move the bar, press its hotkey first."),

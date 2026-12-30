@@ -12,14 +12,15 @@ use crate::engine::{on_network, Action};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 thread_local! {
-    /// Last IPv4 address that could be read. Empty until the first look.
+    /// The IPv4 address at the last look. Empty without a network, and until the first look.
     static IP: RefCell<String> = RefCell::new(String::new());
 }
 
 /// Look up the local IPv4 address again. Call this off the paint path: connecting can wait for a driver.
 pub fn refresh_ip() {
-    if let Some(ip) = idle::local_ip() { IP.with(|slot| *slot.borrow_mut() = ip) }
+    remember_ip(idle::local_ip());
 }
+fn remember_ip(ip: Option<String>) { IP.set(ip.unwrap_or_default()) }
 
 fn cached_ip() -> String {
     IP.with(|slot| {
@@ -258,4 +259,18 @@ pub fn start_menu(text: &str) -> Vec<(String, String)> {
     }
     out.sort_by_key(|x| x.0.to_lowercase());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_address_goes_away_with_the_network() {
+        assert_eq!(cached_ip(), "-");
+        remember_ip(Some("192.168.1.4".into()));
+        assert_eq!(cached_ip(), "192.168.1.4");
+        remember_ip(None);
+        assert_eq!(cached_ip(), "-");
+    }
 }
