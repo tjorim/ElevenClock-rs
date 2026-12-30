@@ -213,6 +213,7 @@ pub fn help() -> Place {
 /// The words that Find a word is listing, for Export these N words.
 pub fn listed_words() -> Vec<Word> {
     with(|s| {
+        s.need_words();
         s.words.matching(&s.find).iter().take(MOST).map(|i| s.words[*i].clone()).collect()
     })
 }
@@ -245,6 +246,7 @@ pub fn clear_history() {
 /// Remove the word on the Words page.
 pub fn delete() {
     with(|s| {
+        s.need_words();
         let result = match s.draft.old() {
             Some(old) => files::change_word(Some(old), None),
             None => return,
@@ -266,6 +268,21 @@ pub fn delete() {
 }
 
 impl State {
+    /// Let go of what `refresh` can read again, which is much with many words. What was typed stays: it may not be saved.
+    fn closed(&mut self) {
+        (self.words, self.fonts) = Default::default();
+        (self.stamp, self.read) = (None, None);
+    }
+
+    /// A question from the window can still be waiting for its answer when the words are gone.
+    fn need_words(&mut self) {
+        if self.words.is_empty()
+            && let Ok(words) = files::read_words()
+        {
+            self.words = Library::new(words);
+        }
+    }
+
     fn all_words(&mut self) -> Place {
         self.flush();
         self.open = false;
@@ -1041,6 +1058,10 @@ impl<F: Fn(Ask)> Container for Pages<F> {
         }
     }
 
+    fn settings_closed(&mut self) {
+        with(State::closed);
+    }
+
     fn changed(&mut self, change: Change) {
         if let Some(ask) = with(|s| s.changed(change)) {
             (self.ask)(ask);
@@ -1154,6 +1175,14 @@ mod tests {
             Row::Text { text, message, .. } => (text, message),
             other => panic!("{other:?}"),
         }
+    }
+    /// Do this with `s` as the state that the threads share.
+    fn shared_state<R>(s: State, f: impl FnOnce() -> R) -> (State, R) {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        *STATE.lock().unwrap() = Some(s);
+        let r = f();
+        (STATE.lock().unwrap().take().unwrap(), r)
     }
     const TWO: &str = "[np]\nFilename=notepad.exe\n[calc]\nFilename=calc.exe";
 
@@ -1409,9 +1438,7 @@ mod tests {
                     }
                 }
                 11 => {
-                    *STATE.lock().unwrap() = Some(s);
-                    delete();
-                    s = STATE.lock().unwrap().take().unwrap();
+                    s = shared_state(s, delete).0;
                 }
                 // The file is changed elsewhere: one word more, or all others.
                 12 => files::change_word(None, Some(word)).unwrap(),
@@ -1434,6 +1461,81 @@ mod tests {
             narrowed += usize::from((1..s.words.len()).contains(&s.words.matching(&s.find).len()));
         }
         assert!(shared > 500 && narrowed > 500, "{shared} {narrowed}");
+    }
+
+    #[test]
+    fn a_word_that_could_not_be_saved_outlives_the_window() {
+        files::STAMP.set(Some(SystemTime::UNIX_EPOCH));
+        let mut s = state("", TWO);
+        for new in [false, true] {
+            s.changed(Change::Press { id: if new { NEW } else { ITEM } });
+            typed(&mut s, NAME, "mine");
+            typed(&mut s, TARGET, if new { "new.exe" } else { "changed.exe" });
+            BROKEN.set(true);
+            assert!(!s.flush());
+            s.closed();
+            assert!(s.words.is_empty() && s.fonts.is_empty());
+            // Also when nobody opens the window again.
+            assert!(!s.flush());
+            s.refresh();
+            assert_eq!((field(&s, NAME).0.as_str(), s.new, s.trouble.is_empty()), ("mine", new, false));
+            s.closed();
+            BROKEN.set(false);
+            assert!(s.flush());
+        }
+        let all = FILE.with_borrow(|w| w.iter().map(|w| format!("{}={}", w.name, w.target)).collect::<Vec<_>>());
+        assert_eq!(all, ["mine=changed.exe", "calc=calc.exe", "mine=new.exe"]);
+    }
+
+    #[test]
+    fn closing_the_window_changes_nothing_that_shows_or_is_saved() {
+        const TEXTS: [&str; 6] = ["", "a", "B,a", "b", "same", "zz"];
+        let run = |seed: u64, closing: bool| {
+            files::STAMP.set(Some(SystemTime::UNIX_EPOCH));
+            let mut s = state("", TWO);
+            let mut random = seed * 2 + 1;
+            let mut any = move |n: usize| {
+                random = random.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+                (random >> 40) as usize % n
+            };
+            let mut seen = Vec::new();
+            for _ in 0..60 {
+                let text = TEXTS[any(TEXTS.len())].to_owned();
+                let op = any(10);
+                // Someone clicks what they see, so the window has read the words. It can be gone before the answer.
+                if (4..8).contains(&op) {
+                    again(&mut s);
+                }
+                if any(3) == 0 && closing && op != 4 {
+                    s.closed();
+                }
+                match op {
+                    0 => drop(s.changed(Change::Text { id: FIND, text })),
+                    1..=3 => drop(s.changed(Change::Text { id: [NAME, TARGET, NOTE][any(3)], text })),
+                    4 => drop(s.changed(Change::Press { id: ITEM + any(4) as u16 })),
+                    5 => drop(s.changed(Change::Press { id: [NEW, CLONE, ALL][any(3)] })),
+                    6 => s = shared_state(s, delete).0,
+                    7 => {
+                        let (back, words) = shared_state(s, listed_words);
+                        s = back;
+                        seen.push(format!("{words:?}"));
+                    }
+                    8 => files::change_word(None, Some(Word { name: text, target: "x".into(), ..Word::default() })).unwrap_or_default(),
+                    _ => {
+                        BROKEN.set(any(2) == 0);
+                        s.flush();
+                    }
+                }
+                if any(2) == 0 {
+                    again(&mut s);
+                    seen.push(format!("{:?} {:?}", s.pages(), FILE.with_borrow(Vec::clone)));
+                }
+            }
+            seen
+        };
+        for seed in 0..100 {
+            assert_eq!(run(seed, true), run(seed, false), "{seed}");
+        }
     }
 
     #[test]
