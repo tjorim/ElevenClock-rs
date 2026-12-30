@@ -42,7 +42,7 @@ pub struct Place { pub x: i32, pub y: i32, pub width: i32 }
 pub struct Frame { pub x: i32, pub y: i32, pub width: i32, pub height: i32, pub maximized: bool }
 
 #[derive(Serialize, Deserialize)]
-struct WordFile { version: u32, words: Vec<Word> }
+struct WordFile<W> { version: u32, words: W }
 
 /// Only the number, which is looked at before the rest.
 #[derive(Deserialize)]
@@ -87,10 +87,11 @@ impl Store {
 
     /// The words, or the first ones if there is no file yet.
     pub fn words(&self) -> io::Result<Vec<Word>> {
-        Ok(load::<WordFile>(&self.words_file())?.map_or_else(
-            || words::parse(words::STARTER),
-            |f| f.words.into_iter().map(|mut w| { w.apply_run_as(); w }).collect(),
-        ))
+        let Some(WordFile::<Vec<Word>> { mut words, .. }) = load(&self.words_file())? else { return Ok(words::parse(words::STARTER)) };
+        words.iter_mut().for_each(Word::apply_run_as);
+        // The bar keeps them, and reading leaves room for up to twice as many.
+        words.shrink_to_fit();
+        Ok(words)
     }
     /// When the words were last written. None if they never were.
     pub fn words_stamp(&self) -> Option<SystemTime> { fs::metadata(self.words_file()).and_then(|m| m.modified()).ok() }
@@ -100,14 +101,15 @@ impl Store {
         locked(|| {
             let old = self.words()?;
             let pack = (keep && self.words_file().exists()).then(|| words::serialize(&old));
-            let new = f(old)?;
+            let mut new = f(old)?;
+            new.shrink_to_fit();
             if let Some(pack) = pack { self.save(&self.file("words-backup.qrs"), &pack)? }
             self.save_words(&new)?;
             Ok(new)
         })
     }
     fn save_words(&self, list: &[Word]) -> io::Result<()> {
-        self.save(&self.words_file(), &json(&WordFile { version: VERSION, words: list.to_vec() })?)
+        self.save(&self.words_file(), &json(&WordFile { version: VERSION, words: list })?)
     }
 
     pub fn usual_notes_file(&self) -> PathBuf { self.file("notes.txt") }
@@ -384,6 +386,18 @@ mod tests {
         assert_eq!(s.notes().unwrap(), "");
         s.save_notes("hi").unwrap();
         assert_eq!(s.notes().unwrap(), "hi");
+    }
+
+    #[test]
+    fn a_list_of_words_takes_no_more_room_than_it_needs() {
+        let t = Temp::new("room");
+        let s = t.store();
+        let some = |n: usize| (0..n).map(|i| Word { name: format!("w{i}"), target: "x".into(), ..Default::default() }).collect::<Vec<_>>();
+        s.change_words(true, |_| Ok(some(100))).unwrap();
+        let list = s.words().unwrap();
+        assert_eq!((list.capacity(), &list), (100, &some(100)));
+        let list = s.change_words(true, |l| Ok(words::change(l, None, some(101).pop()).unwrap())).unwrap();
+        assert_eq!((list.capacity(), list), (101, some(101)));
     }
 
     #[test]

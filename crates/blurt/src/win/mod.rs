@@ -7,7 +7,7 @@ mod sound;
 mod util;
 
 use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, same_text, write, HistorySaver, Place, Store, Take}, words::{self, Word}};
-use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, rc::Rc, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use util::*;
 /// Put this text on the clipboard. False if the clipboard is busy.
 pub use util::set_clipboard;
@@ -41,7 +41,8 @@ struct Opening {
 struct App {
     mail: VecDeque<Mail>,
     cfg: Config,
-    words: Vec<Word>,
+    /// Shared, so that a command need not copy them all. A change puts a new list here.
+    words: Rc<Vec<Word>>,
     history: History,
     /// What is still to be done, and the line in the history that asked for it.
     queue: crate::queue::Queue<(Action, Option<String>)>,
@@ -91,7 +92,7 @@ const NAME: &str = "SlickClock";
 /// Leave this to the rest of SlickClock.
 fn leave(what: Open) { WITHIN.with_borrow(|w| if let Some(w) = w { (w.open)(what) }) }
 fn looks() -> Looks { WITHIN.with_borrow(|w| w.as_ref().map_or(Looks::NONE, |w| (w.looks)())) }
-fn words() -> Vec<Word> { app(|a| a.words.clone()) }
+fn words() -> Rc<Vec<Word>> { app(|a| a.words.clone()) }
 
 static HISTORY: HistorySaver = HistorySaver::new();
 /// How long a program may wait for the history. Most disks need less, and then the line is safe before it starts.
@@ -417,7 +418,7 @@ fn our_windows() -> Vec<HWND> {
 fn load() -> std::io::Result<Option<Place>> {
     let store = store();
     let (settings, words, history) = (store.settings()?, store.words()?, History::load(&store.history()?));
-    app(|a| { a.cfg = settings.options; a.words = words; a.history = history });
+    app(|a| { a.cfg = settings.options; a.words = words.into(); a.history = history });
     Ok(settings.place)
 }
 
@@ -739,7 +740,8 @@ fn dismiss() {
 
 // ---- doing things ----
 
-/// Lend the engine a copy of what it needs, so it may read the clipboard freely.
+/// Lend the engine what it needs, so it may read the clipboard freely. The words stay as they are now, even if they
+/// change meanwhile.
 fn engine<R>(f: impl FnOnce(&Engine) -> R) -> R {
     let (words, ext) = app(|a| (a.words.clone(), a.cfg.web_extensions.clone()));
     f(&Engine { words: &words, web_extensions: &ext, host: &exec::Real })
@@ -1066,7 +1068,7 @@ fn import(owner: HWND) {
     match done {
         Err(e) => complain(owner, &format!("Your words could not be saved.\n{e}")),
         Ok(list) => {
-            app(|a| a.words = list);
+            app(|a| a.words = list.into());
             flash(&format!("Import: {}", parts.iter().filter(|p| p.0 > 0).map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(", ")));
         }
     }
@@ -1313,7 +1315,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         // Why a command failed matters more.
         UNSAVED => if app(|a| a.flash.is_none()) { unsaved() },
         RELOAD if w == 1 => match store().words() {
-            Ok(list) => app(|a| a.words = list),
+            Ok(list) => app(|a| a.words = list.into()),
             Err(e) => flash(&format!("Could not read the words: {e}")),
         },
         RELOAD => reload(),
@@ -1675,6 +1677,22 @@ mod tests {
         assert!(!runs_by_itself(&word("_startup")));
         assert!(runs_by_itself(&word("_displaychange")));
         assert!(!runs_by_itself(&word("np")));
+    }
+
+    #[test]
+    fn a_command_keeps_the_words_it_started_with() {
+        let list = |target: &str| Rc::new(vec![Word { name: "a".into(), target: target.into(), ..Default::default() }]);
+        let opens = |e: &Engine, target: &str| matches!(&e.run("a", RunAs::Normal)[0].action, Action::Open { target: t, .. } if t == target);
+        app(|a| a.words = list("old"));
+        engine(|e| {
+            // Not a copy.
+            assert_eq!(e.words.as_ptr(), words().as_ptr());
+            app(|a| a.words = list("new"));
+            assert!(opens(e, "old") && engine(|e| opens(e, "new")));
+        });
+        // Nobody else holds on to them.
+        assert!(app(|a| Rc::get_mut(&mut a.words).is_some()));
+        app(|a| a.words = Rc::default());
     }
 
     #[test]
