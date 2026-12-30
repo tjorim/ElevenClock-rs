@@ -183,9 +183,10 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
         }
         HOST.set(host);
         time_chime(chime, ahead);
-        tray(true);
         MODEL.set(Model::new(switches));
         act(MODEL.with_borrow_mut(Model::launch));
+        // After the features: this waits for Explorer, for seconds when it is busy, as at sign-in.
+        tray(true);
         if !line.is_empty() {
             open(line);
         } else if !welcomed && !quiet {
