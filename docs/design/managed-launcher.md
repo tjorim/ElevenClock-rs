@@ -46,6 +46,9 @@ own folder.
 - **Keep the launcher in `SHA256SUMS.txt`.** The app waits for the refresh of the launcher,
   so without its line every sign-in reads the whole launcher from the share first. A list
   without that line must keep working: older ZIPs have none.
+- A central launcher that does not match its line never replaces a local one. A first copy
+  still gets the running launcher: without one beside it, the app is not in managed mode
+  and never looks at the share again.
 
 ## Sharing the folder with the installer
 

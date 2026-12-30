@@ -147,6 +147,21 @@ try {
     $results.startup = 'passed: the Run value targets the local launcher with --startup'
     Exit-App $app
 
+    # A launcher replaced on the share without its line: not installed, and the log says so.
+    $launcherBytes = [IO.File]::ReadAllBytes($sourceLauncher)
+    $oldHash = Hash $localLauncher
+    $launcherLog = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs/logs/launcher.log'
+    $stale = 'launcher on the share does not match its checksum list'
+    Assert (!(Select-String -LiteralPath $launcherLog -SimpleMatch $stale -Quiet)) 'The shipped launcher was reported as not matching its list'
+    [IO.File]::WriteAllBytes($sourceLauncher, $launcherBytes + [byte[]](0))
+    try {
+        Invoke-Launcher $localLauncher
+        Exit-App (Wait-App)
+        Assert ((Hash $localLauncher) -eq $oldHash) 'A launcher that does not match its line was installed'
+        Assert ([bool](Select-String -LiteralPath $launcherLog -SimpleMatch $stale -Quiet)) 'The stale launcher line was not logged'
+    } finally { [IO.File]::WriteAllBytes($sourceLauncher, $launcherBytes) }
+    $results.staleLauncherLine = 'passed: not installed, and logged'
+
     # 4. A changed central copy is picked up by the next launch.
     $oldHash = Hash $localApp
     $stream = [IO.File]::Open($sourceApp, 'Append')

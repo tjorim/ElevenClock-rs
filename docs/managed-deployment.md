@@ -82,7 +82,11 @@ Extract the ZIP's files to a folder on the share, for example:
   differs, the launcher reads the executable and copies it. Replace the list together with
   the app and the launcher: a stale list stops the update, and users keep their current
   copy. Extracting the whole ZIP always gives a matching set. If you change a file
-  yourself, for example to sign it, update or remove its line.
+  yourself, for example to sign it, update or remove its line. If the launcher does not
+  match its line, `launcher.log` says "launcher on the share does not match its checksum
+  list". When the local launcher does match the line, only the size of the central one is
+  compared, so a replacement of exactly the same size goes unnoticed. A PC without a local
+  launcher gets the one the user started, whatever the list says.
 - **The launcher checks the app before copying it:** it must be an x64 program whose
   version information names ElevenClock-rs. Anything else is refused.
 - **These checks are not a security boundary.** `SHA256SUMS.txt` sits on the same share as
