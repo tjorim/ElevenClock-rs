@@ -12,8 +12,9 @@ thread_local! {
     static UNDO: Cell<HWND> = const { Cell::new(null_mut()) };
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
-    static OPENED_AS: RefCell<String> = const { RefCell::new(String::new()) };
-    /// What is in the file, as far as we know, and its stamp then.
+    /// What "Undo changes" puts back.
+    static OPENED_AS: RefCell<Arc<str>> = RefCell::new("".into());
+    /// What is in the file, as far as we know, and its stamp then. Both texts are only there while the window is open.
     static SAVED: RefCell<Arc<str>> = RefCell::new("".into());
     static STAMP: Cell<Stamp> = const { Cell::new(None) };
     /// The notes may differ from `SAVED`.
@@ -72,10 +73,9 @@ pub fn show() {
         BAR_SHOWS.set(true);
         dress();
         fit();
-        let content = lines(&content);
+        let content: Arc<str> = lines(&content).into();
         set_text(pad, &content);
-        OPENED_AS.set(content.clone());
-        SAVED.set(content.into());
+        keep(content.clone(), content);
         STAMP.set(stamp);
         CHANGED.set(true);
         FAILED.set(false);
@@ -323,14 +323,20 @@ fn settle(wait: bool) {
         Err(_) => { CHANGED.set(true); title(false) }
     }
 }
+/// Set `OPENED_AS` and `SAVED`. They can be large, so equal texts are kept only once.
+fn keep(opened: Arc<str>, saved: Arc<str>) {
+    OPENED_AS.set(if opened == saved { saved.clone() } else { opened });
+    SAVED.set(saved);
+}
 /// The text was saved or not. More may have been typed since.
 fn take(done: Done) -> bool {
+    let mut opened = OPENED_AS.with_borrow(Arc::clone);
     if let Some((theirs, new)) = done.elsewhere {
         let now = text(PAD.get());
         change_to(&now, &merge(&done.ours, &now, &new));
-        OPENED_AS.set(theirs);
+        opened = theirs.into();
     }
-    SAVED.set(done.saved);
+    keep(opened, done.saved);
     STAMP.set(done.stamp);
     if !done.ok { CHANGED.set(true) }
     title(done.ok);
@@ -365,8 +371,8 @@ pub fn reread() {
             // What could not be saved is in no file, so it comes along.
             let unsaved = SAVED.with_borrow(|s| **s != *ours);
             change_to(&ours, &if unsaved { merge("", &ours, &t) } else { t.clone() });
-            OPENED_AS.set(t.clone());
-            SAVED.set(t.into());
+            let t: Arc<str> = t.into();
+            keep(t.clone(), t);
             STAMP.set(stamp);
         }
         Err(e) => complain(WIN.get(), &format!("Could not read your notes.\n{e}")),
@@ -489,7 +495,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_COMMAND if w & 0xFFFF == PAD_ID && (w >> 16) as u32 == EN_CHANGE => { CHANGED.set(true); scroll_bar() }
         WM_COMMAND if w & 0xFFFF == UNDO_ID && (w >> 16) as u32 == BN_CLICKED => {
             if confirm(h, "Put the notes back as they were when you opened them?") {
-                set_text(PAD.get(), &OPENED_AS.with_borrow(String::clone));
+                set_text(PAD.get(), &OPENED_AS.with_borrow(Arc::clone));
                 scroll_bar();
             }
             SetFocus(PAD.get());
@@ -512,6 +518,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             keep_place(h);
             RevokeDragDrop(h);
             for w in [&WIN, &PAD, &FIND, &UNDO] { w.set(null_mut()) }
+            // Only now: while there is a window, a save would think that the file was empty.
+            for text in [&OPENED_AS, &SAVED] { text.take(); }
             OVER.set(false);
         }
         _ => return DefWindowProcW(h, m, w, l),
@@ -527,6 +535,18 @@ mod tests {
     /// A save as the timer does it, and what someone does before it is done.
     fn during(f: impl FnOnce()) { tick(); assert!(JOB.with_borrow(Option::is_some)); f(); settle(true); }
     fn in_file() -> String { super::super::store().notes().unwrap() }
+    fn kept() -> [Arc<str>; 2] { [&OPENED_AS, &SAVED].map(|t| t.with_borrow(Arc::clone)) }
+    fn kept_once() -> bool { let [opened, saved] = kept(); Arc::ptr_eq(&opened, &saved) }
+    /// Everything that uses the file, right after the window forgot its texts but while Windows still has it.
+    unsafe extern "system" fn too_late(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        let done = DefSubclassProc(h, m, w, l);
+        if m == WM_DESTROY {
+            for m in [WM_TIMER, DONE, WM_CLOSE] { send(h, m, 1, 0); }
+            save();
+            reread();
+        }
+        done
+    }
 
     /// In a real window, because it depends on what Windows tells us about changes.
     #[test]
@@ -538,11 +558,13 @@ mod tests {
         store.save_notes("one\r\ntwo\r\n").unwrap();
         show();
         let shown = || text(PAD.get());
+        assert!(kept_once());
         during(|| typed("first "));
         // Typed too late for that save, with a change elsewhere.
         assert!(!in_file().contains("first"));
         during(|| typed("second "));
         assert_eq!(in_file(), "one\r\ntwo\r\nfirst ");
+        assert_eq!(kept().map(|t| t.to_string()), ["one\r\ntwo\r\n", "one\r\ntwo\r\nfirst "]);
         store.save_notes("zero\r\none\r\ntwo\r\nfirst ").unwrap();
         during(|| typed("third "));
         assert_eq!(shown(), "zero\r\none\r\ntwo\r\nfirst second third ");
@@ -579,10 +601,13 @@ mod tests {
         std::fs::create_dir(&block).unwrap();
         typed("kept");
         for _ in 0..2 { during(|| {}); assert!(CHANGED.get() && text(WIN.get()).contains("NOT SAVED")); }
-        assert!(!shut() && !WIN.get().is_null());
+        let before = in_file();
+        assert!(!shut() && !WIN.get().is_null() && *kept()[1] == *before);
         std::fs::remove_dir(&block).unwrap();
+        // The window still knows what was in the file, so a change elsewhere does not bring every line twice.
+        store.save_notes(&format!("elsewhere\r\n{before}")).unwrap();
         during(|| {});
-        assert!(text(WIN.get()) == "Notes" && in_file().ends_with("abkept"));
+        assert!(text(WIN.get()) == "Notes" && in_file() == format!("elsewhere\r\n{before}kept") && shown() == in_file());
 
         // The old file is left alone once the notes have moved.
         tick();
@@ -595,10 +620,33 @@ mod tests {
         during(|| {});
         let old = std::fs::read_to_string(store.usual_notes_file()).unwrap();
         assert!(old.ends_with("abkept moved") && in_file() == old + " on");
-        // Closed for good while a save is going on.
+        // Undone, or changed elsewhere with nothing typed: one text again.
+        assert!(!kept_once());
+        set_text(PAD.get(), &kept()[0]);
+        during(|| {});
+        assert!(kept_once() && in_file() == *kept()[0]);
+        store.save_notes("theirs\r\n").unwrap();
+        during(|| {});
+        assert!(kept_once() && shown() == "theirs\r\n");
+        // Closed for good while a save is going on. The texts are gone, and nothing writes that to the file.
+        send(PAD.get(), EM_SETSEL, 8, 8);
+        typed("last");
         tick();
-        unsafe { DestroyWindow(WIN.get()); }
+        unsafe {
+            SetWindowSubclass(WIN.get(), Some(too_late), 1, 0);
+            DestroyWindow(WIN.get());
+        }
         assert!(JOB.with_borrow(Option::is_none) && WIN.get().is_null());
+        assert_eq!(kept().map(|t| t.len()), [0, 0]);
+        assert_eq!(in_file(), "theirs\r\nlast");
+        // Open again at once, with a change elsewhere.
+        show();
+        assert!(kept_once() && shown() == in_file());
+        store.save_notes("zero\r\ntheirs\r\nlast").unwrap();
+        during(|| typed(" one"));
+        during(|| {});
+        assert_eq!((in_file(), shown()), ("zero\r\ntheirs\r\nlast one".into(), "zero\r\ntheirs\r\nlast one".into()));
+        assert!(shut() && kept().iter().all(|t| t.is_empty()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
