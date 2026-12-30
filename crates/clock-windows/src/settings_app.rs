@@ -97,14 +97,19 @@ struct Side {
 }
 
 impl Side {
-    /// Read managed mode and the update policy now.
+    /// Who may check for updates now. Asked after every message, so inside another
+    /// program, where neither fact changes the answer, only the report reads them.
     fn read_access(&mut self) -> UpdateAccess {
-        self.managed = managed::detect();
-        self.update_policy = update_policy::disables_update_checks();
         if self.container.is_some() {
             return UpdateAccess::Contained;
         }
+        self.read_facts();
         UpdateAccess::new(self.managed, self.update_policy)
+    }
+    /// Read managed mode and the update policy now.
+    fn read_facts(&mut self) {
+        self.managed = managed::detect();
+        self.update_policy = update_policy::disables_update_checks();
     }
     /// The facts of the report, with the access as last read.
     fn environment(&mut self) -> Environment {
@@ -282,7 +287,7 @@ impl<P: Platform> Host for AppHost<'_, P> {
         current_executable().map(|exe| template_protocol::set_enabled(&exe, enabled).is_ok())
     }
     fn environment(&mut self) -> Environment {
-        self.side.read_access();
+        self.side.read_facts();
         self.side.environment()
     }
     fn diagnostics(&mut self) -> Diagnostics {
@@ -800,5 +805,57 @@ impl<S: PreferencesStore> Settings<S> {
             window.release_notes_opened(host, opened);
         });
         self.finish_call(runtime);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Desk;
+    impl Container for Desk {
+        fn name(&self) -> String {
+            "Desk".into()
+        }
+        fn version(&self) -> String {
+            "7.8.9".into()
+        }
+        fn problem_url(&self) -> String {
+            String::new()
+        }
+        fn startup_value(&self) -> String {
+            "Desk".into()
+        }
+        fn pages(&mut self) -> Vec<ContainerPage> {
+            Vec::new()
+        }
+        fn clock_switch(&mut self) -> Option<Row> {
+            None
+        }
+        fn changed(&mut self, _change: crate::container::Change) {}
+    }
+
+    #[test]
+    fn only_the_program_on_its_own_reads_the_facts_to_decide_about_checks() {
+        let real = (managed::detect(), update_policy::disables_update_checks());
+        // The opposite of what a read finds, so that a read shows.
+        let side = |container| Side {
+            container,
+            managed: !real.0,
+            update_policy: !real.1,
+            ..Side::default()
+        };
+        let mut alone = side(None);
+        assert_eq!(alone.read_access(), UpdateAccess::new(real.0, real.1));
+        assert_eq!((alone.managed, alone.update_policy), real);
+
+        let mut inside = side(Some(Box::new(Desk)));
+        assert_eq!(inside.read_access(), UpdateAccess::Contained);
+        assert_eq!((inside.managed, inside.update_policy), (!real.0, !real.1));
+        // The report has them all the same.
+        inside.read_facts();
+        let facts = inside.environment();
+        assert_eq!((facts.managed, facts.update_policy), real);
+        assert_eq!(facts.update_access(), UpdateAccess::Contained);
     }
 }
