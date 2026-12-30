@@ -75,6 +75,22 @@ fn offset(s: &str) -> Option<i32> {
     (h * 60 + m <= 14 * 60 && m < 60).then_some(sign * (h * 60 + m))
 }
 
+/// Stands for a text without keeping it: the length and a hash. The default is no text.
+pub type Mark = (usize, u64);
+/// The mark of a text up to its closing zero, if it has one.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn mark(s: &[u16]) -> Mark {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let s = &s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())];
+    if s.is_empty() { return Mark::default() }
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    (s.len(), h.finish())
+}
+/// Whether to flash for a new clipboard text. A busy clipboard counts as no text, and one we did not look at as another text.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn changed(before: Option<Mark>, now: Option<Mark>) -> bool { before != Some(now.unwrap_or_default()) }
+
 /// The IPv4 address this computer would use to reach the internet. Connecting a UDP socket does not send a packet.
 pub fn local_ip() -> Option<String> {
     let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -170,6 +186,27 @@ mod tests {
     #[test]
     fn days_and_dates_agree() {
         for day in -200_000..200_000 { let (y, m, d) = date(day); assert!(valid(y, m, d) && days(y, m, d) == day, "{day}") }
+    }
+    #[test]
+    fn clipboard_marks() {
+        let text: Vec<u16> = "The same text, längere und \u{1F600}".encode_utf16().collect();
+        for n in 0..=text.len() {
+            let t = &text[..n];
+            assert_eq!(mark(t).0, n);
+            assert_eq!(mark(t), mark(&[t, &[0]].concat()), "closed or not");
+            assert_eq!(mark(t), mark(&[t, &[0, 7, 0, 9]].concat()), "what follows the end");
+            for i in 0..n { let mut u = t.to_vec(); u[i] ^= 1; assert_ne!(mark(t), mark(&u), "{n} {i}") }
+        }
+        assert_eq!(mark(&[0, 65]), Mark::default());
+    }
+    #[test]
+    fn clipboard_flashes() {
+        let [none, a, b] = [&[][..], &[65], &[66]].map(|t| Some(mark(t)));
+        assert!(changed(a, b) && changed(none, a) && changed(a, none));
+        assert!(!changed(a, a) && !changed(none, none));
+        // Busy now, and not looked at before.
+        assert!(changed(a, None) && !changed(none, None));
+        assert!(changed(None, a) && changed(None, none) && changed(None, None));
     }
     #[test]
     fn iso_weeks() {

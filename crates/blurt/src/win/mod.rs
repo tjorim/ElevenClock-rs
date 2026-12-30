@@ -70,8 +70,8 @@ thread_local! {
     static HOOK_NOTES: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
     /// The key the hook took and that is still down, so that holding it does not repeat.
     static HELD: Cell<u32> = const { Cell::new(0) };
-    /// The clipboard text last seen, so that a format-only update does not flash.
-    static CLIP: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The mark of the clipboard text now, so that a format-only update does not flash. None if we did not look.
+    static CLIP: Cell<Option<idle::Mark>> = const { Cell::new(None) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
@@ -371,7 +371,6 @@ fn session() -> End {
         apply_config();
         drop::accept(bar, false);
         AddClipboardFormatListener(bar);
-        CLIP.with_borrow_mut(|c| *c = clipboard());
         SetTimer(bar, TICK, 1000, None);
         exec::refresh_ip();
         // A message shows it by itself.
@@ -587,12 +586,15 @@ fn our_clipboard() -> bool {
         pid == GetCurrentProcessId()
     }
 }
+/// Whether a clipboard change would flash: the bar is idle and showing.
+fn watching() -> bool { !ACTIVE.get() && unsafe { IsWindowVisible(BAR.get()) } != 0 }
 /// Flash when someone else changed the clipboard text, and the bar is idle and showing.
 fn clipboard_changed() {
-    let now = clipboard();
-    let before = CLIP.with_borrow_mut(|c| std::mem::replace(c, now.clone()));
-    if now == before || ACTIVE.get() || our_clipboard() { return }
-    if unsafe { IsWindowVisible(BAR.get()) } == 0 { return }
+    // Looking can make the other program produce all of the text, so do not if there is nothing to flash.
+    if !watching() { return CLIP.set(None) }
+    let now = clipboard_mark();
+    let before = CLIP.replace(now);
+    if !idle::changed(before, now) || our_clipboard() || !watching() { return }
     pulse();
 }
 
@@ -1262,6 +1264,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 if !ACTIVE.get() && app(|a| a.cfg.auto_hide && a.questions.is_empty()) { ShowWindow(h, SW_HIDE); }
             }
             if pulse_over { unpulse(); }
+            // Catch up on changes we did not look at, so that the next one is compared with the right text.
+            if CLIP.get().is_none() && watching() { CLIP.set(clipboard_mark()) }
             if app(|a| a.cfg.stay_on_top) { above_taskbar() }
             if !ACTIVE.get() { InvalidateRect(h, null(), 0); }
         }

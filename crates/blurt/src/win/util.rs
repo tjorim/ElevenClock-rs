@@ -131,21 +131,25 @@ pub fn now() -> crate::idle::Now {
     }
 }
 
-pub fn clipboard() -> String {
+pub fn clipboard() -> String { with_clipboard(unwide).unwrap_or_default() }
+/// A mark of the text, made without copying it. None if the clipboard is busy.
+pub fn clipboard_mark() -> Option<crate::idle::Mark> { with_clipboard(crate::idle::mark) }
+/// Lend the clipboard text, which may go on after a closing zero. The default if there is none, and None if it is busy.
+fn with_clipboard<R: Default>(f: impl FnOnce(&[u16]) -> R) -> Option<R> {
     const CF_UNICODETEXT: u32 = 13;
     unsafe {
-        let mut out = String::new();
-        if OpenClipboard(null_mut()) == 0 { return out }
+        if OpenClipboard(null_mut()) == 0 { return None }
+        let mut out = R::default();
         let h = GetClipboardData(CF_UNICODETEXT);
         if !h.is_null() {
             let p = GlobalLock(h) as *const u16;
             if !p.is_null() {
-                out = unwide(std::slice::from_raw_parts(p, GlobalSize(h) / 2));
+                out = f(std::slice::from_raw_parts(p, GlobalSize(h) / 2));
                 GlobalUnlock(h);
             }
         }
         CloseClipboard();
-        out
+        Some(out)
     }
 }
 /// Files that were copied, as in Explorer.
