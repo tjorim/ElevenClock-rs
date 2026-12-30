@@ -29,74 +29,85 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # Two parts beside each other: together they take twelve minutes.
+        part: [shell, windows]
+        machine:
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
           - runner: windows-11-arm
             target: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.machine.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.machine.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: desktop-${{ matrix.runner }}-${{ matrix.target }}
+          shared-key: desktop-${{ matrix.machine.runner }}-${{ matrix.machine.target }}
       # Share the probe build and desktop preparation for the evidence steps below. Build the
       # development example separately; experimental FFI is private to that target.
-      - run: cargo +stable build -p clock-app -p clock-windows --bins --example taskbar_probe --target ${{ matrix.target }} --locked
-      - run: cargo +stable build -p clock-app --example overlay_evidence --target ${{ matrix.target }} --locked
-      - run: cargo +stable build -p clock-app --example calendar_popup --target ${{ matrix.target }} --locked
+      - run: cargo +stable build -p clock-app -p clock-windows --bins --example taskbar_probe --target ${{ matrix.machine.target }} --locked
+      - if: matrix.part == 'windows'
+        run: cargo +stable build -p clock-app --example overlay_evidence --target ${{ matrix.machine.target }} --locked
+      - if: matrix.part == 'windows'
+        run: cargo +stable build -p clock-app --example calendar_popup --target ${{ matrix.machine.target }} --locked
       # Its terminal takes the focus from any desktop test below.
       - name: Keep the hosted image's WSL offer off the desktop
-        if: startsWith(matrix.runner, 'windows-11')
+        if: startsWith(matrix.machine.runner, 'windows-11')
         shell: pwsh
         run: ./scripts/block-wsl-prompt.ps1
       # Taskbar discovery evidence: prepares the hosted desktop, then
       # real shell discovery, screenshots, Explorer restart and helper lifetime.
-      - name: Actual shell discovery, screenshots, restart and helper lifetime
+      - name: Prepare the hosted desktop
+        if: matrix.part == 'windows'
         shell: pwsh
-        run: ./scripts/test-rust-taskbar.ps1 -RestartExplorer -PrepareHostedDesktop -ProbeTarget '${{ matrix.target }}' -Executable 'target/${{ matrix.target }}/debug/examples/taskbar_probe.exe'
+        run: ./scripts/test-rust-taskbar.ps1 -PrepareHostedDesktop -ProbeTarget '${{ matrix.machine.target }}' -Executable 'target/${{ matrix.machine.target }}/debug/examples/taskbar_probe.exe'
+      - name: Actual shell discovery, screenshots, restart and helper lifetime
+        if: matrix.part == 'shell'
+        shell: pwsh
+        run: ./scripts/test-rust-taskbar.ps1 -RestartExplorer -PrepareHostedDesktop -ProbeTarget '${{ matrix.machine.target }}' -Executable 'target/${{ matrix.machine.target }}/debug/examples/taskbar_probe.exe'
       # -ObserveOverlays only records overlay counts; those counts are evidence,
       # not a pass/fail check.
       - name: Lifecycle, second launch, close-to-background, Exit and Explorer restarts
+        if: matrix.part == 'shell'
         shell: pwsh
-        run: ./scripts/test-rust-lifecycle.ps1 -Executable 'target/${{ matrix.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle' -ObserveOverlays -ClickCalendar
+        run: ./scripts/test-rust-lifecycle.ps1 -Executable 'target/${{ matrix.machine.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle' -ObserveOverlays -ClickCalendar
       # The clock takes a changed taskbar color without being told and without
       # hiding; also the cost of one read and the idle CPU time.
       - name: Matching the taskbar, and what a check costs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'shell' }}
         shell: pwsh
         run: |
-          ./scripts/test-rust-taskbar-match.ps1 -Executable 'target/${{ matrix.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle/match'
-          $cost = cargo +stable test -p clock-windows --test sample_cost --target ${{ matrix.target }} --locked -- --ignored --nocapture | Select-String 'taskbar color read'
+          ./scripts/test-rust-taskbar-match.ps1 -Executable 'target/${{ matrix.machine.target }}/debug/elevenclock-rs.exe' -OutputDirectory 'native-evidence/lifecycle/match'
+          $cost = cargo +stable test -p clock-windows --test sample_cost --target ${{ matrix.machine.target }} --locked -- --ignored --nocapture | Select-String 'taskbar color read'
           if ($LASTEXITCODE -ne 0 -or !$cost) { throw 'The cost of a read was not measured' }
           $cost.Line | Tee-Object -FilePath native-evidence/lifecycle/match/read-cost.txt
-          "### ${{ matrix.runner }} ${{ matrix.target }}", $cost.Line, (Get-Content native-evidence/lifecycle/match/taskbar-match.json -Raw) | Add-Content $env:GITHUB_STEP_SUMMARY
+          "### ${{ matrix.machine.runner }} ${{ matrix.machine.target }}", $cost.Line, (Get-Content native-evidence/lifecycle/match/taskbar-match.json -Raw) | Add-Content $env:GITHUB_STEP_SUMMARY
       # Real UI Automation calls against a controlled provider (hung, killed mid-call,
       # retained elements) and, with ELEVENCLOCK_RS_UIA_EXPLORER, against real Explorer
       # killed while a taskbar call is outstanding. Evidence JSON is uploaded.
       - name: UIA lifetime evidence (controlled provider and real Explorer restart)
+        if: matrix.part == 'shell'
         shell: pwsh
         env:
           ELEVENCLOCK_RS_UIA_EXPLORER: '1'
           ELEVENCLOCK_RS_EVIDENCE_DIR: native-evidence/uia
-        run: cargo +stable test -p clock-windows --test uia_lifetime --target ${{ matrix.target }} --locked
+        run: cargo +stable test -p clock-windows --test uia_lifetime --target ${{ matrix.machine.target }} --locked
       # Real keys and clicks on the calendar pop-up. Before the overlay checks, so their
       # display scaling changes cannot affect it.
       - name: Calendar pop-up keys, clicks, closing and resource use
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'windows' }}
         shell: pwsh
-        run: ./scripts/test-rust-calendar.ps1 -Executable 'target/${{ matrix.target }}/debug/examples/calendar_popup.exe' -OutputDirectory 'native-evidence/calendar'
+        run: ./scripts/test-rust-calendar.ps1 -Executable 'target/${{ matrix.machine.target }}/debug/examples/calendar_popup.exe' -OutputDirectory 'native-evidence/calendar'
       # Kept after a pass too: the screenshots need a look, and timings are only recorded.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: calendar-${{ matrix.runner }}-${{ matrix.target }}
+          name: calendar-${{ matrix.part }}-${{ matrix.machine.runner }}-${{ matrix.machine.target }}
           retention-days: 14
           path: |
             native-evidence/calendar/
@@ -105,13 +116,13 @@ jobs:
       # Run last because the overlay harness changes display scaling. Still collect
       # overlay evidence if an earlier desktop check fails; the job remains failed.
       - name: Overlay, hit targets, calendar, visibility and recovery
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'windows' }}
         shell: pwsh
-        run: ./scripts/test-rust-overlay.ps1 -ProbeTarget '${{ matrix.target }}' -Executable 'target/${{ matrix.target }}/debug/examples/overlay_evidence.exe'
+        run: ./scripts/test-rust-overlay.ps1 -ProbeTarget '${{ matrix.machine.target }}' -Executable 'target/${{ matrix.machine.target }}/debug/examples/overlay_evidence.exe'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: runtime-lifecycle-${{ matrix.runner }}-${{ matrix.target }}
+          name: runtime-lifecycle-${{ matrix.part }}-${{ matrix.machine.runner }}-${{ matrix.machine.target }}
           retention-days: 14
           path: native-evidence/
           if-no-files-found: warn

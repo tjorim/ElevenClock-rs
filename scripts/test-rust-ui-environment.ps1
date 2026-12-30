@@ -4,7 +4,9 @@
 param(
     [string]$OutputDirectory = 'native-evidence/matrix',
     # A debug build with something to announce, to also capture the banner of an update.
-    [string]$NewsExecutable = ''
+    [string]$NewsExecutable = '',
+    # Looks: high contrast, the keys that close Settings and a start from Explorer.
+    [ValidateSet('All', 'Looks', 'Scaling')][string]$Part = 'All'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
@@ -117,6 +119,7 @@ function Run-Prototype([string]$Case, [int]$Dpi = 0, [string]$Close = 'Window') 
         if ($LASTEXITCODE -ne 0) { throw "The banner of an update failed in $Case" }
     }
 }
+if ($Part -ne 'Scaling') {
 try {
     [UiEnvironment]::Apply(($original.Flags -bor 1), 'High Contrast Black')
     Start-Sleep -Milliseconds 800
@@ -139,6 +142,8 @@ try {
 # Verify distinct ordinary dialog exit gestures before changing display settings.
 Run-Prototype 'keyboard-escape' 0 'Escape'
 Run-Prototype 'keyboard-enter' 0 'Enter'
+}
+if ($Part -ne 'Looks') {
 # UI Automation changes the real Windows Settings scale selection. The child
 # harness independently verifies GetDpiForWindow; a UI selection alone never passes.
 $root = [Windows.Automation.AutomationElement]::RootElement
@@ -224,7 +229,9 @@ try {
     if ($settings) { $settings.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
     $results | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $OutputDirectory 'environment.json')
 }
+}
 
+if ($Part -ne 'Scaling') {
 # Exercise the literal executable double-click path through Explorer, then query
 # the native accessible labels. This remains a developer-only desktop harness.
 $explorer = $null
@@ -298,4 +305,5 @@ try {
     if ($opened) { $opened.Refresh(); if (!$opened.HasExited) { $opened.Kill() }; $opened.Dispose() }
     if ($explorer) { $explorer.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
     $results | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $OutputDirectory 'environment.json')
+}
 }
