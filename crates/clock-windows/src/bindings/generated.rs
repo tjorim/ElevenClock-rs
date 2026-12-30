@@ -6080,10 +6080,39 @@ impl IUIAutomation {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
+    pub unsafe fn ElementFromHandleBuildCache<P1>(
+        &self,
+        hwnd: UIA_HWND,
+        cacherequest: P1,
+    ) -> windows_core::Result<IUIAutomationElement>
+    where
+        P1: windows_core::Param<IUIAutomationCacheRequest>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).ElementFromHandleBuildCache)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                cacherequest.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
     pub unsafe fn RawViewWalker(&self) -> windows_core::Result<IUIAutomationTreeWalker> {
         unsafe {
             let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).RawViewWalker)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
+    pub unsafe fn CreateCacheRequest(&self) -> windows_core::Result<IUIAutomationCacheRequest> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CreateCacheRequest)(
                 windows_core::Interface::as_raw(self),
                 &mut result__,
             )
@@ -6119,7 +6148,12 @@ pub struct IUIAutomation_Vtbl {
     ) -> windows_core::HRESULT,
     GetFocusedElement: usize,
     GetRootElementBuildCache: usize,
-    ElementFromHandleBuildCache: usize,
+    pub ElementFromHandleBuildCache: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        UIA_HWND,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     ElementFromPointBuildCache: usize,
     GetFocusedElementBuildCache: usize,
     CreateTreeWalker: usize,
@@ -6132,7 +6166,10 @@ pub struct IUIAutomation_Vtbl {
     RawViewCondition: usize,
     ControlViewCondition: usize,
     ContentViewCondition: usize,
-    CreateCacheRequest: usize,
+    pub CreateCacheRequest: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     pub CreateTrueCondition: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,
@@ -6175,6 +6212,51 @@ pub struct IUIAutomation_Vtbl {
     ElementFromIAccessibleBuildCache: usize,
 }
 impl windows_core::RuntimeName for IUIAutomation {}
+windows_core::imp::define_interface!(
+    IUIAutomationCacheRequest,
+    IUIAutomationCacheRequest_Vtbl,
+    0xb32a92b5_bc25_4078_9c08_d7ee95c48e03
+);
+windows_core::imp::interface_hierarchy!(IUIAutomationCacheRequest, windows_core::IUnknown);
+impl IUIAutomationCacheRequest {
+    pub unsafe fn AddProperty(&self, propertyid: PROPERTYID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).AddProperty)(
+                windows_core::Interface::as_raw(self),
+                propertyid,
+            )
+        }
+    }
+    pub unsafe fn SetTreeFilter<P0>(&self, filter: P0) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IUIAutomationCondition>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTreeFilter)(
+                windows_core::Interface::as_raw(self),
+                filter.param().abi(),
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IUIAutomationCacheRequest_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub AddProperty:
+        unsafe extern "system" fn(*mut core::ffi::c_void, PROPERTYID) -> windows_core::HRESULT,
+    AddPattern: usize,
+    Clone: usize,
+    TreeScope: usize,
+    SetTreeScope: usize,
+    TreeFilter: usize,
+    pub SetTreeFilter: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    AutomationElementMode: usize,
+    SetAutomationElementMode: usize,
+}
+impl windows_core::RuntimeName for IUIAutomationCacheRequest {}
 windows_core::imp::define_interface!(
     IUIAutomationCondition,
     IUIAutomationCondition_Vtbl,
@@ -6312,6 +6394,76 @@ impl IUIAutomationElement {
             .map(|| result__)
         }
     }
+    pub unsafe fn CachedProcessId(&self) -> windows_core::Result<i32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedProcessId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn CachedControlType(&self) -> windows_core::Result<CONTROLTYPEID> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedControlType)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn CachedAutomationId(&self) -> windows_core::Result<windows_core::BSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedAutomationId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub unsafe fn CachedClassName(&self) -> windows_core::Result<windows_core::BSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedClassName)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub unsafe fn CachedIsOffscreen(&self) -> windows_core::Result<windows_core::BOOL> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedIsOffscreen)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn CachedFrameworkId(&self) -> windows_core::Result<windows_core::BSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedFrameworkId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub unsafe fn CachedBoundingRectangle(&self) -> windows_core::Result<RECT> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CachedBoundingRectangle)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
 }
 #[repr(C)]
 pub struct IUIAutomationElement_Vtbl {
@@ -6391,8 +6543,12 @@ pub struct IUIAutomationElement_Vtbl {
     CurrentDescribedBy: usize,
     CurrentFlowsTo: usize,
     CurrentProviderDescription: usize,
-    CachedProcessId: usize,
-    CachedControlType: usize,
+    pub CachedProcessId:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut i32) -> windows_core::HRESULT,
+    pub CachedControlType: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut CONTROLTYPEID,
+    ) -> windows_core::HRESULT,
     CachedLocalizedControlType: usize,
     CachedName: usize,
     CachedAcceleratorKey: usize,
@@ -6400,8 +6556,14 @@ pub struct IUIAutomationElement_Vtbl {
     CachedHasKeyboardFocus: usize,
     CachedIsKeyboardFocusable: usize,
     CachedIsEnabled: usize,
-    CachedAutomationId: usize,
-    CachedClassName: usize,
+    pub CachedAutomationId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CachedClassName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     CachedHelpText: usize,
     CachedCulture: usize,
     CachedIsControlElement: usize,
@@ -6409,12 +6571,19 @@ pub struct IUIAutomationElement_Vtbl {
     CachedIsPassword: usize,
     CachedNativeWindowHandle: usize,
     CachedItemType: usize,
-    CachedIsOffscreen: usize,
+    pub CachedIsOffscreen: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
     CachedOrientation: usize,
-    CachedFrameworkId: usize,
+    pub CachedFrameworkId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     CachedIsRequiredForForm: usize,
     CachedItemStatus: usize,
-    CachedBoundingRectangle: usize,
+    pub CachedBoundingRectangle:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut RECT) -> windows_core::HRESULT,
     CachedLabeledBy: usize,
     CachedAriaRole: usize,
     CachedAriaProperties: usize,
@@ -6634,6 +6803,46 @@ impl IUIAutomationTreeWalker {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
+    pub unsafe fn GetFirstChildElementBuildCache<P0, P1>(
+        &self,
+        element: P0,
+        cacherequest: P1,
+    ) -> windows_core::Result<IUIAutomationElement>
+    where
+        P0: windows_core::Param<IUIAutomationElement>,
+        P1: windows_core::Param<IUIAutomationCacheRequest>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFirstChildElementBuildCache)(
+                windows_core::Interface::as_raw(self),
+                element.param().abi(),
+                cacherequest.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetNextSiblingElementBuildCache<P0, P1>(
+        &self,
+        element: P0,
+        cacherequest: P1,
+    ) -> windows_core::Result<IUIAutomationElement>
+    where
+        P0: windows_core::Param<IUIAutomationElement>,
+        P1: windows_core::Param<IUIAutomationCacheRequest>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetNextSiblingElementBuildCache)(
+                windows_core::Interface::as_raw(self),
+                element.param().abi(),
+                cacherequest.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
 }
 #[repr(C)]
 pub struct IUIAutomationTreeWalker_Vtbl {
@@ -6657,9 +6866,19 @@ pub struct IUIAutomationTreeWalker_Vtbl {
     GetPreviousSiblingElement: usize,
     NormalizeElement: usize,
     GetParentElementBuildCache: usize,
-    GetFirstChildElementBuildCache: usize,
+    pub GetFirstChildElementBuildCache: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     GetLastChildElementBuildCache: usize,
-    GetNextSiblingElementBuildCache: usize,
+    pub GetNextSiblingElementBuildCache: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     GetPreviousSiblingElementBuildCache: usize,
     NormalizeElementBuildCache: usize,
     Condition: usize,
