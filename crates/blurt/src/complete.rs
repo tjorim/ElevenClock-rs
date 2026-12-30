@@ -1,5 +1,6 @@
 //! Inline suggestions and the small editing helpers used by the bar.
 use crate::{engine::BUILTINS, history::History, words::Word};
+use std::collections::HashSet;
 
 pub fn starts_with_ci(s: &str, prefix: &str) -> bool {
     let mut c = s.chars().flat_map(char::to_lowercase);
@@ -7,9 +8,13 @@ pub fn starts_with_ci(s: &str, prefix: &str) -> bool {
 }
 
 /// Names a person might type; words starting with `_` are event hooks and stay hidden.
+fn visible(words: &[Word]) -> impl Iterator<Item = &str> {
+    words.iter().flat_map(Word::aliases).filter(|a| !a.starts_with('_'))
+}
+/// All visible names, sorted.
 pub fn names(words: &[Word]) -> Vec<&str> {
-    let mut v: Vec<&str> = words.iter().flat_map(Word::aliases).filter(|a| !a.starts_with('_')).collect();
-    v.sort_by_key(|s| s.to_lowercase());
+    let mut v: Vec<&str> = visible(words).collect();
+    v.sort_by_cached_key(|s| s.to_lowercase());
     v.dedup();
     v
 }
@@ -35,11 +40,13 @@ impl Sources {
 pub fn suggest(typed: &str, from: Sources, history: &History, words: &[Word], files: impl FnOnce(&str) -> Option<String>) -> Option<String> {
     if typed.trim().is_empty() || typed.starts_with('=') { return None }
     // A complete name must run as typed: `cal` should not turn into `calc`.
-    let exact = |s: &str| s.to_lowercase() == typed.to_lowercase();
+    let lower = typed.to_lowercase();
+    let exact = |s: &str| s.to_lowercase() == lower;
     if words.iter().flat_map(Word::aliases).any(exact) || BUILTINS.iter().any(|b| exact(b.0)) { return None }
     let longer = |s: &&str| s.len() > typed.len() && starts_with_ci(s, typed);
     let found = from.history.then(|| history.succeeded_newest_first().find(longer)).flatten()
-        .or_else(|| names(words).into_iter().find(longer).filter(|_| from.words))
+        // The first fit in `names`, found without sorting: this runs for every typed letter.
+        .or_else(|| visible(words).filter(longer).min_by_key(|s| s.to_lowercase()).filter(|_| from.words))
         .or_else(|| BUILTINS.iter().map(|b| b.0).find(longer).filter(|_| from.commands))
         .map(str::to_owned)
         .or_else(|| if from.files { files(typed) } else { None })?;
@@ -51,10 +58,10 @@ pub fn suggest(typed: &str, from: Sources, history: &History, words: &[Word], fi
 /// Everything matching `text`, for the pop-up list.
 pub fn matches<'a>(text: &str, anywhere: bool, history: &'a History, words: &'a [Word]) -> Vec<&'a str> {
     let needle = text.to_lowercase();
-    let mut out: Vec<&str> = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
     for s in history.newest_first().chain(names(words)) {
         let hit = if anywhere { s.to_lowercase().contains(&needle) } else { starts_with_ci(s, text) };
-        if hit && !out.contains(&s) { out.push(s) }
+        if hit && seen.insert(s) { out.push(s) }
     }
     out
 }
@@ -156,6 +163,23 @@ mod tests {
     #[test]
     fn names_are_sorted_and_skip_hooks() {
         assert_eq!(names(&lib()), ["docs/api", "help2", "Jotter"]);
+    }
+    #[test]
+    fn suggests_the_first_name_in_order() {
+        // Names that differ only in case keep the order of the file.
+        let w = parse("[zeta,_zed,ALPHA]\nFilename=a\n[Alpha,alphabet]\nFilename=b\n[ΟΔΟΣ,Οδος]\nFilename=c\n[zebra]\nFilename=d");
+        let s = |t: &str| suggest(t, Sources::ALL, &History::default(), &w, |_| None);
+        assert_eq!(names(&w), ["ALPHA", "Alpha", "alphabet", "zebra", "zeta", "ΟΔΟΣ", "Οδος"]);
+        assert_eq!(s("al").as_deref(), Some("alPHA"));
+        assert_eq!(s("z").as_deref(), Some("zebra"));
+        assert_eq!(s("οδ").as_deref(), Some("οδΟΣ"));
+        assert_eq!(s("οδος"), None);
+    }
+    #[test]
+    fn matches_are_listed_once() {
+        let (h, w) = (History::load("jot x\nJolly\n"), parse("[jolly,Jolly]\nFilename=a\n[jolly]\nFilename=b"));
+        assert_eq!(names(&w), ["jolly", "Jolly", "jolly"]);
+        for anywhere in [false, true] { assert_eq!(matches("jo", anywhere, &h, &w), ["Jolly", "jot x", "jolly"]) }
     }
     #[test]
     fn stops() {
