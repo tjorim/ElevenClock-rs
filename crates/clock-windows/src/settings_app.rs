@@ -960,6 +960,121 @@ mod tests {
         settings.shutdown();
     }
 
+    /// With a real window: turns of the wheel that are waiting share a frame, that frame
+    /// always comes, and other input never meets an older picture.
+    #[test]
+    fn waiting_turns_of_the_wheel_share_a_frame() {
+        use crate::{
+            settings_window::{FRAMES, main_window, scrolled},
+            ui::native::LONGEST_WAIT,
+        };
+        let _one = one_window();
+        let store = MemoryPreferencesStore::default();
+        let mut settings = Settings::new(PreferenceSession::open(store), None);
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+        settings.show_or_focus(&mut runtime);
+        let hwnd = main_window();
+        let post = |message: i32, wp: WPARAM| {
+            // SAFETY: a message to our own window.
+            unsafe { PostMessageW(Some(hwnd), message as u32, wp, 0) }
+                .ok()
+                .unwrap();
+        };
+        let turn = |delta: i16| post(WM_MOUSEWHEEL, (delta as u16 as usize) << 16);
+        let next = || {
+            let mut message = MSG::default();
+            // SAFETY: takes a message of this thread.
+            unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE as u32) }
+                .as_bool()
+                .then_some(message)
+        };
+        let dispatch = |message: &MSG| {
+            // SAFETY: as every message loop does.
+            unsafe { DispatchMessageW(message) };
+        };
+        // As the loops of the clock and of a program that contains it.
+        let run = |settings: &mut Settings<_>, runtime: &mut _| {
+            while let Some(message) = next() {
+                if !settings.handle_message(runtime, &message) {
+                    dispatch(&message);
+                }
+                settings.service(runtime);
+            }
+        };
+        let current = || {
+            let (wanted, drawn) = scrolled();
+            wanted == drawn
+        };
+        run(&mut settings, &mut runtime);
+        FRAMES.set(0);
+
+        turn(-120);
+        run(&mut settings, &mut runtime);
+        assert!(scrolled().0.page > 0 && current());
+        // Windows may ask for another where the preview was.
+        assert!((1..=3).contains(&FRAMES.take()), "one notch");
+        for _ in 0..100 {
+            turn(-120);
+        }
+        run(&mut settings, &mut runtime);
+        let end = scrolled().0.page;
+        assert!(current() && FRAMES.take() < 20, "100 waiting turns");
+        for _ in 0..10 {
+            turn(-120);
+        }
+        run(&mut settings, &mut runtime);
+        assert_eq!((scrolled().0.page, FRAMES.take()), (end, 0), "at the end");
+
+        // Taken, but not drawn yet.
+        let wheel = |settings: &mut Settings<_>, runtime: &mut _, delta| {
+            run(settings, runtime);
+            turn(delta);
+            assert!(settings.handle_message(runtime, &next().unwrap()));
+            assert!(!current());
+        };
+        // A loop that does not call us, as while a message box is open.
+        wheel(&mut settings, &mut runtime, 120);
+        while let Some(message) = next() {
+            dispatch(&message);
+        }
+        assert!(current());
+        // More keeps coming, so Windows does not ask.
+        wheel(&mut settings, &mut runtime, 120);
+        std::thread::sleep(LONGEST_WAIT);
+        settings.service(&mut runtime);
+        assert!(current());
+        // Other input, of which none scrolls. A press is queued by the window procedure.
+        FRAMES.set(0);
+        for (message, wp) in [(WM_KEYDOWN, VK_SHIFT), (WM_LBUTTONDOWN, 0), (WM_SIZE, 0)] {
+            wheel(&mut settings, &mut runtime, 120);
+            post(message, wp as WPARAM);
+            let message = next().unwrap();
+            if !settings.handle_message(&mut runtime, &message) {
+                dispatch(&message);
+            }
+            settings.service(&mut runtime);
+            assert!(current(), "{:#x}", message.message);
+        }
+        assert!(FRAMES.take() >= 3);
+        // Nothing is left to be drawn again.
+        run(&mut settings, &mut runtime);
+        FRAMES.set(0);
+        run(&mut settings, &mut runtime);
+        assert_eq!(FRAMES.take(), 0);
+
+        // Another page starts at its top, and closing does not wait for a frame.
+        wheel(&mut settings, &mut runtime, 120);
+        settings.with_window(&mut runtime, |window, host| {
+            window.show_page(host, Page::Support, None);
+        });
+        assert_eq!(scrolled().0.page, 0);
+        assert!(current());
+        wheel(&mut settings, &mut runtime, -120);
+        post(WM_CLOSE, 0);
+        run(&mut settings, &mut runtime);
+        assert!(!settings.is_open());
+    }
+
     /// With real windows. The heap is also that of a program that contains the clock.
     #[test]
     fn a_closed_window_gives_free_memory_back_only_without_another_program() {

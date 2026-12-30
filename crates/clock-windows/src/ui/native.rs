@@ -8,6 +8,11 @@ use crate::{
     },
     theme::Rgb,
 };
+use std::time::Duration;
+
+/// A frame waits for input that is already queued, but while more keeps coming no
+/// longer than this.
+pub(crate) const LONGEST_WAIT: Duration = Duration::from_millis(33);
 
 pub(crate) fn to_d2d_rect(r: ClientRect) -> D2D_RECT_F {
     D2D_RECT_F {

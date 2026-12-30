@@ -239,6 +239,9 @@ later overflow, and Settings shows that in its status line when it is open.
 * One message loop serves the clock and the window. Window procedures only queue values.
   What the window asks of the runtime (applied preferences, an update check) is noted and
   done after its call has returned, outside the boundary that catches the window's panics.
+* Turns of the wheel that are already waiting share a frame, because drawing can be slow, as
+  without a graphics card, and the clock runs on the same thread. Windows asks for that frame,
+  so it also comes in a message loop that is not ours. Other input has it drawn first.
 * `preferences_store::UnavailableStore` is used when the per-user data folder cannot be
   resolved: the clock runs on defaults, and every save fails visibly instead of being
   lost at the next start.
