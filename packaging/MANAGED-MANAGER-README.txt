@@ -17,8 +17,9 @@ What this package is
   such as a file share. Users start elevenclock-rs-launcher.exe from there (for
   example through a shortcut). The launcher copies the app to the user's own
   %LOCALAPPDATA%\Programs\ElevenClock-rs, starts that local copy and exits. The app
-  never runs from the share. SHA256SUMS.txt lists the hash of the app; the launcher
-  refuses an app that does not match it, so replace both files together.
+  never runs from the share. SHA256SUMS.txt lists the hashes of the app and the
+  launcher; a file that does not match its line is not installed, so replace all three
+  files together.
 
 Updating
   Replace the files in the central folder. Each user's copy is refreshed the next

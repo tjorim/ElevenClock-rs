@@ -307,8 +307,12 @@ fn decide_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> Observ
         }
         return observation;
     }
+    let mut unread_launcher = None;
     let (refresh, fallback, local_launcher_current) = match refresh(host, ctx, request, &layout) {
-        Ok((outcome, current)) => (outcome, false, current),
+        Ok(refreshed) => {
+            unread_launcher = refreshed.unread_launcher;
+            (refreshed.outcome, false, refreshed.launcher_current)
+        }
         Err(problem) if local_copy => {
             // The share is not there, but an update fetched while the app was running
             // is. The claim is still held, so the app cannot start mid-replace.
@@ -335,14 +339,35 @@ fn decide_launch(host: &mut dyn Host, ctx: &Context, request: &Launch) -> Observ
         }
     };
     drop(claim);
-    started(
+    let observation = started(
         host,
         request,
         &layout,
         refresh,
         fallback,
         local_launcher_current,
-    )
+    );
+    if let Some(central) = unread_launcher {
+        check_unread_launcher(host, ctx, &layout, central);
+    }
+    observation
+}
+
+/// A stale list can keep the central launcher from ever being read. Its size shows most
+/// such cases. Only a report, and after the start, so it never holds the app up.
+fn check_unread_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, central: PathBuf) {
+    let size = |path: &Path| fs::metadata(path).ok().map(|metadata| metadata.len());
+    let there = source::with_timeout(ctx.probe_timeout, move || size(&central)).flatten();
+    if let (Some(there), Some(here)) = (there, size(&layout.launcher()))
+        && there != here
+    {
+        report_unlisted_launcher(host);
+    }
+}
+
+fn report_unlisted_launcher(host: &mut dyn Host) {
+    host.support_issue(Code::LauncherRefreshFailed);
+    host.log("launcher on the share does not match its checksum list");
 }
 
 fn started(
@@ -448,9 +473,11 @@ fn start(host: &mut dyn Host, request: &Launch, layout: &Layout) -> Exit {
 enum Central {
     Current {
         folder: PathBuf,
+        launcher: ListedDigest,
     },
     Copy {
         folder: PathBuf,
+        launcher: ListedDigest,
         bytes: Vec<u8>,
         digest: sha256::Digest,
     },
@@ -458,7 +485,13 @@ enum Central {
 impl Central {
     fn folder(&self) -> &Path {
         match self {
-            Self::Current { folder } | Self::Copy { folder, .. } => folder,
+            Self::Current { folder, .. } | Self::Copy { folder, .. } => folder,
+        }
+    }
+    /// What the checksum list says about the launcher beside the app.
+    fn launcher(&self) -> ListedDigest {
+        match self {
+            Self::Current { launcher, .. } | Self::Copy { launcher, .. } => *launcher,
         }
     }
 }
@@ -512,11 +545,15 @@ fn fetch_central(
         .as_deref()
         .map(|list| listed_digest(list, found.name))
         .unwrap_or(ListedDigest::NotListed);
+    let launcher = sums
+        .as_deref()
+        .map(|list| listed_digest(list, LAUNCHER_EXE))
+        .unwrap_or(ListedDigest::NotListed);
     let local = fsops::hash_of(&layout.app());
     if let (ListedDigest::Hash(expected), Some(local)) = (listed, local)
         && expected == local
     {
-        return Ok(Central::Current { folder });
+        return Ok(Central::Current { folder, launcher });
     }
     let timeout = if matches!(listed, ListedDigest::Hash(_)) {
         ctx.copy_timeout
@@ -541,9 +578,18 @@ fn fetch_central(
     }
     Ok(Central::Copy {
         folder,
+        launcher,
         bytes,
         digest,
     })
+}
+
+/// What [`refresh`] did.
+struct Refreshed {
+    outcome: RefreshOutcome,
+    launcher_current: bool,
+    /// The central launcher, when the checksum list made reading it unnecessary.
+    unread_launcher: Option<PathBuf>,
 }
 
 /// Brings the local app up to the central copy, then the launcher and the record of
@@ -553,9 +599,10 @@ fn refresh(
     ctx: &Context,
     request: &Launch,
     layout: &Layout,
-) -> Result<(RefreshOutcome, bool), Problem> {
+) -> Result<Refreshed, Problem> {
     let central = fetch_central(host, ctx, request, layout)?;
     let folder = central.folder().to_path_buf();
+    let listed_launcher = central.launcher();
     let outcome = match central {
         Central::Current { .. } => {
             host.log("unchanged");
@@ -582,11 +629,19 @@ fn refresh(
     };
     // The local copy now matches the share, so anything staged earlier is obsolete.
     fsops::discard_staged_updates(&ctx.destination, None);
-    let local_launcher_current = refresh_launcher(host, ctx, layout, &folder);
+    let unread_launcher = matches!(listed_launcher, ListedDigest::Hash(expected)
+        if fsops::hash_of(&layout.launcher()) == Some(expected))
+    .then(|| folder.join(LAUNCHER_EXE));
+    let launcher_current =
+        unread_launcher.is_some() || refresh_launcher(host, ctx, layout, &folder, listed_launcher);
     if !remember_source(host, layout, &folder) && !request.quiet {
         host.show_error(NOT_RECORDED);
     }
-    Ok((outcome, local_launcher_current))
+    Ok(Refreshed {
+        outcome,
+        launcher_current,
+        unread_launcher,
+    })
 }
 
 /// While the app runs it cannot be replaced, but the share may be reachable right now
@@ -663,7 +718,13 @@ fn apply_staged_update(host: &mut dyn Host, ctx: &Context, layout: &Layout) {
 /// Best effort: a launcher that cannot be refreshed never keeps the app from starting.
 /// True only when this run established that the local file matches its source.
 /// This does not establish support for any particular helper protocol.
-fn refresh_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, folder: &Path) -> bool {
+fn refresh_launcher(
+    host: &mut dyn Host,
+    ctx: &Context,
+    layout: &Layout,
+    folder: &Path,
+    listed: ListedDigest,
+) -> bool {
     let timeout = ctx.probe_timeout;
     let central = folder.join(LAUNCHER_EXE);
     let started_from_share = !ctx
@@ -685,7 +746,7 @@ fn refresh_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, folder:
     if source::same_folder(&from, &target) {
         return read.is_ok();
     }
-    let bytes = match read {
+    let mut bytes = match read {
         Ok(bytes) => bytes,
         Err(error) => {
             host.support_issue(Code::LauncherRefreshFailed);
@@ -701,8 +762,31 @@ fn refresh_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, folder:
         ));
         return false;
     }
-    if fsops::hash_of(&target) == Some(sha256::digest(&bytes)) {
+    let digest = sha256::digest(&bytes);
+    // The list is about the central file. The fallback above, this running program under
+    // another name or from another folder, is not in it.
+    let unlisted = source::same_folder(&from, &folder.join(LAUNCHER_EXE))
+        && listed != ListedDigest::NotListed
+        && listed != ListedDigest::Hash(digest);
+    if unlisted {
+        report_unlisted_launcher(host);
+    }
+    if fsops::hash_of(&target) == Some(digest) {
         return true;
+    }
+    if unlisted {
+        if target.exists() || !started_from_share {
+            return false;
+        }
+        // Without a launcher beside it the app is not a managed copy: its sign-in start
+        // would never look at the share again. So the first copy is this program, which
+        // the user is running already.
+        if !source::same_folder(&from, &ctx.own_exe) {
+            match source::read_bounded(&ctx.own_exe, timeout) {
+                Ok(own) if pe::validate(&own, LAUNCHER_EXE).is_ok() => bytes = own,
+                _ => return false,
+            }
+        }
     }
     let result = install_running(&target, &layout.launcher_old(), &bytes, || {
         host.before_replace(&target)

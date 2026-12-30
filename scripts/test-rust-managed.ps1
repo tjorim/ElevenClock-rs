@@ -110,7 +110,8 @@ try {
     $localApp = Join-Path $install 'elevenclock-rs.exe'
     $localLauncher = Join-Path $install 'elevenclock-rs-launcher.exe'
     Assert ((Hash $localApp) -eq (Hash $sourceApp)) 'Local app differs from the central app'
-    Assert (Test-Path $localLauncher) 'Launcher did not copy itself next to the app'
+    Assert ((Test-Path $localLauncher) -and (Hash $localLauncher) -eq (Hash $sourceLauncher)) 'Launcher did not copy itself next to the app'
+    Assert ([IO.File]::ReadAllText((Join-Path $source 'SHA256SUMS.txt')).Contains("$((Hash $sourceLauncher).ToLowerInvariant())  elevenclock-rs-launcher.exe")) 'The shipped list does not name the launcher'
     $app = Wait-App
     $results.deploy = 'passed: local copy matches the source and the app started'
     Wait-Until { (Read-Handler) -eq $linkCommand } "The first launch did not register template links: '$(Read-Handler)'"
@@ -145,6 +146,21 @@ try {
     Wait-Report $window 'Startup: launcher' | Out-Null
     $results.startup = 'passed: the Run value targets the local launcher with --startup'
     Exit-App $app
+
+    # A launcher replaced on the share without its line: not installed, and the log says so.
+    $launcherBytes = [IO.File]::ReadAllBytes($sourceLauncher)
+    $oldHash = Hash $localLauncher
+    $launcherLog = Join-Path $env:LOCALAPPDATA 'ElevenClock-rs/logs/launcher.log'
+    $stale = 'launcher on the share does not match its checksum list'
+    Assert (!(Select-String -LiteralPath $launcherLog -SimpleMatch $stale -Quiet)) 'The shipped launcher was reported as not matching its list'
+    [IO.File]::WriteAllBytes($sourceLauncher, $launcherBytes + [byte[]](0))
+    try {
+        Invoke-Launcher $localLauncher
+        Exit-App (Wait-App)
+        Assert ((Hash $localLauncher) -eq $oldHash) 'A launcher that does not match its line was installed'
+        Assert ([bool](Select-String -LiteralPath $launcherLog -SimpleMatch $stale -Quiet)) 'The stale launcher line was not logged'
+    } finally { [IO.File]::WriteAllBytes($sourceLauncher, $launcherBytes) }
+    $results.staleLauncherLine = 'passed: not installed, and logged'
 
     # 4. A changed central copy is picked up by the next launch.
     $oldHash = Hash $localApp

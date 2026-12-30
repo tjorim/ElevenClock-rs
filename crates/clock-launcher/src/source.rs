@@ -154,7 +154,7 @@ pub enum Listed {
     Differs,
 }
 
-/// The hash a `SHA256SUMS.txt` claims for the central app, before the executable is read.
+/// The hash a `SHA256SUMS.txt` claims for a central file, before that file is read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ListedDigest {
     /// The list has no line for this file, so it says nothing about it.
@@ -164,10 +164,12 @@ pub enum ListedDigest {
     Conflict,
 }
 
-/// Reads the listed hash for the app. A line counts for the file when its last path
-/// component is `name` (the file as found) or [`APP_EXE`], because a list made for the
-/// release names the exe even when an administrator renamed it to `.data`.
+/// Reads the listed hash for the file `name`. A line counts for it when its last path
+/// component is `name`. For the app (`name` as found) [`APP_EXE`] counts too, because a
+/// list made for the release names the exe even when an administrator renamed it to
+/// `.data`. A line for the app never counts for the launcher.
 pub fn listed_digest(list: &str, name: &str) -> ListedDigest {
+    let alias = if name == LAUNCHER_EXE { name } else { APP_EXE };
     let mut listed = ListedDigest::NotListed;
     for line in list.lines() {
         let Some((hash, file)) = line.trim().split_once(char::is_whitespace) else {
@@ -175,7 +177,7 @@ pub fn listed_digest(list: &str, name: &str) -> ListedDigest {
         };
         let file = file.trim_start().trim_start_matches('*');
         let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
-        if !file.eq_ignore_ascii_case(name) && !file.eq_ignore_ascii_case(APP_EXE) {
+        if !file.eq_ignore_ascii_case(name) && !file.eq_ignore_ascii_case(alias) {
             continue;
         }
         match sha256::from_hex(hash) {
@@ -392,5 +394,29 @@ mod tests {
         let other = sha256::to_hex(&sha256::digest(b"another"));
         let mixed = format!("{hex}  elevenclock-rs.exe\n{other}  elevenclock-rs.exe\n");
         assert_eq!(listed_digest(&mixed, APP_EXE), ListedDigest::Conflict);
+    }
+
+    #[test]
+    fn the_app_and_the_launcher_are_listed_apart() {
+        let (app, launcher) = (sha256::digest(b"app"), sha256::digest(b"launcher"));
+        let line = |digest: &Digest, file: &str| format!("{}  {file}\n", sha256::to_hex(digest));
+        // As shipped, and with either name for the app.
+        for name in [APP_DATA, APP_EXE] {
+            let list = line(&app, name) + &line(&launcher, LAUNCHER_EXE);
+            assert_eq!(listed_digest(&list, name), ListedDigest::Hash(app));
+            assert_eq!(
+                listed_digest(&list, LAUNCHER_EXE),
+                ListedDigest::Hash(launcher)
+            );
+            // A list from before the launcher was in it says nothing about the launcher.
+            assert_eq!(
+                listed_digest(&line(&app, name), LAUNCHER_EXE),
+                ListedDigest::NotListed
+            );
+        }
+        // Damage in one line does not spread to the other.
+        let list = line(&app, APP_DATA) + "zz  elevenclock-rs-launcher.exe\n";
+        assert_eq!(listed_digest(&list, APP_DATA), ListedDigest::Hash(app));
+        assert_eq!(listed_digest(&list, LAUNCHER_EXE), ListedDigest::Conflict);
     }
 }

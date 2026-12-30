@@ -205,6 +205,17 @@ impl World {
         )
         .unwrap();
     }
+    /// The list as shipped, with a line for the launcher too.
+    fn publish_both_sums(&self, app_build: &str, launcher_build: &str) {
+        self.publish_sums(app_build);
+        let path = self.share.join(source::SUMS);
+        let digest = sha256::to_hex(&sha256::digest(&launcher(launcher_build)));
+        let list = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{list}{digest}  {}\n", source::LAUNCHER_EXE)).unwrap();
+    }
+    fn local_launcher(&self) -> Option<Vec<u8>> {
+        fs::read(self.layout().launcher()).ok()
+    }
     fn publish_launcher(&self, build: &str) {
         fs::write(self.share.join(source::LAUNCHER_EXE), launcher(build)).unwrap();
     }
@@ -1327,7 +1338,8 @@ fn refresh_source_that_is_the_local_launcher_needs_no_replacement() {
         &mut host,
         &world.launched_locally(),
         &world.layout(),
-        &world.destination
+        &world.destination,
+        ListedDigest::NotListed,
     ));
 }
 
@@ -1607,4 +1619,196 @@ fn a_running_app_reports_a_staged_update_for_inventory() {
     assert_eq!(observation.refresh, RefreshOutcome::SkippedRunning);
     assert!(observation.update_staged);
     assert_eq!(world.local_app().unwrap(), app(OLD));
+}
+
+const UNLISTED: &str = "launcher on the share does not match its checksum list";
+
+/// A deployed copy whose share lists both files, as the managed ZIP ships it.
+fn world_with_listed_launcher() -> World {
+    let world = World::with_app(OLD);
+    let ctx = world.launched_from_share();
+    world.publish_both_sums(OLD, "share");
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+    assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+    world
+}
+
+#[test]
+fn a_matching_checksum_list_skips_reading_the_central_launcher() {
+    let world = world_with_listed_launcher();
+    // If the launcher were read, this garbage would be refused as invalid. It has the same
+    // size, so nothing shows that the list is stale.
+    let garbage = vec![b'x'; launcher("share").len()];
+    fs::write(world.share.join(source::LAUNCHER_EXE), garbage).unwrap();
+    let mut host = FakeHost::new();
+    let observation = observe_launch(&mut host, &world.launched_locally(), &login());
+    assert_eq!(observation.refresh, RefreshOutcome::Unchanged);
+    assert!(observation.local_launcher_current);
+    assert!(host.support_codes.is_empty(), "{:?}", host.logs);
+    assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+}
+
+#[test]
+fn a_listed_launcher_is_updated_rolled_back_and_repaired() {
+    let world = world_with_listed_launcher();
+    // With a new app, without one, and back again.
+    for (app_build, build) in [(NEW, "newer"), (NEW, "newest"), (OLD, "share")] {
+        world.publish(app_build);
+        world.publish_launcher(build);
+        world.publish_both_sums(app_build, build);
+        let mut host = FakeHost::new();
+        let observation = observe_launch(&mut host, &world.launched_locally(), &login());
+        assert!(observation.local_launcher_current);
+        assert!(host.logged("launcher updated"), "{:?}", host.logs);
+        assert_eq!(world.local_launcher().unwrap(), launcher(build));
+    }
+    // A damaged or missing local launcher does not match the list, so it is replaced.
+    fs::write(world.layout().launcher(), b"damaged").unwrap();
+    launch(&mut FakeHost::new(), &world.launched_locally(), &login());
+    assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+    fs::remove_file(world.layout().launcher()).unwrap();
+    launch(&mut FakeHost::new(), &world.launched_locally(), &login());
+    assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+}
+
+#[test]
+fn a_launcher_that_does_not_match_its_checksum_list_is_not_installed() {
+    let world = world_with_listed_launcher();
+    world.publish(NEW);
+    world.publish_launcher("newer");
+    let refused = |list: &dyn Fn()| {
+        list();
+        let mut host = FakeHost::new();
+        let observation = observe_launch(&mut host, &world.launched_locally(), &login());
+        assert_eq!(observation.launch, LaunchOutcome::ProcessCreated);
+        assert!(!observation.local_launcher_current);
+        assert!(host.logged(UNLISTED), "{:?}", host.logs);
+        assert_eq!(host.support_codes, [Code::LauncherRefreshFailed]);
+        assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+        // The app has its own line.
+        assert_eq!(world.local_app().unwrap(), app(NEW));
+    };
+    refused(&|| world.publish_both_sums(NEW, "another"));
+    refused(&|| {
+        world.publish_sums(NEW);
+        let path = world.share.join(source::SUMS);
+        let list = fs::read_to_string(&path).unwrap() + "zz  elevenclock-rs-launcher.exe\n";
+        fs::write(path, list).unwrap();
+    });
+    // A corrected list is enough for the update.
+    world.publish_both_sums(NEW, "newer");
+    launch(&mut FakeHost::new(), &world.launched_locally(), &login());
+    assert_eq!(world.local_launcher().unwrap(), launcher("newer"));
+}
+
+#[test]
+fn a_list_without_a_usable_line_for_the_launcher_leaves_it_as_before() {
+    let digest = |bytes: &[u8]| sha256::to_hex(&sha256::digest(bytes));
+    let app_line = format!("{}  elevenclock-rs.exe\n", digest(&app(OLD)));
+    let both = format!(
+        "{app_line}{}  elevenclock-rs-launcher.exe\n",
+        digest(&launcher("another"))
+    );
+    let utf16: Vec<u8> = both.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let lists: [Option<&[u8]>; 6] = [
+        None,
+        Some(b""),
+        Some(app_line.as_bytes()),
+        // Cut off while the list was being copied to the share.
+        Some(&both.as_bytes()[..app_line.len() + 20]),
+        Some(&both.as_bytes()[..both.len() - 6]),
+        Some(&utf16),
+    ];
+    for list in lists {
+        let world = world_with_listed_launcher();
+        world.publish_launcher("newer");
+        let sums = world.share.join(source::SUMS);
+        match list {
+            Some(list) => fs::write(sums, list).unwrap(),
+            None => fs::remove_file(sums).unwrap(),
+        }
+        let mut host = FakeHost::new();
+        let observation = observe_launch(&mut host, &world.launched_locally(), &login());
+        assert!(observation.local_launcher_current);
+        assert!(host.logged("launcher updated"), "{:?}", host.logs);
+        assert_eq!(world.local_launcher().unwrap(), launcher("newer"));
+    }
+}
+
+#[test]
+fn a_launcher_started_from_elsewhere_still_deploys_itself_beside_a_list() {
+    // IT pushed the launcher, and the share holds a list for it but not the launcher.
+    let world = World::with_app(NEW);
+    world.publish_both_sums(NEW, "newer");
+    let elsewhere = world.share.with_file_name("pushed");
+    fs::create_dir(&elsewhere).unwrap();
+    let own = elsewhere.join(source::LAUNCHER_EXE);
+    fs::write(&own, launcher("pushed")).unwrap();
+    let request = Launch {
+        source: Some(world.share.clone()),
+        ..Launch::default()
+    };
+    let mut host = FakeHost::new();
+    assert_eq!(launch(&mut host, &world.context(own), &request), Exit::Done);
+    assert_eq!(world.local_launcher().unwrap(), launcher("pushed"));
+}
+
+#[test]
+fn a_replaced_launcher_with_a_stale_list_is_reported_after_the_start() {
+    let world = world_with_listed_launcher();
+    // A signed copy, for example: the file grew and its line stayed.
+    let mut signed = launcher("share");
+    signed.extend(b"signature");
+    fs::write(world.share.join(source::LAUNCHER_EXE), &signed).unwrap();
+    let mut host = FakeHost::new();
+    let observation = observe_launch(&mut host, &world.launched_locally(), &login());
+    assert_eq!(observation.refresh, RefreshOutcome::Unchanged);
+    assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+    assert_eq!(host.support_codes, [Code::LauncherRefreshFailed]);
+    let at = |line: &str| host.logs.iter().position(|logged| logged == line);
+    assert!(at("started").unwrap() < at(UNLISTED).unwrap());
+
+    // Without its line the replaced launcher is installed.
+    world.publish_sums(OLD);
+    launch(&mut FakeHost::new(), &world.launched_locally(), &login());
+    assert_eq!(world.local_launcher().unwrap(), signed);
+
+    // No launcher on the share is not a stale list.
+    let world = world_with_listed_launcher();
+    fs::remove_file(world.share.join(source::LAUNCHER_EXE)).unwrap();
+    let mut host = FakeHost::new();
+    launch(&mut host, &world.launched_locally(), &login());
+    assert!(!host.logged(UNLISTED) && host.support_codes.is_empty());
+}
+
+#[test]
+fn a_first_copy_despite_a_wrong_list_gets_the_running_launcher() {
+    // Started from the share.
+    let world = World::with_app(NEW);
+    let ctx = world.launched_from_share();
+    world.publish_both_sums(NEW, "another");
+    for _ in 0..2 {
+        // The second start finds it in place, and still says that the list is wrong.
+        let mut host = FakeHost::new();
+        assert!(observe_launch(&mut host, &ctx, &login()).local_launcher_current);
+        assert!(host.logged(UNLISTED), "{:?}", host.logs);
+        assert_eq!(world.local_launcher().unwrap(), launcher("share"));
+    }
+
+    // Pushed to the PC: the central file that the list contradicts is not used.
+    let world = World::with_app(NEW);
+    world.publish_launcher("share");
+    world.publish_both_sums(NEW, "another");
+    let elsewhere = world.share.with_file_name("pushed");
+    fs::create_dir(&elsewhere).unwrap();
+    let own = elsewhere.join(source::LAUNCHER_EXE);
+    fs::write(&own, launcher("pushed")).unwrap();
+    let request = Launch {
+        source: Some(world.share.clone()),
+        ..Launch::default()
+    };
+    let mut host = FakeHost::new();
+    launch(&mut host, &world.context(own), &request);
+    assert!(host.logged(UNLISTED), "{:?}", host.logs);
+    assert_eq!(world.local_launcher().unwrap(), launcher("pushed"));
 }
