@@ -1,4 +1,5 @@
 //! The line shown while the bar is not in use.
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Now {
@@ -125,6 +126,32 @@ pub(crate) fn format_disk(bytes: u64) -> String {
     format!("{bytes} B")
 }
 
+/// What a drive last said about its free space. A drive on a network that is gone may take minutes to answer, or never
+/// does, so asking happens elsewhere, and only once at a time.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct Disk { free: Option<String>, asked: Option<Instant>, waiting: bool }
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Disk {
+    pub const NEW: Disk = Disk { free: None, asked: None, waiting: false };
+    /// What to show now, and whether to ask the drive again. If so, `answer` has to follow.
+    pub fn look(&mut self, now: Instant) -> (String, bool) {
+        let since = self.asked.map(|t| now.saturating_duration_since(t));
+        // Each question costs a thread, which is too much for every second.
+        let ask = !self.waiting && since.is_none_or(|s| s >= Duration::from_secs(10));
+        if ask { (self.asked, self.waiting) = (Some(now), true) }
+        // An old number is fine for a slow drive, but not for one that is gone.
+        let lost = !ask && self.waiting && since.is_some_and(|s| s >= Duration::from_secs(30));
+        (self.free.clone().filter(|_| !lost).unwrap_or_else(|| "-".into()), ask)
+    }
+    /// The drive answered, with None if it cannot be read. True if that is something new.
+    pub fn answer(&mut self, free: Option<String>) -> bool {
+        self.waiting = false;
+        let new = self.free != free;
+        self.free = free;
+        new
+    }
+}
+
 /// Fill in `{name}` fields. `other` supplies machine facts such as `cpu`; unknown names stay as written.
 pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -> String {
     const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -233,5 +260,29 @@ mod tests {
         for bad in ["disk:", "disk:DD", "disk:1", "cpu", "ip"] { assert_eq!(disk_letter(bad), None, "{bad}") }
         assert_eq!((format_disk(0), format_disk(1536), format_disk(1 << 20), format_disk((1u64 << 40) + (1u64 << 39))), ("0 B".into(), "2 KB".into(), "1 MB".into(), "2 TB".into()));
         if let Some(ip) = local_ip() { assert!(ip.parse::<std::net::Ipv4Addr>().is_ok(), "{ip}") }
+    }
+    #[test]
+    fn slow_disks() {
+        let (mut d, start) = (Disk::NEW, Instant::now());
+        let look = |d: &mut Disk, ms| d.look(start + Duration::from_millis(ms));
+        let is = |s: &str, ask| (s.to_string(), ask);
+        assert_eq!((look(&mut d, 0), look(&mut d, 5)), (is("-", true), is("-", false)));
+        assert!(d.answer(Some("42 GB".into())));
+        // Painting more often does not ask more often.
+        assert_eq!((look(&mut d, 10), look(&mut d, 9_999), look(&mut d, 10_000)), (is("42 GB", false), is("42 GB", false), is("42 GB", true)));
+        assert!(!d.answer(Some("42 GB".into())));
+        // It hangs: the number stays for a while, and nobody asks a second time however long it takes.
+        assert_eq!((look(&mut d, 20_000), look(&mut d, 49_900)), (is("42 GB", true), is("42 GB", false)));
+        assert_eq!((look(&mut d, 50_000), look(&mut d, 9_000_000)), (is("-", false), is("-", false)));
+        assert!(d.answer(Some("41 GB".into())));
+        assert_eq!(look(&mut d, 9_000_001), is("41 GB", true));
+        assert!(d.answer(Some("40 GB".into())));
+        // Nobody looked for an hour: the old number stays until the answer, which mostly comes at once.
+        assert_eq!((look(&mut d, 12_600_000), look(&mut d, 12_600_001)), (is("40 GB", true), is("40 GB", false)));
+        // Taken out, and put back.
+        assert!(d.answer(None) && !d.answer(None));
+        assert_eq!(look(&mut d, 12_610_000), is("-", true));
+        assert!(d.answer(Some("41 GB".into())));
+        assert_eq!(look(&mut d, 12_610_001), is("41 GB", false));
     }
 }

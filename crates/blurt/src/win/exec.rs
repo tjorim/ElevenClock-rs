@@ -1,9 +1,9 @@
 //! The parts that act on the system.
 use super::util::*;
 use crate::{engine::{Host, System}, idle, words::Show};
-use std::{cell::RefCell, path::Path, ptr::{null, null_mut}};
+use std::{cell::RefCell, path::Path, ptr::{null, null_mut}, sync::Mutex, time::Instant};
 use windows_sys::Win32::{
-    Foundation::*, Security::*,
+    Foundation::*, Graphics::Gdi::InvalidateRect, Security::*,
     Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{Environment::*, Power::*, SystemInformation::*, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::*},
@@ -40,9 +40,23 @@ fn free_bytes(drive: char) -> Option<u64> {
     unsafe { (GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) != 0).then_some(free) }
 }
 
+/// By letter. Not per thread: a bar that is switched off and on again must not ask a drive that still hangs.
+static DISKS: Mutex<[idle::Disk; 26]> = Mutex::new([idle::Disk::NEW; 26]);
+
 fn disk_space(name: &str) -> Option<String> {
     let drive = idle::disk_letter(name)?.unwrap_or_else(system_drive);
-    Some(free_bytes(drive).map(idle::format_disk).unwrap_or_else(|| "-".into()))
+    let at = (drive as u8 - b'A') as usize;
+    let (shown, ask) = DISKS.lock().unwrap()[at].look(Instant::now());
+    if ask {
+        let bar = super::BAR.get() as usize;
+        let asked = std::thread::Builder::new().spawn(move || {
+            let free = free_bytes(drive).map(idle::format_disk);
+            // Without waiting for the next tick, or the first look would show "-" for a second.
+            if DISKS.lock().unwrap()[at].answer(free) { unsafe { InvalidateRect(bar as HWND, null(), 0); } }
+        });
+        if asked.is_err() { DISKS.lock().unwrap()[at].answer(None); }
+    }
+    Some(shown)
 }
 
 pub struct Real;
