@@ -19,6 +19,9 @@ Neither answer is cached. It is read when the app handles an event, when Setting
 the worker right before the request is sent, and before a result or notification is used. A
 request in flight is cancelled and its late result discarded.
 
+Inside another program the answer is always no, because that program brings its own copy of the
+clock. Neither is read to decide it, only for the diagnostics report.
+
 ## The request
 
 - One `GET` of `https://api.github.com/repos/tjorim/ElevenClock-rs/releases/latest` through
