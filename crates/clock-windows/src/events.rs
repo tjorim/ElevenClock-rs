@@ -9,6 +9,9 @@ use std::time::Duration;
 
 /// Documented fallback cadence for shell state that events did not report.
 pub const RECOVERY_POLL: Duration = Duration::from_secs(2);
+/// The same while the session is locked: no clock shows, and unlocking looks at
+/// everything again. It is also the way back if Windows' unlock notice is lost.
+pub const LOCKED_POLL: Duration = Duration::from_secs(60);
 /// Short, bounded polling while a taskbar is animating (auto-hide slide).
 pub const TRANSITION_POLL: Duration = Duration::from_millis(100);
 /// Upper bound on consecutive transition polls before returning to `RECOVERY_POLL`.
