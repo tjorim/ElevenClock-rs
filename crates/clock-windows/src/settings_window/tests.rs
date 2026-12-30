@@ -2207,10 +2207,7 @@ fn a_move_that_changes_nothing_leaves_the_picture_as_it_was() {
         for step in 0..150 {
             let (x, y) = (random(w.size.0), random(w.size.1));
             let changed = match random(10) {
-                0 => {
-                    w.view.wheel(&scene, random(480) - 240);
-                    true
-                }
+                0 => w.view.wheel(&scene, random(480) - 240),
                 1 => {
                     let keys = [Key::Tab, Key::Down, Key::End, Key::PageUp, Key::Space];
                     let key = keys[random(5) as usize];
@@ -2531,6 +2528,24 @@ fn small_turns_of_the_wheel_add_up_to_a_notch() {
     assert_eq!(w.view.popup.as_ref().map(|p| p.first), Some(0));
     turn(&mut w, -81);
     assert_eq!(w.view.popup.as_ref().map(|p| p.first), Some(3));
+}
+
+/// Several turns can share a frame, and come as far as with a frame for each.
+#[test]
+fn turns_of_the_wheel_before_a_frame_add_up() {
+    let mut w = Window::new();
+    w.size = MINIMUM_SIZE;
+    let old = w.scene();
+    let max = old.page.max_scroll;
+    assert!(max > 120);
+    let turn = |w: &mut Window, delta| (w.view.wheel(&old, delta), w.view.scroll.page);
+    assert_eq!(turn(&mut w, 120), (false, 0), "already at the top");
+    assert_eq!(turn(&mut w, -120), (true, 60));
+    assert_eq!(turn(&mut w, -120), (true, 120));
+    assert_eq!(turn(&mut w, -1), (false, 120), "less than a pixel");
+    assert_eq!(turn(&mut w, -12_000), (true, max));
+    assert_eq!(turn(&mut w, -120), (false, max), "already at the end");
+    assert_eq!(turn(&mut w, 120), (true, max - 60));
 }
 
 #[test]

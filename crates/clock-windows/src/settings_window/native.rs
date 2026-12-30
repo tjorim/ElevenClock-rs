@@ -39,7 +39,10 @@ use crate::{
     theme::{self, Rgb, SystemAppearance, TaskbarColors, clock_palette},
     ui::{
         ClientRect, dialogs,
-        native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
+        native::{
+            LONGEST_WAIT, Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect,
+            unpack_client_point,
+        },
     },
     update_check, whats_new,
 };
@@ -110,9 +113,17 @@ thread_local! {
 thread_local! {
     /// For each wait for a frame, whether the window was up.
     pub(crate) static WAITS: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+    /// How many times the window was laid out and drawn.
+    pub(crate) static FRAMES: Cell<u32> = const { Cell::new(0) };
 }
 
-fn main_window() -> HWND {
+/// Where the wheel has come to, and what is on screen of it.
+#[cfg(test)]
+pub(crate) fn scrolled() -> (Scroll, Scroll) {
+    with_surface(|surface| (surface.view.scroll, surface.scene.scroll())).expect("open")
+}
+
+pub(crate) fn main_window() -> HWND {
     MAIN.get() as HWND
 }
 
@@ -654,6 +665,8 @@ struct Surface {
     preview: Preview,
     list: Option<ListWindow>,
     failure: Option<RenderError>,
+    /// Since when the wheel has turned further than what is on screen.
+    behind: Option<Instant>,
 }
 
 impl Surface {
@@ -664,7 +677,33 @@ impl Surface {
         }
     }
 
+    /// Have Windows ask for a frame once no input is waiting, and once for any number
+    /// of turns of the wheel: slow drawing does not fall behind the input.
+    fn ask_for_frame(&mut self) {
+        if self.behind.is_none() {
+            self.behind = Some(Instant::now());
+            // SAFETY: invalidates our own window on its UI thread.
+            let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+        }
+    }
+
+    /// Draw what the wheel has left undrawn: other input counts for what it shows.
+    fn catch_up(&mut self) {
+        if self.behind.is_some() {
+            self.render();
+        }
+    }
+
     fn try_render(&mut self) -> Result<(), RenderError> {
+        #[cfg(test)]
+        FRAMES.set(FRAMES.get() + 1);
+        if self.behind.take().is_some() {
+            // This is the frame that was asked for, so Windows need not. It may have
+            // had a reason of its own to ask: draw all of it.
+            self.painted.clear();
+            // SAFETY: validates our own window on its UI thread.
+            let _ = unsafe { ValidateRect(Some(self.hwnd), None) };
+        }
         // SAFETY: a plain query; a minimized window is not drawn.
         if unsafe { IsIconic(self.hwnd) }.as_bool() {
             return Ok(());
@@ -1688,16 +1727,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     if long && surface.view.popup.is_none() {
                         return false;
                     }
-                    surface.view.wheel(&surface.scene, delta);
+                    if surface.view.wheel(&surface.scene, delta) {
+                        surface.ask_for_frame();
+                    }
                     if surface.view.popup.is_none() {
                         surface.sync_list();
                     }
-                    surface.render();
                     true
                 })
                 .unwrap_or(false)
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
+                with_surface(Surface::catch_up);
                 let used = self.key(host, message);
                 if used && message.message == WM_SYSKEYDOWN as u32 {
                     self.alt_used = true;
@@ -1984,6 +2025,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         while self.open
             && let Some(event) = next_event()
         {
+            with_surface(Surface::catch_up);
             match event {
                 // The view says whether these change anything.
                 Event::PointerMove(..) | Event::ListHover(_) => {}
@@ -2089,6 +2131,13 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         } else if pointed {
             with_surface(Surface::render);
         }
+        // While the wheel keeps turning, Windows does not ask.
+        with_surface(|surface| {
+            let overdue = |since: Instant| since.elapsed() >= LONGEST_WAIT;
+            if surface.behind.is_some_and(overdue) {
+                surface.render();
+            }
+        });
         let failure = with_surface(|s| s.failure.take()).flatten();
         if let Some(error) =
             failure.or_else(|| crate::ui_guard::take_settings_panic().then(panicked))
@@ -2250,6 +2299,7 @@ fn build<S: PreferencesStore>(
         },
         list: None,
         failure: None,
+        behind: None,
     };
     surface.set_appearance(appearance);
     SURFACE.set(Some(surface));
