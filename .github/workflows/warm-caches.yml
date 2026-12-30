@@ -1,0 +1,68 @@
+name: Build caches
+
+# A pull request can only read caches of its own and of main, and these jobs run for pull
+# requests only. So main writes their caches, when the dependencies or the compiler change.
+on:
+  push:
+    branches: ['main']
+    paths: ['Cargo.lock', '.github/workflows/warm-caches.yml']
+  schedule:
+    - cron: '30 4 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-caches
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.target }}
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-${{ matrix.runner }}-${{ matrix.target }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo +stable build -p clock-app -p clock-windows --bins --examples --target ${{ matrix.target }} --locked
+          cargo +stable test -p clock-windows --no-run --target ${{ matrix.target }} --locked
+          cargo +stable build -p clock-app --bins --release --target ${{ matrix.target }} --locked
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: package
+      # As in scripts/package-rust-release.ps1.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        shell: bash
+        run: |
+          cargo fetch --locked
+          cargo build -p clock-app -p clock-launcher --release --target x86_64-pc-windows-msvc --target-dir target/packaging --locked
