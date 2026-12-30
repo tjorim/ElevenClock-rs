@@ -2169,6 +2169,90 @@ fn an_unchanged_window_draws_the_same_commands() {
     );
 }
 
+/// The window draws again after a move only if the view says that it shows, so
+/// nothing else may be waiting to be drawn then: on any page, after anything.
+#[test]
+fn a_move_that_changes_nothing_leaves_the_picture_as_it_was() {
+    let chrome = Chrome::new(Appearance::Normal {
+        dark: false,
+        accent: None,
+    });
+    let mut seed = 1u32;
+    // xorshift
+    let mut random = move |below: i32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 1) as i32 % below
+    };
+    // As `Surface::try_render` in `native.rs`.
+    let render = |view: &mut View, data: &PageData, size| {
+        let measure = Approximate { dpi: 96 };
+        let mut scene = layout(data, size, 96, view.scroll, &measure);
+        view.settle(&scene);
+        if view.scroll != scene.scroll() {
+            scene = layout(data, size, 96, view.scroll, &measure);
+        }
+        let mut cmds = paint(&scene, view, chrome, &data.preview, &measure);
+        if let Some(popup) = &view.popup {
+            cmds.extend(paint_popup(popup, (200, 300), chrome, 96));
+        }
+        (scene, cmds)
+    };
+    let (mut still, mut moved) = (0, 0);
+    for (state, mut w) in states() {
+        w.size = MINIMUM_SIZE;
+        let mut data = w.data();
+        let (mut scene, mut shown) = render(&mut w.view, &data, w.size);
+        for step in 0..150 {
+            let (x, y) = (random(w.size.0), random(w.size.1));
+            let changed = match random(10) {
+                0 => {
+                    w.view.wheel(&scene, random(480) - 240);
+                    true
+                }
+                1 => {
+                    let keys = [Key::Tab, Key::Down, Key::End, Key::PageUp, Key::Space];
+                    let key = keys[random(5) as usize];
+                    let (acts, _) = w.view.key(&scene, key, Modifiers::default(), 0);
+                    w.perform(acts);
+                    data = w.data();
+                    true
+                }
+                2 => {
+                    w.view.pointer_down(&scene, x, y);
+                    data = w.data();
+                    true
+                }
+                3 => {
+                    let acts = w.view.pointer_up(&scene, x, y);
+                    w.perform(acts);
+                    data = w.data();
+                    true
+                }
+                4 => {
+                    w.view.pointer_leave();
+                    true
+                }
+                5 | 6 => w.view.popup_hover(random(10) as usize),
+                _ => w.view.pointer_move(&scene, x, y),
+            };
+            if changed {
+                moved += 1;
+                (scene, shown) = render(&mut w.view, &data, w.size);
+                continue;
+            }
+            still += 1;
+            let before = w.view.clone();
+            let again = render(&mut w.view, &data, w.size);
+            assert!(again.1 == shown, "{state}, step {step}: something was due");
+            assert_eq!(w.view, before, "{state}, step {step}");
+            assert_eq!(again.0.scroll(), scene.scroll(), "{state}, step {step}");
+        }
+    }
+    assert!(still > 1000 && moved > 1000, "{still} and {moved}");
+}
+
 const LONG: &str = "An Unusually Long Font Family Name Semibold Condensed Extended Display";
 
 /// Every message and long names, on whichever page this is.
