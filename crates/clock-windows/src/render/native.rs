@@ -11,18 +11,19 @@ use crate::bindings::{
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PIXEL_FORMAT,
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_USAGE_NONE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-    DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect, HWND, ID2D1Factory, ID2D1HwndRenderTarget,
-    ID2D1SolidColorBrush, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat,
-    NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
+    DWRITE_CLUSTER_METRICS, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, DXGI_FORMAT_B8G8R8A8_UNORM, GetClientRect,
+    HWND, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, IDWriteFactory, IDWriteFont,
+    IDWriteFontCollection, IDWriteTextFormat, NONCLIENTMETRICSW, RECT, SPI_GETNONCLIENTMETRICS,
+    SystemParametersInfoW,
 };
 use crate::theme::{Palette, Rgb};
 use clock_core::{ClockText, FontColor, TextAlignment, TextStyle};
-use std::marker::PhantomData;
+use std::{collections::BTreeSet, marker::PhantomData};
 use windows_core::{HRESULT, Interface};
 use windows_numerics::Vector2;
 
@@ -101,6 +102,20 @@ fn system_font_family() -> String {
     } else {
         FALLBACK_FONT.into()
     }
+}
+
+fn weight_and_slant(style: TextStyle) -> (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE) {
+    let weight = if style.bold {
+        DWRITE_FONT_WEIGHT_BOLD
+    } else {
+        DWRITE_FONT_WEIGHT_NORMAL
+    };
+    let slant = if style.italic {
+        DWRITE_FONT_STYLE_OBLIQUE
+    } else {
+        DWRITE_FONT_STYLE_NORMAL
+    };
+    (weight, slant)
 }
 
 fn dwrite_factory() -> windows_core::Result<IDWriteFactory> {
@@ -320,12 +335,14 @@ impl Renderer {
         font_pt: u8,
         style: TextStyle,
     ) -> Result<Fit, RenderError> {
+        let font = self.installed_font(family_wide, style);
         auto_fit(font_pt, |size| {
             let font_px = font_size_px(size, dpi).ok_or(RenderError::InvalidScale)?;
             let format = self.text_format_in(family_wide, font_px, style)?;
             let mut measurer = DirectWriteMeasurer {
                 renderer: self,
                 format: &format,
+                font: font.as_ref(),
             };
             plan_fit(
                 &mut measurer,
@@ -402,27 +419,46 @@ impl Renderer {
         self.text_format_in(&null_terminated(&family), font_px, style)
     }
 
+    /// The font that a format of [`Self::text_format_in`] draws with, `None` if the
+    /// family is not installed.
+    fn installed_font(&self, family_wide: &[u16], style: TextStyle) -> Option<IDWriteFont> {
+        let (weight, slant) = weight_and_slant(style);
+        let mut collection: Option<IDWriteFontCollection> = None;
+        let mut index = 0;
+        let mut exists = windows_core::BOOL(0);
+        // SAFETY: valid interfaces and out-parameters; the name is NUL-terminated.
+        unsafe {
+            let found = self.dwrite.GetSystemFontCollection(&mut collection, false);
+            found.ok().ok()?;
+            let collection = collection?;
+            collection
+                .FindFamilyName(family_wide.as_ptr(), &mut index, &mut exists)
+                .ok()
+                .ok()?;
+            if exists.0 == 0 {
+                return None;
+            }
+            let family = collection.GetFontFamily(index).ok()?;
+            family
+                .GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, slant)
+                .ok()
+        }
+    }
+
     fn text_format_in(
         &self,
         family_wide: &[u16],
         font_px: f32,
         style: TextStyle,
     ) -> Result<IDWriteTextFormat, RenderError> {
+        let (weight, slant) = weight_and_slant(style);
         // SAFETY: `family_wide` is NUL-terminated and outlives the call.
         let format = unsafe {
             self.dwrite.CreateTextFormat(
                 family_wide.as_ptr(),
                 None,
-                if style.bold {
-                    DWRITE_FONT_WEIGHT_BOLD
-                } else {
-                    DWRITE_FONT_WEIGHT_NORMAL
-                },
-                if style.italic {
-                    DWRITE_FONT_STYLE_OBLIQUE
-                } else {
-                    DWRITE_FONT_STYLE_NORMAL
-                },
+                weight,
+                slant,
                 DWRITE_FONT_STRETCH_NORMAL,
                 font_px,
                 windows_core::w!("").as_ptr(),
@@ -506,6 +542,8 @@ impl Renderer {
 struct DirectWriteMeasurer<'a> {
     renderer: &'a Renderer,
     format: &'a IDWriteTextFormat,
+    /// The installed font that `format` names, where known.
+    font: Option<&'a IDWriteFont>,
 }
 impl TextMeasurer for DirectWriteMeasurer<'_> {
     fn measure_line(&mut self, line: &str) -> Result<Extent, RenderError> {
@@ -517,6 +555,44 @@ impl TextMeasurer for DirectWriteMeasurer<'_> {
             width: metrics.widthIncludingTrailingWhitespace,
             height: metrics.height,
         })
+    }
+    fn advances(&mut self, text: &str) -> Result<Option<Vec<f32>>, RenderError> {
+        // For a character that the font lacks, others beside it can change font too.
+        let known = |font: &IDWriteFont, c: char| {
+            let mut exists = windows_core::BOOL(0);
+            // SAFETY: valid interface and a writable result.
+            let asked = unsafe { font.HasCharacter(u32::from(c), &mut exists) };
+            asked.is_ok() && exists.0 != 0
+        };
+        let characters: BTreeSet<char> = text.chars().filter(|c| *c != '\n').collect();
+        if !self
+            .font
+            .is_some_and(|font| characters.iter().all(|c| known(font, *c)))
+        {
+            return Ok(None);
+        }
+        let layout = self
+            .renderer
+            .text_layout(self.format, text, MEASURE_BOX, MEASURE_BOX)?;
+        let units = text.encode_utf16().count();
+        if units != text.chars().count() {
+            return Ok(None);
+        }
+        // At most one cluster for each UTF-16 unit.
+        let mut clusters = vec![DWRITE_CLUSTER_METRICS::default(); units];
+        let mut count = 0;
+        // SAFETY: a valid layout, a writable buffer of the length given and a count.
+        unsafe { layout.GetClusterMetrics(Some(clusters.as_mut_ptr()), units as u32, &mut count) }
+            .ok()
+            .map_err(native("GetClusterMetrics"))?;
+        clusters.truncate(count as usize);
+        let mut advances = Vec::with_capacity(units);
+        for cluster in clusters {
+            advances.push(cluster.width);
+            let rest = usize::from(cluster.length).saturating_sub(1);
+            advances.extend(std::iter::repeat_n(0.0, rest));
+        }
+        Ok((advances.len() == units).then_some(advances))
     }
 }
 
@@ -801,6 +877,7 @@ impl ClockSurface {
         let mut measurer = DirectWriteMeasurer {
             renderer,
             format: &format,
+            font: None,
         };
         if matches!(
             plan_fit(

@@ -88,7 +88,8 @@ Windows.Win32.GetAncestor
 Windows.Win32.GetLocaleInfoEx
 Windows.Win32.IDWriteFactory::GetSystemFontCollection
 Windows.Win32.IDWriteFontCollection::{FindFamilyName, GetFontFamilyCount, GetFontFamily}
-Windows.Win32.IDWriteFontFamily::GetFamilyNames
+Windows.Win32.IDWriteFont::HasCharacter
+Windows.Win32.IDWriteFontFamily::{GetFamilyNames, GetFirstMatchingFont}
 Windows.Win32.IDWriteLocalizedStrings
 Windows.Win32.GetDC
 Windows.Win32.LOCALE_RETURN_GENITIVE_NAMES
@@ -255,7 +256,7 @@ Windows.Win32.IDI_APPLICATION
 Windows.Win32.IDWriteFactory::{CreateEllipsisTrimmingSign, CreateTextFormat, CreateTextLayout}
 Windows.Win32.IDWriteInlineObject
 Windows.Win32.IDWriteTextFormat::{SetParagraphAlignment, SetTextAlignment, SetTrimming, SetWordWrapping}
-Windows.Win32.IDWriteTextLayout::{GetMetrics, GetOverhangMetrics}
+Windows.Win32.IDWriteTextLayout::{GetClusterMetrics, GetMetrics, GetOverhangMetrics}
 Windows.Win32.IDYES
 Windows.Win32.IInvokeProvider
 Windows.Win32.IMAGE_ICON

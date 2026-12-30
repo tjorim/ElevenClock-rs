@@ -2352,6 +2352,51 @@ pub type DWM_WINDOW_CORNER_PREFERENCE = i32;
 pub type DWORD = u32;
 pub type DWORD_PTR = usize;
 pub type DWRITE_BREAK_CONDITION = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DWRITE_CLUSTER_METRICS {
+    pub width: FLOAT,
+    pub length: UINT16,
+    pub _bitfield: u16,
+}
+impl DWRITE_CLUSTER_METRICS {
+    pub fn canWrapLineAfter(&self) -> UINT16 {
+        (self._bitfield) & 1
+    }
+    pub fn set_canWrapLineAfter(&mut self, value: UINT16) {
+        self._bitfield = (self._bitfield & !1) | (value & 1);
+    }
+    pub fn isWhitespace(&self) -> UINT16 {
+        (self._bitfield >> 1) & 1
+    }
+    pub fn set_isWhitespace(&mut self, value: UINT16) {
+        self._bitfield = (self._bitfield & !(1 << 1)) | ((value & 1) << 1);
+    }
+    pub fn isNewline(&self) -> UINT16 {
+        (self._bitfield >> 2) & 1
+    }
+    pub fn set_isNewline(&mut self, value: UINT16) {
+        self._bitfield = (self._bitfield & !(1 << 2)) | ((value & 1) << 2);
+    }
+    pub fn isSoftHyphen(&self) -> UINT16 {
+        (self._bitfield >> 3) & 1
+    }
+    pub fn set_isSoftHyphen(&mut self, value: UINT16) {
+        self._bitfield = (self._bitfield & !(1 << 3)) | ((value & 1) << 3);
+    }
+    pub fn isRightToLeft(&self) -> UINT16 {
+        (self._bitfield >> 4) & 1
+    }
+    pub fn set_isRightToLeft(&mut self, value: UINT16) {
+        self._bitfield = (self._bitfield & !(1 << 4)) | ((value & 1) << 4);
+    }
+    pub fn padding(&self) -> UINT16 {
+        self._bitfield >> 5
+    }
+    pub fn set_padding(&mut self, value: UINT16) {
+        self._bitfield = (self._bitfield & !(2047 << 5)) | ((value & 2047) << 5);
+    }
+}
 pub type DWRITE_FACTORY_TYPE = i32;
 pub const DWRITE_FACTORY_TYPE_SHARED: DWRITE_FACTORY_TYPE = 0;
 pub type DWRITE_FONT_STRETCH = i32;
@@ -3308,6 +3353,47 @@ pub struct IDWriteFactory_Vtbl {
 }
 impl windows_core::RuntimeName for IDWriteFactory {}
 windows_core::imp::define_interface!(
+    IDWriteFont,
+    IDWriteFont_Vtbl,
+    0xacd16696_8c14_4f5d_877e_fe3fc1d32737
+);
+windows_core::imp::interface_hierarchy!(IDWriteFont, windows_core::IUnknown);
+impl IDWriteFont {
+    pub unsafe fn HasCharacter(
+        &self,
+        unicodevalue: UINT32,
+        exists: *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).HasCharacter)(
+                windows_core::Interface::as_raw(self),
+                unicodevalue,
+                exists as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IDWriteFont_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    GetFontFamily: usize,
+    GetWeight: usize,
+    GetStretch: usize,
+    GetStyle: usize,
+    IsSymbolFont: usize,
+    GetFaceNames: usize,
+    GetInformationalStrings: usize,
+    GetSimulations: usize,
+    GetMetrics: usize,
+    pub HasCharacter: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        UINT32,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    CreateFontFace: usize,
+}
+impl windows_core::RuntimeName for IDWriteFont {}
+windows_core::imp::define_interface!(
     IDWriteFontCollection,
     IDWriteFontCollection_Vtbl,
     0xa84cee02_3eea_4eee_a827_87c1a02a0fcc
@@ -3389,6 +3475,24 @@ impl IDWriteFontFamily {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
+    pub unsafe fn GetFirstMatchingFont(
+        &self,
+        weight: DWRITE_FONT_WEIGHT,
+        stretch: DWRITE_FONT_STRETCH,
+        style: DWRITE_FONT_STYLE,
+    ) -> windows_core::Result<IDWriteFont> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFirstMatchingFont)(
+                windows_core::Interface::as_raw(self),
+                weight,
+                stretch,
+                style,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
 }
 #[repr(C)]
 pub struct IDWriteFontFamily_Vtbl {
@@ -3397,7 +3501,13 @@ pub struct IDWriteFontFamily_Vtbl {
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
-    GetFirstMatchingFont: usize,
+    pub GetFirstMatchingFont: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        DWRITE_FONT_WEIGHT,
+        DWRITE_FONT_STRETCH,
+        DWRITE_FONT_STYLE,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     GetMatchingFonts: usize,
 }
 impl windows_core::RuntimeName for IDWriteFontFamily {}
@@ -4036,6 +4146,21 @@ impl IDWriteTextLayout {
             )
         }
     }
+    pub unsafe fn GetClusterMetrics(
+        &self,
+        clustermetrics: Option<*mut DWRITE_CLUSTER_METRICS>,
+        maxclustercount: UINT32,
+        actualclustercount: *mut UINT32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetClusterMetrics)(
+                windows_core::Interface::as_raw(self),
+                clustermetrics.unwrap_or(core::mem::zeroed()) as _,
+                maxclustercount,
+                actualclustercount as _,
+            )
+        }
+    }
 }
 #[repr(C)]
 pub struct IDWriteTextLayout_Vtbl {
@@ -4080,7 +4205,12 @@ pub struct IDWriteTextLayout_Vtbl {
         *mut core::ffi::c_void,
         *mut DWRITE_OVERHANG_METRICS,
     ) -> windows_core::HRESULT,
-    GetClusterMetrics: usize,
+    pub GetClusterMetrics: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut DWRITE_CLUSTER_METRICS,
+        UINT32,
+        *mut UINT32,
+    ) -> windows_core::HRESULT,
     DetermineMinWidth: usize,
     HitTestPoint: usize,
     HitTestTextPosition: usize,
@@ -7496,6 +7626,7 @@ pub type TreeScope = i32;
 pub const TreeScope_Children: TreeScope = 2;
 pub type UIA_HWND = *mut core::ffi::c_void;
 pub type UINT = u32;
+pub type UINT16 = u16;
 pub type UINT32 = u32;
 pub type UINT_PTR = usize;
 pub type ULONG = u32;

@@ -12,6 +12,10 @@ Direct2D drawing, `theme.rs` the colors, `matching.rs` the taskbar color and
 - Text is never wrapped, trimmed or given a wider box. The fit check measures sample dates
   (`WorstCase`), and the exact layout about to be drawn is measured once more. On
   overflow or a draw error the clock is hidden and the reason reported.
+- Laying out thousands of sample dates blocks the UI thread, for seconds in a narrow slot.
+  So their widths are added up from the characters, and only those that can be the widest
+  are laid out. `render/widest.rs` says for which fonts and scripts that is exact; the
+  others are laid out in full.
 - The render target ignores alpha and is cleared to an opaque background on each paint, so
   the native clock's text cannot show through.
 - `WM_PAINT`, `WM_DPICHANGED` and `WM_DISPLAYCHANGE` must `mark_dirty`. The window
