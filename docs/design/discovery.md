@@ -20,6 +20,10 @@ in a subtree whose bounds also hold the notification and Show Desktop buttons.
   depth of 64. The report is capped at 256 KiB. Reaching a bound fails closed.
 - A shell is identified by its process ID **and** creation time, since Windows reuses IDs.
   It is checked before and after discovery, and again when the report is delivered.
+- The shell is the process that owns the first `Shell_TrayWnd` window, whichever program
+  that is. Only its taskbars count, in the report and in the app's own check for new or
+  removed taskbars. Other programs can have windows of the same classes. If the two counted
+  differently, the app would start a helper on every check.
 
 ## The helper process
 

@@ -716,17 +716,11 @@ impl Platform for NativePlatform {
             .collect();
     }
     fn taskbar_inventory_changed(&mut self) -> bool {
-        let Ok(handles) = taskbar_handles() else {
+        let Ok(handles) = taskbar_handles(self.shell.map(|shell| shell.pid)) else {
             return false;
         };
         let mut current: Vec<_> = handles
             .into_iter()
-            .filter(|hwnd| {
-                let mut pid = 0;
-                // SAFETY: read-only query on a potentially stale window.
-                unsafe { GetWindowThreadProcessId(*hwnd, Some(&mut pid)) };
-                self.shell.is_some_and(|shell| shell.pid == pid)
-            })
             .map(|hwnd| hwnd as usize as u64)
             .collect();
         let mut known: Vec<_> = self
