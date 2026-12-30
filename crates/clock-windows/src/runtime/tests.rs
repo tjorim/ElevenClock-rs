@@ -4194,6 +4194,30 @@ fn free_memory_waits_for_the_calendar_to_close() {
 }
 
 #[test]
+fn a_poll_gives_free_memory_back_once_after_the_calendar_has_closed() {
+    let mut runtime = popup_open();
+    let minute = Duration::from_secs(60);
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 0);
+    runtime.handle(Input::PopupClosed(CloseCause::Requested));
+    assert_eq!(waits(&take(&mut runtime)), (vec![], vec![]), "no timer");
+    let second = Duration::from_secs(1);
+    assert_eq!(releases(&mut runtime, 4 * second, second), 0);
+    assert_eq!(releases(&mut runtime, second, second), 1);
+    assert_eq!(releases(&mut runtime, 60 * minute, RECOVERY_POLL), 0);
+}
+
+#[test]
+fn a_calendar_closed_beside_settings_leaves_the_memory_to_settings() {
+    let mut runtime = popup_open();
+    runtime.settings_open(true);
+    runtime.handle(Input::PopupClosed(CloseCause::Requested));
+    let minute = Duration::from_secs(60);
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 0);
+    runtime.settings_open(false);
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 1);
+}
+
+#[test]
 fn a_locked_or_ended_clock_is_not_woken_to_give_memory_back() {
     let mut runtime = locked();
     open_and_close(&mut runtime);
