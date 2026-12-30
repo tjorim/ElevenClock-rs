@@ -703,6 +703,11 @@ pub unsafe fn GetProcessHandleCount(
     unsafe { GetProcessHandleCount(hprocess, pdwhandlecount as _) }
 }
 #[inline]
+pub unsafe fn GetProcessHeap() -> HANDLE {
+    windows_core::link!("kernel32.dll" "system" fn GetProcessHeap() -> HANDLE);
+    unsafe { GetProcessHeap() }
+}
+#[inline]
 pub unsafe fn GetProcessMemoryInfo(
     process: HANDLE,
     ppsmemcounters: PPROCESS_MEMORY_COUNTERS,
@@ -874,6 +879,23 @@ pub unsafe fn GlobalLock(hmem: HGLOBAL) -> LPVOID {
 pub unsafe fn GlobalUnlock(hmem: HGLOBAL) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn GlobalUnlock(hmem : HGLOBAL) -> windows_core::BOOL);
     unsafe { GlobalUnlock(hmem) }
+}
+#[inline]
+pub unsafe fn HeapSetInformation(
+    heaphandle: Option<HANDLE>,
+    heapinformationclass: HEAP_INFORMATION_CLASS,
+    heapinformation: Option<PVOID>,
+    heapinformationlength: SIZE_T,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn HeapSetInformation(heaphandle : HANDLE, heapinformationclass : HEAP_INFORMATION_CLASS, heapinformation : PVOID, heapinformationlength : SIZE_T) -> windows_core::BOOL);
+    unsafe {
+        HeapSetInformation(
+            heaphandle.unwrap_or(core::mem::zeroed()) as _,
+            heapinformationclass,
+            heapinformation.unwrap_or(core::mem::zeroed()) as _,
+            heapinformationlength,
+        )
+    }
 }
 #[inline]
 pub unsafe fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> windows_core::BOOL {
@@ -2607,6 +2629,14 @@ pub type HDC = *mut HDC__;
 pub struct HDC__ {
     pub unused: i32,
 }
+pub type HEAP_INFORMATION_CLASS = i32;
+pub const HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION: i32 = 1;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+    pub Version: DWORD,
+    pub Flags: DWORD,
+}
 pub type HFONT = *mut HFONT__;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2678,6 +2708,7 @@ pub const HWND_TOPMOST: HWND = -1 as _;
 pub struct HWND__ {
     pub unused: i32,
 }
+pub const HeapOptimizeResources: HEAP_INFORMATION_CLASS = 3;
 pub const ICC_WIN95_CLASSES: i32 = 255;
 windows_core::imp::define_interface!(
     ID2D1Brush,
