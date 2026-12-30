@@ -294,7 +294,11 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
         }
     }
     state.reconcile(&mut effects);
-    if arm && let Some(wall) = state.wall {
+    // Nothing is drawn while locked. Unlocking takes a fresh time, which arms again.
+    if arm
+        && !state.locked
+        && let Some(wall) = state.wall
+    {
         effects.push(Effect::ArmTimer(next_delay(
             wall,
             state.preferences.format().cadence(),

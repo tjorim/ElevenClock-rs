@@ -17,10 +17,10 @@ a cheap recovery poll stands behind them. The timers, all one-shots:
 
 | Timer | When |
 | --- | --- |
-| Recovery poll, 2 s | Always. Shell identity (PID and creation time), then one observation per taskbar |
+| Recovery poll, 2 s | Always. Shell identity (PID and creation time), then one observation per taskbar. 60 s while the session is locked |
 | Transition poll, 100 ms, a bounded number | After a taskbar WinEvent, while it animates |
 | Topology settle, 250 ms, and discovery backoff up to 60 s | While a discovery is due |
-| Clock | At the next local second or minute boundary |
+| Clock | At the next local second or minute boundary. Not while the session is locked |
 | [Tooltip](interaction.md#tooltip) | Only while one is on screen |
 | [Update check](update-check.md#scheduling-and-saved-state) | Only with automatic checks on |
 
@@ -29,6 +29,12 @@ that fires while nothing has changed. Explorer creates a secondary taskbar late,
 without an event, so each poll also compares the taskbar windows with the last discovery.
 A visible clock that stays unverified gets only a few retries: an unsupported layout must
 not cause an endless discovery loop.
+
+Behind the lock screen nothing is drawn, and unlocking reads the time, the shell and the
+taskbars again. The slow poll that is left also asks Windows whether the user is back
+(`SHQueryUserNotificationState`), because without the unlock notice the clock would stay
+hidden. A wrong "yes" only brings the ordinary timers back. Lock, unlock and resume arm the
+poll anew: a wait set before sleep can be over by the runtime's clock and not by the timer's.
 
 ## Shutdown and failures
 

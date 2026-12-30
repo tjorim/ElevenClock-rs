@@ -399,6 +399,9 @@ impl Platform for Fake {
     fn can_notify(&mut self) -> bool {
         !self.user_away
     }
+    fn user_present(&mut self) -> bool {
+        !self.user_away
+    }
     fn restore_tray(&mut self) {
         self.calls.push(Call::RestoreTray);
         self.tray_registered = self.tray_restore_succeeds;
@@ -1286,7 +1289,10 @@ fn lock_hides_and_unlock_refreshes_time_and_discovery_before_showing() {
     discover(&mut runtime, 0, vec![bar(0, 1, true)]);
     take(&mut runtime);
     runtime.handle(Input::Signal(Signal::SessionLocked));
-    assert_eq!(take(&mut runtime), vec![Call::Hide(key(0, 1))]);
+    assert_eq!(
+        take(&mut runtime),
+        vec![Call::Hide(key(0, 1)), Call::Poll(LOCKED_POLL)]
+    );
     runtime.platform.now = wall("2026-10-14T18:30:00+00:00");
     runtime.handle(Input::Signal(Signal::SessionUnlocked));
     let calls = take(&mut runtime);
@@ -1299,6 +1305,143 @@ fn lock_hides_and_unlock_refreshes_time_and_discovery_before_showing() {
             .iter()
             .any(|c| matches!(c, Call::Paint(_, lines) if lines[0] == "18:30"))
     );
+}
+
+/// The waits asked for, clock timer first.
+fn waits(calls: &[Call]) -> (Vec<Duration>, Vec<Duration>) {
+    let mut waits = (Vec::new(), Vec::new());
+    for call in calls {
+        match call {
+            Call::Timer(delay) => waits.0.push(*delay),
+            Call::Poll(delay) => waits.1.push(*delay),
+            _ => {}
+        }
+    }
+    waits
+}
+
+/// A clock with seconds behind the lock screen, its last armed tick and poll done.
+fn locked() -> Runtime<Fake> {
+    let format = Preferences {
+        format: "%H:%M:%S".into(),
+        ..Preferences::default()
+    };
+    let mut runtime = Runtime::new(Fake::new(), format.validate().unwrap());
+    runtime.start();
+    discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+    runtime.platform.user_away = true;
+    runtime.handle(Input::Signal(Signal::SessionLocked));
+    advance(&mut runtime, LOCKED_POLL);
+    take(&mut runtime);
+    runtime
+}
+
+/// After `runtime` was unlocked: both timers run at once and the clock is right.
+#[track_caller]
+fn assert_back(runtime: &mut Runtime<Fake>, generation: u64) {
+    let calls = take(runtime);
+    let (ticks, polls) = waits(&calls);
+    assert_eq!(ticks.last(), Some(&Duration::from_secs(1)));
+    assert!(polls.last().is_some_and(|delay| *delay <= RECOVERY_POLL));
+    assert_eq!(requests(&calls).last(), Some(&generation));
+    assert_eq!(paints(&calls), 0, "no pre-lock geometry is shown");
+    discover(runtime, generation, vec![bar(generation, 1, true)]);
+    assert!(take(runtime).contains(&Call::Paint(
+        key(generation, 1),
+        vec!["18:30:07".to_owned()]
+    )));
+}
+
+#[test]
+fn a_locked_session_only_polls_and_only_once_a_minute() {
+    let mut runtime = locked();
+    runtime.handle(Input::Timer);
+    runtime.handle(Input::Signal(Signal::TimeChanged));
+    runtime.handle(Input::Signal(Signal::Shell(ShellEvent::TaskbarChanged)));
+    assert_eq!(waits(&take(&mut runtime)), (vec![], vec![]));
+    advance(&mut runtime, LOCKED_POLL);
+    assert_eq!(waits(&take(&mut runtime)), (vec![], vec![LOCKED_POLL]));
+
+    // Work that is due keeps its own, shorter wait.
+    runtime.handle(Input::Signal(Signal::TopologyChanged));
+    assert_eq!(waits(&take(&mut runtime)).1, [TOPOLOGY_SETTLE]);
+}
+
+#[test]
+fn unlocking_starts_both_timers_whatever_happened_meanwhile() {
+    type Meanwhile = (&'static str, u64, fn(&mut Runtime<Fake>));
+    let cases: [Meanwhile; 5] = [
+        ("nothing", 0, |_| {}),
+        (
+            "sleep: the poll looks overdue, but its timer slept too",
+            0,
+            |r| {
+                r.platform.mono += Duration::from_secs(3600);
+            },
+        ),
+        ("sleep with a notice", 0, |r| {
+            r.handle(Input::Signal(Signal::Suspended));
+            r.platform.mono += Duration::from_secs(3600);
+            r.handle(Input::Signal(Signal::Resumed));
+            assert_eq!(waits(&take(r)), (vec![], vec![TOPOLOGY_SETTLE]));
+        }),
+        ("another Explorer, unannounced", 1, |r| {
+            r.platform.shell = shell(11, 2);
+        }),
+        ("another Explorer, announced", 1, |r| {
+            r.platform.shell = shell(11, 2);
+            r.handle(Input::Signal(Signal::TaskbarCreated));
+        }),
+    ];
+    for (name, generation, meanwhile) in cases {
+        println!("{name}");
+        let mut runtime = locked();
+        meanwhile(&mut runtime);
+        runtime.platform.now = wall("2026-10-14T18:30:07+00:00");
+        runtime.platform.user_away = false;
+        runtime.handle(Input::Signal(Signal::SessionUnlocked));
+        assert_back(&mut runtime, generation);
+    }
+}
+
+#[test]
+fn a_lost_unlock_notice_is_noticed_by_the_poll() {
+    let mut runtime = locked();
+    runtime.platform.now = wall("2026-10-14T18:30:07+00:00");
+    runtime.platform.user_away = false;
+    advance(&mut runtime, LOCKED_POLL);
+    assert_back(&mut runtime, 0);
+    // The notice after all: the clock stays while the taskbars are looked at again.
+    runtime.handle(Input::Signal(Signal::SessionUnlocked));
+    advance(&mut runtime, TOPOLOGY_SETTLE);
+    let calls = take(&mut runtime);
+    assert_eq!(requests(&calls), [0]);
+    assert!(!calls.contains(&Call::Hide(key(0, 1))));
+}
+
+#[test]
+fn an_unlock_without_a_known_lock_does_not_wait_out_the_backoff() {
+    let mut runtime = runtime(Monitors::All);
+    for _ in 0..8 {
+        let failed = Input::Discovery(DiscoveryReport {
+            inspections: BTreeMap::new(),
+            generation: ShellGeneration(0),
+            shell: runtime.shell,
+            outcome: Err(DiscoveryFailure::Deadline),
+        });
+        runtime.handle(failed);
+        advance(&mut runtime, RETRY_CAP);
+    }
+    take(&mut runtime);
+    runtime.handle(Input::Discovery(DiscoveryReport {
+        inspections: BTreeMap::new(),
+        generation: ShellGeneration(0),
+        shell: runtime.shell,
+        outcome: Err(DiscoveryFailure::Deadline),
+    }));
+    runtime.handle(Input::Signal(Signal::SessionUnlocked));
+    advance(&mut runtime, TOPOLOGY_SETTLE);
+    assert_eq!(requests(&take(&mut runtime)), [0]);
 }
 
 #[test]
@@ -4470,6 +4613,7 @@ fn nothing_is_read_while_hidden_locked_or_unused() {
     assert_eq!(idle(&mut runtime), [(2, false)], "the other one only");
 
     let mut runtime = matched();
+    runtime.platform.user_away = true;
     runtime.handle(Input::Signal(Signal::SessionLocked));
     assert_eq!(idle(&mut runtime), []);
 

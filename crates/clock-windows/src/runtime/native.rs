@@ -1052,6 +1052,9 @@ impl Platform for NativePlatform {
     fn can_notify(&mut self) -> bool {
         self.tray.as_ref().is_some_and(Tray::is_registered) && user_present()
     }
+    fn user_present(&mut self) -> bool {
+        user_present()
+    }
     fn show_update_notification(&mut self) -> bool {
         self.tray
             .as_mut()

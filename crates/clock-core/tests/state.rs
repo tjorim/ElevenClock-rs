@@ -137,6 +137,19 @@ fn independent_visibility_and_idempotent_events() {
 }
 
 #[test]
+fn a_locked_session_arms_no_tick_until_it_is_unlocked() {
+    let time = || Event::Tick(wall("2026-10-14T12:00:30+00:00").into());
+    let (state, _) = reduce(ready(), Event::SessionLocked);
+    let (state, effects) = reduce(state, time());
+    assert_eq!(effects, []);
+    let (state, effects) = reduce(state, Event::PreferencesApplied(prefs("%H:%M:%S"), None));
+    assert_eq!(effects, []);
+    let (state, _) = reduce(state, Event::SessionUnlocked);
+    let (_, effects) = reduce(state, time());
+    assert_eq!(effects, [Effect::ArmTimer(Duration::from_secs(1))]);
+}
+
+#[test]
 fn reconcile_geometry_theme_and_preferences_without_duplicate_windows() {
     let mut state = ready();
     let (next, effects) = reduce(state, discovery(vec![snapshot(2, 0), snapshot(1, 0)], 0));
