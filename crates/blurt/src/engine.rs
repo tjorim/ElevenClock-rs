@@ -52,6 +52,11 @@ pub struct Engine<'a> { pub words: &'a [Word], pub web_extensions: &'a [String],
 
 const MAX_DEPTH: u32 = 8;
 const MAX_STEPS: usize = 200;
+const LOOPS: &str = "@multi@ words call each other in a loop";
+const TOO_MUCH: &str = "That @multi@ word does too much";
+
+/// It is only the message that @multi@ gave up.
+fn stuck(steps: &[Step]) -> bool { matches!(steps, [Step { action: Action::Fail(why), .. }] if why == LOOPS || why == TOO_MUCH) }
 
 impl Engine<'_> {
     pub fn run(&self, line: &str, run_as: RunAs) -> Vec<Step> { self.line(line, run_as, 0) }
@@ -68,7 +73,15 @@ impl Engine<'_> {
 
     fn named_at(&self, name: &str, args: &str, run_as: RunAs, depth: u32) -> Option<Vec<Step>> {
         let hits: Vec<&Word> = self.words.iter().filter(|w| w.answers_to(name)).collect();
-        (!hits.is_empty()).then(|| hits.iter().flat_map(|w| self.word_at(w, args, run_as, depth)).collect())
+        if hits.is_empty() { return None }
+        let mut out = Vec::new();
+        for w in hits {
+            let steps = self.word_at(w, args, run_as, depth);
+            // Inside @multi@, one that loops stops it all, as there. What was typed runs the others with that name.
+            if depth > 0 && stuck(&steps) { return Some(steps) }
+            out.extend(steps);
+        }
+        Some(out)
     }
 
     fn line(&self, line: &str, run_as: RunAs, depth: u32) -> Vec<Step> {
@@ -171,14 +184,16 @@ impl Engine<'_> {
 
     /// `a@b@@c`: one `@` separates, and each extra one waits a second.
     fn multi(&self, list: &str, run_as: RunAs, depth: u32) -> Vec<Step> {
-        if depth >= MAX_DEPTH { return now(Action::Fail("@multi@ words call each other in a loop".into())) }
+        if depth >= MAX_DEPTH { return now(Action::Fail(LOOPS.into())) }
         let (mut out, mut wait, mut first) = (Vec::new(), 0, true);
         for part in list.split('@') {
             if part.trim().is_empty() { wait += 1; continue }
             let mut steps = self.line(part, run_as, depth + 1);
+            // Not the other parts too: each of them could loop again, which takes seconds.
+            if stuck(&steps) { return steps }
             if let Some(s) = steps.first_mut() { s.wait += if first { 0 } else { wait } }
             out.extend(steps);
-            if out.len() > MAX_STEPS { return now(Action::Fail("That @multi@ word does too much".into())) }
+            if out.len() > MAX_STEPS { return now(Action::Fail(TOO_MUCH.into())) }
             (wait, first) = (0, false);
         }
         if out.is_empty() { return now(Action::Fail("@multi@ needs a list of words in Parameters".into())) }
@@ -337,6 +352,16 @@ mod tests {
         let s = run("[m]\nFilename=@multi@\nParams=m", "m");
         assert!(matches!(&s[..], [Step { action: Action::Fail(_), .. }]));
         assert!(run("[m]\nFilename=@multi@\nParams=m@m@m@m", "m").len() <= MAX_STEPS + 4);
+        // Without a limit on all of it, these take minutes.
+        let many = ["m"; 30].join("@");
+        let fails = |s: &[Step]| s.iter().filter(|s| s.action == Action::Fail(LOOPS.into())).count();
+        let s = run(&format!("[m]\nFilename=@multi@\nParams=x.exe@{many}"), "m");
+        assert_eq!((s.len(), fails(&s)), (1, 1));
+        // Words with the same name: the good one still runs when it is typed.
+        let twice = format!("[m]\nFilename=@multi@\nParams={many}\n");
+        let s = run(&format!("{twice}{twice}[m]\nFilename=good.exe\n"), "m");
+        assert_eq!((s.len(), fails(&s)), (3, 2));
+        assert!(matches!(&s[2].action, Action::Open { target, .. } if target == "good.exe"));
     }
     #[test]
     fn empty_multi_says_so() {
