@@ -106,6 +106,11 @@ thread_local! {
     static ACCESSIBLE: RefCell<Option<Rc<SettingsAccessible>>> = const { RefCell::new(None) };
     static SNAPSHOT: RefCell<Snapshot> = RefCell::new(Snapshot::default());
 }
+#[cfg(test)]
+thread_local! {
+    /// For each wait for a frame, whether the window was up.
+    pub(crate) static WAITS: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+}
 
 fn main_window() -> HWND {
     MAIN.get() as HWND
@@ -529,6 +534,11 @@ fn present(
 /// A frame presented while it is hidden or straight after showing can be lost, and
 /// `EndDraw` still succeeds: the window then stays invisible until it is redrawn.
 fn after_showing() {
+    #[cfg(test)]
+    WAITS.with_borrow_mut(|waits| {
+        // SAFETY: plain query of our own window.
+        waits.push(unsafe { IsWindowVisible(main_window()) }.as_bool());
+    });
     // SAFETY: takes no arguments. On failure there is nothing to wait for.
     let _ = unsafe { DwmFlush() };
 }
@@ -894,7 +904,10 @@ impl Surface {
             .zip(visible(Id::CalendarPreview));
         appeared |= self.preview.calendar.placed.is_none() && calendar.is_some();
         moved |= self.preview.calendar.place(calendar);
-        if appeared {
+        // In a window that is still hidden no frame can come: [`SettingsWindow::show`]
+        // waits once it is up, and then draws everything again.
+        // SAFETY: plain query of our own window.
+        if appeared && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             after_showing();
         }
         if moved {
