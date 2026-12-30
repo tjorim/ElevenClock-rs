@@ -76,10 +76,8 @@ thread_local! {
     static QUITTING: Cell<bool> = const { Cell::new(false) };
     /// The question about a broken word is open.
     static FIXING: Cell<bool> = const { Cell::new(false) };
-    static HOOK: Cell<HHOOK> = const { Cell::new(null_mut()) };
-    /// Hotkeys the hook is watching: modifiers and virtual key. None if RegisterHotKey has them.
-    static HOOK_BAR: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
-    static HOOK_NOTES: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    /// The thread that watches the keys, and its id.
+    static WATCH: RefCell<Option<(u32, std::thread::JoinHandle<()>)>> = const { RefCell::new(None) };
     /// The key the hook took and that is still down, so that holding it does not repeat.
     static HELD: Cell<u32> = const { Cell::new(0) };
     /// The mark of the clipboard text now, so that a format-only update does not flash. None if we did not look.
@@ -468,10 +466,12 @@ fn apply_config() {
         };
         let main = bind(1, &c.hotkey, &|_| config::ALT);
         let notes = bind(2, if c.notes { &c.notes_hotkey } else { "" }, &|_| config::WIN | config::SHIFT);
-        HOOK_BAR.set(hook_hotkey(c.take_hotkey, main.is_none(), &c.hotkey));
-        HOOK_NOTES.set(hook_hotkey(c.take_hotkey && c.notes, notes.is_none() && c.notes, &c.notes_hotkey));
-        watch_keys(HOOK_BAR.get().is_some() || HOOK_NOTES.get().is_some());
-        if HOOK_BAR.get().is_some() { flash(&format!("Watching for {}", c.hotkey)) }
+        let hook_bar = hook_hotkey(c.take_hotkey, main.is_none(), &c.hotkey);
+        let hook_notes = hook_hotkey(c.take_hotkey && c.notes, notes.is_none() && c.notes, &c.notes_hotkey);
+        HOOK_BAR.store(packed(hook_bar), Ordering::Relaxed);
+        HOOK_NOTES.store(packed(hook_notes), Ordering::Relaxed);
+        watch_keys(hook_bar.is_some() || hook_notes.is_some());
+        if hook_bar.is_some() { flash(&format!("Watching for {}", c.hotkey)) }
         else if main.is_none() { flash(&format!("Hotkey {} is not available; change it in setup", c.hotkey)) }
         else if main.as_deref() != Some(&c.hotkey) { flash(&format!("{} is taken, so use {}", c.hotkey, main.as_deref().unwrap_or(""))) }
     }
@@ -1411,15 +1411,38 @@ fn hook_hotkey(take: bool, needed: bool, wanted: &str) -> Option<(u32, u32)> {
     (mods != config::WIN || key != 0x4C).then_some((mods, key))
 }
 
+/// Hotkeys the hook is watching, as `packed` gives them. The hook has a thread of its own, so each is one value that
+/// is never seen half changed.
+static HOOK_BAR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static HOOK_NOTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Modifiers and virtual key in one number. 0 if there is nothing to watch: RegisterHotKey has it, or it is off.
+fn packed(hotkey: Option<(u32, u32)>) -> u64 { hotkey.map_or(0, |(mods, key)| (mods as u64) << 32 | key as u64) }
+
+/// Start or stop the hook. Every key typed in any program waits for the hook's thread, so that thread does nothing else.
+/// It never waits for the bar, so the bar may wait for it here.
 fn watch_keys(on: bool) {
-    unsafe {
-        if on && HOOK.get().is_null() {
-            HOOK.set(SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_hook), GetModuleHandleW(null()), 0));
-        } else if !on && !HOOK.get().is_null() {
-            UnhookWindowsHookEx(HOOK.replace(null_mut()));
-            HELD.set(0);
-        }
+    let was = WATCH.take();
+    if on == was.is_some() { return WATCH.set(was) }
+    if let Some((id, thread)) = was {
+        // This fails only if the thread is gone already.
+        if unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) } != 0 { let _ = thread.join(); }
+        return;
     }
+    let (bar, (ready, started)) = (BAR.get() as usize, std::sync::mpsc::channel());
+    let thread = std::thread::Builder::new().spawn(move || unsafe {
+        // Every thread has its own `BAR` and `HELD`.
+        BAR.set(bar as HWND);
+        let mut m: MSG = std::mem::zeroed();
+        // This makes the message queue, without which WM_QUIT could not arrive.
+        PeekMessageW(&mut m, null_mut(), 0, 0, PM_NOREMOVE);
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_hook), GetModuleHandleW(null()), 0);
+        if hook.is_null() { return }
+        let _ = ready.send(GetCurrentThreadId());
+        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {}
+        UnhookWindowsHookEx(hook);
+    });
+    // Without a thread or a hook there is no id, and the next change of the options tries again.
+    if let (Ok(thread), Ok(id)) = (thread, started.recv()) { WATCH.set(Some((id, thread))) }
 }
 
 /// The modifiers that are down now. `down` would not do: it only knows of keys that came to this program.
@@ -1433,8 +1456,8 @@ fn mods_now() -> u32 {
     m
 }
 
-fn hits(want: Option<(u32, u32)>, key: u32) -> bool {
-    want.is_some_and(|(mods, vk)| vk == key && mods_now() == mods)
+fn hits(want: u64, key: u32) -> bool {
+    want != 0 && want as u32 == key && mods_now() == (want >> 32) as u32
 }
 
 /// Press and release a key that means nothing. Windows then does not see Win or Alt as pressed on their own, which
@@ -1459,8 +1482,9 @@ unsafe extern "system" fn keys_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
             return 1;
         }
         if matches!(w as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            let id = if hits(HOOK_BAR.get(), key) { 1 } else if hits(HOOK_NOTES.get(), key) { 2 } else { 0 };
-            if id != 0 {
+            let id = if hits(HOOK_BAR.load(Ordering::Relaxed), key) { 1 } else if hits(HOOK_NOTES.load(Ordering::Relaxed), key) { 2 } else { 0 };
+            // If the bar broke down, this thread is still here, and the key is for others again.
+            if id != 0 && IsWindow(BAR.get()) != 0 {
                 if HELD.replace(key) != key {
                     tap_nothing();
                     PostMessageW(BAR.get(), WM_HOTKEY, id, 0);
@@ -1469,7 +1493,8 @@ unsafe extern "system" fn keys_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
         }
     }
-    CallNextHookEx(HOOK.get(), code, w, l)
+    // Windows ignores the first argument.
+    CallNextHookEx(null_mut(), code, w, l)
 }
 
 /// The selection, in characters.
@@ -1650,5 +1675,51 @@ mod tests {
         assert!(!runs_by_itself(&word("_startup")));
         assert!(runs_by_itself(&word("_displaychange")));
         assert!(!runs_by_itself(&word("np")));
+    }
+
+    #[test]
+    fn a_taken_hotkey_arrives_once_while_the_bar_is_busy() {
+        // F24, which no keyboard here has and no program waits for.
+        let tap = |flags: &[u32]| unsafe {
+            let mut keys: Vec<INPUT> = vec![std::mem::zeroed(); flags.len()];
+            for (k, f) in keys.iter_mut().zip(flags) {
+                k.r#type = INPUT_KEYBOARD;
+                k.Anonymous.ki = KEYBDINPUT { wVk: VK_F24, wScan: 0, dwFlags: *f, time: 0, dwExtraInfo: 0 };
+            }
+            SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32) as usize == keys.len()
+        };
+        // This thread reads no messages until it counts them, like a bar with a lot to do.
+        let count = || unsafe {
+            let mut m: MSG = std::mem::zeroed();
+            (0..).take_while(|_| PeekMessageW(&mut m, BAR.get(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE) != 0).count()
+        };
+        BAR.set(create(0, "STATIC", "", WS_POPUP, [0; 4], null_mut(), 0));
+        HOOK_BAR.store(packed(Some((0, VK_F24 as u32))), Ordering::Relaxed);
+        for _ in 0..20 {
+            watch_keys(true);
+            watch_keys(true);
+            assert!(WATCH.with_borrow(Option::is_some));
+            // Without a desktop to type on there is nothing more to see.
+            if tap(&[0, 0, 0, KEYEVENTF_KEYUP]) { assert_eq!(count(), 1) }
+            if tap(&[0, KEYEVENTF_KEYUP]) { assert_eq!(count(), 1) }
+            watch_keys(false);
+            watch_keys(false);
+            assert!(WATCH.with_borrow(Option::is_none));
+            tap(&[0, KEYEVENTF_KEYUP]);
+            assert_eq!(count(), 0);
+        }
+        // Without the bar the key goes to other programs, and the hook still stops.
+        watch_keys(true);
+        unsafe { DestroyWindow(BAR.get()); }
+        tap(&[0, KEYEVENTF_KEYUP]);
+        watch_keys(false);
+        HOOK_BAR.store(0, Ordering::Relaxed);
+        BAR.set(null_mut());
+    }
+
+    #[test]
+    fn hotkeys_fit_in_one_number() {
+        assert_eq!(packed(None), 0);
+        assert_eq!(packed(Some((config::WIN | config::SHIFT, 0x51))), ((config::WIN | config::SHIFT) as u64) << 32 | 0x51);
     }
 }
