@@ -926,6 +926,28 @@ mod tests {
         assert_eq!(heard(), [Asked::Pages, Asked::Closed]);
     }
 
+    /// With a real window.
+    #[test]
+    fn only_a_window_that_is_up_waits_for_a_frame() {
+        use crate::settings_window::WAITS;
+        let _one = one_window();
+        let store = MemoryPreferencesStore::default();
+        let mut settings = Settings::new(PreferenceSession::open(store), None);
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+        settings.show_or_focus(&mut runtime);
+        assert!(settings.is_open());
+        assert_eq!(WAITS.take(), [true], "once, after it was shown");
+
+        // The preview goes with its page, and comes back in the window that is up.
+        for (page, waits) in [(Page::Support, vec![]), (Page::Clock, vec![true])] {
+            settings.with_window(&mut runtime, |window, host| {
+                window.show_page(host, page, None);
+            });
+            assert_eq!(WAITS.take(), waits, "{page:?}");
+        }
+        settings.shutdown();
+    }
+
     /// With real windows. The heap is also that of a program that contains the clock.
     #[test]
     fn a_closed_window_gives_free_memory_back_only_without_another_program() {

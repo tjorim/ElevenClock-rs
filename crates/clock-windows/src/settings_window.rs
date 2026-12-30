@@ -25,6 +25,8 @@ pub use native::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, windows))]
+pub(crate) use native::WAITS;
 
 use clock_core::TextAlignment;
 
