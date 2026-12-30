@@ -32,15 +32,20 @@ pub const UIA_TablePatternId: PATTERNID = 10012;
 pub const UIA_TableItemPatternId: PATTERNID = 10013;
 pub const UIA_TogglePatternId: PATTERNID = 10015;
 
+pub const UIA_BoundingRectanglePropertyId: PROPERTYID = 30001;
+pub const UIA_ProcessIdPropertyId: PROPERTYID = 30002;
 pub const UIA_ControlTypePropertyId: PROPERTYID = 30003;
 pub const UIA_NamePropertyId: PROPERTYID = 30005;
 pub const UIA_HasKeyboardFocusPropertyId: PROPERTYID = 30008;
 pub const UIA_IsKeyboardFocusablePropertyId: PROPERTYID = 30009;
 pub const UIA_IsEnabledPropertyId: PROPERTYID = 30010;
 pub const UIA_AutomationIdPropertyId: PROPERTYID = 30011;
+pub const UIA_ClassNamePropertyId: PROPERTYID = 30012;
 pub const UIA_HelpTextPropertyId: PROPERTYID = 30013;
 pub const UIA_IsControlElementPropertyId: PROPERTYID = 30016;
 pub const UIA_IsContentElementPropertyId: PROPERTYID = 30017;
+pub const UIA_IsOffscreenPropertyId: PROPERTYID = 30022;
+pub const UIA_FrameworkIdPropertyId: PROPERTYID = 30024;
 pub const UIA_LiveSettingPropertyId: PROPERTYID = 30135;
 
 pub const UIA_ButtonControlTypeId: CONTROLTYPEID = 50000;

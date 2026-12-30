@@ -70,24 +70,52 @@ fn timed<T>(
     result
 }
 
+/// What every element brings along. Asking for each property on its own is a round
+/// trip to Explorer each time.
+unsafe fn properties(
+    automation: &IUIAutomation,
+) -> windows_core::Result<IUIAutomationCacheRequest> {
+    // SAFETY: live interfaces in one apartment.
+    unsafe {
+        let wanted = automation.CreateCacheRequest()?;
+        for property in [
+            UIA_AutomationIdPropertyId,
+            UIA_ClassNamePropertyId,
+            UIA_FrameworkIdPropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_ProcessIdPropertyId,
+            UIA_IsOffscreenPropertyId,
+            UIA_BoundingRectanglePropertyId,
+        ] {
+            wanted.AddProperty(property).ok()?;
+        }
+        // The default filter is the control view, but the walk is over the raw view.
+        wanted
+            .SetTreeFilter(&automation.CreateTrueCondition()?)
+            .ok()?;
+        Ok(wanted)
+    }
+}
+
 // The generated non-optional return binding turns S_OK + null (normal end of
 // traversal) into E_POINTER. Preserve that distinction using the COM ABI.
 unsafe fn related(
     walker: &IUIAutomationTreeWalker,
     node: &IUIAutomationElement,
+    wanted: &IUIAutomationCacheRequest,
     child: bool,
 ) -> windows_core::Result<Option<IUIAutomationElement>> {
     let mut ptr = std::ptr::null_mut();
     let vtable = Interface::vtable(walker);
     let call = if child {
-        vtable.GetFirstChildElement
+        vtable.GetFirstChildElementBuildCache
     } else {
-        vtable.GetNextSiblingElement
+        vtable.GetNextSiblingElementBuildCache
     };
     // SAFETY: live interfaces in one apartment; out pointer is writable. A
     // successful non-null output transfers exactly one owned COM reference.
     unsafe {
-        call(walker.as_raw(), node.as_raw(), &mut ptr).ok()?;
+        call(walker.as_raw(), node.as_raw(), wanted.as_raw(), &mut ptr).ok()?;
     }
     Ok(if ptr.is_null() {
         None
@@ -116,8 +144,11 @@ pub fn inventory(hwnd: HWND) -> Inventory {
             let automation: IUIAutomation = timed(&mut report, "CoCreateInstance", || {
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER as u32)
             })?;
-            let root = timed(&mut report, "ElementFromHandle", || {
-                automation.ElementFromHandle(hwnd.cast())
+            let wanted = timed(&mut report, "CreateCacheRequest", || {
+                properties(&automation)
+            })?;
+            let root = timed(&mut report, "ElementFromHandleBuildCache", || {
+                automation.ElementFromHandleBuildCache(hwnd.cast(), &wanted)
             })?;
             let walker = timed(&mut report, "RawViewWalker", || automation.RawViewWalker())?;
             let mut stack = vec![(root, None, 0usize)];
@@ -128,32 +159,31 @@ pub fn inventory(hwnd: HWND) -> Inventory {
                 }
                 let element_start = Instant::now();
                 let index = report.elements.len();
-                let automation_id = timed(&mut report, "CurrentAutomationId", || {
-                    node.CurrentAutomationId()
+                let automation_id = timed(&mut report, "CachedAutomationId", || {
+                    node.CachedAutomationId()
                 })?
                 .display()
                 .to_string();
-                let class = timed(&mut report, "CurrentClassName", || node.CurrentClassName())?
+                let class = timed(&mut report, "CachedClassName", || node.CachedClassName())?
                     .display()
                     .to_string();
-                let framework = timed(&mut report, "CurrentFrameworkId", || {
-                    node.CurrentFrameworkId()
+                let framework = timed(&mut report, "CachedFrameworkId", || {
+                    node.CachedFrameworkId()
                 })?
                 .display()
                 .to_string();
-                let control_type = timed(&mut report, "CurrentControlType", || {
-                    node.CurrentControlType()
+                let control_type = timed(&mut report, "CachedControlType", || {
+                    node.CachedControlType()
                 })?;
-                let process_id =
-                    timed(&mut report, "CurrentProcessId", || node.CurrentProcessId())?;
-                let offscreen = timed(&mut report, "CurrentIsOffscreen", || {
-                    node.CurrentIsOffscreen()
+                let process_id = timed(&mut report, "CachedProcessId", || node.CachedProcessId())?;
+                let offscreen = timed(&mut report, "CachedIsOffscreen", || {
+                    node.CachedIsOffscreen()
                 })?
                 .as_bool();
                 let rect = crate::taskbar::probe::physical_rect(timed(
                     &mut report,
-                    "CurrentBoundingRectangle",
-                    || node.CurrentBoundingRectangle(),
+                    "CachedBoundingRectangle",
+                    || node.CachedBoundingRectangle(),
                 )?);
                 report.elements.push(Element {
                     parent,
@@ -167,14 +197,15 @@ pub fn inventory(hwnd: HWND) -> Inventory {
                     elapsed_micros: element_start.elapsed().as_micros(),
                 });
                 if parent.is_some()
-                    && let Some(sibling) = timed(&mut report, "GetNextSiblingElement", || {
-                        related(&walker, &node, false)
-                    })?
+                    && let Some(sibling) =
+                        timed(&mut report, "GetNextSiblingElementBuildCache", || {
+                            related(&walker, &node, &wanted, false)
+                        })?
                 {
                     stack.push((sibling, parent, depth));
                 }
-                if let Some(child) = timed(&mut report, "GetFirstChildElement", || {
-                    related(&walker, &node, true)
+                if let Some(child) = timed(&mut report, "GetFirstChildElementBuildCache", || {
+                    related(&walker, &node, &wanted, true)
                 })? {
                     stack.push((child, Some(index), depth + 1));
                 }
