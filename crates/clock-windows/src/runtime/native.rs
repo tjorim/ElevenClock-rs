@@ -1125,6 +1125,22 @@ impl Platform for NativePlatform {
     fn arm_poll(&mut self, delay: Duration) {
         set_timer(self.host, TIMER_POLL, delay);
     }
+    fn release_free_memory(&mut self) {
+        let information = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION as u32,
+            Flags: 0,
+        };
+        // SAFETY: a live structure of the length given, which is only read, and the
+        // process heap, which always exists. A refusal leaves the heap as it is.
+        unsafe {
+            let _ = HeapSetInformation(
+                Some(GetProcessHeap()),
+                HeapOptimizeResources,
+                Some((&raw const information).cast_mut().cast()),
+                size_of_val(&information) as _,
+            );
+        }
+    }
     fn stop(&mut self) {
         // SAFETY: kills this window's own timers.
         unsafe {

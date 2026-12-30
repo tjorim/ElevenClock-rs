@@ -71,6 +71,7 @@ enum Call {
     Hide(TaskbarKey),
     Timer(Duration),
     Poll(Duration),
+    ReleaseFreeMemory,
     ShellChanged(Option<ShellIdentity>),
     OpenCalendar(TaskbarKey),
     OpenPopup(PhysicalRect),
@@ -420,6 +421,9 @@ impl Platform for Fake {
     }
     fn arm_poll(&mut self, delay: Duration) {
         self.calls.push(Call::Poll(delay));
+    }
+    fn release_free_memory(&mut self) {
+        self.calls.push(Call::ReleaseFreeMemory);
     }
     fn stop(&mut self) {
         self.calls.push(Call::Stop);
@@ -4101,6 +4105,109 @@ fn placement_preferences_move_overlays_without_a_restart() {
     );
     assert_eq!(pinned.clock, floating.clock);
     assert_eq!(pinned.layer, Layer::Desktop);
+}
+
+// ---- Memory that Settings leaves free ----------------------------------
+
+/// Polls each `pace` for `time`; how often the memory was given back.
+pub(crate) fn releases(runtime: &mut Runtime<Fake>, time: Duration, pace: Duration) -> usize {
+    for _ in 0..time.as_millis() / pace.as_millis() {
+        advance(runtime, pace);
+    }
+    let calls = take(runtime);
+    calls
+        .iter()
+        .filter(|call| **call == Call::ReleaseFreeMemory)
+        .count()
+}
+/// What the loop says after two messages.
+fn open_and_close(runtime: &mut Runtime<Fake>) {
+    runtime.settings_open(true);
+    runtime.settings_open(false);
+}
+
+#[test]
+fn a_poll_gives_free_memory_back_once_after_settings_has_closed() {
+    let mut runtime = shown(Monitors::All);
+    // Said after every message, also before it was ever open.
+    runtime.settings_open(false);
+    let hour = Duration::from_secs(3600);
+    assert_eq!(releases(&mut runtime, hour, RECOVERY_POLL), 0);
+    runtime.settings_open(true);
+    runtime.settings_open(true);
+    assert_eq!(releases(&mut runtime, hour, RECOVERY_POLL), 0);
+
+    runtime.settings_open(false);
+    assert_eq!(waits(&take(&mut runtime)), (vec![], vec![]), "no timer");
+    let second = Duration::from_secs(1);
+    for _ in 0..4 {
+        assert_eq!(releases(&mut runtime, second, second), 0);
+        runtime.settings_open(false);
+    }
+    assert_eq!(releases(&mut runtime, second, second), 1);
+    runtime.settings_open(false);
+    assert_eq!(releases(&mut runtime, hour, RECOVERY_POLL), 0);
+}
+
+#[test]
+fn giving_free_memory_back_changes_no_wait() {
+    let wake_ups = |used: bool| {
+        let mut runtime = shown(Monitors::All);
+        if used {
+            open_and_close(&mut runtime);
+        }
+        take(&mut runtime);
+        for _ in 0..10 {
+            advance(&mut runtime, RECOVERY_POLL);
+            runtime.handle(Input::Timer);
+        }
+        waits(&take(&mut runtime))
+    };
+    assert_eq!(wake_ups(true), wake_ups(false));
+}
+
+#[test]
+fn settings_opened_again_keeps_its_memory_until_the_last_close() {
+    let mut runtime = shown(Monitors::All);
+    for _ in 0..20 {
+        open_and_close(&mut runtime);
+        assert_eq!(
+            releases(&mut runtime, Duration::from_secs(4), RECOVERY_POLL),
+            0
+        );
+    }
+    runtime.settings_open(true);
+    let minute = Duration::from_secs(60);
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 0);
+    runtime.settings_open(false);
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 1);
+}
+
+#[test]
+fn free_memory_waits_for_the_calendar_to_close() {
+    let mut runtime = popup_open();
+    open_and_close(&mut runtime);
+    let minute = Duration::from_secs(60);
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 0);
+    runtime.handle(Input::PopupClosed(CloseCause::Requested));
+    assert_eq!(releases(&mut runtime, minute, RECOVERY_POLL), 1);
+}
+
+#[test]
+fn a_locked_or_ended_clock_is_not_woken_to_give_memory_back() {
+    let mut runtime = locked();
+    open_and_close(&mut runtime);
+    assert_eq!(waits(&take(&mut runtime)), (vec![], vec![]));
+    runtime.platform.mono += LOCKED_POLL;
+    runtime.handle(Input::Poll);
+    let calls = take(&mut runtime);
+    assert!(calls.contains(&Call::ReleaseFreeMemory));
+    assert_eq!(waits(&calls), (vec![], vec![LOCKED_POLL]));
+
+    open_and_close(&mut runtime);
+    runtime.handle(Input::Quit);
+    take(&mut runtime);
+    assert_eq!(releases(&mut runtime, LOCKED_POLL, RECOVERY_POLL), 0);
 }
 
 // ---- Calendar pop-up ---------------------------------------------------
