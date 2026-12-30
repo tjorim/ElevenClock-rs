@@ -74,6 +74,8 @@ pub fn show() {
         dress();
         fit();
         let content: Arc<str> = lines(&content).into();
+        // Before the text, because Windows breaks all lines again when the scroll bar takes some of their width.
+        if surely_scrolls(&content) { show_bar(true) }
         set_text(pad, &content);
         keep(content.clone(), content);
         STAMP.set(stamp);
@@ -158,12 +160,17 @@ fn line_height() -> i32 {
 }
 /// Only show the scroll bar when there is something to scroll. Lines wrap at another place without it, but
 /// they never get shorter with it, so this cannot go back and forth.
-fn scroll_bar() {
+fn scroll_bar() { show_bar(send(PAD.get(), EM_GETLINECOUNT, 0, 0) as i32 > lines_that_fit()) }
+fn show_bar(on: bool) {
+    if BAR_SHOWS.replace(on) != on { unsafe { ShowScrollBar(PAD.get(), SB_VERT, on as BOOL); } }
+}
+fn lines_that_fit() -> i32 {
     let mut r: RECT = unsafe { std::mem::zeroed() };
     unsafe { GetClientRect(PAD.get(), &mut r); }
-    let wanted = send(PAD.get(), EM_GETLINECOUNT, 0, 0) as i32 > r.bottom / line_height();
-    if BAR_SHOWS.replace(wanted) != wanted { unsafe { ShowScrollBar(PAD.get(), SB_VERT, wanted as BOOL); } }
+    r.bottom / line_height()
 }
+/// The text has more lines than fit, even if none of them is too wide. Looks no further than that many lines.
+fn surely_scrolls(text: &str) -> bool { text.split('\n').nth(lines_that_fit() as usize).is_some() }
 
 /// A box with round corners.
 fn frame(dc: HDC, r: RECT, fill: u32, edge: u32) {
@@ -647,6 +654,59 @@ mod tests {
         during(|| {});
         assert_eq!((in_file(), shown()), ("zero\r\ntheirs\r\nlast one".into(), "zero\r\ntheirs\r\nlast one".into()));
         assert!(shut() && kept().iter().all(|t| t.is_empty()));
+
+        // The scroll bar is there when needed, however the notes got that way, and we know whether it is.
+        let bar = |wanted: bool| {
+            let real = unsafe { GetWindowLongW(PAD.get(), GWL_STYLE) } as u32 & WS_VSCROLL != 0;
+            assert_eq!((real, BAR_SHOWS.get()), (wanted, wanted));
+        };
+        let size = |tall| unsafe { SetWindowPos(WIN.get(), null_mut(), 0, 0, dip(620), dip(tall), SWP_NOMOVE | SWP_NOZORDER); };
+        store.save_notes("").unwrap();
+        show();
+        size(480);
+        let fit = lines_that_fit() as usize;
+        assert!(fit > 5);
+        assert!(shut());
+        let wide = "word ".repeat(2000);
+        for (notes, surely) in [
+            (String::new(), false), ("a\r\n".repeat(fit - 1), false), ("a\r\n".repeat(fit), true), ("a\n".repeat(fit), true),
+            ("a\r\n".repeat(5000), true), (wide.clone(), false),
+        ] {
+            store.save_notes(&notes).unwrap();
+            show();
+            let scrolls = surely || notes == wide;
+            assert_eq!(surely_scrolls(&lines(&notes)), surely);
+            bar(scrolls);
+            let end = text(PAD.get()).len() as u32;
+            assert_eq!(selection(), (end, end));
+            // At the end, where the cursor is.
+            let (top, all) = (send(PAD.get(), EM_GETFIRSTVISIBLELINE, 0, 0), send(PAD.get(), EM_GETLINECOUNT, 0, 0));
+            assert!(if scrolls { top > 0 && top + fit as isize >= all } else { top == 0 });
+            // Changed elsewhere, to few lines and to many.
+            for (new, scrolls) in [("few\r\n".into(), false), ("many\r\n".repeat(200), true), ("few\r\n".into(), false)] {
+                store.save_notes(&new).unwrap();
+                during(|| {});
+                assert_eq!(shown(), new);
+                bar(scrolls);
+            }
+            store.save_notes(&"a\r\n".repeat(fit - 1)).unwrap();
+            during(|| {});
+            size(240);
+            bar(true);
+            size(480);
+            bar(false);
+            // No room for any line.
+            unsafe { MoveWindow(PAD.get(), 0, 0, 0, 0, 0); }
+            assert!(surely_scrolls(""));
+            scroll_bar();
+            bar(true);
+            size(481);
+            bar(false);
+            size(480);
+            super::fit();
+            bar(false);
+            assert!(shut());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
