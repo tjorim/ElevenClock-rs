@@ -498,8 +498,9 @@ impl Central {
 
 /// Finds, reads and validates the central copy of the app. Logs what it decides.
 /// When `SHA256SUMS.txt` lists a hash equal to the local app, the executable is not
-/// read. When that listed hash differs, or there is no local copy and a list is
-/// present, the read uses [`Context::copy_timeout`]. Without a usable list, today's
+/// read. When that listed hash is the one of a staged update, the staged file is used
+/// instead of the share. Otherwise, when it differs, or there is no local copy and a list
+/// is present, the read uses [`Context::copy_timeout`]. Without a usable list, today's
 /// probe timeout still covers the executable read.
 fn fetch_central(
     host: &mut dyn Host,
@@ -555,12 +556,11 @@ fn fetch_central(
     {
         return Ok(Central::Current { folder, launcher });
     }
-    let timeout = if matches!(listed, ListedDigest::Hash(_)) {
-        ctx.copy_timeout
-    } else {
-        ctx.probe_timeout
+    let (staged, timeout) = match listed {
+        ListedDigest::Hash(expected) => (staged_bytes(ctx, &expected), ctx.copy_timeout),
+        _ => (None, ctx.probe_timeout),
     };
-    let bytes = match source::read_bounded(&found.path, timeout) {
+    let bytes = match staged.map_or_else(|| source::read_bounded(&found.path, timeout), Ok) {
         Ok(bytes) => bytes,
         Err(error) => {
             host.log(&format!("source unreachable: {}", describe(&error)));
@@ -582,6 +582,14 @@ fn fetch_central(
         bytes,
         digest,
     })
+}
+
+/// The listed app, when an earlier run already staged it. `None` when it is not there or
+/// its content does not have that hash, so the share is read.
+fn staged_bytes(ctx: &Context, expected: &sha256::Digest) -> Option<Vec<u8>> {
+    fsops::read_limited(&fsops::staged_update_path(&ctx.destination, expected))
+        .ok()
+        .filter(|bytes| sha256::digest(bytes) == *expected)
 }
 
 /// What [`refresh`] did.

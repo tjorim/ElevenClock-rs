@@ -1469,6 +1469,57 @@ fn a_reachable_start_updates_normally_and_drops_the_stage() {
     assert!(staged_files(&world).is_empty());
 }
 
+/// [`staged_world`] with a checksum list for the staged build, and garbage in place of the
+/// central executable: reading it would be refused as invalid.
+fn staged_and_listed_world() -> (World, Context) {
+    let (world, ctx) = staged_world();
+    world.publish_sums(NEW);
+    fs::write(world.share.join(source::APP_EXE), b"not the app").unwrap();
+    (world, ctx)
+}
+
+#[test]
+fn a_reachable_start_uses_the_staged_copy_that_the_checksum_list_names() {
+    let (world, ctx) = staged_and_listed_world();
+    let mut host = FakeHost::new();
+    let observation = observe_launch(&mut host, &ctx, &interactive());
+    assert_eq!(observation.refresh, RefreshOutcome::Updated);
+    assert!(!observation.fallback);
+    assert_eq!(world.local_app().unwrap(), app(NEW));
+    assert!(staged_files(&world).is_empty());
+    assert_eq!(host.started.len(), 1);
+}
+
+#[test]
+fn a_listed_update_is_staged_once_while_the_app_runs() {
+    let (world, ctx) = staged_and_listed_world();
+    let mut host = FakeHost::new();
+    host.instance = Instance::Running;
+    launch(&mut host, &ctx, &interactive());
+    assert!(host.logged("staging: already staged"), "{:?}", host.logs);
+    assert_eq!(staged_files(&world), [staged_name(NEW)]);
+    assert_eq!(world.local_app().unwrap(), app(OLD));
+}
+
+#[test]
+fn a_staged_copy_that_is_damaged_or_not_listed_is_read_from_the_share() {
+    // Damaged since it was staged.
+    let (world, ctx) = staged_world();
+    world.publish_sums(NEW);
+    fs::write(world.destination.join(staged_name(NEW)), b"truncated").unwrap();
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+    assert_eq!(world.local_app().unwrap(), app(NEW));
+    assert!(staged_files(&world).is_empty());
+
+    // The share has moved on.
+    let (world, ctx) = staged_world();
+    world.publish("build-3");
+    world.publish_sums("build-3");
+    launch(&mut FakeHost::new(), &ctx, &interactive());
+    assert_eq!(world.local_app().unwrap(), app("build-3"));
+    assert!(staged_files(&world).is_empty());
+}
+
 #[test]
 fn a_newer_central_copy_replaces_the_stage_and_a_rollback_discards_it() {
     let (world, ctx) = staged_world();
