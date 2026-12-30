@@ -286,13 +286,16 @@ own, so that people see one window for one program (`container::Container`):
 
 ## Fit-check caching
 
-Settings retains one draft format's sampled worst-case candidates. Repeated fit
-checks reuse successful measurements while rendered text, selected clock slots,
-DPI, font size and the runtime appearance/font revision are unchanged. A different
-format replaces the candidate cache; unavailable or failed measurements are never
-cached as successful fits. Both caches are bounded to the current draft/check.
-Operation-count guards for this cache and for the worst-case resampling are listed in
-[contributing](../contributing.md#performance-and-resource-guards).
+While Settings is open, the runtime retains one draft format's sampled worst-case
+candidates. The clock and the fit check share one list while their formats, names
+included, are equal, so Apply does not sample again: a long format's list is over a
+megabyte. The runtime forgets the draft's candidates and measurements once the window
+is gone. Repeated fit checks reuse successful measurements while rendered text,
+selected clock slots, DPI, font size and the runtime appearance/font revision are
+unchanged. A different format replaces the candidate cache; unavailable or failed
+measurements are never cached as successful fits. Both caches are bounded to the
+current draft/check. Operation-count guards for this cache and for the worst-case
+resampling are listed in [contributing](../contributing.md#performance-and-resource-guards).
 
 ## Action audit
 

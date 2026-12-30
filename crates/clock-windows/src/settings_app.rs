@@ -535,17 +535,22 @@ impl<S: PreferencesStore> Settings<S> {
         if std::mem::take(&mut self.side.check_requested) {
             self.start_update(runtime);
         }
+        let mut next = None;
         if let Some(Place::Open(window)) = &self.place
             && !window.is_open()
         {
-            let next = window.next();
+            next = window.next();
             if next.is_some() {
                 interaction::hold_foreground();
             }
             self.close_window();
-            if let Some(page) = next {
-                self.open_at(runtime, page);
-            }
+        }
+        // Also after an error closed it, or it could not open.
+        if !self.is_open() {
+            runtime.forget_fit();
+        }
+        if let Some(page) = next {
+            self.open_at(runtime, page);
         }
     }
 
@@ -857,5 +862,29 @@ mod tests {
         let facts = inside.environment();
         assert_eq!((facts.managed, facts.update_policy), real);
         assert_eq!(facts.update_access(), UpdateAccess::Contained);
+    }
+
+    /// With real windows. The dates of a long format are over a megabyte.
+    #[test]
+    fn the_dates_of_a_draft_go_with_the_window() {
+        use crate::runtime::tests::{a_draft_is_sampled, runtime};
+        let store = crate::preferences_store::MemoryPreferencesStore::default();
+        let mut settings = Settings::new(PreferenceSession::open(store), None);
+        let mut runtime = runtime(clock_core::Monitors::All);
+        assert!(a_draft_is_sampled(&mut runtime));
+        settings.show_or_focus(&mut runtime);
+        a_draft_is_sampled(&mut runtime);
+        settings.service(&mut runtime);
+        assert!(settings.is_open());
+        assert!(!a_draft_is_sampled(&mut runtime), "kept while it is open");
+
+        settings.open_instead(&mut runtime, Page::Support);
+        assert!(settings.is_open());
+        assert!(a_draft_is_sampled(&mut runtime), "another window");
+
+        settings.with_window(&mut runtime, |_, _| panic!("for the test"));
+        settings.service(&mut runtime);
+        assert!(!settings.is_open());
+        assert!(a_draft_is_sampled(&mut runtime), "closed by an error");
     }
 }
