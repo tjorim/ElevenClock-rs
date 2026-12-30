@@ -1958,24 +1958,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
     /// Act on what the window procedures queued. Returns whether the window is
     /// still open.
     pub fn service(&mut self, host: &mut dyn Host) -> Result<bool, RenderError> {
-        // Whether the values may have changed, or only what is under the pointer.
+        // Whether the values may have changed, or only the picture.
         let mut changed = false;
         let mut pointed = false;
         let mut focus = false;
         while self.open
             && let Some(event) = next_event()
         {
-            if matches!(
-                event,
-                Event::PointerMove(..)
-                    | Event::PointerLeave
-                    | Event::CancelPress
-                    | Event::ListHover(_)
-                    | Event::Paint
-            ) {
-                pointed = true;
-            } else {
-                changed = true;
+            match event {
+                // The view says whether these change anything.
+                Event::PointerMove(..) | Event::ListHover(_) => {}
+                Event::PointerLeave | Event::CancelPress | Event::Paint => pointed = true,
+                _ => changed = true,
             }
             match event {
                 Event::Edited => self.pull_edits(host),
@@ -2025,7 +2019,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     with_surface(|surface| surface.view.pressed = None);
                 }
                 Event::PointerMove(x, y) => {
-                    with_surface(|surface| surface.view.pointer_move(&surface.scene, x, y));
+                    pointed |=
+                        with_surface(|surface| surface.view.pointer_move(&surface.scene, x, y))
+                            == Some(true);
                 }
                 Event::PointerLeave => {
                     with_surface(|surface| surface.view.pointer_leave());
@@ -2044,11 +2040,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.run(host, acts.unwrap_or_default());
                 }
                 Event::ListHover(line) => {
-                    with_surface(|surface| {
-                        if let Ok(line) = usize::try_from(line) {
-                            surface.view.popup_hover(line);
-                        }
-                    });
+                    pointed |= with_surface(|surface| {
+                        usize::try_from(line).is_ok_and(|line| surface.view.popup_hover(line))
+                    }) == Some(true);
                 }
                 Event::ListClick(line) => {
                     let acts = with_surface(|surface| {

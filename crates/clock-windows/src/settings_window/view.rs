@@ -718,9 +718,14 @@ impl View {
         }
     }
 
-    pub fn pointer_move(&mut self, scene: &Scene, x: i32, y: i32) {
+    /// Whether this changes the picture. Most moves stay on the same widget, and
+    /// drawing again measures every text of the page.
+    pub fn pointer_move(&mut self, scene: &Scene, x: i32, y: i32) -> bool {
+        let before = self.hover;
         self.hover = scene.hit(x, y).map(|w| w.id);
+        // Only the wheel asks for this; it is not drawn.
         self.over_list = scene.list.is_some_and(|pane| pane.viewport.contains(x, y));
+        self.hover != before
     }
     pub fn pointer_leave(&mut self) {
         self.hover = None;
@@ -767,13 +772,17 @@ impl View {
         }
     }
 
-    pub fn popup_hover(&mut self, row: usize) {
-        if let Some(popup) = &mut self.popup {
-            let at = popup.first + row;
-            if at < popup.items.len() {
-                popup.active = at;
-            }
+    /// Whether this changes the picture, as for [`Self::pointer_move`].
+    pub fn popup_hover(&mut self, row: usize) -> bool {
+        let Some(popup) = &mut self.popup else {
+            return false;
+        };
+        let at = popup.first + row;
+        if at >= popup.items.len() || at == popup.active {
+            return false;
         }
+        popup.active = at;
+        true
     }
     pub fn popup_click(&mut self, row: usize) -> Vec<Act> {
         match &self.popup {
