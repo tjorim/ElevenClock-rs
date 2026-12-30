@@ -161,8 +161,13 @@ jobs:
           path: native-evidence/
           if-no-files-found: warn
   # Apart from the tests above, because it repeats the Settings test in high contrast, at
-  # four display scales and with every way to close the window: about ten minutes.
+  # four display scales and with every way to close the window: about ten minutes, so in
+  # two parts beside each other.
   windows-environment:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [looks, scaling]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -175,11 +180,11 @@ jobs:
       - run: cargo build -p clock-app --features whats-new-test --target x86_64-pc-windows-msvc --locked
       - name: High contrast, keyboard and real display-scaling feasibility
         shell: powershell
-        run: ./scripts/test-rust-ui-environment.ps1 -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
+        run: ./scripts/test-rust-ui-environment.ps1 -Part ${{ matrix.part }} -NewsExecutable target/x86_64-pc-windows-msvc/debug/elevenclock-rs.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: windows-environment-evidence
+          name: windows-environment-evidence-${{ matrix.part }}
           retention-days: 14
           path: native-evidence/
           if-no-files-found: warn

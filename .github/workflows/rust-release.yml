@@ -86,6 +86,35 @@ jobs:
             $mode = 'Distribution'
           }
           ./scripts/package-rust-release.ps1 -Iscc "$env:RUNNER_TEMP/InnoSetup6/ISCC.exe" -Mode $mode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: elevenclock-rs-unsigned-x64-candidate
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            dist/candidate/*-setup.exe
+            dist/candidate/*-portable.zip
+            dist/candidate/*-managed.zip
+            dist/candidate/package.json
+            dist/candidate/SHA256SUMS.txt
+            dist/candidate/payload/elevenclock-rs.exe
+            dist/candidate/launcher/elevenclock-rs-launcher.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: elevenclock-rs-x64-debug-symbols
+          if-no-files-found: error
+          path: dist/candidate/symbols/
+  # Apart from the build, so that the two jobs below need not wait for it.
+  installer:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: elevenclock-rs-unsigned-x64-candidate
+          path: dist/candidate
       # A published setup, so the update and rollback cases start from a real release.
       - name: Download the pinned 0.4.0 installer
         shell: pwsh
@@ -99,23 +128,6 @@ jobs:
       - name: Installer and portable lifecycle (disposable hosted account)
         shell: powershell
         run: ./scripts/test-rust-installer.ps1 -DisposableAccount -PreviousInstaller "$env:RUNNER_TEMP/ElevenClock-rs-0.4.0-x64-setup.exe"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: elevenclock-rs-unsigned-x64-candidate
-          retention-days: 30
-          if-no-files-found: error
-          path: |
-            dist/candidate/*-setup.exe
-            dist/candidate/*-portable.zip
-            dist/candidate/*-managed.zip
-            dist/candidate/SHA256SUMS.txt
-            dist/candidate/payload/elevenclock-rs.exe
-            dist/candidate/launcher/elevenclock-rs-launcher.exe
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: elevenclock-rs-x64-debug-symbols
-          if-no-files-found: error
-          path: dist/candidate/symbols/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -186,7 +198,7 @@ jobs:
           if-no-files-found: warn
           path: native-evidence/replace/
   publish:
-    needs: [package, managed, replace]
+    needs: [package, installer, managed, replace]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
