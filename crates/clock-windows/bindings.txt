@@ -155,7 +155,6 @@ Windows.Win32.EVENT_SYSTEM_MOVESIZEEND
 Windows.Win32.E_POINTER
 Windows.Win32.EmptyClipboard
 Windows.Win32.EnumChildWindows
-Windows.Win32.EnumWindows
 Windows.Win32.FILETIME
 Windows.Win32.FILE_ATTRIBUTE_REPARSE_POINT
 Windows.Win32.FILE_CREATE

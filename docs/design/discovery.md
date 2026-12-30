@@ -24,6 +24,9 @@ in a subtree whose bounds also hold the notification and Show Desktop buttons.
   that is. Only its taskbars count, in the report and in the app's own check for new or
   removed taskbars. Other programs can have windows of the same classes. If the two counted
   differently, the app would start a helper on every check.
+- Taskbars are found by window class with `FindWindowExW`, never with `EnumWindows`. On a
+  hosted Windows 11 desktop `EnumWindows` left out a visible taskbar. It also means a
+  question to every window of every program, on a check that runs every two seconds.
 
 ## The helper process
 

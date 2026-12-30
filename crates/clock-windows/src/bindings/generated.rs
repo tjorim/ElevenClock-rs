@@ -442,11 +442,6 @@ pub unsafe fn EnumFontFamiliesExW(
     unsafe { EnumFontFamiliesExW(hdc, lplogfont, lpproc, lparam, dwflags) }
 }
 #[inline]
-pub unsafe fn EnumWindows(lpenumfunc: WNDENUMPROC, lparam: LPARAM) -> windows_core::BOOL {
-    windows_core::link!("user32.dll" "system" fn EnumWindows(lpenumfunc : WNDENUMPROC, lparam : LPARAM) -> windows_core::BOOL);
-    unsafe { EnumWindows(lpenumfunc, lparam) }
-}
-#[inline]
 pub unsafe fn FileTimeToSystemTime(
     lpfiletime: *const FILETIME,
     lpsystemtime: LPSYSTEMTIME,
