@@ -1,4 +1,6 @@
 //! What happens to the text of the notes when it changes in two places. Lines end in `\r\n` here.
+use crate::store::Store;
+use std::{sync::Arc, time::SystemTime};
 
 /// How many lines are the same at the start, and at the end of what is left.
 fn same_ends(a: &[&str], b: &[&str]) -> (usize, usize) {
@@ -31,6 +33,54 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> String {
         else if empty(&b[start..end]) { [theirs, ours].concat() }
         else { [ours, &["--- Changed elsewhere at the same time: ---"], theirs, &["---"]].concat() };
     [&b[..start], &middle, &b[end..]].concat().join("\r\n")
+}
+
+pub fn lines(s: &str) -> String { s.replace("\r\n", "\n").replace('\n', "\r\n") }
+
+/// What `Store::notes_stamp` gives.
+pub type Stamp = Option<(SystemTime, u64)>;
+/// What came of `exchange`.
+pub struct Done {
+    /// False if something was typed and it is not in the file.
+    pub ok: bool,
+    /// The text that was compared with the file.
+    pub ours: Arc<str>,
+    /// What is in the file, as far as we know, and its stamp then.
+    pub saved: Arc<str>,
+    pub stamp: Stamp,
+    /// If the file was changed elsewhere: what was in it, and that together with ours.
+    pub elsewhere: Option<(String, String)>,
+}
+/// Save the text that `ours` gives, with what changed in the file since it was `base` and had the stamp `last`. This
+/// can take as long as the disk or network wants, so it asks for the text again when it has read the file.
+pub fn exchange(store: &Store, base: &Arc<str>, ours: impl Fn() -> Arc<str>, last: Stamp) -> Done {
+    let mut done = Done { ok: true, ours: ours(), saved: base.clone(), stamp: last, elsewhere: None };
+    // Before reading, so that a change right after it is seen the next time.
+    let stamp = store.notes_stamp();
+    if done.ours == *base && stamp == last { return done }
+    let found = store.notes_now();
+    done.ours = ours();
+    let typed = done.ours != *base;
+    let theirs = match found {
+        Ok(Some(t)) => lines(&t),
+        // It is gone. What is here goes back only once there is something to save.
+        Ok(None) if !typed => { done.stamp = stamp; return done }
+        Ok(None) => base.to_string(),
+        Err(_) => { done.ok = !typed; return done }
+    };
+    let new = merge(base, &done.ours, &theirs);
+    let there = new == theirs;
+    let changed = theirs != **base;
+    if changed {
+        done.saved = theirs.as_str().into();
+        done.elsewhere = Some((theirs, new.clone()));
+    }
+    if !typed || there && changed { done.stamp = stamp; return done }
+    match store.save_notes(&new) {
+        Ok(()) => { done.saved = new.into(); done.stamp = store.notes_stamp() }
+        Err(_) => done.ok = false,
+    }
+    done
 }
 
 /// The one part of a text that has to be replaced to get another, in UTF-16 units.
@@ -115,5 +165,69 @@ mod tests {
         } }
         let p = patch("one\r\ntwo\r\nthree", "one\r\n2 and more\r\nthree");
         assert_eq!((p.moved(2), p.moved(10), p.moved(12)), (2, 17, 19));
+    }
+    /// Someone types while a save is going on, and another computer writes the file too. Now and then the disk fails.
+    #[test]
+    fn nothing_is_lost_while_it_is_being_saved() {
+        let dir = std::env::temp_dir().join(format!("slickclock-{}-saving", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        let mut seed = 1u32;
+        let mut dice = |n: usize| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 16) as usize % n };
+        for _ in 0..20 {
+            store.save_notes("one\r\ntwo\r\nthree").unwrap();
+            let (mut pad, mut saved, mut stamp) = (String::new(), Arc::from(""), None);
+            let mut all = vec!["one".to_owned(), "two".into(), "three".into()];
+            for step in 0..12 {
+                let mut add = |text: &str, dice: &mut dyn FnMut(usize) -> usize| {
+                    let word = format!("<{}>", all.len());
+                    let mut l: Vec<String> = text.split("\r\n").map(Into::into).collect();
+                    let at = dice(l.len());
+                    if dice(2) == 0 { l[at] += &word } else { l.insert(at, word.clone()) }
+                    all.push(word);
+                    l.join("\r\n")
+                };
+                // The last ones only bring everything together.
+                let busy = step < 9;
+                if busy && dice(2) == 0 { pad = add(&pad, &mut dice) }
+                if busy && dice(3) == 0 { let t = store.notes().unwrap(); store.save_notes(&add(&t, &mut dice)).unwrap() }
+                // A folder in the way of the new file.
+                let broken = busy && dice(4) == 0;
+                let block = dir.join("notes.txt.tmp");
+                if broken { std::fs::create_dir(&block).unwrap() }
+                // Sometimes the window closes, and hands over its last text while the file is being read.
+                let mut texts = vec![Arc::<str>::from(pad.as_str())];
+                if busy && dice(3) == 0 { pad = add(&pad, &mut dice); texts.push(pad.as_str().into()) }
+                let asked = std::cell::Cell::new(0);
+                let done = exchange(&store, &saved, || texts[asked.replace(1).min(texts.len() - 1)].clone(), stamp);
+                if broken { std::fs::remove_dir(&block).unwrap() }
+                assert!(done.ok || broken);
+                if busy && dice(2) == 0 { pad = add(&pad, &mut dice) }
+                if let Some((_, new)) = done.elsewhere { pad = merge(&done.ours, &pad, &new) }
+                (saved, stamp) = (done.saved, done.stamp);
+            }
+            assert_eq!(pad, store.notes().unwrap());
+            for word in all { assert!(pad.contains(&word), "{word} is not in {pad:?}") }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("slickclock-{}-unread", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.clone());
+        store.save_notes("not\0text").unwrap();
+        let (base, ours) = (Arc::from("a"), Arc::from("b"));
+        let exchange = |store: &Store, base: &Arc<str>, ours: &Arc<str>, last| exchange(store, base, || ours.clone(), last);
+        assert!(!exchange(&store, &base, &ours, None).ok);
+        // Nothing typed, so there is nothing to warn about.
+        assert!(exchange(&store, &base, &base, None).ok);
+        assert_eq!(std::fs::read(store.usual_notes_file()).unwrap(), b"not\0text");
+        // It is gone, and comes back only with something new.
+        std::fs::remove_file(store.usual_notes_file()).unwrap();
+        assert!(exchange(&store, &base, &base, Some((SystemTime::now(), 1))).ok && store.notes_now().unwrap().is_none());
+        assert!(exchange(&store, &base, &ours, None).ok);
+        assert_eq!(store.notes().unwrap(), "b");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

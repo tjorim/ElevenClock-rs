@@ -1,7 +1,7 @@
 //! The notes window: a line to search with, a button and the notes, in the colors of Settings.
-use crate::{notes::{merge, patch}, store::Frame};
+use crate::{notes::{exchange, lines, merge, patch, Done, Stamp}, store::Frame};
 use super::{bgr, icon, util::*, Looks};
-use std::{cell::{Cell, RefCell}, ptr::{null, null_mut}, time::SystemTime};
+use std::{cell::{Cell, RefCell}, ptr::{null, null_mut}, sync::{mpsc::{channel, Receiver, Sender, TryRecvError}, Arc, Mutex}, time::{Duration, Instant}};
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 use windows_sys::Win32::{System::Ole::RevokeDragDrop, UI::{Controls::*, Shell::{DefSubclassProc, SetWindowSubclass}}};
 
@@ -14,8 +14,16 @@ thread_local! {
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
     static OPENED_AS: RefCell<String> = const { RefCell::new(String::new()) };
     /// What is in the file, as far as we know, and its stamp then.
-    static SAVED: RefCell<String> = const { RefCell::new(String::new()) };
-    static STAMP: Cell<Option<(SystemTime, u64)>> = const { Cell::new(None) };
+    static SAVED: RefCell<Arc<str>> = RefCell::new("".into());
+    static STAMP: Cell<Stamp> = const { Cell::new(None) };
+    /// The notes may differ from `SAVED`.
+    static CHANGED: Cell<bool> = const { Cell::new(false) };
+    /// The thread that saves for the timer, as long as the window is open.
+    static WORKER: RefCell<Option<(Sender<Work>, Receiver<Done>)>> = const { RefCell::new(None) };
+    /// The save it is doing: the text, and since when. Nothing else here uses the file before it is done.
+    static JOB: RefCell<Option<(Arc<Mutex<Arc<str>>>, Instant)>> = const { RefCell::new(None) };
+    /// What the title says.
+    static FAILED: Cell<bool> = const { Cell::new(false) };
     static LOOKS: Cell<Looks> = const { Cell::new(Looks::NONE) };
     /// Behind the line to search with, and behind the notes.
     static BRUSHES: Cell<[HBRUSH; 2]> = const { Cell::new([null_mut(); 2]) };
@@ -27,6 +35,10 @@ thread_local! {
 const FIND_ID: usize = 10;
 const UNDO_ID: usize = 11;
 const PAD_ID: usize = 12;
+const DONE: u32 = WM_APP + 1;
+
+/// The text to save, which `save` can still replace, with `SAVED` and `STAMP`.
+type Work = (Arc<Mutex<Arc<str>>>, Arc<str>, Stamp);
 
 /// Scale a 96-dpi length to the screen that this window is on.
 fn dip(n: i32) -> i32 { n * unsafe { GetDpiForWindow(WIN.get()) }.max(96) as i32 / 96 }
@@ -63,8 +75,11 @@ pub fn show() {
         let content = lines(&content);
         set_text(pad, &content);
         OPENED_AS.set(content.clone());
-        SAVED.set(content);
+        SAVED.set(content.into());
         STAMP.set(stamp);
+        CHANGED.set(true);
+        FAILED.set(false);
+        WORKER.set(worker(h));
         for c in [find, undo, pad] { SetWindowSubclass(c, Some(keys), 1, 0); }
         super::drop::accept(h, true);
         SetTimer(h, 1, 2000, None);
@@ -262,35 +277,68 @@ pub fn shut() -> bool {
     true
 }
 
-/// Save what was typed, and show what changed in the file. Another computer or program may have written it.
+/// Save what was typed, and show what changed in the file. Another computer or program may have written it. This
+/// waits for the disk; the timer does the same without waiting.
 pub fn save() -> bool {
     if WIN.get().is_null() { return true }
-    let (ours, base, store) = (text(PAD.get()), SAVED.with_borrow(String::clone), super::store());
-    let typed = ours != base;
-    // Before reading, so that a change right after it is seen the next time.
-    let stamp = store.notes_stamp();
-    if !typed && stamp == STAMP.get() { return true }
-    let theirs = match store.notes_now() {
-        Ok(Some(t)) => lines(&t),
-        // It is gone. What is here goes back only once there is something to save.
-        Ok(None) if !typed => { STAMP.set(stamp); return true }
-        Ok(None) => base.clone(),
-        Err(_) => { if typed { unsaved() } return !typed }
-    };
-    let new = merge(&base, &ours, &theirs);
-    if theirs != base {
-        change_to(&ours, &new);
-        OPENED_AS.set(theirs.clone());
-        SAVED.set(theirs.clone());
-    }
-    if !typed || new == theirs && theirs != base { STAMP.set(stamp); return true }
-    match store.save_notes(&new) {
-        Ok(()) => { SAVED.set(new); STAMP.set(store.notes_stamp()); true }
-        Err(_) => { unsaved(); false }
+    // If the timer's save is not writing yet, it can take everything along.
+    JOB.with_borrow(|j| if let Some((ours, _)) = j { *ours.lock().unwrap() = text(PAD.get()).into() });
+    settle(true);
+    CHANGED.set(false);
+    let ours: Arc<str> = text(PAD.get()).into();
+    take(exchange(&super::store(), &SAVED.with_borrow(Arc::clone), || ours.clone(), STAMP.get()))
+}
+/// None if Windows has no thread for us. It ends when nobody can give it work any more.
+fn worker(to: HWND) -> Option<(Sender<Work>, Receiver<Done>)> {
+    let ((give, work), (tell, done), store, to) = (channel::<Work>(), channel(), super::store(), to as usize);
+    std::thread::Builder::new().spawn(move || for (ours, base, last) in work {
+        let _ = tell.send(exchange(&store, &base, || ours.lock().unwrap().clone(), last));
+        unsafe { PostMessageW(to as HWND, DONE, 0, 0); }
+    }).ok().map(|_| (give, done))
+}
+/// The bar is on this thread too, and must not wait for a slow disk or network every time.
+fn tick() {
+    settle(false);
+    if JOB.with_borrow(Option::is_some) { return }
+    let base = SAVED.with_borrow(Arc::clone);
+    let ours = Arc::new(Mutex::new(if CHANGED.replace(false) { text(PAD.get()).into() } else { base.clone() }));
+    let work = (ours.clone(), base, STAMP.get());
+    if WORKER.with_borrow(|w| w.as_ref().is_some_and(|w| w.0.send(work).is_ok())) { JOB.set(Some((ours, Instant::now()))) } else { save(); }
+}
+/// Take over what the timer's save did. Without `wait`, only if it is done.
+fn settle(wait: bool) {
+    let Some((ours, since)) = JOB.take() else { return };
+    let done = WORKER.with_borrow(|w| match w {
+        Some((_, done)) if wait => done.recv().map_err(|_| TryRecvError::Disconnected),
+        Some((_, done)) => done.try_recv(),
+        None => Err(TryRecvError::Disconnected),
+    });
+    match done {
+        Ok(done) => { take(done); }
+        Err(TryRecvError::Empty) => {
+            // The disk may never answer. Do not let someone type for an hour without knowing.
+            if since.elapsed() > Duration::from_secs(10) && (CHANGED.get() || SAVED.with_borrow(|s| *s != *ours.lock().unwrap())) { title(false) }
+            JOB.set(Some((ours, since)));
+        }
+        Err(_) => { CHANGED.set(true); title(false) }
     }
 }
-fn unsaved() { set_text(WIN.get(), "Notes - NOT SAVED, will keep trying") }
-fn lines(s: &str) -> String { s.replace("\r\n", "\n").replace('\n', "\r\n") }
+/// The text was saved or not. More may have been typed since.
+fn take(done: Done) -> bool {
+    if let Some((theirs, new)) = done.elsewhere {
+        let now = text(PAD.get());
+        change_to(&now, &merge(&done.ours, &now, &new));
+        OPENED_AS.set(theirs);
+    }
+    SAVED.set(done.saved);
+    STAMP.set(done.stamp);
+    if !done.ok { CHANGED.set(true) }
+    title(done.ok);
+    done.ok
+}
+fn title(saved: bool) {
+    if FAILED.replace(!saved) == saved { set_text(WIN.get(), if saved { "Notes" } else { "Notes - NOT SAVED, will keep trying" }) }
+}
 
 /// Show other text, but leave the cursor and what is on the screen where they are.
 fn change_to(old: &str, new: &str) {
@@ -315,10 +363,10 @@ pub fn reread() {
         Ok(t) => {
             let (t, ours) = (lines(&t), text(PAD.get()));
             // What could not be saved is in no file, so it comes along.
-            let unsaved = SAVED.with_borrow(|s| *s != ours);
+            let unsaved = SAVED.with_borrow(|s| **s != *ours);
             change_to(&ours, &if unsaved { merge("", &ours, &t) } else { t.clone() });
             OPENED_AS.set(t.clone());
-            SAVED.set(t);
+            SAVED.set(t.into());
             STAMP.set(stamp);
         }
         Err(e) => complain(WIN.get(), &format!("Could not read your notes.\n{e}")),
@@ -385,6 +433,8 @@ unsafe extern "system" fn keys(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
         },
         // The matching character messages, which would otherwise beep.
         WM_CHAR if matches!(w, 1 | 4 | 6 | 21 | 27) || (h != pad && matches!(w, 9 | 13)) => return 0,
+        // Windows sends no EN_CHANGE for this one.
+        WM_SETTEXT if h == pad => CHANGED.set(true),
         // The hint of an edit control has one gray, which is hard to read when dark.
         WM_PAINT if h == find_box && GetWindowTextLengthW(h) == 0 => {
             let done = DefSubclassProc(h, m, w, l);
@@ -441,7 +491,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             InvalidateRect(FIND.get(), null(), 1);
             find(selection().0 as usize)
         }
-        WM_COMMAND if w & 0xFFFF == PAD_ID && (w >> 16) as u32 == EN_CHANGE => scroll_bar(),
+        WM_COMMAND if w & 0xFFFF == PAD_ID && (w >> 16) as u32 == EN_CHANGE => { CHANGED.set(true); scroll_bar() }
         WM_COMMAND if w & 0xFFFF == UNDO_ID && (w >> 16) as u32 == BN_CLICKED => {
             if confirm(h, "Put the notes back as they were when you opened them?") {
                 set_text(PAD.get(), &OPENED_AS.with_borrow(String::clone));
@@ -449,7 +499,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             SetFocus(PAD.get());
         }
-        WM_TIMER => { if save() { set_text(h, "Notes") } }
+        WM_TIMER => tick(),
+        DONE => settle(false),
         WM_CLOSE => {
             if save() || confirm(h, "Your notes could not be saved. Close and lose the changes?") {
                 // Otherwise Windows hands the keyboard to our own bar.
@@ -460,6 +511,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         // Windows can end the program without closing the window.
         WM_EXITSIZEMOVE => keep_place(h),
         WM_DESTROY => {
+            // It could still be writing when the notes are used again.
+            settle(true);
+            WORKER.set(None);
             keep_place(h);
             RevokeDragDrop(h);
             for w in [&WIN, &PAD, &FIND, &UNDO] { w.set(null_mut()) }
@@ -468,4 +522,88 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ => return DefWindowProcW(h, m, w, l),
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(s: &str) { send(PAD.get(), EM_REPLACESEL, 1, wide(s).as_ptr() as isize); }
+    /// A save as the timer does it, and what someone does before it is done.
+    fn during(f: impl FnOnce()) { tick(); assert!(JOB.with_borrow(Option::is_some)); f(); settle(true); }
+    fn in_file() -> String { super::super::store().notes().unwrap() }
+
+    /// In a real window, because it depends on what Windows tells us about changes.
+    #[test]
+    fn the_timer_saves_everything() {
+        let dir = std::env::temp_dir().join(format!("slickclock-{}-window", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("APPDATA", &dir);
+        let store = super::super::store();
+        store.save_notes("one\r\ntwo\r\n").unwrap();
+        show();
+        let shown = || text(PAD.get());
+        during(|| typed("first "));
+        // Typed too late for that save, with a change elsewhere.
+        assert!(!in_file().contains("first"));
+        during(|| typed("second "));
+        assert_eq!(in_file(), "one\r\ntwo\r\nfirst ");
+        store.save_notes("zero\r\none\r\ntwo\r\nfirst ").unwrap();
+        during(|| typed("third "));
+        assert_eq!(shown(), "zero\r\none\r\ntwo\r\nfirst second third ");
+        during(|| {});
+        assert_eq!(shown(), in_file());
+        // Nothing to do now, until something changes in any of these ways.
+        during(|| {});
+        assert!(!CHANGED.get());
+        for change in [
+            || set_text(PAD.get(), "set\r\n"),
+            || { send(PAD.get(), EM_SETSEL, 0, -1); send(PAD.get(), WM_CLEAR, 0, 0); },
+            || { send(PAD.get(), EM_UNDO, 0, 0); },
+            || { send(PAD.get(), WM_CHAR, 'x' as usize, 0); },
+            || { insert("dropped"); },
+            || { send(PAD.get(), EM_SETSEL, 0, -1); change_case(true); },
+        ] {
+            let before = shown();
+            during(change);
+            assert!(CHANGED.get() && shown() != before && in_file() == before);
+            during(|| {});
+            assert_eq!(in_file(), shown());
+        }
+        // Adding and closing wait for a save that is going on.
+        during(|| append("added").unwrap());
+        assert!(in_file().ends_with("added\r\n"));
+        typed("a");
+        tick();
+        typed("b");
+        assert!(shut() && JOB.with_borrow(Option::is_none) && in_file().ends_with("ab"));
+
+        // A disk that fails, and later works.
+        show();
+        let block = dir.join("SlickClock\\notes.txt.tmp");
+        std::fs::create_dir(&block).unwrap();
+        typed("kept");
+        for _ in 0..2 { during(|| {}); assert!(CHANGED.get() && text(WIN.get()).contains("NOT SAVED")); }
+        assert!(!shut() && !WIN.get().is_null());
+        std::fs::remove_dir(&block).unwrap();
+        during(|| {});
+        assert!(text(WIN.get()) == "Notes" && in_file().ends_with("abkept"));
+
+        // The old file is left alone once the notes have moved.
+        tick();
+        typed(" moved");
+        assert!(save());
+        let to = dir.join("other.txt");
+        store.move_notes(&to, crate::store::Take::Mine).unwrap();
+        reread();
+        during(|| typed(" on"));
+        during(|| {});
+        let old = std::fs::read_to_string(store.usual_notes_file()).unwrap();
+        assert!(old.ends_with("abkept moved") && in_file() == old + " on");
+        // Closed for good while a save is going on.
+        tick();
+        unsafe { DestroyWindow(WIN.get()); }
+        assert!(JOB.with_borrow(Option::is_none) && WIN.get().is_null());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
