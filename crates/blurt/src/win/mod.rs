@@ -84,6 +84,8 @@ thread_local! {
     static HELD: Cell<u32> = const { Cell::new(0) };
     /// The mark of the clipboard text now, so that a format-only update does not flash. None if we did not look.
     static CLIP: Cell<Option<idle::Mark>> = const { Cell::new(None) };
+    /// The idle text on the screen. None if the bar shows something else, or only a part of it was drawn.
+    static DRAWN: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
@@ -1279,6 +1281,16 @@ fn choose(list: &[String]) -> Option<usize> {
     menu(&items, below_bar()).checked_sub(1)
 }
 
+fn idle_text() -> String {
+    let (idle, cpu) = app(|a| (a.cfg.idle.clone(), a.cpu));
+    idle::render(&idle, &now(), |k| exec::fact(k, cpu))
+}
+/// Whether time alone has changed what the bar shows. Everything else that changes it calls for a new picture itself.
+fn outdated() -> bool {
+    if ACTIVE.get() { return false }
+    let new = idle_text();
+    DRAWN.with_borrow(|d| d.as_ref() != Some(&new))
+}
 fn paint() {
     unsafe {
         let bar = BAR.get();
@@ -1286,8 +1298,7 @@ fn paint() {
         let dc = BeginPaint(bar, &mut ps);
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(bar, &mut r);
-        let n = now();
-        let (cfg, cpu, message, glowing) = app(|a| (a.cfg.clone(), a.cpu, a.flash.is_some(), a.glow.is_some()));
+        let (cfg, message, glowing) = app(|a| (a.cfg.clone(), a.flash.is_some(), a.glow.is_some()));
         let (note, prompt, room) = (note(), prompt(), prompt_width());
         let back = if glowing { CreateSolidBrush(bgr(mix(cfg.background, cfg.accent))) } else { BRUSH.get() };
         FillRect(dc, &r, back);
@@ -1309,11 +1320,15 @@ fn paint() {
         };
         let (left, right) = (px(STRIPE + 9), r.right - px(6));
         if let Some(s) = &prompt { draw(s, left, px(6), left + room - px(10), cfg.accent) }
+        let mut drawn = None;
         if !ACTIVE.get() {
             // A question that waits shows what was typed so far.
-            let s = if prompt.is_some() { text(EDIT.get()) } else { idle::render(&cfg.idle, &n, |k| exec::fact(k, cpu)) };
+            let s = if prompt.is_some() { text(EDIT.get()) } else { idle_text() };
             draw(&s, left + room, px(6), right, cfg.text);
+            let p = ps.rcPaint;
+            if prompt.is_none() && (p.left, p.top, p.right, p.bottom) == (r.left, r.top, r.right, r.bottom) { drawn = Some(s) }
         }
+        DRAWN.set(drawn);
         if let Some(s) = note { draw(&s, left, line + px(10), right, if message { cfg.accent } else { cfg.text }) }
         SelectObject(dc, old);
         if bare { DeleteObject(font); }
@@ -1389,7 +1404,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 app(|a| a.cpu = None);
                 return 0;
             }
-            if !ACTIVE.get() { InvalidateRect(h, null(), 0); }
+            if outdated() { InvalidateRect(h, null(), 0); }
         }
         WM_NCHITTEST if !app(|a| a.cfg.locked) => {
             let (x, r) = ((l & 0xFFFF) as i16 as i32, rect());
