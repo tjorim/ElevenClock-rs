@@ -3,8 +3,8 @@
 //! fields are real edit controls and bring their own.
 //!
 //! As in the calendar's provider, a provider holds only an element's code and a
-//! shared copy of the window's [`Snapshot`]: reads use the copy and actions are
-//! posted to the window as two numbers. No method panics.
+//! shared copy of the window's [`Snapshot`]: reads look in the copy and actions
+//! are posted to the window as two numbers. No method panics.
 use crate::{
     accessibility::{bool_variant, int_variant, return_object, text_variant},
     bindings::*,
@@ -92,12 +92,26 @@ impl Snapshot {
     fn get(&self, code: u32) -> Option<&Element> {
         self.elements.iter().find(|element| element.code == code)
     }
-    fn children(&self, of: u32) -> Vec<u32> {
-        self.elements
-            .iter()
-            .map(|element| element.code)
-            .filter(|&code| parent(code) == of)
-            .collect()
+    /// The element beside, above or below `code`, in reading order.
+    #[allow(non_upper_case_globals)]
+    fn neighbour(&self, code: u32, direction: NavigateDirection) -> Option<u32> {
+        let children = |of| {
+            let codes = self.elements.iter().map(|element| element.code);
+            codes.filter(move |&code| parent(code) == of)
+        };
+        match direction {
+            NavigateDirection_FirstChild => children(code).next(),
+            NavigateDirection_LastChild => children(code).next_back(),
+            _ if code == ROOT => None,
+            NavigateDirection_Parent => Some(parent(code)),
+            NavigateDirection_NextSibling => {
+                children(parent(code)).skip_while(|&c| c != code).nth(1)
+            }
+            NavigateDirection_PreviousSibling => {
+                children(parent(code)).take_while(|&c| c != code).last()
+            }
+            _ => None,
+        }
     }
 }
 
@@ -145,19 +159,23 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-    /// The snapshot, if the window is open and still shows `code`.
-    fn read(&self, code: u32) -> Result<Snapshot> {
-        let snapshot = self.lock().clone();
-        if self.alive.load(Ordering::Acquire) && (code == ROOT || snapshot.get(code).is_some()) {
-            Ok(snapshot)
-        } else {
-            Err(failure(UIA_E_ELEMENTNOTAVAILABLE))
-        }
+    /// Look something up in the snapshot, if the window is open and still shows
+    /// `code`. The snapshot is locked while `look` runs, and the UI thread waits
+    /// for that lock: only copy out what is needed, and call nothing outside.
+    fn read<R>(&self, code: u32, look: impl FnOnce(&Snapshot) -> R) -> Result<R> {
+        let found = {
+            let snapshot = self.lock();
+            let shown = self.alive.load(Ordering::Acquire)
+                && (code == ROOT || snapshot.get(code).is_some());
+            shown.then(|| look(&snapshot))
+        };
+        found.ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))
+    }
+    fn check(&self, code: u32) -> Result<()> {
+        self.read(code, |_| ())
     }
     fn element(&self, code: u32) -> Result<Element> {
-        self.read(code)?
-            .get(code)
-            .cloned()
+        self.read(code, |snapshot| snapshot.get(code).cloned())?
             .ok_or_else(|| failure(UIA_E_ELEMENTNOTAVAILABLE))
     }
     /// Queue `request` for the UI thread. It is carried out after this returns.
@@ -192,25 +210,7 @@ fn navigate(
     code: u32,
     direction: NavigateDirection,
 ) -> Result<IRawElementProviderFragment> {
-    let snapshot = shared.read(code)?;
-    let sibling = |forward: bool| {
-        if code == ROOT {
-            return None;
-        }
-        let among = snapshot.children(parent(code));
-        let at = among.iter().position(|&c| c == code)?;
-        let at = if forward { at + 1 } else { at.checked_sub(1)? };
-        among.get(at).copied()
-    };
-    #[allow(non_upper_case_globals)]
-    let found = match direction {
-        NavigateDirection_Parent => (code != ROOT).then(|| parent(code)),
-        NavigateDirection_NextSibling => sibling(true),
-        NavigateDirection_PreviousSibling => sibling(false),
-        NavigateDirection_FirstChild => snapshot.children(code).first().copied(),
-        NavigateDirection_LastChild => snapshot.children(code).last().copied(),
-        _ => None,
-    };
+    let found = shared.read(code, |snapshot| snapshot.neighbour(code, direction))?;
     match found {
         Some(found) => fragment(shared, found),
         None => none(),
@@ -218,16 +218,17 @@ fn navigate(
 }
 
 fn bounds(shared: &Arc<Shared>, code: u32) -> Result<UiaRect> {
-    let snapshot = shared.read(code)?;
-    Ok(snapshot
-        .get(code)
-        .filter(|element| !element.offscreen)
-        .map_or_else(UiaRect::default, |element| UiaRect {
-            left: f64::from(snapshot.origin.0 + element.rect.left),
-            top: f64::from(snapshot.origin.1 + element.rect.top),
-            width: f64::from(element.rect.width()),
-            height: f64::from(element.rect.height()),
-        }))
+    shared.read(code, |snapshot| {
+        snapshot
+            .get(code)
+            .filter(|element| !element.offscreen)
+            .map_or_else(UiaRect::default, |element| UiaRect {
+                left: f64::from(snapshot.origin.0 + element.rect.left),
+                top: f64::from(snapshot.origin.1 + element.rect.top),
+                width: f64::from(element.rect.width()),
+                height: f64::from(element.rect.height()),
+            })
+    })
 }
 
 /// A child window that only shows a picture. Its element is in the window's own
@@ -282,16 +283,16 @@ impl IRawElementProviderSimple_Impl for RootProvider_Impl {
         Ok(ProviderOptions_ServerSideProvider)
     }
     fn GetPatternProvider(&self, _pattern: PATTERNID) -> Result<IUnknown> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         none()
     }
     fn GetPropertyValue(&self, _id: PROPERTYID) -> Result<VARIANT> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         // The window's title, type and state come from the host provider.
         Ok(VARIANT::default())
     }
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         // SAFETY: plain query; a destroyed window returns an error.
         unsafe { UiaHostProviderFromHwnd(self.shared.window()) }
     }
@@ -302,41 +303,42 @@ impl IRawElementProviderFragment_Impl for RootProvider_Impl {
         navigate(&self.shared, ROOT, direction)
     }
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         Ok(std::ptr::null_mut())
     }
     fn get_BoundingRectangle(&self) -> Result<UiaRect> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         Ok(UiaRect::default())
     }
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         Ok(std::ptr::null_mut())
     }
     fn SetFocus(&self) -> HRESULT {
-        done(self.shared.read(ROOT).map(drop))
+        done(self.shared.check(ROOT))
     }
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
-        self.shared.read(ROOT)?;
+        self.shared.check(ROOT)?;
         simple(&self.shared, ROOT).cast()
     }
 }
 
 impl IRawElementProviderFragmentRoot_Impl for RootProvider_Impl {
     fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
-        let snapshot = self.shared.read(ROOT)?;
-        let x = (x as i32).saturating_sub(snapshot.origin.0);
-        let y = (y as i32).saturating_sub(snapshot.origin.1);
-        let code = snapshot
-            .elements
-            .iter()
-            .rev()
-            .find(|element| !element.offscreen && element.rect.contains(x, y))
-            .map_or(ROOT, |element| element.code);
+        let code = self.shared.read(ROOT, |snapshot| {
+            let x = (x as i32).saturating_sub(snapshot.origin.0);
+            let y = (y as i32).saturating_sub(snapshot.origin.1);
+            snapshot
+                .elements
+                .iter()
+                .rev()
+                .find(|element| !element.offscreen && element.rect.contains(x, y))
+                .map_or(ROOT, |element| element.code)
+        })?;
         fragment(&self.shared, code)
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
-        match self.shared.read(ROOT)?.focus {
+        match self.shared.read(ROOT, |snapshot| snapshot.focus)? {
             Some(code) => fragment(&self.shared, code),
             None => none(),
         }
@@ -394,7 +396,6 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 
     #[allow(non_upper_case_globals)]
     fn GetPropertyValue(&self, id: PROPERTYID) -> Result<VARIANT> {
-        let snapshot = self.shared.read(self.code)?;
         let element = self.shared.element(self.code)?;
         Ok(match id {
             UIA_NamePropertyId => text_variant(&element.name),
@@ -413,7 +414,9 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => bool_variant(true),
             UIA_IsEnabledPropertyId => bool_variant(element.enabled),
             UIA_IsKeyboardFocusablePropertyId => bool_variant(element.focusable),
-            UIA_HasKeyboardFocusPropertyId => bool_variant(snapshot.focus == Some(self.code)),
+            UIA_HasKeyboardFocusPropertyId => bool_variant(
+                self.shared.read(self.code, |snapshot| snapshot.focus)? == Some(self.code),
+            ),
             UIA_IS_OFFSCREEN_PROPERTY => bool_variant(element.offscreen),
             UIA_LiveSettingPropertyId if element.role == Role::Live => {
                 int_variant(LIVE_SETTING_POLITE)
@@ -429,7 +432,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
     }
 
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
-        self.shared.read(self.code)?;
+        self.shared.check(self.code)?;
         none()
     }
 }
@@ -439,14 +442,14 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
         navigate(&self.shared, self.code, direction)
     }
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
-        self.shared.read(self.code)?;
+        self.shared.check(self.code)?;
         int_array(&[UiaAppendRuntimeId, self.code as i32])
     }
     fn get_BoundingRectangle(&self) -> Result<UiaRect> {
         bounds(&self.shared, self.code)
     }
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
-        self.shared.read(self.code)?;
+        self.shared.check(self.code)?;
         Ok(std::ptr::null_mut())
     }
     fn SetFocus(&self) -> HRESULT {
@@ -458,7 +461,7 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
         }))
     }
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
-        self.shared.read(self.code)?;
+        self.shared.check(self.code)?;
         simple(&self.shared, ROOT).cast()
     }
 }
@@ -508,7 +511,7 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
         Ok(self.shared.element(self.code)?.on.into())
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        self.shared.read(self.code)?;
+        self.shared.check(self.code)?;
         Ok(simple(&self.shared, parent(self.code)))
     }
 }
@@ -550,7 +553,7 @@ impl IValueProvider_Impl for ElementProvider_Impl {
         Ok(self.shared.element(self.code)?.value.as_str().into())
     }
     fn IsReadOnly(&self) -> Result<windows_core::BOOL> {
-        self.shared.read(self.code)?;
+        self.shared.check(self.code)?;
         Ok(true.into())
     }
 }
@@ -671,5 +674,164 @@ impl SettingsAccessible {
 impl Drop for SettingsAccessible {
     fn drop(&mut self) {
         self.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn element(code: u32, role: Role) -> Element {
+        Element {
+            code,
+            role,
+            name: format!("name {code}"),
+            value: String::new(),
+            rect: ClientRect::new(10, code as i32 % 100 * 20, 100, 20),
+            offscreen: false,
+            enabled: true,
+            focusable: true,
+            on: false,
+            access: None,
+        }
+    }
+
+    /// A button, a combo box and its open list of three entries.
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            origin: (-1000, 40),
+            elements: vec![
+                element(20, Role::Button),
+                element(10, Role::ComboBox),
+                element(LIST, Role::List),
+                element(ENTRY, Role::ListItem),
+                element(ENTRY + 1, Role::ListItem),
+                element(ENTRY + 2, Role::ListItem),
+            ],
+            focus: Some(ENTRY + 1),
+        }
+    }
+
+    fn accessible() -> SettingsAccessible {
+        SettingsAccessible::new(std::ptr::null_mut(), snapshot())
+    }
+
+    /// The code of a provider, from its runtime id. The window itself has none.
+    fn code_of(of: &IRawElementProviderFragment) -> Result<u32> {
+        // SAFETY: an in-process provider; the array is read and freed, once.
+        unsafe {
+            let array = of.GetRuntimeId()?;
+            if array.is_null() {
+                return Ok(ROOT);
+            }
+            let mut code = 0i32;
+            SafeArrayGetElement(array, &mut 1, std::ptr::from_mut(&mut code).cast()).ok()?;
+            SafeArrayDestroy(array).ok()?;
+            Ok(code as u32)
+        }
+    }
+
+    fn step(from: &IRawElementProviderFragment, direction: NavigateDirection) -> Option<u32> {
+        // SAFETY: an in-process provider.
+        unsafe { from.Navigate(direction) }
+            .ok()
+            .map(|found| code_of(&found).unwrap())
+    }
+
+    #[test]
+    fn siblings_and_children_are_in_reading_order() {
+        let accessible = accessible();
+        let codes: Vec<u32> = snapshot().elements.iter().map(|e| e.code).collect();
+        for code in [ROOT].into_iter().chain(codes.iter().copied()) {
+            let below = |of| {
+                let below = codes.iter().copied().filter(move |&c| parent(c) == of);
+                below.collect::<Vec<_>>()
+            };
+            let beside = if code == ROOT {
+                Vec::new()
+            } else {
+                below(parent(code))
+            };
+            let at = beside.iter().position(|&c| c == code);
+            let from = fragment(&accessible.shared, code).unwrap();
+            for (direction, wanted) in [
+                (
+                    NavigateDirection_Parent,
+                    (code != ROOT).then(|| parent(code)),
+                ),
+                (
+                    NavigateDirection_NextSibling,
+                    at.and_then(|at| beside.get(at + 1).copied()),
+                ),
+                (
+                    NavigateDirection_PreviousSibling,
+                    at.and_then(|at| beside.get(at.checked_sub(1)?).copied()),
+                ),
+                (NavigateDirection_FirstChild, below(code).first().copied()),
+                (NavigateDirection_LastChild, below(code).last().copied()),
+            ] {
+                assert_eq!(step(&from, direction), wanted, "{direction} of {code}");
+            }
+        }
+    }
+
+    #[test]
+    fn points_and_focus_find_the_element_on_top() {
+        let accessible = accessible();
+        let root: IRawElementProviderFragmentRoot = accessible.root().cast().unwrap();
+        // SAFETY: an in-process provider.
+        let (focus, hit, outside) = unsafe {
+            let entry = fragment(&accessible.shared, ENTRY + 2).unwrap();
+            let at = entry.get_BoundingRectangle().unwrap();
+            (
+                root.GetFocus().unwrap(),
+                root.ElementProviderFromPoint(at.left + 1.0, at.top + 1.0)
+                    .unwrap(),
+                root.ElementProviderFromPoint(0.0, 0.0).unwrap(),
+            )
+        };
+        assert_eq!(code_of(&focus).unwrap(), ENTRY + 1);
+        assert_eq!(code_of(&hit).unwrap(), ENTRY + 2);
+        assert_eq!(code_of(&outside).unwrap(), ROOT);
+    }
+
+    #[test]
+    fn an_entry_of_a_closed_list_and_a_closed_window_are_unavailable() {
+        let accessible = accessible();
+        let held = |code| fragment(&accessible.shared, code).unwrap();
+        let (root, button, entry) = (held(ROOT), held(20), held(ENTRY));
+        let gone = |of: &IRawElementProviderFragment| {
+            let simple: IRawElementProviderSimple = of.cast().unwrap();
+            // SAFETY: an in-process provider.
+            let errors = unsafe {
+                [
+                    simple.GetPropertyValue(UIA_NamePropertyId).err(),
+                    simple
+                        .GetPropertyValue(UIA_HasKeyboardFocusPropertyId)
+                        .err(),
+                    simple.GetPatternProvider(UIA_InvokePatternId).err(),
+                    of.Navigate(NavigateDirection_NextSibling).err(),
+                    of.Navigate(NavigateDirection_Parent).err(),
+                    of.get_BoundingRectangle().err(),
+                    of.GetRuntimeId().err(),
+                    of.FragmentRoot().err(),
+                    of.SetFocus().ok().err(),
+                ]
+            };
+            let gone = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+            errors
+                .iter()
+                .all(|error| error.as_ref().is_some_and(|error| error.code() == gone))
+        };
+        assert!(!gone(&entry) && !gone(&button));
+        let mut closed = snapshot();
+        closed.elements.truncate(2);
+        closed.focus = None;
+        accessible.set(closed);
+        assert!(gone(&entry) && !gone(&button));
+        assert_eq!(step(&button, NavigateDirection_NextSibling), Some(10));
+        assert_eq!(step(&root, NavigateDirection_LastChild), Some(10));
+        accessible.disconnect();
+        assert!(gone(&root) && gone(&button) && gone(&entry));
     }
 }
