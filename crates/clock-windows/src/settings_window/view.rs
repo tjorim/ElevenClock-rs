@@ -761,15 +761,22 @@ impl View {
 
     /// A turn of the wheel, positive away from the user: three entries a notch in
     /// a list, and the page by pixels, so that a touchpad scrolls it smoothly.
-    pub fn wheel(&mut self, scene: &Scene, delta: i32) {
-        match &mut self.popup {
-            Some(popup) => popup.scroll(self.wheel.turn(delta * 3)),
-            None => {
-                let by = self.wheel.turn(delta * scale_dip(60, scene.dpi));
-                let list = scene.list.is_some() && (self.over_list || !scene.beside);
-                self.scroll_by(scene, if list { Area::List } else { Area::Page }, by);
-            }
+    /// Several turns can share a frame, so `scene` may be of before the last ones.
+    /// Returns whether this changes the picture.
+    pub fn wheel(&mut self, scene: &Scene, delta: i32) -> bool {
+        if let Some(popup) = &mut self.popup {
+            let before = popup.first;
+            popup.scroll(self.wheel.turn(delta * 3));
+            return popup.first != before;
         }
+        let by = self.wheel.turn(delta * scale_dip(60, scene.dpi));
+        let (pane, at) = match scene.list {
+            Some(list) if self.over_list || !scene.beside => (list, &mut self.scroll.list),
+            _ => (scene.page, &mut self.scroll.page),
+        };
+        let before = *at;
+        *at = (before + by).clamp(0, pane.max_scroll);
+        *at != before
     }
 
     /// Whether this changes the picture, as for [`Self::pointer_move`].

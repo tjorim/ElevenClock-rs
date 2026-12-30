@@ -25,7 +25,9 @@ use crate::{
     },
     support::WindowsClipboard,
     theme::Rgb,
-    ui::native::{Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point},
+    ui::native::{
+        LONGEST_WAIT, Target, to_d2d_rect, to_d2d_stroke_rect, to_rounded_rect, unpack_client_point,
+    },
 };
 use clock_core::{
     CalendarOptions, CalendarSpacing, CalendarView, CompiledFormat, Names, PhysicalRect,
@@ -39,7 +41,7 @@ use std::{
     marker::PhantomData,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use time::Date;
 use windows_core::{PCWSTR, w};
@@ -48,9 +50,6 @@ const CLASS_NAME: PCWSTR = w!("ElevenClock-rs.CalendarPopup");
 const CYCLE_TIMER_ID: usize = 1;
 /// Ends [`CalendarPopup::serve_for`]; taken from the queue, never dispatched.
 const SERVE_TIMER_ID: usize = 2;
-/// A frame waits for input that is already queued, but while more keeps coming no
-/// longer than this.
-const LONGEST_WAIT: Duration = Duration::from_millis(33);
 /// Longer than any month's name in any font.
 const MEASURE_LENGTH: f32 = 10_000.0;
 /// Posted to our own window so that a message loop blocked in `GetMessageW`
