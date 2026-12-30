@@ -109,6 +109,13 @@ pub struct Worker {
     pub results: Receiver<CheckResult>,
 }
 impl Worker {
+    /// One that sends no request, and the way to give its result.
+    #[cfg(test)]
+    pub(crate) fn scripted() -> (Self, SyncSender<CheckResult>) {
+        let (cancel, _) = mpsc::sync_channel(8);
+        let (result, results) = mpsc::sync_channel(1);
+        (Self { cancel, results }, result)
+    }
     /// A second managed-mode and policy check protects the native dispatch boundary itself.
     /// The worker repeats it just before it sends the request.
     pub fn start(thread: u32, wake: u32) -> Option<Self> {
