@@ -200,13 +200,17 @@ try {
         [UiEnvironment]::SetForegroundWindow([IntPtr]($settings.Current.NativeWindowHandle)) | Out-Null
         $scale.SetFocus()
         $scale.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-        Start-Sleep -Milliseconds 300
-        $items = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
-        $results.scaleAttempts += [ordered]@{requested = $Label; available = @($items | ForEach-Object { $_.Current.Name })}
-        $target = $null
-        foreach ($item in $items) {
-            if ($item.Current.Name -eq $Label -or $item.Current.Name -like "$Label *") { $target = $item; break }
-        }
+        # The list opens with an animation, which can take longer on a busy machine.
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            Start-Sleep -Milliseconds 300
+            $items = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
+            $results.scaleAttempts += [ordered]@{requested = $Label; available = @($items | ForEach-Object { $_.Current.Name })}
+            $target = $null
+            foreach ($item in $items) {
+                if ($item.Current.Name -eq $Label -or $item.Current.Name -like "$Label *") { $target = $item; break }
+            }
+        } while (!$target -and [DateTime]::UtcNow -lt $deadline)
         if (!$target) { throw "Actual display scale option $Label unavailable" }
         $target.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Seconds 1

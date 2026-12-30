@@ -154,9 +154,13 @@ function Set-Scale([string]$label) {
     $scale=$settings.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$script:scaleId))
     [OverlayEvidence]::SetForegroundWindow([IntPtr]$settings.Current.NativeWindowHandle)|Out-Null
     $scale.SetFocus();$scale.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Start-Sleep -Milliseconds 300
-    $items=[Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem))
-    $item=$items|Where-Object {$_.Current.Name -eq $label -or $_.Current.Name -like "$label *"}|Select-Object -First 1
+    # The list opens with an animation, which can take longer on a busy machine.
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 300
+        $items=[Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem))
+        $item=$items|Where-Object {$_.Current.Name -eq $label -or $_.Current.Name -like "$label *"}|Select-Object -First 1
+    } while (!$item -and [DateTime]::UtcNow -lt $deadline)
     if (!$item) {throw "Actual display scale $label unavailable"}
     $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Start-Sleep -Seconds 1
