@@ -781,9 +781,13 @@ function Set-Scale([string]$Label) {
     $scale = Get-ScaleBox
     $scale.SetFocus()
     $scale.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Start-Sleep -Milliseconds 300
-    $item = $root.FindAll([Windows.Automation.TreeScope]::Descendants, (Property ([Windows.Automation.AutomationElement]::ControlTypeProperty) ([Windows.Automation.ControlType]::ListItem))) |
-        Where-Object { $_.Current.Name -eq $Label -or $_.Current.Name -like "$Label *" } | Select-Object -First 1
+    # The list opens with an animation, which can take longer on a busy machine.
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 300
+        $item = $root.FindAll([Windows.Automation.TreeScope]::Descendants, (Property ([Windows.Automation.AutomationElement]::ControlTypeProperty) ([Windows.Automation.ControlType]::ListItem))) |
+            Where-Object { $_.Current.Name -eq $Label -or $_.Current.Name -like "$Label *" } | Select-Object -First 1
+    } while (!$item -and [DateTime]::UtcNow -lt $deadline)
     if (!$item) { throw "Display scale $Label is not offered" }
     $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Start-Sleep -Seconds 2
