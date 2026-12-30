@@ -1,6 +1,6 @@
 //! Writing files so that an interruption never damages what is already there.
 use crate::sha256;
-use clock_windows::preferences_store::replace;
+use clock_windows::preferences_store::{replace, replace_now};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
@@ -221,8 +221,29 @@ pub fn install_running(
     mut before_replace: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let staged = stage(target, bytes)?;
-    let mut attempt = || before_replace().and_then(|()| place(&staged, target));
-    let result = match attempt() {
+    // Waiting does not help while the program runs, so the first round does not wait.
+    // The second one does, for a scanner that holds a file.
+    let result = swap(target, parked, || {
+        before_replace().and_then(|()| replace_now(&staged, target))
+    })
+    .or_else(|_| {
+        swap(target, parked, || {
+            before_replace().and_then(|()| place(&staged, target))
+        })
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    result
+}
+
+/// Runs `attempt`, and once more with `target` moved out of the way when it fails.
+fn swap(
+    target: &Path,
+    parked: &Path,
+    mut attempt: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    match attempt() {
         Err(first) if target.exists() => {
             let _ = fs::remove_file(parked);
             match fs::rename(target, parked) {
@@ -238,11 +259,7 @@ pub fn install_running(
             }
         }
         other => other,
-    };
-    if result.is_err() {
-        let _ = fs::remove_file(&staged);
     }
-    result
 }
 
 #[cfg(test)]
@@ -311,6 +328,31 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::read(&parked).unwrap(), b"old");
         assert_eq!(leftovers(dir.path()), ["l.exe", "l.exe.old"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_runs_is_replaced_without_waiting_for_it() {
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let (target, parked) = (dir.path().join("l.exe"), dir.path().join("l.exe.old"));
+        let shell = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32\\cmd.exe");
+        fs::copy(shell, &target).unwrap();
+        // It waits for a line that never comes.
+        let mut running = Command::new(&target)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let result = install_running(&target, &parked, b"new", || Ok(()));
+        let took = started.elapsed();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        result.unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert!(parked.exists());
+        assert!(took < Duration::from_secs(2), "{took:?}");
     }
 
     #[test]
