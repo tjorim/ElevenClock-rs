@@ -6,7 +6,7 @@ mod notes;
 mod sound;
 mod util;
 
-use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, same_text, write, Place, Store, Take}, words::{self, Word}};
+use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, same_text, write, HistorySaver, Place, Store, Take}, words::{self, Word}};
 use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, ptr::{null, null_mut}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use util::*;
 /// Put this text on the clipboard. False if the clipboard is busy.
@@ -80,6 +80,10 @@ fn leave(what: Open) { WITHIN.with_borrow(|w| if let Some(w) = w { (w.open)(what
 fn looks() -> Looks { WITHIN.with_borrow(|w| w.as_ref().map_or(Looks::NONE, |w| (w.looks)())) }
 fn words() -> Vec<Word> { app(|a| a.words.clone()) }
 
+static HISTORY: HistorySaver = HistorySaver::new();
+/// How long a program may wait for the history. Most disks need less, and then the line is safe before it starts.
+const PATIENCE: Duration = Duration::from_millis(50);
+const UNSAVED: u32 = WM_APP + 10;
 const WAKE: u32 = WM_APP + 2;
 const MAIL: u32 = WM_APP + 3;
 const RELOAD: u32 = WM_APP + 4;
@@ -296,7 +300,7 @@ pub fn chime() -> bool {
 
 /// Forget what was typed. The open bar, if there is one, holds the history in memory and has to drop it too.
 pub fn clear_history() -> std::io::Result<()> {
-    store().save_history("")?;
+    HISTORY.now(&store(), "")?;
     let bar = other_bar();
     if !bar.is_null() { unsafe { PostMessageW(bar, CLEAR_HISTORY, 0, 0); } }
     Ok(())
@@ -405,8 +409,14 @@ fn load() -> std::io::Result<Option<Place>> {
 
 fn save_history() {
     let t = app(|a| a.history.dump());
-    if store().save_history(&t).is_err() { flash("History could not be saved") }
+    if HISTORY.now(&store(), &t).is_err() { unsaved() }
 }
+/// Do not wait long for a slow disk: what was typed should start at once.
+fn save_history_later() {
+    let (t, bar) = (app(|a| a.history.dump()), BAR.get() as usize);
+    HISTORY.later(&store(), t, move || unsafe { PostMessageW(bar as HWND, UNSAVED, 0, 0); });
+}
+fn unsaved() { flash("History could not be saved") }
 
 // ---- looks and place ----
 
@@ -747,7 +757,7 @@ fn submit(line: &str, remember: bool, run_as: RunAs) {
     unflash();
     let steps = engine(|e| e.run(&line, run_as));
     if steps.is_empty() { return }
-    if remember { app(|a| a.history.push(&line)); save_history(); }
+    if remember { app(|a| a.history.push(&line)); save_history_later(); }
     let from = remember.then_some(line);
     let stays = matches!(steps[0].action, Action::Answer(_) | Action::Fail(_) | Action::Ask(..));
     if !stays { set_text(EDIT.get(), ""); rest(); }
@@ -796,6 +806,7 @@ fn pump() {
     }
 }
 fn perform(action: Action, from: Option<String>) {
+    if matches!(action, Action::Open { .. }) { HISTORY.wait(PATIENCE) }
     let asking = matches!(action, Action::Ask(..));
     let mut later = false;
     let result = match action {
@@ -841,7 +852,11 @@ fn perform(action: Action, from: Option<String>) {
             Ok(Some(_)) => Err("The clipboard is busy; try again".into()),
             _ => Err(format!("Could not read {p}")),
         },
-        Action::System(s) => exec::system(BAR.get(), s),
+        Action::System(s) => {
+            // The computer may be off before the other thread is done.
+            if HISTORY.finish(&store()).is_err() { unsaved() }
+            exec::system(BAR.get(), s)
+        }
         Action::SetPos(x, y, w) => { place(x, y, w); save_place(); layout(); Ok(()) }
         Action::Calendar => { leave(Open::Calendar); Ok(()) }
         Action::Ask(w, run_as) => { ask(*w, run_as, from.clone()); Ok(()) }
@@ -861,7 +876,7 @@ fn perform(action: Action, from: Option<String>) {
 fn failed(line: Option<&str>) {
     let Some(line) = line else { return };
     app(|a| a.history.fail(line));
-    save_history();
+    save_history_later();
 }
 /// A screen-size change happens on its own, so a failure only flashes. `_startup` still asks: a flash at sign-in is easy to miss.
 fn runs_by_itself(w: &Word) -> bool { w.answers_to("_displaychange") }
@@ -1202,6 +1217,8 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_HOTKEY => notes::show(),
         WAKE => activate(),
         MAIL => open_mail(),
+        // Why a command failed matters more.
+        UNSAVED => if app(|a| a.flash.is_none()) { unsaved() },
         RELOAD if w == 1 => match store().words() {
             Ok(list) => app(|a| a.words = list),
             Err(e) => flash(&format!("Could not read the words: {e}")),
@@ -1272,12 +1289,12 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         // Alt+F4 puts the bar away; `quit` closes the program.
         WM_SYSCOMMAND if w & 0xFFF0 == SC_CLOSE as usize => dismiss(),
         WM_CLOSE => builtin(Builtin::Quit),
-        WM_DESTROY => { RemoveClipboardFormatListener(h); watch_keys(false); RevokeDragDrop(h); PostQuitMessage(0) }
+        WM_DESTROY => { let _ = HISTORY.finish(&store()); RemoveClipboardFormatListener(h); watch_keys(false); RevokeDragDrop(h); PostQuitMessage(0) }
         WM_SETTINGCHANGE => {
             // Compare up to the first difference, so that a shorter name is never read past its end.
             if l != 0 && wide("Environment").iter().enumerate().all(|(i, c)| *(l as *const u16).add(i) == *c) { exec::refresh_environment() }
         }
-        WM_ENDSESSION if w != 0 => { notes::save(); save_place() }
+        WM_ENDSESSION if w != 0 => { notes::save(); let _ = HISTORY.finish(&store()); save_place() }
         _ => return DefWindowProcW(h, m, w, l),
     }
     0
