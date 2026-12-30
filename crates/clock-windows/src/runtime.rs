@@ -275,8 +275,8 @@ pub(crate) mod tooltip;
 pub const TOPOLOGY_SETTLE: Duration = Duration::from_millis(250);
 /// Longest wait between discovery retries after repeated failures.
 pub const RETRY_CAP: Duration = Duration::from_secs(60);
-/// How long Settings stays closed before its free memory is given back: right after a
-/// close it is often opened again.
+/// How long Settings and the calendar stay closed before their free memory is given back:
+/// right after a close they are often opened again.
 const RELEASE_DELAY: Duration = Duration::from_secs(5);
 /// Successful shell inventories can precede usable clock controls during startup.
 /// Retry four times (2, 4, 8, 16 seconds), then leave unsupported layouts alone.
@@ -2150,6 +2150,10 @@ impl<P: Platform> Runtime<P> {
     fn close_popup(&mut self) {
         if self.popup.take().is_some() {
             self.platform.close_popup();
+            // Settings, if it is open, does this when it closes.
+            if !self.settings_open {
+                self.release_due = Some(self.platform.monotonic() + RELEASE_DELAY);
+            }
         }
     }
 
