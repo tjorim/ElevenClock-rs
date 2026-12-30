@@ -108,6 +108,39 @@ fn default_format_paints_at_every_supported_scale() {
     }
 }
 #[test]
+fn the_quick_fit_check_agrees_with_laying_out_every_date() {
+    let renderer = Renderer::new().unwrap();
+    let region = PixelSize {
+        width: 9999,
+        height: 9999,
+    };
+    let none = ClockText { lines: Vec::new() };
+    let style = TextStyle {
+        bold: true,
+        ..TextStyle::default()
+    };
+    let families = ["Segoe UI", "Calibri", "Consolas", "Times New Roman"];
+    for format in ["%g%V.%u", "%A %-d %B", "AVATAR %b %d"] {
+        let worst_case = case(format).worst_case;
+        let dates: Vec<String> = worst_case.candidates(0).map(str::to_owned).collect();
+        for family in families {
+            let size = |worst_case: &WorstCase| {
+                let family = Some(family);
+                match renderer.plan_fit_for(family, &none, worst_case, region, 120, 9, style) {
+                    Ok(Fit::Fits(layout)) => (layout.required.width, layout.required.height),
+                    other => panic!("{format} in {family:?}: {other:?}"),
+                }
+            };
+            // So few at a time are all laid out.
+            let all = dates
+                .chunks(16)
+                .map(|few| size(&WorstCase::from_lines([few.to_vec()])))
+                .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
+            assert_eq!(Some(size(&worst_case)), all, "{format} in {family}");
+        }
+    }
+}
+#[test]
 fn identical_inputs_do_not_repaint_and_a_new_theme_does() {
     let renderer = Renderer::new().unwrap();
     let case = case("%H:%M");
