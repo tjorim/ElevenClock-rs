@@ -82,6 +82,12 @@ pub struct Extent {
 /// Measures one line of text in the exact font the surface will paint with.
 pub trait TextMeasurer {
     fn measure_line(&mut self, line: &str) -> Result<Extent, RenderError>;
+    /// The width each character of `text`, which may have line breaks, adds to its
+    /// line. A ligature counts at its first character. `None` if it cannot be told, or
+    /// if one font does not have every character.
+    fn advances(&mut self, _text: &str) -> Result<Option<Vec<f32>>, RenderError> {
+        Ok(None)
+    }
 }
 
 /// The text does not fit its verified region. The overlay for that monitor is
@@ -252,9 +258,23 @@ fn ceil_px(value: f32) -> Result<i32, RenderError> {
     Ok(value.ceil().min(i32::MAX as f32) as i32)
 }
 
-/// Measure the current text and every worst-case candidate. Lines are laid out
-/// independently, so the requirement is the widest candidate and, per line, the
-/// tallest candidate summed over lines.
+fn measure_all<M: TextMeasurer>(
+    measurer: &mut M,
+    texts: &[&str],
+) -> Result<(i32, i32), RenderError> {
+    let (mut width, mut height) = (0, 0);
+    for text in texts {
+        let extent = measurer.measure_line(text)?;
+        width = width.max(ceil_px(extent.width)?);
+        height = height.max(ceil_px(extent.height)?);
+    }
+    Ok((width, height))
+}
+
+/// Measure the current text and the worst-case candidates, most of them without a
+/// layout of their own (see `widest`). Lines are laid out independently, so the
+/// requirement is the widest candidate and, per line, the tallest candidate summed
+/// over lines.
 pub fn required_size<M: TextMeasurer>(
     measurer: &mut M,
     current: &ClockText,
@@ -271,13 +291,13 @@ pub fn required_size<M: TextMeasurer>(
         }
         let mut widest = 0i32;
         for part in worst_case.parts(index) {
-            let mut wide = 0i32;
-            for text in part {
-                let extent = measurer.measure_line(text)?;
-                wide = wide.max(ceil_px(extent.width)?);
-                line_height = line_height.max(ceil_px(extent.height)?);
-            }
+            let texts: Vec<&str> = part.collect();
+            let (wide, tall) = match widest::widest(measurer, &texts)? {
+                Some(size) => size,
+                None => measure_all(measurer, &texts)?,
+            };
             widest = widest.saturating_add(wide);
+            line_height = line_height.max(tall);
         }
         width = width.max(widest);
         height = height.saturating_add(line_height);
@@ -316,6 +336,7 @@ pub fn plan_fit<M: TextMeasurer>(
 
 #[cfg(windows)]
 pub(crate) mod native;
+mod widest;
 #[cfg(windows)]
 pub use native::{
     ClockSurface, PaintOutcome, PaintRequest, Renderer, font_families, font_family_exists,
