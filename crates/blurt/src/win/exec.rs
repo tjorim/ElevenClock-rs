@@ -172,20 +172,14 @@ pub fn fact(name: &str, cpu: u64) -> Option<String> {
     }
 }
 
-/// First file on a local drive that continues what was typed.
-pub fn complete_path(typed: &str) -> Option<String> {
-    let start = crate::complete::path_start(typed)?;
-    let cut = typed.rfind('\\')? + 1;
-    let mut hits: Vec<String> = std::fs::read_dir(&typed[start..cut]).ok()?.flatten().take(5000)
+/// The names in a folder. Those of folders end in a backslash.
+pub fn list_folder(folder: &str) -> Vec<String> {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().take(5000)
         .filter_map(|e| {
             let mut name = e.file_name().into_string().ok()?;
             if e.file_type().is_ok_and(|t| t.is_dir()) { name.push('\\') }
             Some(name)
-        })
-        .filter(|n| crate::complete::starts_with_ci(n, &typed[cut..])).collect();
-    // Programs first: they are what a command line usually wants.
-    hits.sort_by_key(|h| { let h = h.to_lowercase(); (!h.ends_with(".exe"), h) });
-    Some(format!("{}{}", &typed[..cut], hits.first()?))
+        }).collect()
 }
 
 /// Start Menu shortcuts containing `text`: (label, path).

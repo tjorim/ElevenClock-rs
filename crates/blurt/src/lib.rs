@@ -3,6 +3,7 @@
 pub mod complete;
 pub mod config;
 pub mod engine;
+pub mod folder;
 pub mod history;
 pub mod idle;
 pub mod math;

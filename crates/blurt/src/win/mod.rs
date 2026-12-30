@@ -22,6 +22,8 @@ use windows_sys::Win32::{
     UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
+use crate::folder::Folders;
+
 /// Things that arrive from other programs, handled once those programs are no longer waiting for us.
 enum Mail { Line(String), File(String), Text(String), ForNotes(String) }
 
@@ -57,6 +59,7 @@ thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// The window to return to.
     static BEFORE: Cell<HWND> = const { Cell::new(null_mut()) };
+    static FOLDERS: RefCell<Folders> = RefCell::default();
     static WITHIN: RefCell<Option<Within>> = const { RefCell::new(None) };
     static QUITTING: Cell<bool> = const { Cell::new(false) };
     /// The question about a broken word is open.
@@ -91,6 +94,7 @@ const MOVE_NOTES: u32 = WM_APP + 5;
 const BROKEN: u32 = WM_APP + 6;
 const CLEAR_HISTORY: u32 = WM_APP + 7;
 const CHIME: u32 = WM_APP + 8;
+const FOLDER: u32 = WM_APP + 9;
 /// The bar's window class, for programs that need to find it.
 pub const BAR_CLASS: &str = "BlurtBar";
 /// Marks a WM_COPYDATA message as a command line from another thread.
@@ -654,6 +658,7 @@ fn wake_edit() {
 }
 fn rest() {
     if !ACTIVE.replace(false) { return }
+    FOLDERS.with_borrow_mut(Folders::forget);
     app(|a| a.history.rewind());
     opacity();
     unsafe {
@@ -1228,6 +1233,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         BROKEN => offer_fix(),
         CLEAR_HISTORY => { app(|a| a.history.clear()); save_history(); }
         CHIME => heard_chime(),
+        FOLDER => if FOLDERS.with_borrow_mut(Folders::came).is_some_and(|line| line == text(EDIT.get())) { autocomplete() },
         WM_CLIPBOARDUPDATE => clipboard_changed(),
         WM_COPYDATA => {
             let d = &*(l as *const COPYDATASTRUCT);
@@ -1393,7 +1399,10 @@ fn autocomplete() {
     let typed = text(EDIT.get());
     let n = typed.chars().count();
     if caret(&typed) != (n, n) { return }
-    if let Some(full) = app(|a| complete::suggest(&typed, a.cfg.suggest, &a.history, &a.words, exec::complete_path)) { put(&full, n, full.chars().count()) }
+    let bar = BAR.get() as usize;
+    let tell = move || unsafe { PostMessageW(bar as HWND, FOLDER, 0, 0); };
+    let files = |line: &str| FOLDERS.with_borrow_mut(|f| f.complete(line, exec::list_folder, tell));
+    if let Some(full) = app(|a| complete::suggest(&typed, a.cfg.suggest, &a.history, &a.words, files)) { put(&full, n, full.chars().count()) }
 }
 
 /// Returns true if the key was ours.
@@ -1501,6 +1510,8 @@ fn shows_failure(edit: HWND) -> bool {
 unsafe extern "system" fn edit_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // Only what can change the line. Looking at it sends messages here too, which must not look again.
     if !matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_PASTE) { return edit_message(h, m, w, l) }
+    // A key can lead back to the same line, as Backspace does, and then no suggestion is wanted.
+    FOLDERS.with_borrow_mut(Folders::stop_waiting);
     let was = shows_failure(h);
     let r = edit_message(h, m, w, l);
     // The control only repaints what it changed, and the color is for the whole line.
