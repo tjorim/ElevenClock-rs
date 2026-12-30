@@ -3,7 +3,7 @@
 use crate::bindings::*;
 use clock_core::*;
 use std::{mem::size_of, time::Instant};
-use windows_core::{BOOL, PWSTR, w};
+use windows_core::{BOOL, PCWSTR, PWSTR, w};
 
 #[derive(Debug)]
 pub struct NativeChild {
@@ -64,15 +64,31 @@ fn measure(hwnd: HWND) -> Option<Option<PhysicalRect>> {
     physical_rect(rect).map(Some)
 }
 
-unsafe extern "system" fn taskbars(hwnd: HWND, param: LPARAM) -> BOOL {
-    if matches!(
-        class(hwnd).as_str(),
-        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-    ) {
-        // SAFETY: EnumWindows synchronously invokes us with this live Vec.
-        unsafe { &mut *(param as *mut Vec<HWND>) }.push(hwnd);
+/// Calls `found` for the top-level windows of a class. One that closes or moves during
+/// the search can be reported twice.
+fn windows_of_class(name: PCWSTR, mut found: impl FnMut(HWND)) -> windows_core::Result<()> {
+    let mut after = None;
+    let mut count = 0;
+    loop {
+        // SAFETY: read-only lookups on potentially stale windows.
+        if let Some(hwnd) = unsafe { FindWindowExW(None, after, name, None) }.valid() {
+            if count == 128 {
+                return Err(windows_core::Error::new(
+                    windows_core::HRESULT(0x80004005u32 as i32),
+                    "Native taskbar enumeration limit reached",
+                ));
+            }
+            count += 1;
+            found(hwnd);
+            after = Some(hwnd);
+        } else if after.is_none_or(|hwnd| unsafe { IsWindow(Some(hwnd)) }.as_bool()) {
+            return Ok(());
+        } else {
+            // The search also ends when the window it continues from has closed, and
+            // the windows below that one would be missed.
+            after = None;
+        }
     }
-    BOOL(1)
 }
 
 /// Cheap top-level window inventory; no child enumeration or UI Automation.
@@ -81,29 +97,14 @@ unsafe extern "system" fn taskbars(hwnd: HWND, param: LPARAM) -> BOOL {
 /// the app starts discovery again for as long as the two differ.
 pub(crate) fn taskbar_handles(shell: Option<u32>) -> windows_core::Result<Vec<HWND>> {
     let mut handles = Vec::<HWND>::new();
-    // SAFETY: synchronous callback/vector ownership; class strings are static.
-    // Direct lookup supplements EnumWindows, which can omit modern shell roots
-    // in hosted Windows 11/emulation environments. Neither path guesses bounds.
-    unsafe {
-        EnumWindows(Some(taskbars), (&mut handles as *mut Vec<HWND>) as isize).ok()?;
-        for name in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
-            let mut after = None;
-            for count in 0..=128 {
-                let Some(hwnd) = FindWindowExW(None, after, name, None).valid() else {
-                    break;
-                };
-                if count == 128 {
-                    return Err(windows_core::Error::new(
-                        windows_core::HRESULT(0x80004005u32 as i32),
-                        "Native taskbar enumeration limit reached",
-                    ));
-                }
-                if !handles.contains(&hwnd) {
-                    handles.push(hwnd);
-                }
-                after = Some(hwnd);
+    // Not EnumWindows: it can omit the taskbars of Windows 11, and asking every window
+    // of every program for its class was most of the work of a clock at rest.
+    for name in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
+        windows_of_class(name, |hwnd| {
+            if !handles.contains(&hwnd) {
+                handles.push(hwnd);
             }
-        }
+        })?;
     }
     handles.retain(|hwnd| {
         let mut pid = 0;
@@ -348,22 +349,20 @@ pub fn collect_with(
 mod tests {
     use super::*;
 
-    /// This test process plays the other program: its window has a taskbar's class,
-    /// but the shell does not own it.
-    #[test]
-    fn a_taskbar_of_another_program_is_not_the_shells() {
-        unsafe extern "system" fn procedure(
-            hwnd: HWND,
-            message: u32,
-            wparam: WPARAM,
-            lparam: LPARAM,
-        ) -> LRESULT {
-            // SAFETY: forwards the call's own arguments.
-            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
-        }
-        let name = w!("Shell_SecondaryTrayWnd");
-        // SAFETY: the class and the hidden window live in this process and are
-        // removed below, on the same thread.
+    unsafe extern "system" fn procedure(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // SAFETY: forwards the call's own arguments.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    /// A hidden window that the calling test destroys on its own thread.
+    fn window(name: PCWSTR) -> HWND {
+        // SAFETY: the class and the window live in this process. Registering the class
+        // again fails without effect.
         let window = unsafe {
             RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(procedure),
@@ -387,12 +386,63 @@ mod tests {
             )
         };
         assert!(!window.is_invalid());
+        window
+    }
+
+    fn destroy(window: HWND) {
+        // SAFETY: created by `window` on this thread.
+        unsafe { DestroyWindow(window) }.unwrap();
+    }
+
+    #[test]
+    fn a_window_that_closes_during_the_search_does_not_hide_the_others() {
+        let name = w!("ElevenClockRustTestClosing");
+        for closing in 0..4 {
+            let mut windows: Vec<_> = (0..4).map(|_| window(name)).collect();
+            let mut found = Vec::new();
+            windows_of_class(name, |hwnd| {
+                if found.len() == closing {
+                    destroy(hwnd);
+                    windows.retain(|w| *w != hwnd);
+                }
+                if !found.contains(&hwnd) {
+                    found.push(hwnd);
+                }
+            })
+            .unwrap();
+            assert_eq!(found.len(), 4);
+            assert!(windows.iter().all(|w| found.contains(w)));
+            windows.into_iter().for_each(destroy);
+        }
+    }
+
+    #[test]
+    fn a_search_that_never_settles_fails() {
+        let name = w!("ElevenClockRustTestRestless");
+        let mut last = window(name);
+        let mut count = 0;
+        let result = windows_of_class(name, |hwnd| {
+            destroy(hwnd);
+            last = window(name);
+            count += 1;
+        });
+        destroy(last);
+        assert!(result.is_err());
+        assert_eq!(count, 128);
+        // No window of the class is an answer, not a failure.
+        assert!(windows_of_class(name, |_| panic!("no window is left")).is_ok());
+    }
+
+    /// This test process plays the other program: its window has a taskbar's class,
+    /// but the shell does not own it.
+    #[test]
+    fn a_taskbar_of_another_program_is_not_the_shells() {
+        let window = window(w!("Shell_SecondaryTrayWnd"));
         let ours = taskbar_handles(Some(std::process::id()));
         let shells = taskbar_handles(current_shell().map(|s| s.0));
         let without_shell = taskbar_handles(None);
         let reported = collect_with(ShellGeneration(1), false, &mut || {});
-        // SAFETY: created above on this thread.
-        unsafe { DestroyWindow(window) }.unwrap();
+        destroy(window);
 
         assert_eq!(ours.unwrap(), [window]);
         assert!(!shells.unwrap().contains(&window));

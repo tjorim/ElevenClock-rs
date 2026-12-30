@@ -716,21 +716,24 @@ impl Platform for NativePlatform {
             .collect();
     }
     fn taskbar_inventory_changed(&mut self) -> bool {
-        let Ok(handles) = taskbar_handles(self.shell.map(|shell| shell.pid)) else {
-            return false;
-        };
-        let mut current: Vec<_> = handles
-            .into_iter()
-            .map(|hwnd| hwnd as usize as u64)
-            .collect();
         let mut known: Vec<_> = self
             .info
             .keys()
             .filter_map(|key| self.worker.handle_for(*key))
             .collect();
-        current.sort_unstable();
         known.sort_unstable();
-        current != known
+        let shell = self.shell.map(|shell| shell.pid);
+        let differs = || {
+            taskbar_handles(shell).is_ok_and(|handles| {
+                !handles
+                    .iter()
+                    .map(|hwnd| *hwnd as usize as u64)
+                    .eq(known.iter().copied())
+            })
+        };
+        // A window that moves in the z-order during the search can hide a taskbar from
+        // it, so a difference only counts when a second search finds one too.
+        differs() && differs()
     }
     fn observe(&mut self, taskbar: &TaskbarSnapshot) -> Observation {
         let Some(hwnd) = self.taskbar_window(taskbar.key) else {
