@@ -194,7 +194,15 @@ function Wait-Settings([Diagnostics.Process]$Process, [int]$Seconds = 20) {
 
 function Get-Elements($Window) {
     $root = [Windows.Automation.AutomationElement]::FromHandle((Get-Handle $Window))
-    @($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
+    # The search fails as a whole when an element goes away during it, as after a click.
+    for ($attempt = 1; ; $attempt++) {
+        try { return @($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) }
+        catch {
+            if ($attempt -eq 3) { throw }
+            Write-Host "Reading the Settings window again, because: $_"
+            Start-Sleep -Milliseconds 200
+        }
+    }
 }
 function Find-Element($Window, [string]$Name) {
     # A control rather than the label that shares its name.
