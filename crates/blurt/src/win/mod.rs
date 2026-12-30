@@ -4,6 +4,7 @@ mod drop;
 mod exec;
 mod notes;
 mod sound;
+mod standalone;
 mod util;
 
 use crate::{complete, config::{self, Config}, engine::*, history::History, idle, store::{read, same_text, write, HistorySaver, Place, Store, Take}, words::{self, Word}};
@@ -87,11 +88,14 @@ thread_local! {
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> R { APP.with_borrow_mut(f) }
 fn icon() -> HICON { ICON.get() }
-/// The name people know the program by.
-const NAME: &str = "SlickClock";
-/// Leave this to the rest of SlickClock.
-fn leave(what: Open) { WITHIN.with_borrow(|w| if let Some(w) = w { (w.open)(what) }) }
-fn looks() -> Looks { WITHIN.with_borrow(|w| w.as_ref().map_or(Looks::NONE, |w| (w.looks)())) }
+fn alone() -> bool { WITHIN.with_borrow(Option::is_none) }
+fn name() -> &'static str { if alone() { "Blurt" } else { "SlickClock" } }
+/// SlickClock supplies its own settings, help and calendar when hosting the bar.
+fn leave(what: Open) {
+    if alone() { standalone::open(what) }
+    else { WITHIN.with_borrow(|w| (w.as_ref().unwrap().open)(what)) }
+}
+fn looks() -> Looks { WITHIN.with_borrow(|w| w.as_ref().map_or_else(standalone::looks, |w| (w.looks)())) }
 fn words() -> Rc<Vec<Word>> { app(|a| a.words.clone()) }
 
 static HISTORY: HistorySaver = HistorySaver::new();
@@ -147,14 +151,17 @@ pub fn hand_over(line: &str) -> bool {
 }
 
 /// Where everything is kept.
-pub fn store() -> Store { Store::new(app_data().join(NAME)) }
+pub fn store() -> Store { Store::new(app_data().join("SlickClock")) }
 fn app_data() -> PathBuf { std::env::var_os("APPDATA").map_or_else(exe_dir, PathBuf::from) }
 
 /// Copy what older versions left behind, the first time. Nothing else may use the files before this.
 pub fn bring_over() -> std::io::Result<()> {
+    migrate(true)
+}
+fn migrate(combined: bool) -> std::io::Result<()> {
     // Beside the program if `blurt.ini` is there, which made Blurt portable.
     let here = exe_dir();
-    store().bring_over(&if here.join("blurt.ini").exists() { here } else { app_data().join("Blurt") })
+    store().initialise(&if here.join("blurt.ini").exists() { here } else { app_data().join("Blurt") }, combined)
 }
 
 /// The options as they are in the file, or the usual ones if there is no file yet.
@@ -341,18 +348,34 @@ pub enum End {
 
 /// Run the bar on this thread until it quits. The program needs a manifest that asks for version 6 of the common
 /// controls. To run the bar again later, use a new thread: its state belongs to the thread.
-pub fn run(within: Within) -> End {
+pub fn run(within: Within) -> End { start(Some(within), String::new()) }
+
+pub fn standalone() -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let line = command_line();
+    if hand_over(&line) { return ExitCode::SUCCESS }
+    if let Err(e) = migrate(false) {
+        complain(null_mut(), &format!("Could not load Blurt settings.\n{e}"));
+        return ExitCode::FAILURE;
+    }
+    match start(None, line) {
+        End::Quit => ExitCode::SUCCESS,
+        End::Taken | End::Failed => ExitCode::FAILURE,
+    }
+}
+
+fn start(within: Option<Within>, line: String) -> End {
     unsafe {
-        // The separate Blurt of before used this name too, and would fight us for the hotkeys.
+        // All versions of Blurt and SlickClock share a single bar and its hotkeys.
         let once = CreateMutexW(null(), 0, wide("BlurtSingleInstance").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             CloseHandle(once);
             return End::Taken;
         }
         let ole = OleInitialize(null_mut()) >= 0;
-        ICON.set(within.icon);
-        WITHIN.set(Some(within));
-        let end = session();
+        ICON.set(within.as_ref().map_or_else(|| LoadIconW(null_mut(), IDI_APPLICATION), |w| w.icon));
+        WITHIN.set(within);
+        let end = session(line);
         for h in [FONT.replace(null_mut()), BRUSH.replace(null_mut())] { if !h.is_null() { DeleteObject(h); } }
         if ole { OleUninitialize() }
         CloseHandle(once);
@@ -360,9 +383,9 @@ pub fn run(within: Within) -> End {
     }
 }
 
-fn session() -> End {
+fn session(line: String) -> End {
     unsafe {
-        InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_STANDARD_CLASSES });
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: 8, dwICC: ICC_STANDARD_CLASSES | ICC_DATE_CLASSES });
         let at = match load() {
             Ok(at) => at,
             Err(e) => {
@@ -372,7 +395,7 @@ fn session() -> End {
         };
         sound::register();
         register(BAR_CLASS, Some(bar_proc), icon(), null_mut());
-        let bar = create(alt_tab_ex(app(|a| a.cfg.allow_alt_tab)) | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, NAME, WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
+        let bar = create(alt_tab_ex(app(|a| a.cfg.allow_alt_tab)) | WS_EX_LAYERED | WS_EX_ACCEPTFILES, BAR_CLASS, name(), WS_POPUP | WS_CLIPCHILDREN, [0, 0, px(420), px(34)], null_mut(), 0);
         let edit = create(0, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL as u32, [0; 4], bar, 1);
         send(edit, EM_SETLIMITTEXT, 8000, 0);
         BAR.set(bar);
@@ -389,9 +412,11 @@ fn session() -> End {
         if app(|a| !a.cfg.auto_hide) { ShowWindow(bar, SW_SHOWNOACTIVATE); }
         stack();
         run_hook("_startup", "");
+        if !line.is_empty() { post(Mail::Line(line)); }
 
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            if alone() && standalone::dialog_message(&m) { continue }
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
@@ -1002,7 +1027,7 @@ fn builtin(b: Builtin) {
         Builtin::Quit => {
             // Asked to quit again while a question below is still open: show that one.
             if QUITTING.replace(true) { return show_question() }
-            let go = notes::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?");
+            let go = (!alone() || standalone::may_close()) && (notes::save() || confirm(BAR.get(), "Your notes could not be saved. Quit anyway?"));
             QUITTING.set(false);
             // A bar that came to the pointer is not where it belongs, and moving it there by hand saved it already.
             if go {
@@ -1069,6 +1094,7 @@ fn import(owner: HWND) {
         Err(e) => complain(owner, &format!("Your words could not be saved.\n{e}")),
         Ok(list) => {
             app(|a| a.words = list.into());
+            if alone() { standalone::words_changed() }
             flash(&format!("Import: {}", parts.iter().filter(|p| p.0 > 0).map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(", ")));
         }
     }
@@ -1125,7 +1151,7 @@ fn move_notes_now(owner: HWND, usual: bool) {
         Ok(_) => {
             let answer = question(owner, "Notes", "There are notes in that file already", &to.display().to_string(), &[
                 ("Keep both\nAdds your notes to the end of that file.", Take::Both),
-                ("Use the notes in that file\nYour notes stay in the file they are in now, but SlickClock no longer shows them.", Take::Theirs),
+                ("Use the notes in that file\nYour notes stay in the file they are in now, but they are no longer shown.", Take::Theirs),
             ]);
             match answer { Some(t) => t, None => return }
         }
@@ -1191,7 +1217,7 @@ fn main_menu() {
         add(7, "Hide");
         add(8, "Help");
         AppendMenuW(m, MF_SEPARATOR, 0, null());
-        add(9, "Quit SlickClock");
+        add(9, if alone() { "Quit Blurt" } else { "Quit SlickClock" });
         let at = cursor();
         let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, BAR.get(), null());
         DestroyMenu(m);
@@ -1315,7 +1341,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         // Why a command failed matters more.
         UNSAVED => if app(|a| a.flash.is_none()) { unsaved() },
         RELOAD if w == 1 => match store().words() {
-            Ok(list) => app(|a| a.words = list.into()),
+            Ok(list) => { app(|a| a.words = list.into()); if alone() { standalone::words_changed() } },
             Err(e) => flash(&format!("Could not read the words: {e}")),
         },
         RELOAD => reload(),

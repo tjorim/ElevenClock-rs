@@ -16,7 +16,7 @@ $app = Start-Process $Exe -PassThru
 Wait-Until 'writes its settings' { Test-Path "$env:APPDATA\SlickClock\settings.json" }
 Wait-Until 'brings over old notes' { (Get-Content "$env:APPDATA\SlickClock\notes.txt") -eq 'old notes' }
 Start-Sleep 1
-if ($app.HasExited) { throw "SlickClock stopped by itself with code $($app.ExitCode)" }
+if ($app.HasExited) { throw "$Exe stopped by itself with code $($app.ExitCode)" }
 
 Set-Clipboard 'before'
 Send 'clip hello from a second copy'
@@ -29,8 +29,8 @@ Get-Process notepad | Stop-Process -Force
 Send 'setup'
 Send 'jot'
 Start-Sleep 1
-if ($app.HasExited) { throw 'SlickClock stopped while opening its windows' }
+if ($app.HasExited) { throw "$Exe stopped while opening its windows" }
 
 Send 'quit'
 Wait-Until 'quits when asked' { $app.HasExited }
-if ($app.ExitCode -ne 0) { throw "SlickClock ended with code $($app.ExitCode)" }
+if ($app.ExitCode -ne 0) { throw "$Exe ended with code $($app.ExitCode)" }

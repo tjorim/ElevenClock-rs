@@ -1,14 +1,29 @@
 # Blurt
 
-SlickClock's command bar: a small floating command line for Windows, written in Rust. It was a separate program until
-SlickClock 0.3, and the crate kept its name. Type a word, press Enter, and it opens
+Blurt is a small floating command line for Windows, written in Rust. Run it on its own or as part of SlickClock. Type a word, press Enter, and it opens
 a program, folder, file or web page. It also does sums and keeps notes.
 
 Blurt is an independent program inspired by [SlickRun](https://bayden.com/slickrun/) by Eric Lawrence.
 It contains no SlickRun code or artwork and is not affiliated with it. It can import SlickRun word
 packs (`.qrs`) and libraries (`.srl`).
 
-See the Help page in Settings, or [its text](../../src/help.rs), for everything it can do.
+## Standalone Blurt
+
+Run `blurt.exe` to open the bar. On a fresh installation it stays visible and Notes are enabled.
+Press Win+Q to type a command. Try `np`, `=12*34` or `jot`. Right-click the bar for its menu.
+
+- `setup` changes the hotkeys, idle text, visibility, pointer placement and Notes switch.
+- `add` opens the word editor. You can also import or export a word pack.
+- `cal` opens the Windows month control with week numbers.
+- `help` shows the basic commands. `quit` closes the program that owns the bar.
+
+Blurt starts without the taskbar clock, tray icon or SlickClock welcome guide. Both programs use
+`%APPDATA%\SlickClock` and keep your existing choices. If the bar is hidden, run `blurt.exe` again
+or press your configured hotkey. A second invocation such as `blurt.exe np` uses the running bar.
+Close SlickClock or switch off its command bar before starting a separate Blurt session.
+
+SlickClock provides the full settings pages and the ElevenClock-rs calendar. See its
+[Help text](../../src/help.rs) for more on words, macros and keyboard shortcuts.
 
 ## How this was made
 
@@ -24,5 +39,8 @@ included here.
 
 ## Build
 
-It is built as part of [SlickClock](../../README.md). `cargo test -p blurt` runs the logic tests on any system.
+From the workspace root on Windows, run `cargo build --release -p blurt` for `target/release/blurt.exe`.
+For a Linux cross-build, follow the [SlickClock build instructions](../../README.md#build) and add
+`-p blurt` to the build command. This target does not link the clock libraries.
+ `cargo test -p blurt` runs the logic tests on any system.
 `src/win` is the Windows interface and `src/store.rs` the files; the rest of `src` is plain logic.

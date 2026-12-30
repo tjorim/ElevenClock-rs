@@ -178,6 +178,11 @@ impl Store {
     /// what is there and leave the old files alone. This happens once: `settings.json` is written last and
     /// says that it is done.
     pub fn bring_over(&self, blurt: &Path) -> io::Result<()> {
+        self.initialise(blurt, true)
+    }
+
+    /// The standalone bar starts visible with Notes enabled. Both hosts keep existing choices.
+    pub fn initialise(&self, blurt: &Path, combined: bool) -> io::Result<()> {
         locked(|| {
             if self.settings_file().try_exists()? { return Ok(()) }
             let old = |path: PathBuf| read(&path).map_err(|e| about(&path, e));
@@ -194,7 +199,7 @@ impl Store {
             }
             let mut s = Settings::default();
             // Someone new gets the two main things. The clock already shows the time, and notes can wait.
-            if new { (s.options.auto_hide, s.options.notes) = (true, false) }
+            if new && combined { (s.options.auto_hide, s.options.notes) = (true, false) }
             if let Some(t) = old(blurt.join("blurt.ini"))? { s.options = Config::parse(&t) }
             if let Some(t) = old(blurt.join("place.ini"))? {
                 let get = |key: &str| pairs(&t).find(|p| p.0 == key).and_then(|p| p.1.parse().ok());
@@ -629,6 +634,15 @@ mod tests {
         fs::write(&odd, "PK\0\u{1}").unwrap();
         assert!(s.move_notes(&odd, Take::Both).unwrap_err().to_string().contains("not a text file"));
         assert_eq!((fs::read(&odd).unwrap().len(), s.notes().unwrap().as_str()), (4, "mine"));
+    }
+
+    #[test]
+    fn standalone_starts_visible_and_keeps_settings_when_switching_hosts() {
+        let t = Temp::new("standalone");
+        let s = t.store();
+        s.initialise(&t.blurt(), false).unwrap();
+        s.bring_over(&t.blurt()).unwrap();
+        assert_eq!(s.settings().unwrap().options, Config::default());
     }
 
     #[test]

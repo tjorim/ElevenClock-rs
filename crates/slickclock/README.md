@@ -3,7 +3,7 @@
 A clock on the Windows 11 taskbar and a command bar, in one program. It is made of two parts:
 
 - [ElevenClock-rs](https://github.com/tjorim/ElevenClock-rs) for the clock and calendar
-- The command bar and notes, in [`crates/blurt`](crates/blurt/README.md). They used to be a separate program, Blurt.
+- [Blurt](crates/blurt/README.md) for the command bar and notes. You can also build Blurt on its own.
 
 SlickClock is an independent project. It is not affiliated with or endorsed by SlickRun or ElevenClock.
 
@@ -58,7 +58,11 @@ The first start of version 0.3 or later copies what Blurt and older versions had
 
 ## Build
 
-On Windows: `cargo build --release`
+On Windows, run `cargo build --release` for SlickClock or `cargo build --release -p blurt` for the
+standalone command bar. Use `cargo build --release --workspace` for both executables in `target/release`.
+
+Blurt shares its settings, words, notes and history with SlickClock. Only one command bar runs at a time.
+If either program already has a bar open, running `blurt.exe` sends the command to that bar.
 
 From Linux:
 

@@ -1,4 +1,4 @@
-//! SlickClock's command bar and notes. `win` is everything that needs Windows; the rest is logic that runs and
+//! The command bar and notes shared by Blurt and SlickClock. `win` is everything that needs Windows; the rest is logic that runs and
 //! is tested on any OS.
 pub mod complete;
 pub mod config;
