@@ -676,6 +676,18 @@ impl<S: PreferencesStore> Settings<S> {
     /// Background update service, called by the host after lifecycle inputs. The
     /// preferences session owns background commits, also without a window.
     pub(crate) fn service_updates<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        // This runs after every message, and the facts below open a file and the
+        // registry. With checks off there is nothing to decide; the open window shows
+        // the facts, and one that opens reads them itself.
+        if !self.is_open()
+            && !self.controller().active().update_check_enabled()
+            && self.side.update_worker.is_none()
+            && self.side.update_due.is_none()
+            && self.side.updates.is_idle()
+        {
+            self.side.update_automatic = false;
+            return;
+        }
         let context = runtime.update_context(self.side.read_access());
         let automatic = self.controller().active().update_check_enabled();
         self.side.update_automatic = automatic;
@@ -974,6 +986,97 @@ mod tests {
         let facts = inside.environment();
         assert_eq!((facts.managed, facts.update_policy), real);
         assert_eq!(facts.update_access(), UpdateAccess::Contained);
+    }
+
+    /// Settings of the program on its own, with the facts the other way round, so that a
+    /// read shows. Without a window.
+    fn with_unread_facts() -> (Settings<MemoryPreferencesStore>, (bool, bool)) {
+        let real = (managed::detect(), update_policy::disables_update_checks());
+        let session = PreferenceSession::open(MemoryPreferencesStore::default());
+        let mut settings = Settings::new(session, None);
+        (settings.side.managed, settings.side.update_policy) = (!real.0, !real.1);
+        (settings, real)
+    }
+    fn facts(settings: &Settings<MemoryPreferencesStore>) -> (bool, bool) {
+        (settings.side.managed, settings.side.update_policy)
+    }
+    fn turn_checks(settings: &mut Settings<MemoryPreferencesStore>, on: bool) {
+        let session = &mut settings.controller().session;
+        let mut draft = session.active().draft();
+        draft.update_check_enabled = on;
+        session.apply(draft).unwrap();
+    }
+
+    #[test]
+    fn the_facts_about_checks_are_read_after_a_message_only_with_checks_on() {
+        let (mut settings, real) = with_unread_facts();
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+        settings.service_updates(&mut runtime);
+        assert_eq!(facts(&settings), (!real.0, !real.1), "off by default");
+
+        turn_checks(&mut settings, true);
+        settings.service_updates(&mut runtime);
+        assert_eq!(facts(&settings), real);
+        assert!(settings.side.update_automatic);
+        let planned = settings.side.update_due;
+        assert_eq!(planned.is_some(), real == (false, false));
+
+        // Off again: the wakeup goes first, also when it fires at that very moment.
+        for fired in [false, true] {
+            turn_checks(&mut settings, true);
+            settings.service_updates(&mut runtime);
+            assert_eq!(settings.side.update_due, planned);
+            turn_checks(&mut settings, false);
+            if fired {
+                settings.update_timer_fired();
+            }
+            settings.service_updates(&mut runtime);
+            assert_eq!(settings.side.update_due, None);
+            assert!(settings.side.updates.is_idle());
+            assert!(!settings.side.update_automatic);
+        }
+        (settings.side.managed, settings.side.update_policy) = (!real.0, !real.1);
+        settings.service_updates(&mut runtime);
+        assert_eq!(facts(&settings), (!real.0, !real.1), "off again");
+    }
+
+    #[test]
+    fn a_running_check_ends_also_with_checks_off() {
+        let (mut settings, _) = with_unread_facts();
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+        let context = runtime.update_context(UpdateAccess::Available);
+        let session = &mut settings.controller().session;
+        let mut updates = UpdateRuntime::default();
+        assert!(updates.begin(session, context, false));
+        let (worker, result) = Worker::scripted();
+        settings.side.updates = updates;
+        settings.side.update_worker = Some(worker);
+        settings.service_updates(&mut runtime);
+        assert!(settings.side.update_worker.is_some());
+
+        result.send(CheckResult::UpToDate).unwrap();
+        settings.service_updates(&mut runtime);
+        assert!(settings.side.update_worker.is_none());
+        assert!(settings.side.updates.is_idle());
+    }
+
+    /// With a real window.
+    #[test]
+    fn a_window_that_opens_has_the_facts_about_checks_at_once() {
+        let _one = one_window();
+        let (mut settings, real) = with_unread_facts();
+        let mut runtime = runtime::tests::runtime(Monitors::All);
+        settings.service_updates(&mut runtime);
+        assert_eq!(facts(&settings), (!real.0, !real.1));
+        settings.show_or_focus(&mut runtime);
+        assert!(settings.is_open());
+        assert_eq!(facts(&settings), real);
+
+        // While it is open they are read after every message, also with checks off.
+        (settings.side.managed, settings.side.update_policy) = (!real.0, !real.1);
+        settings.service_updates(&mut runtime);
+        assert_eq!(facts(&settings), real);
+        settings.shutdown();
     }
 
     /// With real windows. The dates of a long format are over a megabyte.
