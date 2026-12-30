@@ -16,6 +16,8 @@ license = "Apache-2.0"
 # Retain matching PDBs as separate development artifacts, never in the installer.
 debug = "line-tables-only"
 strip = "none"
+lto = true
+codegen-units = 1
 
 [workspace.dependencies]
 clock-core = { path = "crates/clock-core" }
