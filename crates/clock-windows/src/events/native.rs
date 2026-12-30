@@ -112,6 +112,9 @@ pub struct Notifications {
     system_hooks: Vec<HWINEVENTHOOK>,
     object_hooks: Vec<HWINEVENTHOOK>,
     object_pid: u32,
+    /// Tells when a taskbar moves, but also each time the pointer moves over one.
+    move_hook: Option<HWINEVENTHOOK>,
+    watch_moves: bool,
 }
 
 impl Notifications {
@@ -136,6 +139,8 @@ impl Notifications {
             system_hooks: Vec::new(),
             object_hooks: Vec::new(),
             object_pid: 0,
+            move_hook: None,
+            watch_moves: true,
         };
         // SAFETY: host is the live message window; failure is non-fatal because
         // the recovery poll observes lock state indirectly through unlock events
@@ -158,7 +163,7 @@ impl Notifications {
         if self.object_pid == shell_pid && (shell_pid == 0 || !self.object_hooks.is_empty()) {
             return;
         }
-        for handle in self.object_hooks.drain(..) {
+        for handle in self.object_hooks.drain(..).chain(self.move_hook.take()) {
             // SAFETY: each handle came from SetWinEventHook and is unhooked once.
             let _ = unsafe { UnhookWinEvent(handle) };
         }
@@ -166,17 +171,37 @@ impl Notifications {
         if shell_pid != 0 {
             self.object_hooks
                 .extend(hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, shell_pid));
-            self.object_hooks.extend(hook(
+            self.hook_moves();
+        }
+    }
+
+    /// Whether to hear of taskbars that move. Windows reports the pointer with the same
+    /// event, so listening wakes the app for every step of a pointer over the taskbar.
+    pub fn watch_moves(&mut self, watch: bool) {
+        if self.watch_moves == watch {
+            return;
+        }
+        self.watch_moves = watch;
+        if let Some(handle) = self.move_hook.take() {
+            // SAFETY: the handle came from SetWinEventHook and is unhooked once.
+            let _ = unsafe { UnhookWinEvent(handle) };
+        }
+        self.hook_moves();
+    }
+
+    fn hook_moves(&mut self) {
+        if self.watch_moves && self.object_pid != 0 {
+            self.move_hook = hook(
                 EVENT_OBJECT_LOCATIONCHANGE,
                 EVENT_OBJECT_LOCATIONCHANGE,
-                shell_pid,
-            ));
+                self.object_pid,
+            );
         }
     }
 
     /// Hook coverage for diagnostics; fewer hooks means more reliance on polling.
     pub fn hook_count(&self) -> usize {
-        self.system_hooks.len() + self.object_hooks.len()
+        self.system_hooks.len() + self.object_hooks.len() + usize::from(self.move_hook.is_some())
     }
 }
 
@@ -203,6 +228,7 @@ impl Drop for Notifications {
             .system_hooks
             .drain(..)
             .chain(self.object_hooks.drain(..))
+            .chain(self.move_hook.take())
         {
             // SAFETY: handles are owned and unhooked exactly once.
             let _ = unsafe { UnhookWinEvent(handle) };
