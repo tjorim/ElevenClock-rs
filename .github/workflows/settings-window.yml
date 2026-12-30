@@ -39,7 +39,9 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: settings-window-${{ matrix.runner }}-${{ matrix.target }}
+          shared-key: desktop-${{ matrix.runner }}-${{ matrix.target }}
+          # Written by warm-caches.yml, on main.
+          save-if: false
       - run: cargo +stable build -p clock-app -p clock-windows --example taskbar_probe --example settings_window --target ${{ matrix.target }} --locked
       # The measurement is of the release app.
       - run: cargo +stable build -p clock-app --bins --release --target ${{ matrix.target }} --locked
