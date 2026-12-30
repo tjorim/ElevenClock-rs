@@ -163,10 +163,10 @@ pub fn cpu(last: &mut (u64, u64)) -> u64 {
         (di * 100).checked_div(dt).map_or(0, |idle| 100 - idle.min(100))
     }
 }
-pub fn fact(name: &str, cpu: u64) -> Option<String> {
+pub fn fact(name: &str, cpu: Option<u64>) -> Option<String> {
     unsafe {
         match name {
-            "cpu" => Some(format!("{cpu}%")),
+            "cpu" => Some(cpu.map_or("-".into(), |c| format!("{c}%"))),
             "mem" => {
                 let mut m: MEMORYSTATUSEX = std::mem::zeroed();
                 m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;

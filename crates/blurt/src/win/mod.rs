@@ -45,7 +45,8 @@ struct App {
     /// the first one.
     questions: VecDeque<(Word, RunAs, Option<String>)>,
     cpu_last: (u64, u64),
-    cpu: u64,
+    /// None until a whole second was measured.
+    cpu: Option<u64>,
 }
 
 thread_local! {
@@ -372,7 +373,6 @@ fn session() -> End {
         drop::accept(bar, false);
         AddClipboardFormatListener(bar);
         SetTimer(bar, TICK, 1000, None);
-        exec::refresh_ip();
         // A message shows it by itself.
         if app(|a| !a.cfg.auto_hide) { ShowWindow(bar, SW_SHOWNOACTIVATE); }
         stack();
@@ -597,6 +597,16 @@ fn clipboard_changed() {
     if !idle::changed(before, now) || our_clipboard() || !watching() { return }
     pulse();
 }
+
+/// The bar is about to show: look now, and then once a second until it is hidden.
+fn start_ticking() {
+    let mut last = (0, 0);
+    exec::cpu(&mut last);
+    app(|a| a.cpu_last = last);
+    look_up_ip();
+    unsafe { SetTimer(BAR.get(), TICK, 1000, None); }
+}
+fn look_up_ip() { if app(|a| a.cfg.idle.contains("{ip}")) { exec::refresh_ip() } }
 
 /// Make the font and the height for a screen with this scaling.
 fn fit(dpi: u32) {
@@ -950,6 +960,7 @@ fn reload() {
     let cfg = match options() { Ok(c) => c, Err(e) => return flash(&format!("Could not read the options: {e}")) };
     let (notes, hide) = (cfg.notes, cfg.auto_hide);
     let hid = app(|a| std::mem::replace(&mut a.cfg, cfg)).auto_hide;
+    look_up_ip();
     apply_config();
     // Only when this option changed, so that a bar put away with `hide` stays away.
     if hide != hid && !ACTIVE.get() && app(|a| a.flash.is_none() && a.questions.is_empty()) {
@@ -1244,6 +1255,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             post(Mail::Line(s));
             return 1;
         }
+        WM_SHOWWINDOW if w != 0 => start_ticking(),
         WM_ACTIVATE => if w & 0xFFFF == 0 { rest() } else { wake_edit() },
         WM_LBUTTONDOWN => activate(),
         WM_RBUTTONUP | WM_NCRBUTTONUP | WM_CONTEXTMENU => main_menu(),
@@ -1253,10 +1265,10 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_TIMER => {
             let mut last = app(|a| a.cpu_last);
             let busy = exec::cpu(&mut last);
-            exec::refresh_ip();
+            look_up_ip();
             let (over, pulse_over) = app(|a| {
                 a.cpu_last = last;
-                a.cpu = busy;
+                a.cpu = Some(busy);
                 (a.flash.as_ref().is_some_and(|f| f.1 <= Instant::now()), a.glow.is_some_and(|t| t <= Instant::now()))
             });
             if over {
@@ -1267,6 +1279,12 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             // Catch up on changes we did not look at, so that the next one is compared with the right text.
             if CLIP.get().is_none() && watching() { CLIP.set(clipboard_mark()) }
             if app(|a| a.cfg.stay_on_top) { above_taskbar() }
+            // A message has to run out first, or it would still be there the next time.
+            if IsWindowVisible(h) == 0 && app(|a| a.flash.is_none()) {
+                KillTimer(h, TICK);
+                app(|a| a.cpu = None);
+                return 0;
+            }
             if !ACTIVE.get() { InvalidateRect(h, null(), 0); }
         }
         WM_NCHITTEST if !app(|a| a.cfg.locked) => {
