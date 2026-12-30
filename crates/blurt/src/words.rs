@@ -1,5 +1,7 @@
 //! The word library, and the `.qrs` word packs it can be imported from and exported to.
 
+use std::collections::HashSet;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Show {
@@ -208,48 +210,61 @@ pub enum Keep { Mine, Theirs, Both }
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Merged { pub words: Vec<Word>, pub added: usize, pub replaced: usize, pub kept: usize, pub same: usize }
 
-/// Nothing worth asking about: they do the same thing under the same name.
-fn same(a: &Word, b: &Word) -> bool {
-    a.name.to_lowercase() == b.name.to_lowercase() && a.target == b.target && a.params == b.params && a.dir == b.dir
-}
-/// They answer to a common name, or one is another version of the other.
-fn clash(a: &Word, b: &Word) -> bool {
-    (a.guid().is_some() && a.guid() == b.guid()) || b.aliases().any(|n| a.answers_to(n))
+/// Equal for two words that do the same thing under the same name: nothing worth asking about.
+fn doing(w: &Word) -> (String, &str, &str, &str) { (w.name.to_lowercase(), &w.target, &w.params, &w.dir) }
+
+/// The names and IDs of a list of words, so that a large import need not compare every word with every other.
+struct Known<'a> { names: HashSet<String>, guids: HashSet<&'a str> }
+impl<'a> Known<'a> {
+    fn of(words: &'a [Word]) -> Self {
+        Self { names: words.iter().flat_map(Word::aliases).map(str::to_lowercase).collect(), guids: words.iter().filter_map(Word::guid).collect() }
+    }
+    fn has_name(&self, name: &str) -> bool { self.names.contains(&name.to_lowercase()) }
+    /// One of the words is another version of this one.
+    fn has_version(&self, w: &Word) -> bool { w.guid().is_some_and(|g| self.guids.contains(g)) }
+    /// One of the words answers to a name of this one, or is another version of it.
+    fn clash(&self, w: &Word) -> bool { self.has_version(w) || w.aliases().any(|n| self.has_name(n)) }
 }
 
 /// Names of the imported words that need a decision.
 pub fn clashes(mine: &[Word], incoming: &[Word]) -> Vec<String> {
-    incoming.iter().filter(|w| !mine.iter().any(|m| same(m, w)) && mine.iter().any(|m| clash(m, w))).map(|w| w.name.clone()).collect()
+    let (known, done) = (Known::of(mine), mine.iter().map(doing).collect::<HashSet<_>>());
+    incoming.iter().filter(|w| !done.contains(&doing(w)) && known.clash(w)).map(|w| w.name.clone()).collect()
 }
 
 /// Clashes are judged against `mine` only: a pack may hold two words of one name on purpose.
 pub fn merge(mine: &[Word], incoming: Vec<Word>, keep: Keep) -> Merged {
     let mut r = Merged { words: mine.to_vec(), ..Default::default() };
+    let (known, mut done) = (Known::of(mine), mine.iter().map(doing).collect::<HashSet<_>>());
     let mut new: Vec<Word> = Vec::new();
-    for mut w in incoming {
-        if mine.iter().chain(&new).any(|m| same(m, &w)) {
+    for w in &incoming {
+        let what = doing(w);
+        if done.contains(&what) {
             r.same += 1;
             continue;
         }
-        match (mine.iter().any(|m| clash(m, &w)), keep) {
+        let mut word = w.clone();
+        match (known.clash(w), keep) {
             (false, _) => r.added += 1,
             (true, Keep::Mine) => { r.kept += 1; continue }
             (true, Keep::Both) => {
                 // Two words with one ID would confuse the next import.
-                w.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("guid"));
+                word.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("guid"));
                 r.added += 1;
             }
-            (true, Keep::Theirs) => {
-                r.replaced += 1;
-                for m in &mut r.words {
-                    let version = m.guid().is_some() && m.guid() == w.guid();
-                    // Give up only the names the new word takes: `np,notepad` still answers to `np`.
-                    let left: Vec<&str> = m.aliases().filter(|a| !version && !w.answers_to(a)).collect();
-                    if left.len() < m.aliases().count() { m.name = left.join(",") }
-                }
-            }
+            (true, Keep::Theirs) => r.replaced += 1,
         }
-        new.push(w);
+        done.insert(what);
+        new.push(word);
+    }
+    if keep == Keep::Theirs {
+        let taken = Known::of(&new);
+        for m in &mut r.words {
+            let version = taken.has_version(m);
+            // Give up only the names the new words take: `np,notepad` still answers to `np`.
+            let left: Vec<&str> = m.aliases().filter(|a| !version && !taken.has_name(a)).collect();
+            if left.len() < m.aliases().count() { m.name = left.join(",") }
+        }
     }
     r.words.retain(|m| m.aliases().next().is_some());
     r.words.extend(new);
@@ -411,5 +426,20 @@ mod tests {
     fn a_pack_may_repeat_a_name() {
         let r = merge(&pack(&[("a", "0", "")]), pack(&[("a", "1", ""), ("a", "2", "")]), Keep::Theirs);
         assert_eq!(show(&r.words), ["a=1", "a=2"]);
+    }
+    /// There is no time limit to miss on a busy machine: comparing every word with every other would take minutes here.
+    #[test]
+    fn a_large_pack_is_not_compared_word_by_word() {
+        let word = |i: usize, target: &str| Word {
+            name: format!("Word{i},alias{i}"), target: format!("{target}{i}"), extra: vec![("GUID".into(), format!("{{{i}}}"))], ..Default::default()
+        };
+        let n = 20_000;
+        let mine: Vec<_> = (0..n).map(|i| word(i, "a")).collect();
+        // One half clashes, the other half is new.
+        let inc: Vec<_> = (n / 2..n + n / 2).map(|i| word(i, "b")).collect();
+        assert_eq!(clashes(&mine, &inc).len(), n / 2);
+        let r = merge(&mine, inc.clone(), Keep::Theirs);
+        assert_eq!((r.words.len(), r.added, r.replaced), (n + n / 2, n / 2, n / 2));
+        assert_eq!(merge(&r.words, inc, Keep::Theirs).same, n);
     }
 }
