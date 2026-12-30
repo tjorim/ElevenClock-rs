@@ -440,6 +440,10 @@ impl UpdateRuntime {
     pub fn is_automatic(&self) -> bool {
         self.automatic && self.active
     }
+    /// Whether no check runs and none is planned.
+    pub fn is_idle(&self) -> bool {
+        !self.active && self.due.is_none()
+    }
     pub fn needs_cancel(&self) -> bool {
         self.active && self.cancelled
     }

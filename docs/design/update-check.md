@@ -15,9 +15,11 @@ policy no control, wakeup, worker, request or notification is reachable, whateve
 preferences say, and the saved choice is kept. The launcher and the discovery helper never
 contact GitHub.
 
-Neither answer is cached. It is read when the app handles an event, when Settings opens, on
-the worker right before the request is sent, and before a result or notification is used. A
-request in flight is cancelled and its late result discarded.
+Neither answer is cached. It is read when Settings opens, on the worker right before the
+request is sent, and before a result or notification is used. It is also read when the app
+handles an event, but not while automatic checks are off, no check runs and Settings is closed:
+reading opens a file and the registry, and a mouse move over the clock is an event too. A request
+in flight is cancelled and its late result discarded.
 
 Inside another program the answer is always no, because that program brings its own copy of the
 clock. Neither is read to decide it, only for the diagnostics report.
