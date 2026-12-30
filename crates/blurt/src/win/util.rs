@@ -24,11 +24,14 @@ pub fn dpi_at(p: POINT) -> u32 {
 }
 pub fn down(key: u16) -> bool { unsafe { GetKeyState(key as i32) < 0 } }
 
-pub fn text(h: HWND) -> String {
+pub fn text(h: HWND) -> String { String::from_utf16_lossy(&units(h)) }
+/// The text as Windows has it.
+pub fn units(h: HWND) -> Vec<u16> {
     unsafe {
         let mut b = vec![0u16; GetWindowTextLengthW(h) as usize + 1];
         let n = GetWindowTextW(h, b.as_mut_ptr(), b.len() as i32);
-        String::from_utf16_lossy(&b[..n as usize])
+        b.truncate(n as usize);
+        b
     }
 }
 pub fn set_text(h: HWND, s: &str) { unsafe { SetWindowTextW(h, wide(s).as_ptr()); } }

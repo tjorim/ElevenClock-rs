@@ -104,6 +104,35 @@ impl Patch {
     }
 }
 
+/// Small letters. One unit in, one unit out, so positions still line up.
+#[inline(always)] // For every unit of the text. Built for size, it would be a call.
+fn small(c: u16) -> u16 {
+    if c < 128 { return (c as u8).to_ascii_lowercase() as u16 }
+    let mut l = char::from_u32(c as u32).into_iter().flat_map(char::to_lowercase);
+    match (l.next(), l.next()) { (Some(l), None) => u16::try_from(l as u32).unwrap_or(c), _ => c }
+}
+/// Where `what` is at or after `from`, or else its first place, whatever the capitals. In UTF-16 units.
+pub fn search(text: &[u16], what: &str, from: usize) -> Option<usize> {
+    let what: Vec<u16> = what.encode_utf16().map(small).collect();
+    if what.is_empty() { return None }
+    // Knuth-Morris-Pratt: it never goes back in the text, so a long row of the same letter is not slow either.
+    // `back` has for each start of `what` how much of its end is also its start.
+    let mut back = vec![0; what.len()];
+    let step = |back: &[usize], mut n: usize, c: u16| {
+        while n > 0 && what[n] != c { n = back[n - 1] }
+        n + (what[n] == c) as usize
+    };
+    for i in 1..what.len() { back[i] = step(&back, back[i - 1], what[i]) }
+    let first = |start: usize, end: usize| {
+        let mut n = 0;
+        let end = text[start..end].iter().position(|c| { n = step(&back, n, small(*c)); n == what.len() })?;
+        Some(start + end + 1 - what.len())
+    };
+    let from = from.min(text.len());
+    // Going round, a match may begin before `from` and end after it.
+    first(from, text.len()).or_else(|| first(0, (from + what.len() - 1).min(text.len())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +178,33 @@ mod tests {
                 }
             }
         } } }
+    }
+    #[test]
+    fn searching() {
+        let find = |text: &str, what, from| search(&text.encode_utf16().collect::<Vec<_>>(), what, from);
+        assert_eq!([0, 1, 4, 5, 99].map(|from| find("One one", "ONE", from)), [Some(0), Some(4), Some(4), Some(0), Some(0)]);
+        assert_eq!((find("one", "", 0), find("", "a", 0), find("on", "one", 0), find("one", "two", 1)), (None, None, None, None));
+        // Matches that overlap, and one that lies across the place where the search began.
+        assert_eq!((find("aaaa", "aa", 1), find("xabab", "abab", 3), find("aabaabaaa", "aabaaa", 0)), (Some(1), Some(1), Some(3)));
+        // A small letter that takes more room does not count, so what comes after it stays in place.
+        assert_eq!((find("İ😀É", "é", 0), find("İ", "i", 0), find("😁😀", "😀", 0)), (Some(3), None, Some(2)));
+        // Half a character is not found, nor does it hide what follows.
+        assert_eq!((search(&[0xD83D, 0xD83D, 0xDE00], "😀", 0), search(&[0xD83D, 97], "a", 0)), (Some(1), Some(1)));
+    }
+    /// The plain way to do it, on texts with many near misses.
+    #[test]
+    fn searching_finds_the_same_as_comparing_everywhere() {
+        let mut seed = 1u32;
+        let mut dice = |n: usize| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 16) as usize % n };
+        for _ in 0..20_000 {
+            let mut some = |most: usize, letters: usize| (0..dice(most)).map(|_| ['a', 'A', 'b', 'é', 'É', '😀'][dice(letters)]).collect::<String>();
+            let (text, what) = (some(30, 6), some(6, 3));
+            let [all, part] = [&text, &what].map(|s| s.to_lowercase().encode_utf16().collect::<Vec<_>>());
+            let from = dice(all.len() + 3);
+            let places: Vec<usize> = (0..all.len()).filter(|i| !part.is_empty() && all[*i..].starts_with(&part)).collect();
+            let found = search(&text.encode_utf16().collect::<Vec<_>>(), &what, from);
+            assert_eq!(found, places.iter().find(|i| **i >= from).or(places.first()).copied(), "{text:?} {what:?} {from}");
+        }
     }
     #[test]
     fn a_patch_gives_the_new_text() {

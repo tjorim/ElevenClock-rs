@@ -388,15 +388,10 @@ fn change_case(capitals: bool) {
 
 /// Search forward from `from` (UTF-16 units), wrapping round.
 fn find(from: usize) {
-    let lower = |s: String| -> Vec<u16> {
-        // One unit in, one unit out, so positions still line up.
-        s.encode_utf16().map(|c| char::from_u32(c as u32).and_then(|c| { let mut l = c.to_lowercase(); l.next().filter(|_| l.next().is_none()) }).map_or(c, |l| if l as u32 > 0xFFFF { c } else { l as u32 as u16 })).collect()
-    };
-    let (hay, needle) = (lower(text(PAD.get())), lower(text(FIND.get())));
-    if needle.is_empty() { return }
-    let starts: Vec<usize> = hay.windows(needle.len()).enumerate().filter(|(_, w)| *w == needle).map(|(i, _)| i).collect();
-    if let Some(i) = starts.iter().find(|i| **i >= from).or(starts.first()) {
-        send(PAD.get(), EM_SETSEL, *i, (*i + needle.len()) as isize);
+    let what = text(FIND.get());
+    if what.is_empty() { return }
+    if let Some(i) = crate::notes::search(&units(PAD.get()), &what, from) {
+        send(PAD.get(), EM_SETSEL, i, (i + what.encode_utf16().count()) as isize);
         send(PAD.get(), EM_SCROLLCARET, 0, 0);
     }
 }
