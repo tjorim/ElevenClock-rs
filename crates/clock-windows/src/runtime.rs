@@ -25,7 +25,7 @@
 //! deterministic tests on any OS. The Windows implementation is `native`.
 use crate::{
     calendar::CloseCause,
-    events::{RECOVERY_POLL, ShellEvent, Signal, TransitionPoll},
+    events::{LOCKED_POLL, RECOVERY_POLL, ShellEvent, Signal, TransitionPoll},
     interaction::{ActivationGate, CalendarOutcome, MenuCommand, ScreenPoint},
     logging,
     matching::{Matching, TaskbarSample},
@@ -511,6 +511,9 @@ pub trait Platform {
     fn can_notify(&mut self) -> bool {
         false
     }
+    /// False while the screen is locked, a screen saver runs or another user is
+    /// active; true when that is not known.
+    fn user_present(&mut self) -> bool;
     /// Show the notification about an update's changes. True when Windows accepted
     /// it.
     fn show_update_notification(&mut self) -> bool {
@@ -1350,6 +1353,14 @@ impl<P: Platform> Runtime<P> {
             }
             _ => {}
         }
+        if matches!(
+            signal,
+            Signal::SessionLocked | Signal::SessionUnlocked | Signal::Resumed
+        ) {
+            // Arm the poll anew: its pace changes with the lock, and after sleep a
+            // long wait may be over by our clock but not by the timer's.
+            self.poll_due = None;
+        }
         match signal {
             Signal::TopologyChanged => {
                 self.announce_backdrop();
@@ -1394,6 +1405,11 @@ impl<P: Platform> Runtime<P> {
             Signal::SessionLocked => self.dispatch(Event::SessionLocked),
             Signal::SessionUnlocked => {
                 self.announce_backdrop();
+                if !self.state().is_locked() {
+                    // Not known to be locked: discovery may have failed behind the
+                    // lock screen and be waiting long for its next try.
+                    self.topology_changed();
+                }
                 self.dispatch(Event::SessionUnlocked);
                 // The reducer asks for discovery; the runtime owes a fresh time.
                 self.reload_zone();
@@ -1483,6 +1499,10 @@ impl<P: Platform> Runtime<P> {
     // ---- timers and polling ---------------------------------------------
 
     fn poll(&mut self) {
+        if self.state().is_locked() && self.platform.user_present() {
+            logging::log("the session is no longer locked, but no notice of it came");
+            self.signal(Signal::SessionUnlocked);
+        }
         let shell_replaced = self.check_shell(false);
         // `NIM_ADD` can fail while Explorer is busy even though its identity never
         // changes, and no `TaskbarCreated` follows. Retry on this recovery cadence.
@@ -1610,7 +1630,11 @@ impl<P: Platform> Runtime<P> {
     /// cannot keep postponing the slow recovery poll.
     fn rearm_poll(&mut self) {
         let now = self.platform.monotonic();
-        let mut delay = self.transition.interval();
+        let mut delay = if self.state().is_locked() {
+            LOCKED_POLL
+        } else {
+            self.transition.interval()
+        };
         for due in [
             self.settle_due,
             self.retry.due,
