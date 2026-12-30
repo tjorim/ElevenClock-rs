@@ -212,4 +212,8 @@ pub trait Container {
     }
     /// The guide has closed: `done` at its end, and not when it was left before that.
     fn guide_ended(&mut self, _done: bool) {}
+    /// The window has closed, so what is only there for its pages can go. Also called when it
+    /// could not open, and when another page needs a new window, which then asks for the pages
+    /// again.
+    fn settings_closed(&mut self) {}
 }
