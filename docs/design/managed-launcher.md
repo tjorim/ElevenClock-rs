@@ -43,6 +43,9 @@ own folder.
   source is read on a worker thread with a timeout.
 - The launcher refreshes itself too. It never starts itself again, so renaming the running
   file is fine there.
+- **Keep the launcher in `SHA256SUMS.txt`.** The app waits for the refresh of the launcher,
+  so without its line every sign-in reads the whole launcher from the share first. A list
+  without that line must keep working: older ZIPs have none.
 
 ## Sharing the folder with the installer
 

@@ -46,7 +46,7 @@ An `ElevenClock-rs/` folder with:
 | --- | --- |
 | `elevenclock-rs.data` | The app, byte-identical to the `elevenclock-rs.exe` in the installer and the portable ZIP, stored under a `.data` name so nobody starts it from the share by accident |
 | `elevenclock-rs-launcher.exe` | The launcher |
-| `SHA256SUMS.txt` | One line with the hash of `elevenclock-rs.data`; the launcher refuses an app that does not match it |
+| `SHA256SUMS.txt` | The hashes of `elevenclock-rs.data` and the launcher; the launcher does not install a file that does not match its line |
 | `README.txt` | User guide: launching, Settings, startup, updates, support and optional organization reporting ([source](../packaging/MANAGED-README.txt)) |
 | `README-MANAGER.txt` | Deployment-manager guide: central deployment, inventory configuration and summary tool; this role does not require a Windows administrator account ([source](../packaging/MANAGED-MANAGER-README.txt)) |
 | `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `RUST-COPYRIGHT.html` | Licenses and notices |
@@ -75,12 +75,14 @@ Extract the ZIP's files to a folder on the share, for example:
   local copy is always called `elevenclock-rs.exe`. If both names exist, the `.exe` is used.
 - **`SHA256SUMS.txt`:** shipped in the ZIP and checked by the launcher. It checks the app
   against the line that names the file (`elevenclock-rs.data` as shipped, or
-  `elevenclock-rs.exe`) and refuses a copy that does not match. Lines for other files are
-  ignored, and without the file (or a line for the app) nothing is checked. When the
-  listed hash already matches the local copy, the launcher does not read the central
-  executable. When it differs, the launcher reads the executable and copies it. Replace
-  the list together with the app: a stale list stops the update, and users keep their
-  current copy. Extracting the whole ZIP always gives a matching pair.
+  `elevenclock-rs.exe`), and itself against the line for `elevenclock-rs-launcher.exe`, and
+  refuses a copy that does not match. Lines for other files are ignored, and a file without
+  a line is not checked. When the listed hash already matches the local copy, the launcher
+  does not read that central executable, which makes sign-in faster on a slow link. When it
+  differs, the launcher reads the executable and copies it. Replace the list together with
+  the app and the launcher: a stale list stops the update, and users keep their current
+  copy. Extracting the whole ZIP always gives a matching set. If you change a file
+  yourself, for example to sign it, update or remove its line.
 - **The launcher checks the app before copying it:** it must be an x64 program whose
   version information names ElevenClock-rs. Anything else is refused.
 - **These checks are not a security boundary.** `SHA256SUMS.txt` sits on the same share as

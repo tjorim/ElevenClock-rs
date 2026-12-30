@@ -97,7 +97,8 @@ class Gates(unittest.TestCase):
             managed = {name: b"text" for name in release.MANAGED_FILES}
             managed[f"{release.PORTABLE_FOLDER}/elevenclock-rs.data"] = exe
             managed[f"{release.PORTABLE_FOLDER}/SHA256SUMS.txt"] = (
-                f"{hashlib.sha256(exe).hexdigest()}  elevenclock-rs.data\n".encode())
+                f"{hashlib.sha256(exe).hexdigest()}  elevenclock-rs.data\n"
+                f"{hashlib.sha256(launcher).hexdigest()}  elevenclock-rs-launcher.exe\n".encode())
             managed[f"{release.PORTABLE_FOLDER}/elevenclock-rs-launcher.exe"] = launcher
         release.write_json(root / "package.json", {"name": "candidate"})
         for suffix, contents in (("portable", files), ("managed", managed)):
@@ -190,9 +191,14 @@ class Gates(unittest.TestCase):
                 release.verify(root)
 
     def test_verify_rejects_a_managed_zip_whose_checksum_list_is_stale(self):
+        good = hashlib.sha256(bytes(pe())).hexdigest()
+        app, launcher = f"{good}  elevenclock-rs.data\n", f"{good}  elevenclock-rs-launcher.exe\n"
         for label, sums in (
-            ("other hash", b"0" * 64 + b"  elevenclock-rs.data\n"),
-            ("other name", None),
+            ("other app hash", app.replace(good, "0" * 64) + launcher),
+            ("other app name", f"{good}  elevenclock-rs.exe\n" + launcher),
+            ("other launcher hash", app + launcher.replace(good, "0" * 64)),
+            ("no launcher", app),
+            ("extra line", app + launcher + app),
         ):
             with self.subTest(label), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -200,8 +206,7 @@ class Gates(unittest.TestCase):
                 managed = {name: b"text" for name in release.MANAGED_FILES}
                 managed["ElevenClock-rs/elevenclock-rs.data"] = exe
                 managed["ElevenClock-rs/elevenclock-rs-launcher.exe"] = bytes(pe())
-                managed["ElevenClock-rs/SHA256SUMS.txt"] = sums or (
-                    f"{hashlib.sha256(exe).hexdigest()}  elevenclock-rs.exe\n".encode())
+                managed["ElevenClock-rs/SHA256SUMS.txt"] = sums.encode()
                 self.package(root, managed=managed)
                 with self.assertRaisesRegex(ValueError, "SHA256SUMS.txt does not list"):
                     release.verify(root)
@@ -210,10 +215,12 @@ class Gates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             (folder / release.MANAGED_APP).write_bytes(b"app")
+            (folder / release.LAUNCHER_EXE).write_bytes(b"launcher")
             release.write_managed_sums(folder)
             self.assertEqual(
                 (folder / release.MANAGED_SUMS).read_bytes(),
-                f"{hashlib.sha256(b'app').hexdigest()}  elevenclock-rs.data\n".encode())
+                (f"{hashlib.sha256(b'app').hexdigest()}  elevenclock-rs.data\n"
+                 f"{hashlib.sha256(b'launcher').hexdigest()}  elevenclock-rs-launcher.exe\n").encode())
 
     def test_app_may_import_winhttp_for_explicit_release_checks(self):
         release.inspect_pe(pe(b"WINHTTP.dll"))

@@ -36,7 +36,8 @@ PORTABLE_FILES = {
 # as .data: users who open the central folder cannot start the app from the share by
 # accident, and the launcher accepts that name.
 MANAGED_APP = "elevenclock-rs.data"
-# SHA256SUMS.txt lists the app, so the launcher refuses a truncated or swapped copy.
+# SHA256SUMS.txt lists the app and the launcher, so the launcher refuses a truncated or
+# swapped copy, and reads neither from the share while the local copies match.
 MANAGED_SUMS = "SHA256SUMS.txt"
 MANAGED_FILES = (PORTABLE_FILES - {f"{PORTABLE_FOLDER}/{APP_EXE}"}) | {
     f"{PORTABLE_FOLDER}/{name}" for name in (MANAGED_APP, LAUNCHER_EXE, MANAGED_SUMS, MANAGED_MANAGER_README)
@@ -63,13 +64,17 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def managed_sums(app):
-    return f"{digest(app)}  {app.name}\n"
+def managed_sums(app, launcher):
+    """The list for the bytes of the two executables."""
+    return "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+        for name, data in ((MANAGED_APP, app), (LAUNCHER_EXE, launcher)))
 
 
 def write_managed_sums(folder):
     # Bytes, not write_text: Windows would turn the newline into CRLF, and verify compares exactly.
-    (folder / MANAGED_SUMS).write_bytes(managed_sums(folder / MANAGED_APP).encode("utf-8"))
+    sums = managed_sums(*((folder / name).read_bytes() for name in (MANAGED_APP, LAUNCHER_EXE)))
+    (folder / MANAGED_SUMS).write_bytes(sums.encode("utf-8"))
 
 
 def write_json(path, value):
@@ -201,8 +206,8 @@ def prepare(out, mode):
         shutil.copy2(rust_docs / "COPYRIGHT.html", directory / "RUST-COPYRIGHT.html")
     (managed / APP_EXE).rename(managed / MANAGED_APP)
     shutil.copy2(ROOT / MANAGED_MANAGER_SOURCE, managed / MANAGED_MANAGER_README)
-    write_managed_sums(managed)
     shutil.copy2(launcher, managed / LAUNCHER_EXE)
+    write_managed_sums(managed)
     (out / "launcher").mkdir()
     shutil.copy2(launcher, out / RAW_LAUNCHER)
     zip_tree(out / "portable", out / (name + "-portable.zip"))
@@ -260,10 +265,10 @@ def verify(out):
         executable = archive.read(f"{PORTABLE_FOLDER}/{MANAGED_APP}")
         if hashlib.sha256(executable).hexdigest() != hashes[f"payload/{APP_EXE}"]:
             raise ValueError("Managed ZIP app executable differs from the portable and setup executable")
-        sums = archive.read(f"{PORTABLE_FOLDER}/{MANAGED_SUMS}").decode("utf-8")
-        if sums != f"{hashlib.sha256(executable).hexdigest()}  {MANAGED_APP}\n":
-            raise ValueError("Managed ZIP SHA256SUMS.txt does not list its app executable")
         launcher = archive.read(f"{PORTABLE_FOLDER}/{LAUNCHER_EXE}")
+        sums = archive.read(f"{PORTABLE_FOLDER}/{MANAGED_SUMS}").decode("utf-8")
+        if sums != managed_sums(executable, launcher):
+            raise ValueError("Managed ZIP SHA256SUMS.txt does not list its app and launcher")
         if hashlib.sha256(launcher).hexdigest() != hashes[RAW_LAUNCHER]:
             raise ValueError("Managed ZIP launcher differs from checksummed launcher")
         inspect_pe(launcher, forbidden=NETWORK_DLLS)

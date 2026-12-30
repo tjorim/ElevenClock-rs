@@ -448,9 +448,11 @@ fn start(host: &mut dyn Host, request: &Launch, layout: &Layout) -> Exit {
 enum Central {
     Current {
         folder: PathBuf,
+        launcher: ListedDigest,
     },
     Copy {
         folder: PathBuf,
+        launcher: ListedDigest,
         bytes: Vec<u8>,
         digest: sha256::Digest,
     },
@@ -458,7 +460,13 @@ enum Central {
 impl Central {
     fn folder(&self) -> &Path {
         match self {
-            Self::Current { folder } | Self::Copy { folder, .. } => folder,
+            Self::Current { folder, .. } | Self::Copy { folder, .. } => folder,
+        }
+    }
+    /// What the checksum list says about the launcher beside the app.
+    fn launcher(&self) -> ListedDigest {
+        match self {
+            Self::Current { launcher, .. } | Self::Copy { launcher, .. } => *launcher,
         }
     }
 }
@@ -512,11 +520,15 @@ fn fetch_central(
         .as_deref()
         .map(|list| listed_digest(list, found.name))
         .unwrap_or(ListedDigest::NotListed);
+    let launcher = sums
+        .as_deref()
+        .map(|list| listed_digest(list, LAUNCHER_EXE))
+        .unwrap_or(ListedDigest::NotListed);
     let local = fsops::hash_of(&layout.app());
     if let (ListedDigest::Hash(expected), Some(local)) = (listed, local)
         && expected == local
     {
-        return Ok(Central::Current { folder });
+        return Ok(Central::Current { folder, launcher });
     }
     let timeout = if matches!(listed, ListedDigest::Hash(_)) {
         ctx.copy_timeout
@@ -541,6 +553,7 @@ fn fetch_central(
     }
     Ok(Central::Copy {
         folder,
+        launcher,
         bytes,
         digest,
     })
@@ -556,6 +569,7 @@ fn refresh(
 ) -> Result<(RefreshOutcome, bool), Problem> {
     let central = fetch_central(host, ctx, request, layout)?;
     let folder = central.folder().to_path_buf();
+    let listed_launcher = central.launcher();
     let outcome = match central {
         Central::Current { .. } => {
             host.log("unchanged");
@@ -582,7 +596,7 @@ fn refresh(
     };
     // The local copy now matches the share, so anything staged earlier is obsolete.
     fsops::discard_staged_updates(&ctx.destination, None);
-    let local_launcher_current = refresh_launcher(host, ctx, layout, &folder);
+    let local_launcher_current = refresh_launcher(host, ctx, layout, &folder, listed_launcher);
     if !remember_source(host, layout, &folder) && !request.quiet {
         host.show_error(NOT_RECORDED);
     }
@@ -661,9 +675,22 @@ fn apply_staged_update(host: &mut dyn Host, ctx: &Context, layout: &Layout) {
 }
 
 /// Best effort: a launcher that cannot be refreshed never keeps the app from starting.
-/// True only when this run established that the local file matches its source.
+/// True only when this run established that the local file matches its source, or the
+/// hash that `SHA256SUMS.txt` lists for it; then the source is not read.
 /// This does not establish support for any particular helper protocol.
-fn refresh_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, folder: &Path) -> bool {
+fn refresh_launcher(
+    host: &mut dyn Host,
+    ctx: &Context,
+    layout: &Layout,
+    folder: &Path,
+    listed: ListedDigest,
+) -> bool {
+    let target = layout.launcher();
+    if let ListedDigest::Hash(expected) = listed
+        && fsops::hash_of(&target) == Some(expected)
+    {
+        return true;
+    }
     let timeout = ctx.probe_timeout;
     let central = folder.join(LAUNCHER_EXE);
     let started_from_share = !ctx
@@ -681,7 +708,6 @@ fn refresh_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, folder:
         Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
         Err(error) => (central, Err(error)),
     };
-    let target = layout.launcher();
     if source::same_folder(&from, &target) {
         return read.is_ok();
     }
@@ -701,8 +727,19 @@ fn refresh_launcher(host: &mut dyn Host, ctx: &Context, layout: &Layout, folder:
         ));
         return false;
     }
-    if fsops::hash_of(&target) == Some(sha256::digest(&bytes)) {
+    let digest = sha256::digest(&bytes);
+    if fsops::hash_of(&target) == Some(digest) {
         return true;
+    }
+    // The list is about the central file. The fallback above, this running program under
+    // another name or from another folder, is not in it.
+    if source::same_folder(&from, &folder.join(LAUNCHER_EXE))
+        && listed != ListedDigest::NotListed
+        && listed != ListedDigest::Hash(digest)
+    {
+        host.support_issue(Code::LauncherRefreshFailed);
+        host.log("launcher refresh skipped: does not match its checksum list");
+        return false;
     }
     let result = install_running(&target, &layout.launcher_old(), &bytes, || {
         host.before_replace(&target)

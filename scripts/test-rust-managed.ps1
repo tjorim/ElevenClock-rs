@@ -110,7 +110,8 @@ try {
     $localApp = Join-Path $install 'elevenclock-rs.exe'
     $localLauncher = Join-Path $install 'elevenclock-rs-launcher.exe'
     Assert ((Hash $localApp) -eq (Hash $sourceApp)) 'Local app differs from the central app'
-    Assert (Test-Path $localLauncher) 'Launcher did not copy itself next to the app'
+    Assert ((Test-Path $localLauncher) -and (Hash $localLauncher) -eq (Hash $sourceLauncher)) 'Launcher did not copy itself next to the app'
+    Assert ([IO.File]::ReadAllText((Join-Path $source 'SHA256SUMS.txt')).Contains("$((Hash $sourceLauncher).ToLowerInvariant())  elevenclock-rs-launcher.exe")) 'The shipped list does not name the launcher'
     $app = Wait-App
     $results.deploy = 'passed: local copy matches the source and the app started'
     Wait-Until { (Read-Handler) -eq $linkCommand } "The first launch did not register template links: '$(Read-Handler)'"

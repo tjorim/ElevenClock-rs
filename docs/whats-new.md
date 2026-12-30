@@ -94,6 +94,10 @@ off, in **Settings > Clock**; the preview there shows it while you edit it.
 
 ### For administrators
 
+- **Managed copies start faster at sign-in on a slow link**: `SHA256SUMS.txt` in the managed
+  ZIP now lists the launcher too, so it is read from the share only when it changed. A
+  launcher that does not match its line is not installed, so replace the list together with
+  the other files; see [the central location](managed-deployment.md#layout).
 - **Going back to 0.5.0**: this version saves its preferences in a newer format (version 14;
   0.5.0 used 10). After going back, the app runs on its defaults and cannot save until 0.6.0
   or later returns. The saved file is left untouched. This also applies when an older build
