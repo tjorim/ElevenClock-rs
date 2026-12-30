@@ -1542,12 +1542,18 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
         }
+        let draw = || {
+            with_surface(|surface| {
+                surface.painted.clear();
+                surface.preview.mark_dirty();
+                surface.render();
+            });
+        };
+        // At once, or the window is white until the wait is over: what was drawn while it
+        // was hidden is gone. This picture can be lost too, so draw again after the wait.
+        draw();
         after_showing();
-        with_surface(|surface| {
-            surface.painted.clear();
-            surface.preview.mark_dirty();
-            surface.render();
-        });
+        draw();
         announce_banner(hwnd);
         Ok(())
     }
