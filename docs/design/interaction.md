@@ -85,7 +85,7 @@ the covered notification area. It is drawn by the app
 - The window, its class and its Direct2D surface exist only while it is open, and it has no
   timer or thread: it is redrawn by the wake-ups of the clock that exist anyway.
 - Input that is already waiting is taken before a frame is drawn, because drawing can be
-  slow, as without a graphics card. While more input keeps coming, a frame waits 33 ms at
+  slow, as in a large window. While more input keeps coming, a frame waits 33 ms at
   most. So one frame can show several changes, but a screen reader is told of each.
 
 ### Performance limits
@@ -94,7 +94,8 @@ A change to the calendar is compared against these, with the
 [measured evidence](../contributing.md#performance-and-resource-guards) procedure. CI
 records the opening time but does not judge it: hosted runners are too noisy.
 
-- It opens in under 50 ms from the click, on a real PC. Not yet measured on one.
+- It opens in under 50 ms from the click, on a real PC. A test program that opens it took 13
+  to 17 ms on a laptop; the click itself is not yet measured.
 - It uses no CPU while it is open and idle.
 - It adds nothing to the clock's memory until it is first opened.
 - Memory does not keep growing over repeated openings. Some stays in use after the first.
