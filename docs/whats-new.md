@@ -14,6 +14,7 @@ Scrolling in Settings can use more CPU.
 - **Scrolling**: the calendar and Settings keep up better with fast turns of the mouse wheel.
 - **Full-screen apps**: the clock hides and returns sooner when you enter or leave full screen.
 - **While Windows is locked**: the clock pauses its regular updates.
+- **User guide**: a button in **Settings > Support** opens the guide in your browser.
 
 ### For administrators
 
@@ -107,7 +108,6 @@ off, in **Settings > Clock**; the preview there shows it while you edit it.
   lines. Version 0.5.0 cannot open such a link.
 - **Template links**: **Open in ElevenClock-rs** on the website now works by default in the
   managed version too. The portable version offers to turn it on.
-- **User guide**: a button in **Settings > Support** opens the guide in your browser.
 - **Updates**: after an update that is worth knowing about, the app says so and links to
   this page.
 
