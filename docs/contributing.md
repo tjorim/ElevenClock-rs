@@ -12,8 +12,7 @@ Windows SDK resource compiler.
 
 ```sh
 cargo fmt --all --check
-cargo test -p clock-core --locked
-cargo test -p clock-windows --locked
+cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
@@ -22,7 +21,7 @@ cannot be executed, and `--workspace --all-targets` fails for this target becaus
 Criterion's `alloca` needs MSVC:
 
 ```sh
-cargo clippy -p clock-windows -p clock-app -p clock-launcher --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings
+cargo clippy -p clock-windows -p clock-app -p clock-launcher -p blurt -p slickclock --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings
 ```
 
 On Windows, also run:
@@ -45,9 +44,14 @@ and the desktop checks in
 ARM64; screenshots and results are artifacts). Hosted runners are not a native Windows 11
 x64 PC, and one display is not a mixed-DPI setup.
 
+Build either companion executable on Windows with `cargo build --locked --profile small -p blurt`
+or `cargo build --locked --profile small -p slickclock`. The command bar smoke test takes
+both executables and uses a disposable Windows account. It checks migration, forwarding
+between hosts and the native windows each host opens.
+
 ## Win32 bindings
 
-There is no `windows` crate. Add the name (`Windows.Win32.<Name>`) to
+The clock uses generated bindings. Add the name (`Windows.Win32.<Name>`) to
 `crates/clock-windows/bindings.txt`, run `cargo run -p clock-bindgen --locked` and commit the
 result; CI fails when it is stale.
 
@@ -89,10 +93,12 @@ of the run.
 
 ## Boundaries and ownership
 
-Dependencies go app → windows → core and app → core; the
+Clock dependencies go app → windows → core and app → core. The
 [managed launcher](design/managed-launcher.md) goes launcher → windows → core. Core has no
 Windows crate, only [`time` values](decisions.md#date-and-time-values). App and core
-forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
+forbid unsafe, and `clock-windows` owns the clock FFI. SlickClock hosts `clock-windows` and
+`blurt`. Blurt owns the shared command bar and notes, with its own Win32 interface.
+On Linux the application binaries are build stubs.
 
 - Discovery owns snapshot validation: a clock rect means **proven clock-only bounds**, with
   a nonzero DPI, inside the taskbar and monitor, excluding neighboring controls. Unknown
@@ -107,9 +113,10 @@ forbid unsafe; `clock-windows` owns all FFI. On Linux the app is a build stub.
   affinity. Shared `LoadIcon` resources are not destroyed.
 - Resources are linked into the app binary, not an intermediate library. Keep `asInvoker`
   and per-monitor DPI-v2.
-- Only `clock-app`'s release executable ships, plus `clock-launcher`'s in the managed ZIP
-  only. Tests, examples, probes and debug binaries must never enter an installer or support
-  flow.
+- ElevenClock-rs packages contain the `clock-app` release executable. The managed ZIP
+  also carries the `clock-launcher` release executable. Blurt and SlickClock have their
+  own development artifacts. Keep tests, examples, probes and debug binaries out of the
+  installer and support flows.
 - Changes to shared interfaces need coordinated review before dependent work.
 
 ## Extending settings and actions

@@ -144,7 +144,7 @@ controls are absent.
 
 The banner's **What's new**, the General button, the menu item and a click on the
 notification open `https://tjorim.github.io/ElevenClock-rs/docs/whats-new/` in the default
-browser, at the entry of `NOTES_VERSION` (`#version-060` for `## Version 0.6.0`; without an
+browser, at the entry of `NOTES_VERSION` (`#version-060` for `### Version 0.6.0`; without an
 anchor in a build older than it). Opening counts as seen, as does **Dismiss**: the banner
 and the menu item go, also from an open window. If the page cannot be opened, they stay
 and Settings says so.

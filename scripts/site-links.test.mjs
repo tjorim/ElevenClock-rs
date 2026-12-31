@@ -15,6 +15,7 @@ const read = file => readFileSync(path.join(root, file), 'utf8');
 test('the pages for users and administrators have routes, the README is About', () => {
   assert.equal(documentRoute('docs/README.md'), 'docs/');
   assert.equal(documentRoute('docs/migration.md'), 'docs/migration/');
+  assert.equal(documentRoute('CHANGELOG.md'), 'docs/whats-new/');
   assert.equal(documentRoute('README.md'), 'docs/about/');
   assert.equal(documentRoute('crates/clock-core/FORMAT.md'), 'docs/format/');
 });
@@ -69,7 +70,7 @@ function headings(markdown) {
 test('relative links and anchors in the documentation resolve', () => {
   // The website build checks its own pages; this covers the files read on GitHub.
   const broken = [];
-  for (const source of new Set([...listSources(), ...developerSources(), 'CONTRIBUTING.md', 'AGENTS.md'])) {
+  for (const source of new Set([...listSources(), ...developerSources(), 'PLAN.md', 'crates/blurt/README.md', 'crates/slickclock/README.md', 'CONTRIBUTING.md', 'AGENTS.md'])) {
     for (const [, url] of read(source).replace(/^```[\s\S]*?^```/gm, '').replace(/`[^`\n]*`/g, '`')
       .matchAll(/\]\(([^)\s]+)\)/g)) {
       if (/^[a-z][a-z\d+.-]*:/i.test(url)) continue;
@@ -107,7 +108,7 @@ test('links to developer documentation lead to GitHub', () => {
 });
 
 test('images and downloads use the prefixed static assets', () => {
-  assert.equal(rewriteUrl('design/images/settings/clock.png', 'docs/whats-new.md'), `${base}docs/design/images/settings/clock.png`);
+  assert.equal(rewriteUrl('docs/design/images/settings/clock.png', 'CHANGELOG.md'), `${base}docs/design/images/settings/clock.png`);
   assert.equal(rewriteUrl('design/images/diagnostics/sample-report.txt', 'docs/inventory.md'), `${base}docs/design/images/diagnostics/sample-report.txt`);
   assert.equal(rewriteUrl('assets/icon.png', 'README.md'), `${base}assets/icon.png`);
   assert.equal(rewriteUrl('../assets/icon.svg', 'docs/README.md'), `${base}assets/icon.svg`);

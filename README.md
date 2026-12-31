@@ -28,6 +28,14 @@ Get `ElevenClock-rs-…-x64-setup.exe` from the
 need Windows 11 on an x64 PC, and no administrator rights. The release also has a portable
 ZIP and a managed ZIP for organizations.
 
+### Other apps in this repository
+
+- [Blurt](crates/blurt/README.md) runs a floating command bar, calculator and Notes on Windows.
+- [SlickClock](crates/slickclock/README.md) combines the taskbar clock and calendar with Blurt.
+
+Each app’s README links to its Windows development builds. The installer, ZIPs and update
+feed above are for ElevenClock-rs only.
+
 ## Documentation
 
 - **Using the app:** the [user guide](https://tjorim.github.io/ElevenClock-rs/docs/user-guide/), from installing to
@@ -37,6 +45,8 @@ ZIP and a managed ZIP for organizations.
   [installer deployment](https://tjorim.github.io/ElevenClock-rs/docs/installer-deployment/) or
   [managed deployment](https://tjorim.github.io/ElevenClock-rs/docs/managed-deployment/).
 - **For developers:** the [developer documentation](docs/developers.md).
+
+See the [changelog](CHANGELOG.md) and [roadmap](PLAN.md) for all three applications.
 
 ## Contributing
 
@@ -77,7 +87,7 @@ repository's GitHub Actions workflow, and each release is approved by hand.
 - Committers and reviewers: [tjorim](https://github.com/tjorim)
 - Approvers: [tjorim](https://github.com/tjorim)
 
-**Privacy policy:** The app makes no network requests except when you click **Check now**
+**ElevenClock-rs privacy policy:** The standalone clock makes no network requests except when you click **Check now**
 on the Support page in Settings or turn on **Check for updates automatically** on the
 General page (off by default). These checks contact GitHub Releases with your IP address
 and app version ([privacy](docs/privacy.md)). The check connects directly and does not use

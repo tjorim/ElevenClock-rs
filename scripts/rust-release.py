@@ -190,10 +190,19 @@ def prepare(out, mode):
     spec = importlib.util.spec_from_file_location("license_check", ROOT / "scripts/rust-license-check.py")
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
-    metadata = json.loads(run("cargo", "metadata", "--locked", "--offline", "--format-version", "1"))
-    notices = io.StringIO()
-    if checker.inventory(metadata, out=notices):
-        raise ValueError("Dependency license inventory failed")
+    metadata = json.loads(run(
+        "cargo", "metadata", "--locked", "--offline", "--format-version", "1",
+        "--filter-platform", TARGET,
+    ))
+    notices = {}
+    for name, roots in (
+        ("app", ("clock-app",)),
+        ("managed", ("clock-app", "clock-launcher")),
+    ):
+        text = io.StringIO()
+        if checker.inventory(metadata, out=text, roots=roots):
+            raise ValueError("Dependency license inventory failed")
+        notices[name] = text.getvalue()
     rust_docs = Path(run("rustc", "--print", "sysroot")) / "share/doc/rust"
     for directory, readme in (
         (payload, README_SOURCES["installer"]), (portable, README_SOURCES["portable"]),
@@ -202,7 +211,9 @@ def prepare(out, mode):
         shutil.copy2(binary, directory / binary.name)
         shutil.copy2(ROOT / "LICENSE", directory / "LICENSE.txt")
         shutil.copy2(ROOT / readme, directory / "README.txt")
-        (directory / "THIRD-PARTY-NOTICES.txt").write_text(notices.getvalue(), encoding="utf-8")
+        (directory / "THIRD-PARTY-NOTICES.txt").write_text(
+            notices["managed" if directory == managed else "app"], encoding="utf-8",
+        )
         shutil.copy2(rust_docs / "COPYRIGHT.html", directory / "RUST-COPYRIGHT.html")
     (managed / APP_EXE).rename(managed / MANAGED_APP)
     shutil.copy2(ROOT / MANAGED_MANAGER_SOURCE, managed / MANAGED_MANAGER_README)

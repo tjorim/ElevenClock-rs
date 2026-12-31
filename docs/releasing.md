@@ -6,7 +6,8 @@ the portable ZIP, the managed ZIP and `SHA256SUMS.txt`. The source is the tagged
 
 ## Publishing a release
 
-1. Add a `## Version <version>` section to [What's new](whats-new.md), written for the
+1. Add a `### Version <version>` entry under `## ElevenClock-rs` in the
+   [changelog](../CHANGELOG.md), written for the
    people who use the app. Set `version` in the root `Cargo.toml`, and decide what
    [users hear of it](design/settings.md#whats-new-after-an-update) in
    `crates/clock-windows/src/whats_new.rs`: set `NOTES_VERSION` to this version if it has
@@ -84,8 +85,11 @@ Rules for the artifacts (the build gates are in `scripts/rust-release.py`):
   Import inspection does not prove a clean launch (COM and DirectWrite load more), so test
   on stock Windows 11 x64 without VC runtimes, Python or Qt. A missing runtime or an admin
   requirement is a release blocker. No prerequisite installer is run.
-- Every package carries the license and the third-party notices
-  ([dependencies](dependencies.md), [licensing](licensing.md)).
+- Every package carries the license and the third-party notices for its build
+  ([dependencies](dependencies.md), [licensing](licensing.md)). The managed ZIP
+  includes the launcher's notices. CI audits the full workspace, including test
+  dependencies. The command bar jobs provide separate Blurt and SlickClock
+  development artifacts with their own notices.
 - Symbols stay a workflow artifact with default retention, so crash dumps from old releases
   cannot be symbolised.
 

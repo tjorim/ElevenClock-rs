@@ -4,6 +4,12 @@ ElevenClock-rs (the Rust implementation, its tooling and the original artwork in
 [`assets/`](../assets)) is licensed under the [Apache License 2.0](../LICENSE). The
 original Python application and its imagery remain under GPLv3 in the upstream project.
 
+SlickClock and Blurt adopted Apache 2.0 in the
+[original SlickClock repository](https://github.com/tjorim/slickclock/pull/96). Their
+[import](https://github.com/tjorim/ElevenClock-rs/pull/371) retains author attribution and
+references to the original work. Blurt acknowledges its inspiration and the origins of
+its compatibility information in its [README](../crates/blurt/README.md#how-this-was-made).
+
 ## Decision
 
 On 2026-10-16 the owner stated: "We never modified or used the python code itself, we

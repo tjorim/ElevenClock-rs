@@ -154,6 +154,7 @@ website are listed in `site/lib/paths.mjs`:
 
 | Source | Published at |
 | --- | --- |
+| `CHANGELOG.md` | `docs/whats-new/` (shared changelog, including the clock’s release anchors) |
 | `docs/README.md` | `docs/` |
 | `docs/<name>.md`, for users and administrators | `docs/<name>/` |
 | `README.md` | `docs/about/` (name, contributors, code signing and AI assistance policies) |

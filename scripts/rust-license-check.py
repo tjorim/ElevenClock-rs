@@ -3,6 +3,7 @@
 Development only. Supplemental notices are offline, version-specific copies of
 upstream originals, verified by digest. SPDX metadata never replaces attribution.
 """
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -30,7 +31,29 @@ def license_is_allowed(expression):
     return ALIASES.get(expression, expression) in ALLOWED
 
 
-def inventory(metadata, notice_root=NOTICE_ROOT, out=None, err=None, repo_root=REPO_ROOT):
+def packages_for_build(metadata, roots):
+    """Follow normal and build edges of the selected workspace packages."""
+    packages = {package["id"]: package for package in metadata["packages"]}
+    members = {packages[member]["name"]: member for member in metadata["workspace_members"]}
+    unknown = set(roots) - members.keys()
+    if unknown:
+        raise ValueError(f"Unknown workspace packages: {', '.join(sorted(unknown))}")
+    graph = {node["id"]: node["deps"] for node in metadata["resolve"]["nodes"]}
+    pending = [members[name] for name in roots]
+    included = set()
+    while pending:
+        package = pending.pop()
+        if package in included:
+            continue
+        included.add(package)
+        pending.extend(
+            dep["pkg"] for dep in graph[package]
+            if any(edge["kind"] in (None, "build") for edge in dep["dep_kinds"])
+        )
+    return [packages[package] for package in included]
+
+
+def inventory(metadata, notice_root=NOTICE_ROOT, out=None, err=None, repo_root=REPO_ROOT, roots=()):
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     workspace = set(metadata["workspace_members"])
@@ -43,7 +66,8 @@ def inventory(metadata, notice_root=NOTICE_ROOT, out=None, err=None, repo_root=R
         print(f"ERROR: {message}", file=err)
         failed = True
 
-    for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
+    packages = packages_for_build(metadata, roots) if roots else metadata["packages"]
+    for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
         label = f"{package['name']} {package['version']}"
         license_id = package["license"]
         print(f"\n{label}: {license_id or 'repository license-file'}", file=out)
@@ -98,8 +122,12 @@ def inventory(metadata, notice_root=NOTICE_ROOT, out=None, err=None, repo_root=R
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("metadata", type=Path)
+    parser.add_argument("--package", action="append", default=[], help="workspace build root (repeatable)")
+    args = parser.parse_args()
     try:
-        return inventory(json.loads(Path(sys.argv[1]).read_text()))
+        return inventory(json.loads(args.metadata.read_text(encoding="utf-8-sig")), roots=args.package)
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         print(f"ERROR: cannot inventory dependency notices: {exc}", file=sys.stderr)
         return 1

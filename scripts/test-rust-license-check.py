@@ -116,6 +116,36 @@ class LicenseCheckTests(unittest.TestCase):
         (self.root / "LICENSE").write_text(" \n")
         self.assertIn("empty notice", self.run_inventory(workspace=True)[2])
 
+    def test_artifact_notices_follow_build_and_runtime_edges_from_each_product(self):
+        names = ("clock-app", "clock-launcher", "blurt", "slickclock", "resources", "runtime", "bench")
+        edges = {
+            "clock-app": [("resources", "build"), ("runtime", None), ("bench", "dev")],
+            "clock-launcher": [("runtime", None)],
+            "slickclock": [("clock-app", None), ("blurt", None)],
+            "resources": [("runtime", None)],
+        }
+        metadata = {
+            "workspace_members": names[:4],
+            "packages": [{"name": name, "id": name} for name in names],
+            "resolve": {"nodes": [
+                {"id": name, "deps": [
+                    {"pkg": dep, "dep_kinds": [{"kind": kind}]}
+                    for dep, kind in edges.get(name, [])
+                ]} for name in names
+            ]},
+        }
+
+        def names_for(*roots):
+            return {p["name"] for p in checker.packages_for_build(metadata, roots)}
+
+        self.assertEqual(names_for("clock-app"), {"clock-app", "resources", "runtime"})
+        self.assertEqual(names_for("clock-app", "clock-launcher"),
+                         {"clock-app", "clock-launcher", "resources", "runtime"})
+        self.assertEqual(names_for("blurt"), {"blurt"})
+        self.assertEqual(names_for("slickclock"), {"slickclock", "clock-app", "blurt", "resources", "runtime"})
+        with self.assertRaisesRegex(ValueError, "Unknown workspace packages"):
+            names_for("typo")
+
     def test_invalid_inputs_return_nonzero_without_traceback(self):
         original = checker.sys.argv
         self.addCleanup(setattr, checker.sys, "argv", original)

@@ -282,7 +282,7 @@ pub fn system(bar: HWND, what: System) -> Result<(), String> {
                     AdjustTokenPrivileges(token, 0, &p, 0, null_mut(), null_mut());
                     CloseHandle(token);
                 }
-                if SetSuspendState((what == System::Hibernate) as _, 0, 0) == 0 {
+                if !SetSuspendState(what == System::Hibernate, false, false) {
                     return Err("Windows would not sleep; it may be turned off on this PC".into());
                 }
             }

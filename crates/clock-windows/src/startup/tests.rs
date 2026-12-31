@@ -10,6 +10,10 @@ fn entry(command: Option<&str>, approved: bool) -> RunEntry {
         approved,
     }
 }
+fn reconcile(entry: &RunEntry, executable: &Path, exists: impl Fn(&str) -> bool) -> StartupState {
+    let launcher = managed::launcher_beside(executable);
+    super::reconcile(entry, executable, launcher.as_deref(), exists)
+}
 /// `Path::is_absolute` is a Windows notion; these tests feed Windows paths, so on
 /// other hosts they only exercise the portable string rules.
 #[cfg(windows)]
@@ -323,13 +327,23 @@ fn launcher() -> PathBuf {
 }
 
 #[test]
-fn the_target_is_the_sibling_launcher_only_when_it_exists() {
-    assert_eq!(startup_target(&exe(), |_| true), launcher());
-    assert_eq!(startup_target(&exe(), |_| false), exe());
-    // A launcher somewhere else does not count.
+fn a_host_next_to_the_managed_launcher_repairs_startup_to_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("slickclock.exe");
+    let launcher = dir.path().join(managed::LAUNCHER_FILE);
+    std::fs::write(&launcher, []).unwrap();
+    let fake = Fake::default();
+    fake.0.borrow_mut().command = Some(command_line(&launcher).unwrap());
+    let mut controller = StartupController::for_host(fake.clone(), host.clone());
+    assert!(matches!(
+        controller.state().unwrap(),
+        StartupState::Stale(Stale::OtherCopy { .. })
+    ));
+    controller.repair().unwrap();
+    assert_eq!(fake.0.borrow().command, Some(command_line(&host).unwrap()));
     assert_eq!(
-        startup_target(&exe(), |path| path != launcher().as_path()),
-        exe()
+        controller.status().unwrap(),
+        (StartupState::On, StartupKind::App)
     );
 }
 
@@ -398,7 +412,7 @@ fn the_report_names_which_program_starts() {
     let kind_of = |command: Option<&str>, approved, exists: bool| {
         let entry = entry(command, approved);
         let state = reconcile(&entry, &exe(), |_| exists);
-        kind(&state, &entry, &exe())
+        kind(&state, &entry, managed::launcher_beside(&exe()).as_deref())
     };
     assert_eq!(kind_of(None, true, true), StartupKind::Off);
     assert_eq!(

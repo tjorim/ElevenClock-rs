@@ -225,7 +225,7 @@ If **Open in ElevenClock-rs** does nothing, turn on **Open template links** on t
 
 After an update with something new, Settings and the clock's menu offer **What's new**.
 The **General** page has the same button, and you can also read
-[What's new](whats-new.md) here.
+[What's new](../CHANGELOG.md) here.
 
 ElevenClock-rs never installs an update by itself. The **Support** page shows your version.
 Choose **Check now** there to look for a newer one. To be told about one, turn on

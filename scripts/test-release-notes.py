@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable tests for the release notes made from docs/whats-new.md."""
+"""Portable tests for the release notes made from CHANGELOG.md."""
 from pathlib import Path
 import importlib.util
 import re
@@ -9,21 +9,23 @@ spec = importlib.util.spec_from_file_location("notes", Path(__file__).with_name(
 notes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(notes)
 
-PAGE = """# What's new
+PAGE = """# Changelog
 
-## Version 1.1.0
+## ElevenClock-rs
 
-### Part
+### Version 1.1.0
+
+#### Part
 
 New.
 
-## Version 1.0.0
+### Version 1.0.0
 
 Old.
 
-## Version 0.9.0
+### Version 0.9.0
 
-### Only a heading
+#### Only a heading
 """
 
 
@@ -37,14 +39,21 @@ class ReleaseNotes(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 notes.section(text, version)
 
+    def test_same_version_in_another_app_is_excluded(self):
+        other = "## SlickClock\n\n### Version 1.0.0\n\nBar only.\n"
+        self.assertEqual(notes.section(PAGE.replace("## ElevenClock-rs", other + "## ElevenClock-rs"), "1.0.0"), "Old.")
+        self.assertEqual(notes.section(PAGE + other, "1.0.0"), "Old.")
+        with self.assertRaises(ValueError):
+            notes.section("## ElevenClock-rs\n\n" + other, "1.0.0")
+
     def test_relative_links_point_at_the_tag(self):
         def make(text):
             return notes.absolute(text, "o/r", "v1.0.0")
-        self.assertEqual(make("[a](contributing.md#x)"), "[a](https://github.com/o/r/blob/v1.0.0/docs/contributing.md#x)")
-        self.assertEqual(make("[a](../README.md)"), "[a](https://github.com/o/r/blob/v1.0.0/README.md)")
-        self.assertEqual(make("[a](#x)"), "[a](https://github.com/o/r/blob/v1.0.0/docs/whats-new.md#x)")
-        image = "design/images/calendar/dark.png"
-        self.assertEqual(make(f"![a]({image})"), f"![a](https://raw.githubusercontent.com/o/r/v1.0.0/docs/{image})")
+        self.assertEqual(make("[a](docs/contributing.md#x)"), "[a](https://github.com/o/r/blob/v1.0.0/docs/contributing.md#x)")
+        self.assertEqual(make("[a](README.md)"), "[a](https://github.com/o/r/blob/v1.0.0/README.md)")
+        self.assertEqual(make("[a](#x)"), "[a](https://github.com/o/r/blob/v1.0.0/CHANGELOG.md#x)")
+        image = "docs/design/images/calendar/dark.png"
+        self.assertEqual(make(f"![a]({image})"), f"![a](https://raw.githubusercontent.com/o/r/v1.0.0/{image})")
         self.assertEqual(make("[a](https://example.com/b)"), "[a](https://example.com/b)")
         for bad in ("[a](missing.md)", "[a](../../outside.md)"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -56,9 +65,10 @@ class ReleaseNotes(unittest.TestCase):
             "### A\nOne two.\n\n- b c\n- d\n\n```\nx\ny\n```\nAfter it",
         )
 
-    def test_every_version_on_the_page_can_be_released(self):
+    def test_every_clock_version_on_the_page_can_be_released(self):
         text = (notes.ROOT / notes.SOURCE).read_text(encoding="utf-8")
-        versions = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)
+        clock = notes.subsection(text, "##", "ElevenClock-rs")
+        versions = re.findall(r"^### (.+)$", clock, flags=re.MULTILINE)
         self.assertTrue(versions)
         for title in versions:
             self.assertRegex(title, r"^Version \d+\.\d+\.\d+$")

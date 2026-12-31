@@ -29,6 +29,7 @@ mismatches fail the check. The checker never downloads fallback text in CI.
   They are pulled in by criterion's `page_size` → `winapi` (bench-only, and only
   for `windows-gnu` targets).
 
-The combined CI notice artifact includes all these original texts and their
-source URLs. Future dependency versions require checking their packaged notices
-and updating the mapping only when necessary, against their own immutable source.
+The workspace CI inventory checks all these original texts and their source URLs.
+Packaged artifacts bundle the notices for their selected build. Future dependency
+versions require checking their packaged notices and updating the mapping only when
+necessary, against their own immutable source.

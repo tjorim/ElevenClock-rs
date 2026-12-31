@@ -28,7 +28,7 @@ const published = {
   'docs/user-guide.md': 'docs/user-guide/',
   'docs/calendar-themes.md': 'docs/calendar-themes/',
   'docs/migration.md': 'docs/migration/',
-  'docs/whats-new.md': 'docs/whats-new/',
+  'CHANGELOG.md': 'docs/whats-new/',
   'docs/privacy.md': 'docs/privacy/',
   'docs/choosing-a-package.md': 'docs/choosing-a-package/',
   'docs/installer-deployment.md': 'docs/installer-deployment/',
