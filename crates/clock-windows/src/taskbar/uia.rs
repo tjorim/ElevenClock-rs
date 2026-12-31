@@ -70,8 +70,8 @@ fn timed<T>(
     result
 }
 
-/// What every element brings along. Asking for each property on its own is a round
-/// trip to Explorer each time.
+/// What every element brings along, with everything below it. Asking for each element
+/// or property on its own is a round trip to Explorer each time.
 unsafe fn properties(
     automation: &IUIAutomation,
 ) -> windows_core::Result<IUIAutomationCacheRequest> {
@@ -89,39 +89,32 @@ unsafe fn properties(
         ] {
             wanted.AddProperty(property).ok()?;
         }
-        // The default filter is the control view, but the walk is over the raw view.
+        // The default filter is the control view, but the inventory is of the raw view.
         wanted
             .SetTreeFilter(&automation.CreateTrueCondition()?)
             .ok()?;
+        wanted.SetTreeScope(TreeScope_Subtree).ok()?;
         Ok(wanted)
     }
 }
 
-// The generated non-optional return binding turns S_OK + null (normal end of
-// traversal) into E_POINTER. Preserve that distinction using the COM ABI.
-unsafe fn related(
-    walker: &IUIAutomationTreeWalker,
+/// Children that came with the element. None is a null array, not an error.
+unsafe fn cached_children(
     node: &IUIAutomationElement,
-    wanted: &IUIAutomationCacheRequest,
-    child: bool,
-) -> windows_core::Result<Option<IUIAutomationElement>> {
+) -> windows_core::Result<Vec<IUIAutomationElement>> {
     let mut ptr = std::ptr::null_mut();
-    let vtable = Interface::vtable(walker);
-    let call = if child {
-        vtable.GetFirstChildElementBuildCache
-    } else {
-        vtable.GetNextSiblingElementBuildCache
-    };
-    // SAFETY: live interfaces in one apartment; out pointer is writable. A
-    // successful non-null output transfers exactly one owned COM reference.
+    // SAFETY: a live interface and a writable out pointer; a non-null result transfers
+    // exactly one owned COM reference.
     unsafe {
-        call(walker.as_raw(), node.as_raw(), wanted.as_raw(), &mut ptr).ok()?;
+        (Interface::vtable(node).GetCachedChildren)(node.as_raw(), &mut ptr).ok()?;
+        if ptr.is_null() {
+            return Ok(Vec::new());
+        }
+        let children = IUIAutomationElementArray::from_raw(ptr);
+        (0..children.Length()?)
+            .map(|index| children.GetElement(index))
+            .collect()
     }
-    Ok(if ptr.is_null() {
-        None
-    } else {
-        Some(unsafe { IUIAutomationElement::from_raw(ptr) })
-    })
 }
 
 /// All COM interfaces are created, used and released on this helper's main
@@ -150,7 +143,6 @@ pub fn inventory(hwnd: HWND) -> Inventory {
             let root = timed(&mut report, "ElementFromHandleBuildCache", || {
                 automation.ElementFromHandleBuildCache(hwnd.cast(), &wanted)
             })?;
-            let walker = timed(&mut report, "RawViewWalker", || automation.RawViewWalker())?;
             let mut stack = vec![(root, None, 0usize)];
             while let Some((node, parent, depth)) = stack.pop() {
                 if report.elements.len() >= 2048 || depth >= 64 {
@@ -196,17 +188,10 @@ pub fn inventory(hwnd: HWND) -> Inventory {
                     rect,
                     elapsed_micros: element_start.elapsed().as_micros(),
                 });
-                if parent.is_some()
-                    && let Some(sibling) =
-                        timed(&mut report, "GetNextSiblingElementBuildCache", || {
-                            related(&walker, &node, &wanted, false)
-                        })?
+                for child in timed(&mut report, "GetCachedChildren", || cached_children(&node))?
+                    .into_iter()
+                    .rev()
                 {
-                    stack.push((sibling, parent, depth));
-                }
-                if let Some(child) = timed(&mut report, "GetFirstChildElementBuildCache", || {
-                    related(&walker, &node, &wanted, true)
-                })? {
                     stack.push((child, Some(index), depth + 1));
                 }
             }
