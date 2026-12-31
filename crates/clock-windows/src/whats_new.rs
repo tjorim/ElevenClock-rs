@@ -14,7 +14,7 @@ use crate::update_check::version;
 /// The latest version with changes worth listing: Settings shows a banner and the
 /// clock menu an item until the user has seen them.
 #[cfg(not(feature = "whats-new-test"))]
-pub const NOTES_VERSION: &str = "0.6.0";
+pub const NOTES_VERSION: &str = "0.7.0";
 /// The latest version worth one Windows notification. Never newer than
 /// [`NOTES_VERSION`].
 #[cfg(not(feature = "whats-new-test"))]
