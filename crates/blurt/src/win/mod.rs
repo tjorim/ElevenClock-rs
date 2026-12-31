@@ -2164,7 +2164,7 @@ fn choose(list: &[String]) -> Option<usize> {
 
 fn idle_text() -> String {
     let (idle, cpu) = app(|a| (a.cfg.idle.clone(), a.cpu));
-    idle::render(&idle, &now(), |k| exec::fact(k, cpu))
+    idle::render(&idle, now(), |k| exec::fact(k, cpu))
 }
 /// Whether time alone has changed what the bar shows. Everything else that changes it calls for a new picture itself.
 fn outdated() -> bool {

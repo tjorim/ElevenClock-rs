@@ -387,6 +387,17 @@ impl CompiledFormat {
     /// second zone, its tokens write [`NO_TIME`]. Output bounds include the
     /// normalized newline. Failure returns no partial/truncated clock text.
     pub fn render(&self, now: impl Into<Times>) -> Result<ClockText, FormatError> {
+        Ok(ClockText {
+            lines: self
+                .render_text(now)?
+                .split('\n')
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+
+    /// Render as one string with newlines between lines.
+    pub fn render_text(&self, now: impl Into<Times>) -> Result<String, FormatError> {
         let now = now.into();
         let mut output = BoundedOutput::default();
         // The snapshot's civil fields are always valid, so the only failure is
@@ -395,9 +406,7 @@ impl CompiledFormat {
             self.write_piece(&mut output, piece, &now)
                 .map_err(|_| self.too_long())?;
         }
-        Ok(ClockText {
-            lines: output.text.split('\n').map(str::to_owned).collect(),
-        })
+        Ok(output.text)
     }
 
     /// Each line's text of local time (with the text between the tokens) and,
