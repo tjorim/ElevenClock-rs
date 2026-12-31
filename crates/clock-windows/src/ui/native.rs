@@ -94,8 +94,7 @@ impl Target {
             }
         }
         if self.target.is_none() {
-            let target =
-                renderer.create_hwnd_target(hwnd, size, D2D1_RENDER_TARGET_TYPE_DEFAULT)?;
+            let target = renderer.create_hwnd_target(hwnd, size)?;
             let initial = color(Rgb::new(0, 0, 0));
             // SAFETY: `initial` outlives the call.
             let brush = unsafe { target.CreateSolidColorBrush(&initial, None) }
