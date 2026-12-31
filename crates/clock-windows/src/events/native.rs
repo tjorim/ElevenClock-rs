@@ -148,8 +148,15 @@ impl Notifications {
         this.session =
             unsafe { WTSRegisterSessionNotification(host, NOTIFY_FOR_THIS_SESSION as u32) }
                 .as_bool();
-        this.system_hooks
-            .extend(hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, 0));
+        // One hook for each: the range between them also holds the mouse capture events,
+        // two for every click in any program.
+        for event in [
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_MOVESIZEEND,
+            EVENT_SYSTEM_MINIMIZEEND,
+        ] {
+            this.system_hooks.extend(hook(event, event, 0));
+        }
         Ok(this)
     }
 
