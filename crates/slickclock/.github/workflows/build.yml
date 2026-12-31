@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Build the C runtime in, so the program needs nothing installed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --release --locked --workspace
+      - name: Use the command bar
+        shell: pwsh
+        run: ./.github/smoke.ps1 target/release/slickclock.exe
+      - name: Use standalone Blurt
+        shell: pwsh
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'standalone-blurt'
+          ./.github/smoke.ps1 target/release/blurt.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: blurt
+          path: target/release/blurt.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slickclock
+          path: target/release/slickclock.exe
+          if-no-files-found: error
