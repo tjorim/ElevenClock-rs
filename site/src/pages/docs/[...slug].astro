@@ -9,6 +9,7 @@ export async function getStaticPaths() {
   const modules = import.meta.glob([
     '../../../../docs/*.md',
     '../../../../README.md',
+    '../../../../CHANGELOG.md',
     '../../../../crates/clock-core/FORMAT.md',
   ], { eager: true });
   return Object.entries(modules).flatMap(([file, doc]) => {

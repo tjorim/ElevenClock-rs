@@ -23,7 +23,7 @@ command bar and the notes.
 The first start opens a **welcome guide** that sets up the clock and the bar in five steps. "Maybe later" asks again at
 the next start, and a start at sign-in never opens it. The General page can open it again.
 
-See the [changelog](CHANGELOG.md) for completed work and the [roadmap](PLAN.md) for future plans.
+See the [changelog](../../CHANGELOG.md#slickclock) for completed work and the [roadmap](../../PLAN.md) for future plans.
 
 ## Downloads and support
 

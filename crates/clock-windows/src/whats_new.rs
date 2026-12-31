@@ -8,8 +8,8 @@ use crate::update_check::version;
 
 // ---- set when releasing (docs/releasing.md) -----------------------------------
 //
-// Both name a version with its own "## Version X.Y.Z" entry on the What's new page
-// (docs/whats-new.md). Leave them alone for a release with nothing to tell.
+// Both name a version with its own "### Version X.Y.Z" entry on the What's new page
+// (CHANGELOG.md). Leave them alone for a release with nothing to tell.
 
 /// The latest version with changes worth listing: Settings shows a banner and the
 /// clock menu an item until the user has seen them.
@@ -31,7 +31,7 @@ pub const NOTES_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(feature = "whats-new-test")]
 pub const HIGHLIGHT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The website's page of changes, one `## Version X.Y.Z` heading per entry.
+/// The website's page of changes, one `### Version X.Y.Z` heading per entry.
 pub const PAGE: &str = "https://tjorim.github.io/ElevenClock-rs/docs/whats-new/";
 
 /// This build. The app and this crate share the workspace version.
@@ -99,7 +99,7 @@ impl Release<'_> {
 
     /// The page to open: at the entry of the announced version, or at its top when
     /// this build has none. The site's heading anchors drop the dots:
-    /// `## Version 0.6.0` is `#version-060`.
+    /// `### Version 0.6.0` is `#version-060`.
     pub fn page(&self) -> String {
         match (numbers(self.running), numbers(self.notes)) {
             (Some(running), Some([major, minor, patch])) if [major, minor, patch] <= running => {

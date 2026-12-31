@@ -7,6 +7,8 @@ Blurt is an independent program inspired by [SlickRun](https://bayden.com/slickr
 It contains no SlickRun code or artwork and is not affiliated with it. It can import SlickRun word
 packs (`.qrs`) and libraries (`.srl`).
 
+See the [changelog](../../CHANGELOG.md#blurt) and [roadmap](../../PLAN.md).
+
 ## Standalone Blurt
 
 Run `blurt.exe` to open the bar. On a fresh installation it stays visible and Notes are enabled.

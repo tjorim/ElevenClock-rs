@@ -6,7 +6,8 @@ the portable ZIP, the managed ZIP and `SHA256SUMS.txt`. The source is the tagged
 
 ## Publishing a release
 
-1. Add a `## Version <version>` section to [What's new](whats-new.md), written for the
+1. Add a `### Version <version>` entry under `## ElevenClock-rs` in the
+   [changelog](../CHANGELOG.md), written for the
    people who use the app. Set `version` in the root `Cargo.toml`, and decide what
    [users hear of it](design/settings.md#whats-new-after-an-update) in
    `crates/clock-windows/src/whats_new.rs`: set `NOTES_VERSION` to this version if it has

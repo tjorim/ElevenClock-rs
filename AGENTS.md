@@ -125,7 +125,7 @@ documentation changes with `pnpm install --frozen-lockfile && pnpm test && pnpm 
 A new website page goes into `site/lib/paths.mjs` and `site/lib/nav.mjs`; a new developer page
 goes into `docs/developers.md` (details in `site/README.md`).
 
-Docs describe the app as it is now, except `docs/whats-new.md` (user-visible changes per
-version, the source of the release notes); development history lives in Git. New or updated
+Docs describe the app as it is now, except `CHANGELOG.md` (user-visible changes per
+version, the source of the release notes) and `PLAN.md` (shared roadmap). New or updated
 dependencies follow `docs/dependencies.md` (license inventory via
 `scripts/rust-license-check.py`; release DLL allowlist in `scripts/rust-release.py`).

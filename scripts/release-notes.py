@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print one version's section of docs/whats-new.md as GitHub release notes.
+"""Print one version's section of CHANGELOG.md as GitHub release notes.
 
 The page is the only source. Its relative links and images are made absolute, to the
 files of the release's tag. Fails when the version has no section, or an empty one.
@@ -12,20 +12,26 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = "docs/whats-new.md"
+SOURCE = "CHANGELOG.md"
 LINK = re.compile(r"(!?)(\[[^\]]*\])\(([^)\s]+)\)")
 
 
-def section(text, version):
-    """The text under `## Version <version>`, up to the next version."""
-    parts = re.split(r"^## (.+?)[ \t]*$", text, flags=re.MULTILINE)
-    found = [body for title, body in zip(parts[1::2], parts[2::2]) if title == f"Version {version}"]
+def subsection(text, level, title):
+    parts = re.split(rf"^{level} (.+?)[ \t]*$", text, flags=re.MULTILINE)
+    found = [body for heading, body in zip(parts[1::2], parts[2::2]) if heading == title]
     if len(found) != 1:
-        raise ValueError(f"{SOURCE} needs exactly one '## Version {version}' section, found {len(found)}")
-    body = found[0].strip()
+        raise ValueError(f"{SOURCE} needs exactly one '{level} {title}' section, found {len(found)}")
+    return found[0].strip()
+
+
+def section(text, version):
+    """Only clock entries belong in the ElevenClock-rs update feed."""
+    clock = subsection(text, "##", "ElevenClock-rs")
+    body = subsection(clock, "###", f"Version {version}")
     if not re.search(r"^(?!#|\s*$)", body, flags=re.MULTILINE):
-        raise ValueError(f"the '## Version {version}' section of {SOURCE} is empty")
-    return body
+        raise ValueError(f"the '### Version {version}' section of {SOURCE} is empty")
+    # Keep the original heading depth in GitHub releases.
+    return re.sub(r"^#### ", "### ", body, flags=re.MULTILINE)
 
 
 def absolute(body, repository, tag, root=ROOT):

@@ -45,6 +45,8 @@ Both have separate development builds. The installer, ZIPs and update feed above
   [managed deployment](https://tjorim.github.io/ElevenClock-rs/docs/managed-deployment/).
 - **For developers:** the [developer documentation](docs/developers.md).
 
+See the [changelog](CHANGELOG.md) and [roadmap](PLAN.md) for all three applications.
+
 ## Contributing
 
 Bug reports and pull requests are welcome; start with [contributing](CONTRIBUTING.md).

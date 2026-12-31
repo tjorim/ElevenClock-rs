@@ -7,7 +7,7 @@ export const navigation = [
     ['crates/clock-core/FORMAT.md', 'Format strings'],
     ['docs/calendar-themes.md', 'Calendar themes'],
     ['docs/migration.md', 'Moving from ElevenClock'],
-    ['docs/whats-new.md', 'What’s new'],
+    ['CHANGELOG.md', 'What’s new'],
     ['docs/privacy.md', 'Privacy and policies'],
   ]],
   ['For administrators', [

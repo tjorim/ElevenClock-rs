@@ -52,6 +52,7 @@ itself is in [`FORMAT.md`](../crates/clock-core/FORMAT.md).
 | [Website development](../site/README.md) | Building, checking and publishing the website |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | What is expected of everyone taking part |
 
-Docs describe the app as it is now, except [`whats-new.md`](whats-new.md). Verification logs,
+Docs describe the app as it is now, except the [changelog](../CHANGELOG.md)
+and [roadmap](../PLAN.md). Verification logs,
 screenshots and dated run records from development are in Git history
 ([migration guide](migration.md#legacy-reference)).

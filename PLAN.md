@@ -1,4 +1,4 @@
-# Plan
+# Roadmap for ElevenClock-rs, SlickClock and Blurt
 
 ## Product direction
 
@@ -74,7 +74,8 @@ The workspace contains all three programs. Earlier SlickClock tags and downloads
 - [x] Use the workspace clock and build the command bar both separately and inside SlickClock.
 - [ ] Build and test each application separately and then the whole workspace. Check that the standalone
       clock and Blurt still work without each other and that existing settings and update paths survive.
-- [ ] Move open work, documentation and release workflows to ElevenClock-rs. Verify downloads and
+- [x] Keep one roadmap and changelog for the three applications.
+- [ ] Move the remaining release workflows to ElevenClock-rs. Verify downloads and
       upgrades for all three applications before archiving the original SlickClock repository with a migration notice.
 
 ## SlickClock reliability and controls
