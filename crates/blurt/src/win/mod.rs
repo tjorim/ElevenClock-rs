@@ -60,6 +60,8 @@ struct App {
     cpu_last: (u64, u64),
     /// None until a whole second was measured.
     cpu: Option<u64>,
+    /// How many ticks ago that was read.
+    cpu_age: u32,
 }
 
 thread_local! {
@@ -119,6 +121,8 @@ const OPENED: u32 = WM_APP + 11;
 /// Marks a WM_COPYDATA message as a command line from another thread.
 const LINE: usize = 0x424C_5254;
 const TICK: usize = 1;
+/// How many ticks the bar shows the same processor load.
+const CPU_EVERY: u32 = 3;
 const QUEUE: usize = 2;
 const STRIPE: i32 = 9;
 const PULSE: usize = 5;
@@ -1382,12 +1386,13 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_TIMER if w == PULSE => unpulse(),
         WM_TIMER if w == OPENED as usize => { opened(); }
         WM_TIMER => {
-            let mut last = app(|a| a.cpu_last);
-            let busy = exec::cpu(&mut last);
+            // A number that differs every second makes Windows build a new picture of the screen every second.
+            app(|a| if a.cpu.is_none() || a.cpu_age + 1 >= CPU_EVERY {
+                a.cpu = Some(exec::cpu(&mut a.cpu_last));
+                a.cpu_age = 0;
+            } else { a.cpu_age += 1 });
             look_up_ip();
             let (over, pulse_over) = app(|a| {
-                a.cpu_last = last;
-                a.cpu = Some(busy);
                 (a.flash.as_ref().is_some_and(|f| f.1 <= Instant::now()), a.glow.is_some_and(|t| t <= Instant::now()))
             });
             if over {
