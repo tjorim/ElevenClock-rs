@@ -6,6 +6,10 @@ Direct2D drawing, `theme.rs` the colors, `matching.rs` the taskbar color and
 
 ## Rules for callers
 
+- The processor draws the clock and its cover (`D2D1_RENDER_TARGET_TYPE_SOFTWARE`). With the
+  graphics card, its driver is loaded into the app: 21 MB of private working set instead of
+  2.4 MB on a laptop with Intel Arc. Settings and the calendar scroll, so they do use the
+  graphics card.
 - `font_size_px`, `scale_dip` and `padding_px` are the only DPI conversions. Direct2D runs
   at 96 DPI over physical pixels, and fonts carry the scale. Screen positions (negative on
   some monitors) never enter layout.

@@ -9,10 +9,11 @@ use super::{
 use crate::bindings::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_DRAW_TEXT_OPTIONS_NONE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PIXEL_FORMAT,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
-    DWRITE_CLUSTER_METRICS, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory, DWRITE_CLUSTER_METRICS,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
     DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
@@ -361,14 +362,15 @@ impl Renderer {
     }
 
     /// An opaque ClearType Direct2D target for `hwnd`, at 96 DPI over physical
-    /// pixels.
+    /// pixels. `drawn_by` picks the graphics card or the processor.
     pub(crate) fn create_hwnd_target(
         &self,
         hwnd: HWND,
         size: PixelSize,
+        drawn_by: D2D1_RENDER_TARGET_TYPE,
     ) -> Result<ID2D1HwndRenderTarget, RenderError> {
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            r#type: drawn_by,
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 // Opaque: keeps ClearType and guarantees nothing shows through.
@@ -791,7 +793,10 @@ impl ClockSurface {
             }
         }
         if self.target.is_none() {
-            let target = renderer.create_hwnd_target(self.hwnd, size)?;
+            // The graphics card's driver takes many megabytes in our process, and
+            // this window is small and rarely changes.
+            let target =
+                renderer.create_hwnd_target(self.hwnd, size, D2D1_RENDER_TARGET_TYPE_SOFTWARE)?;
             self.target = Some(target);
             self.brush = None;
             self.painted = None;
