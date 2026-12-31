@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clock-core", "crates/clock-windows", "crates/clock-app", "crates/clock-launcher", "crates/clock-bindgen"]
+members = ["crates/clock-core", "crates/clock-windows", "crates/clock-app", "crates/clock-launcher", "crates/clock-bindgen", "crates/blurt", "crates/slickclock"]
 # Bare `cargo run`/`build`/`test` target the app; pass --workspace for every crate.
 default-members = ["crates/clock-app"]
 resolver = "3"
@@ -19,7 +19,15 @@ strip = "none"
 lto = true
 codegen-units = 1
 
+# For SlickClock and Blurt: `--profile small`, in `target/small`.
+[profile.small]
+inherits = "release"
+opt-level = "s"
+debug = false
+strip = true
+
 [workspace.dependencies]
+blurt = { path = "crates/blurt" }
 clock-core = { path = "crates/clock-core" }
 clock-windows = { path = "crates/clock-windows" }
 time = { version = "0.3.55", default-features = false, features = ["std"] }

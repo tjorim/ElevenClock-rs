@@ -1,6 +1,3 @@
-[workspace]
-members = ["crates/blurt"]
-
 [package]
 name = "slickclock"
 version = "0.7.0"
@@ -10,9 +7,8 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-blurt = { path = "crates/blurt" }
-# Pinned to an exact commit. To take a newer one, change `rev`.
-clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "7c5087133993cac922b4fc9753a30f9e94cf649b" }
+blurt.workspace = true
+clock-windows.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -24,9 +20,3 @@ windows-sys = { version = "0.59", features = [
 [build-dependencies]
 embed-manifest = "1.4"
 embed-resource = "3"
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = true
