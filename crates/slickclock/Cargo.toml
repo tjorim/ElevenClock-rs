@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 blurt = { path = "crates/blurt" }
 # Pinned to an exact commit. To take a newer one, change `rev`.
-clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "7386b8cb76ac457481b7f45d8e9af41fb219014d" }
+clock-windows = { git = "https://github.com/tjorim/ElevenClock-rs.git", rev = "1eb3ce2570a103f5ab9a4623ed32beeac965b312" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
