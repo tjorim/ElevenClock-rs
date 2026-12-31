@@ -26,6 +26,10 @@ const TOOL: UINT_PTR = 1;
 const GAP_DIP: i32 = 8;
 /// Where a long line wraps, at 96 DPI.
 const MAX_WIDTH_DIP: i32 = 480;
+/// How long it shows under a resting pointer. While it is up, the control looks about
+/// nine times a second whether the pointer has left, and without a time of its own it
+/// stays up for as long as the pointer rests there.
+const CLOSE_AFTER_MS: LPARAM = 10_000;
 
 thread_local! {
     /// What every clock's tooltip says; `None` while tooltips are off.
@@ -126,6 +130,15 @@ impl Tooltip {
         if added == 0 {
             logging::log("the clock's tooltip could not be set up");
             return None;
+        }
+        // SAFETY: our own control and plain values.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                TTM_SETDELAYTIME as u32,
+                TTDT_AUTOPOP as WPARAM,
+                CLOSE_AFTER_MS,
+            );
         }
         Some(tooltip)
     }
