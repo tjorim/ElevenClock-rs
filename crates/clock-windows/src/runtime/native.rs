@@ -13,7 +13,7 @@ use super::{
     PaintResult, Placed, Platform, PopupLook, Reason, Runtime, ShellIdentity, UserAction,
     content_layout,
     overlay_window::{Overlay, OverlayClass, REPAINT_EPOCH, Strip},
-    shell::{covers_monitor, is_click_through},
+    shell::{covers_monitor, is_click_through, is_docked},
     tooltip,
 };
 use crate::bindings::*;
@@ -193,6 +193,8 @@ pub struct NativePlatform {
     // Overlays first: windows are destroyed before the class guard unregisters.
     overlays: HashMap<TaskbarKey, OverlayGroup>,
     info: HashMap<TaskbarKey, TaskbarInfo>,
+    /// Which taskbars were docked when last looked at.
+    docked: HashMap<TaskbarKey, bool>,
     notifications: Option<Notifications>,
     tray: Option<Tray>,
     /// The clock is part of another program.
@@ -714,6 +716,7 @@ impl Platform for NativePlatform {
                 )
             })
             .collect();
+        self.docked.retain(|key, _| self.info.contains_key(key));
     }
     fn taskbar_inventory_changed(&mut self) -> bool {
         let mut known: Vec<_> = self
@@ -737,6 +740,7 @@ impl Platform for NativePlatform {
     }
     fn observe(&mut self, taskbar: &TaskbarSnapshot) -> Observation {
         let Some(hwnd) = self.taskbar_window(taskbar.key) else {
+            self.docked.remove(&taskbar.key);
             return Observation::GONE;
         };
         let mut info = MONITORINFO {
@@ -753,6 +757,11 @@ impl Platform for NativePlatform {
         };
         let (front, front_exempt) = foreground();
         let rect = window_rect(hwnd);
+        let docked = rect
+            .zip(monitor_rect)
+            .zip(physical_rect(info.rcWork))
+            .is_some_and(|((taskbar, monitor), work)| is_docked(taskbar, monitor, work));
+        self.docked.insert(taskbar.key, docked);
         Observation {
             exists: true,
             visible,
@@ -1092,6 +1101,15 @@ impl Platform for NativePlatform {
             for overlay in group.windows_mut() {
                 overlay.confirm_exposure();
             }
+        }
+        // Also while no taskbar is known yet.
+        let sliding = self.info.is_empty()
+            || self
+                .info
+                .keys()
+                .any(|key| self.docked.get(key) != Some(&true));
+        if let Some(notifications) = &mut self.notifications {
+            notifications.watch_moves(sliding);
         }
     }
     fn take_overlay_failures(&mut self) -> Vec<(TaskbarKey, Reason)> {
@@ -1485,6 +1503,7 @@ pub fn run_with<S: PreferencesStore>(
         started: Instant::now(),
         overlays: HashMap::new(),
         info: HashMap::new(),
+        docked: HashMap::new(),
         notifications: Some(notifications),
         tray,
         contained,

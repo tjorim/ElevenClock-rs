@@ -24,6 +24,10 @@ a cheap recovery poll stands behind them. The timers, all one-shots:
 | [Tooltip](interaction.md#tooltip) | Only while one is on screen |
 | [Update check](update-check.md#scheduling-and-saved-state) | Only with automatic checks on |
 
+The hook for windows that move is on only while a taskbar can slide: with auto-hide, or
+before the first look at it. Windows reports each step of the pointer over the taskbar with
+the same event. A docked taskbar moves only with the work area, which has its own message.
+
 Clock ticks never postpone a poll, and nothing runs at a high frequency. Do not add a timer
 that fires while nothing has changed. Explorer creates a secondary taskbar late, at times
 without an event, so each poll also compares the taskbar windows with the last discovery.

@@ -77,6 +77,17 @@ pub fn covers_monitor(
     !foreground_exempt && foreground.is_some_and(|rect| rect.contains(monitor))
 }
 
+/// Windows keeps this taskbar's place free of other windows. It then moves only together
+/// with the work area, which has a notice of its own. An auto-hide taskbar slides over
+/// the work area, and is partly off the monitor while it is away.
+pub fn is_docked(taskbar: PhysicalRect, monitor: PhysicalRect, work_area: PhysicalRect) -> bool {
+    let overlaps = taskbar.left() < work_area.right()
+        && work_area.left() < taskbar.right()
+        && taskbar.top() < work_area.bottom()
+        && work_area.top() < taskbar.bottom();
+    monitor.contains(taskbar) && !overlaps
+}
+
 const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 const WS_EX_LAYERED: u32 = 0x0008_0000;
 
@@ -123,6 +134,25 @@ mod tests {
             fullscreen: false,
             tray: None,
         }
+    }
+
+    #[test]
+    fn only_a_taskbar_outside_the_work_area_is_docked() {
+        let monitor = rect(-1920, 0, 1920, 1080);
+        let work = rect(-1920, 0, 1920, 1032);
+        let bottom = rect(-1920, 1032, 1920, 48);
+        assert!(is_docked(bottom, monitor, work));
+        assert!(is_docked(
+            rect(-1920, 0, 60, 1080),
+            monitor,
+            rect(-1860, 0, 1860, 1080)
+        ));
+        // Auto-hide: slid out over the work area, on its way, and parked.
+        assert!(!is_docked(bottom, monitor, monitor));
+        assert!(!is_docked(rect(-1920, 1050, 1920, 48), monitor, monitor));
+        assert!(!is_docked(rect(-1920, 1078, 1920, 48), monitor, monitor));
+        // Taller than its place, as while it is dragged larger.
+        assert!(!is_docked(rect(-1920, 984, 1920, 96), monitor, work));
     }
 
     #[test]
