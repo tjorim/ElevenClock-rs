@@ -54,7 +54,7 @@ jobs:
           cargo run -p clock-bindgen --locked
           git diff --exit-code -- crates/clock-windows/src/bindings
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test -p clock-core --locked
+      - run: cargo test -p clock-core -p blurt -p slickclock --locked
       - name: Packaging script regression checks
         run: |
           python3 scripts/test-rust-release.py
@@ -62,6 +62,32 @@ jobs:
       - name: Overlay harness wait regression checks
         shell: pwsh
         run: ./scripts/test-rust-overlay-harness.ps1
+  command-bar:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [blurt, slickclock]
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.app }}
+      - run: cargo build --locked --profile small -p ${{ matrix.app }}
+      - name: Exercise command forwarding, settings and notes on a disposable account
+        shell: pwsh
+        run: ./scripts/test-rust-command-bar.ps1 -Exe target/small/${{ matrix.app }}.exe -DisposableAccount
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.app }}-dev-x64
+          path: target/small/${{ matrix.app }}.exe
+          if-no-files-found: error
+          retention-days: 30
+
   # Only what needs Windows: linting the Windows-only code, executing the Windows-only
   # tests, the release build with its native resources, and the desktop smoke checks.
   # The MSVC lint runs here because dev-dependencies (criterion's `alloca`) compile C

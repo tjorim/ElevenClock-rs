@@ -6,6 +6,13 @@ publish them.
 Start with the [contributor guide](contributing.md): the workspace, the commands, CI and the
 contracts to keep.
 
+## Other applications in the workspace
+
+[Blurt](../crates/blurt/README.md) runs the command bar and notes on their own.
+[SlickClock](../crates/slickclock/README.md) combines them with the clock and calendar.
+Each has its own Windows build and smoke test. The default build and the installer
+remain specific to ElevenClock-rs.
+
 ## Design
 
 How each part works: the rules, the limits and what is surprising about Windows. What the
