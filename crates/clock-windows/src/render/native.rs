@@ -273,6 +273,7 @@ impl Renderer {
             format: None,
             verdict: None,
             painted: None,
+            filled: None,
             device_generation: 0,
             _ui_thread: PhantomData,
         }
@@ -665,6 +666,8 @@ pub struct ClockSurface {
     /// Worst-case measurement only changes with font, region or format.
     verdict: Option<(VerdictKey, Fit)>,
     painted: Option<PaintKey>,
+    /// What [`Self::fill`] drew, while it is still what the window shows.
+    filled: Option<(PixelSize, Palette, Option<Rgb>)>,
     /// Identifies a render-target incarnation so a recreated device always repaints.
     device_generation: u64,
     _ui_thread: PhantomData<*const ()>,
@@ -677,11 +680,13 @@ impl ClockSurface {
         self.brush = None;
         self.target = None;
         self.painted = None;
+        self.filled = None;
         self.device_generation += 1;
     }
-    /// Force the next `paint` to draw even if nothing else changed.
+    /// Force the next `paint` or `fill` to draw even if nothing else changed.
     pub fn mark_dirty(&mut self) {
         self.painted = None;
+        self.filled = None;
     }
 
     /// Fill the window with the overlay background. Used for the opaque cover
@@ -701,6 +706,10 @@ impl ClockSurface {
                 },
                 available: region,
             }));
+        }
+        let filled = Some((region, palette, edge));
+        if self.filled == filled && self.target.is_some() {
+            return Ok(PaintOutcome::Unchanged);
         }
         let background = color(palette.background);
         // One retry: the first EndDraw may report a lost device.
@@ -736,6 +745,7 @@ impl ClockSurface {
             match drawn.ok().map_err(native("EndDraw")) {
                 Ok(()) => {
                     self.painted = None;
+                    self.filled = filled;
                     return Ok(PaintOutcome::Painted);
                 }
                 Err(RenderError::Native { code, .. })
@@ -927,6 +937,7 @@ impl ClockSurface {
             return Ok(PaintOutcome::Unchanged);
         }
 
+        self.filled = None;
         // One retry: the first EndDraw may report a lost device.
         for attempt in 0..2 {
             let device_generation = self.device_generation;
