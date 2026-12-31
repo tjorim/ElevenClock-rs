@@ -1,6 +1,6 @@
 # Blurt
 
-Blurt is a small floating command line for Windows, written in Rust. Run it on its own or as part of SlickClock. Type a word, press Enter, and it opens
+Blurt is a small floating command line for Windows, written in Rust. Run it on its own or as part of [SlickClock](../slickclock/README.md). Type a word, press Enter, and it opens
 a program, folder, file or web page. It also does sums and keeps notes.
 
 Blurt is an independent program inspired by [SlickRun](https://bayden.com/slickrun/) by Eric Lawrence.
@@ -12,7 +12,7 @@ See the [changelog](../../CHANGELOG.md#blurt) and [roadmap](../../PLAN.md).
 ## Standalone Blurt
 
 Run `blurt.exe` to open the bar. On a fresh installation it stays visible and Notes are enabled.
-Press Win+Q to type a command. Try `np`, `=12*34` or `jot`. Right-click the bar for its menu.
+The default shortcut is Win+Q. Try `np`, `=12*34` or `jot`. Right-click the bar for its menu.
 
 - `setup` changes the hotkeys, idle text, visibility, pointer placement and Notes switch.
 - `add` opens the word editor. You can also import or export a word pack.
@@ -47,8 +47,13 @@ included here.
 
 ## Build
 
-From the workspace root on Windows, run `cargo build --locked --profile small -p blurt` for `target/small/blurt.exe`.
-For a Linux cross-build, follow the [SlickClock build instructions](../slickclock/README.md#build) and change
-`-p slickclock` to `-p blurt` to the build command. This target does not link the clock libraries.
-`cargo test --locked -p blurt` runs the logic tests on any system.
-`src/win` is the Windows interface and `src/store.rs` the files; the rest of `src` is plain logic.
+From the workspace root on Windows, run `cargo build --locked --profile small -p blurt`.
+The result is `target/small/blurt.exe`. Blurt runs without the clock libraries.
+
+To cross-compile from Linux, follow the [SlickClock build instructions](../slickclock/README.md#build)
+and replace `-p slickclock` with `-p blurt`. Run `cargo test --locked -p blurt` on any
+platform to test the command bar logic.
+
+## License
+
+Blurt is licensed under the [Apache License 2.0](../../LICENSE).

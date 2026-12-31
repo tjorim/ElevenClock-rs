@@ -33,7 +33,8 @@ ZIP and a managed ZIP for organizations.
 - [Blurt](crates/blurt/README.md) runs a floating command bar, calculator and Notes on Windows.
 - [SlickClock](crates/slickclock/README.md) combines the taskbar clock and calendar with Blurt.
 
-Both have separate development builds. The installer, ZIPs and update feed above are for ElevenClock-rs.
+Each app’s README links to its Windows development builds. The installer, ZIPs and update
+feed above are for ElevenClock-rs only.
 
 ## Documentation
 
@@ -86,7 +87,7 @@ repository's GitHub Actions workflow, and each release is approved by hand.
 - Committers and reviewers: [tjorim](https://github.com/tjorim)
 - Approvers: [tjorim](https://github.com/tjorim)
 
-**Privacy policy:** The app makes no network requests except when you click **Check now**
+**ElevenClock-rs privacy policy:** The standalone clock makes no network requests except when you click **Check now**
 on the Support page in Settings or turn on **Check for updates automatically** on the
 General page (off by default). These checks contact GitHub Releases with your IP address
 and app version ([privacy](docs/privacy.md)). The check connects directly and does not use
