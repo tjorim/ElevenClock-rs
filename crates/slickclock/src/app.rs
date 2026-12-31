@@ -31,7 +31,6 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::{
-        DataExchange::COPYDATASTRUCT,
         LibraryLoader::GetModuleHandleW,
         Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation},
         SystemInformation::GetLocalTime,
@@ -133,32 +132,10 @@ pub fn main() -> ExitCode {
 fn hand_over(line: &str) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let class = wide(HOST_CLASS);
-    let text = wide(line);
-    let data = COPYDATASTRUCT {
-        dwData: LINE,
-        cbData: (text.len() * 2) as u32,
-        lpData: text.as_ptr() as *mut _,
-    };
     while Instant::now() < deadline {
-        // SAFETY: the strings and `data` outlive these calls, which do not return before the message is read.
-        let taken = unsafe {
-            let host = FindWindowW(class.as_ptr(), null());
-            let mut answer = 0;
-            !host.is_null() && {
-                AllowSetForegroundWindow(ASFW_ANY);
-                SendMessageTimeoutW(
-                    host,
-                    WM_COPYDATA,
-                    0,
-                    &raw const data as LPARAM,
-                    SMTO_ABORTIFHUNG,
-                    3000,
-                    &mut answer,
-                ) != 0
-                    && answer == 1
-            }
-        };
-        if taken {
+        // SAFETY: the class name stays live through the call.
+        let host = unsafe { FindWindowW(class.as_ptr(), null()) };
+        if bar::command::send_line(host, LINE, line, 3000) {
             return Ok(());
         }
         thread::sleep(Duration::from_millis(RETRY_MS.into()));
@@ -534,7 +511,7 @@ fn deliver() {
                 PostMessageW(window, instance::WM_SHOW_CALENDAR, 0, 0);
             },
             Later::Line(line) => {
-                bar::hand_over(line);
+                bar::send_to_bar(window, line);
             }
         }
     }
@@ -760,22 +737,11 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         WM_COPYDATA => {
-            // SAFETY: Windows copies the block into this process and keeps it for the length of this call.
-            let line = unsafe {
-                let d = &*(l as *const COPYDATASTRUCT);
-                if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 {
-                    return 0;
-                }
-                std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)
+            // SAFETY: this is the current system-marshalled WM_COPYDATA message.
+            let Some(line) = (unsafe { bar::command::receive_line(l, LINE) }) else {
+                return 0;
             };
-            let units: Vec<u16> = line
-                .as_chunks()
-                .0
-                .iter()
-                .map(|b| u16::from_ne_bytes(*b))
-                .take_while(|u| *u != 0)
-                .collect();
-            tell(h as usize, News::Launched(String::from_utf16_lossy(&units)));
+            tell(h as usize, News::Launched(line));
             return 1;
         }
         TRAY => {

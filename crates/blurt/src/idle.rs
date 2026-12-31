@@ -1,5 +1,6 @@
 //! The line shown while the bar is not in use.
 use std::time::{Duration, Instant};
+use time::{Date, Month};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Now {
@@ -14,82 +15,46 @@ pub struct Now {
 }
 
 impl Now {
+    fn date(&self) -> Option<Date> {
+        calendar_date(self.year, self.month, self.day)
+    }
+
     /// The local time, with how far it is ahead of `utc`, which was read just before or after it.
     pub fn local(self, utc: Now) -> Now {
-        let seconds = |n: &Now| {
-            days(n.year, n.month, n.day) * 86400 + (n.hour * 3600 + n.minute * 60 + n.second) as i64
+        let (Some(local_day), Some(utc_day)) = (self.date(), utc.date()) else {
+            return self;
         };
+        let seconds = |n: &Now| i64::from(n.hour * 3600 + n.minute * 60 + n.second);
+        let day_difference = (local_day - utc_day).whole_seconds();
         Now {
-            ahead: ((seconds(&self) - seconds(&utc) + 30).div_euclid(60)) as i32,
+            ahead: ((day_difference + seconds(&self) - seconds(&utc) + 30).div_euclid(60)) as i32,
             ..self
         }
     }
     /// The same moment where clocks are `ahead` minutes ahead of UTC.
-    fn there(&self, ahead: i32) -> Now {
-        let minutes = days(self.year, self.month, self.day) * 1440
-            + (self.hour * 60 + self.minute) as i64
-            + (ahead - self.ahead) as i64;
-        let (year, month, day) = date(minutes.div_euclid(1440));
+    fn there(&self, ahead: i32) -> Option<Now> {
+        let minutes =
+            i64::from(self.hour * 60 + self.minute) + i64::from(ahead) - i64::from(self.ahead);
+        let date = self
+            .date()?
+            .checked_add(time::Duration::days(minutes.div_euclid(1440)))?;
+        let (year, month, day) = date.to_calendar_date();
         let left = minutes.rem_euclid(1440) as u32;
-        Now {
+        Some(Now {
             year,
-            month,
-            day,
+            month: u32::from(u8::from(month)),
+            day: u32::from(day),
             hour: left / 60,
             minute: left % 60,
             second: self.second,
             ahead,
-        }
+        })
     }
 }
 
-/// Days since 1970-01-01 (proleptic Gregorian).
-fn days(y: i32, m: u32, d: u32) -> i64 {
-    let y = y as i64 - (m <= 2) as i64;
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((m as i64 + 9) % 12) + 2) / 5 + d as i64 - 1;
-    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
-}
-/// The other way round: year, month and day.
-fn date(day: i64) -> (i32, u32, u32) {
-    let z = day + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (
-        (yoe + era * 400 + (m <= 2) as i64) as i32,
-        m,
-        (doy - (153 * mp + 2) / 5 + 1) as u32,
-    )
-}
-/// Monday = 0.
-fn weekday(day: i64) -> i64 {
-    (day + 3).rem_euclid(7)
-}
-fn leap(y: i32) -> bool {
-    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
-}
-fn valid(y: i32, m: u32, d: u32) -> bool {
-    let len = match m {
-        2 => 28 + leap(y) as u32,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => 0,
-    };
-    (1..=9999).contains(&y) && d >= 1 && d <= len
-}
-fn iso_week(n: &Now) -> i64 {
-    let today = days(n.year, n.month, n.day);
-    let thursday = today - weekday(today) + 3;
-    let year = (n.year - 1..=n.year + 1)
-        .rev()
-        .find(|y| days(*y, 1, 1) <= thursday)
-        .unwrap_or(n.year);
-    (thursday - days(year, 1, 1)) / 7 + 1
+fn calendar_date(year: i32, month: u32, day: u32) -> Option<Date> {
+    let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+    Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()
 }
 /// `MM/DD` means the next time that date comes round; `YYYY/MM/DD` may be in the past (negative).
 fn days_until(n: &Now, arg: &str) -> Option<i64> {
@@ -97,13 +62,19 @@ fn days_until(n: &Now, arg: &str) -> Option<i64> {
         .split(['/', '-'])
         .map(|s| s.trim().parse().ok())
         .collect::<Option<_>>()?;
-    let today = days(n.year, n.month, n.day);
+    let today = n.date()?;
+    let target = |y, m, d| {
+        (1..=9999)
+            .contains(&y)
+            .then(|| calendar_date(y, m, d))
+            .flatten()
+    };
     match p[..] {
-        [y, m, d] if valid(y as i32, m, d) => Some(days(y as i32, m, d) - today),
+        [y, m, d] => target(i32::try_from(y).ok()?, m, d).map(|date| (date - today).whole_days()),
         // Eight years always contains a 29 February.
         [m, d] => (n.year..=n.year + 8)
-            .filter(|y| valid(*y, m, d))
-            .map(|y| days(y, m, d) - today)
+            .filter_map(|y| target(y, m, d))
+            .map(|date| (date - today).whole_days())
             .find(|v| *v >= 0),
         _ => None,
     }
@@ -248,9 +219,13 @@ pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -
         if let Some((name @ ("time" | "time12" | "date" | "isodate"), Some(ahead))) =
             key.split_once(':').map(|(k, o)| (k, offset(o)))
         {
-            (key, n) = (name, n.there(ahead));
+            let Some(there) = n.there(ahead) else {
+                out += &rest[..=b];
+                rest = &rest[b + 1..];
+                continue;
+            };
+            (key, n) = (name, there);
         }
-        let today = days(n.year, n.month, n.day);
         let value = match key {
             "time" => Some(format!("{:02}:{:02}", n.hour, n.minute)),
             "time12" => Some(format!(
@@ -260,15 +235,17 @@ pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -
                 if n.hour < 12 { "am" } else { "pm" }
             )),
             "seconds" => Some(format!("{:02}", n.second)),
-            "date" => Some(format!(
-                "{} {} {}",
-                DAYS[weekday(today) as usize],
-                n.day,
-                MONTHS[(n.month.clamp(1, 12) - 1) as usize]
-            )),
+            "date" => n.date().map(|date| {
+                format!(
+                    "{} {} {}",
+                    DAYS[usize::from(date.weekday().number_days_from_monday())],
+                    n.day,
+                    MONTHS[(n.month - 1) as usize]
+                )
+            }),
             "isodate" => Some(format!("{:04}-{:02}-{:02}", n.year, n.month, n.day)),
-            "week" => Some(iso_week(&n).to_string()),
-            "dayofyear" => Some((today - days(n.year, 1, 1) + 1).to_string()),
+            "week" => n.date().map(|date| date.iso_week().to_string()),
+            "dayofyear" => n.date().map(|date| date.ordinal().to_string()),
             _ => match key.strip_prefix("days:") {
                 Some(d) => days_until(&n, d).map(|d| d.to_string()),
                 None => other(key),
@@ -372,11 +349,13 @@ mod tests {
         );
     }
     #[test]
-    fn days_and_dates_agree() {
-        for day in -200_000..200_000 {
-            let (y, m, d) = date(day);
-            assert!(valid(y, m, d) && days(y, m, d) == day, "{day}")
-        }
+    fn day_counts_respect_gregorian_centuries_and_input_limits() {
+        let fields = "{days:2/29} {days:0000/1/1} {days:4294967295/1/1} {days:2026/257/1}";
+        assert_eq!(
+            r(fields, at(2100, 2, 28)),
+            "1461 {days:0000/1/1} {days:4294967295/1/1} {days:2026/257/1}"
+        );
+        assert_eq!(r("{days:2/29}", at(2000, 2, 28)), "1");
     }
     #[test]
     fn clipboard_marks() {

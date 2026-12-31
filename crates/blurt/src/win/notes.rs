@@ -13,6 +13,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use windows_sys::core::BOOL;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},

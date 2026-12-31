@@ -25,6 +25,12 @@ Close SlickClock or switch off its command bar before starting a separate Blurt 
 SlickClock provides the full settings pages and the ElevenClock-rs calendar. See its
 [Help text](../slickclock/src/help.rs) for more on words, macros and keyboard shortcuts.
 
+## Downloads and support
+
+Successful [Rust CI runs on main](https://github.com/tjorim/ElevenClock-rs/actions/workflows/rust-ci.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)
+include a `blurt-dev-x64` development artifact while it is retained.
+[Report a problem with Blurt](https://github.com/tjorim/ElevenClock-rs/issues/new?template=command-bar.yml).
+
 ## How this was made
 
 Blurt's code was written from scratch to behave in a similar way to SlickRun. What SlickRun does was

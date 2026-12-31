@@ -1,5 +1,6 @@
 //! The bar itself. Rule for this file: never call Windows from inside `app(..)`, because Windows may
 //! call straight back into our window procedures, which borrow the same state.
+pub mod command;
 mod drop;
 mod exec;
 mod notes;
@@ -28,13 +29,13 @@ use std::{
 /// Put this text on the clipboard. False if the clipboard is busy.
 pub use util::set_clipboard;
 use util::*;
+use windows_sys::core::BOOL;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{
         DataExchange::{
             AddClipboardFormatListener, GetClipboardOwner, RemoveClipboardFormatListener,
-            COPYDATASTRUCT,
         },
         Environment::GetCommandLineW,
         LibraryLoader::GetModuleHandleW,
@@ -191,36 +192,21 @@ fn other_bar() -> HWND {
     unsafe { FindWindowW(wide(BAR_CLASS).as_ptr(), null()) }
 }
 
-/// Give the line to a bar that is already open, or bring that bar up if the line is empty.
-/// False if there is none.
-pub fn hand_over(line: &str) -> bool {
-    let other = other_bar();
-    if other.is_null() {
+/// Give the line to the specified bar, or bring it up if the line is empty.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // HWND is an opaque handle that USER validates.
+pub fn send_to_bar(bar: HWND, line: &str) -> bool {
+    if bar.is_null() {
         return false;
     }
-    unsafe {
-        AllowSetForegroundWindow(ASFW_ANY);
-        if line.is_empty() {
-            PostMessageW(other, WAKE, 0, 0);
-        } else {
-            let w = wide(line);
-            let d = COPYDATASTRUCT {
-                dwData: LINE,
-                cbData: (w.len() * 2) as u32,
-                lpData: w.as_ptr() as *mut _,
-            };
-            SendMessageTimeoutW(
-                other,
-                WM_COPYDATA,
-                0,
-                &d as *const _ as isize,
-                SMTO_ABORTIFHUNG,
-                5000,
-                null_mut(),
-            );
+    if line.is_empty() {
+        // SAFETY: a window that has closed before the post just makes it fail.
+        unsafe {
+            AllowSetForegroundWindow(ASFW_ANY);
+            PostMessageW(bar, WAKE, 0, 0) != 0
         }
+    } else {
+        command::send_line(bar, LINE, line, 5000)
     }
-    true
 }
 
 /// Where everything is kept.
@@ -513,8 +499,13 @@ pub fn run(within: Within) -> End {
 pub fn standalone() -> std::process::ExitCode {
     use std::process::ExitCode;
     let line = command_line();
-    if hand_over(&line) {
-        return ExitCode::SUCCESS;
+    let other = other_bar();
+    if !other.is_null() {
+        return if send_to_bar(other, &line) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
     if let Err(e) = migrate(false) {
         complain(null_mut(), &format!("Could not load Blurt settings.\n{e}"));
@@ -2341,15 +2332,10 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         }
         WM_CLIPBOARDUPDATE => clipboard_changed(),
         WM_COPYDATA => {
-            let d = &*(l as *const COPYDATASTRUCT);
-            if d.dwData != LINE || d.lpData.is_null() || d.cbData > 64 * 1024 {
+            let Some(line) = command::receive_line(l, LINE) else {
                 return 0;
-            }
-            let s = unwide(std::slice::from_raw_parts(
-                d.lpData as *const u16,
-                d.cbData as usize / 2,
-            ));
-            post(Mail::Line(s));
+            };
+            post(Mail::Line(line));
             return 1;
         }
         WM_SHOWWINDOW if w != 0 => start_ticking(),

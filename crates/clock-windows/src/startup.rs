@@ -21,8 +21,8 @@
 //!
 //! In managed mode (the launcher sits beside the app, see [`crate::managed`]) the
 //! registered program is that sibling launcher instead of the app, so every sign-in
-//! goes through the launcher and picks up updates. [`startup_target`] is the one
-//! place that decides; [`reconcile`] accepts either program as this app's own.
+//! goes through the launcher and picks up updates. [`StartupController`] uses this
+//! rule for the standalone clock and can use the host executable for a contained clock.
 //!
 //! Only an explicit user action changes the registry. A stale or moved registration
 //! is reported and offered for repair; it is never rewritten on launch.
@@ -73,15 +73,6 @@ pub fn command_line(executable: &Path) -> Result<String, CommandError> {
         return Err(CommandError::TooLong);
     }
     Ok(command)
-}
-
-/// The program the Run value should start: the sibling launcher in managed mode,
-/// otherwise the app itself. `exists` is injected so the rule needs no file system.
-pub fn startup_target(executable: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
-    match managed::launcher_beside(executable) {
-        Some(launcher) if exists(&launcher) => launcher,
-        _ => executable.to_path_buf(),
-    }
 }
 
 /// Splits a registered command into its program and the remaining arguments, the way
@@ -167,7 +158,7 @@ impl StartupKind {
 }
 
 /// Classify a registration that [`reconcile`] already judged to be `state`.
-pub fn kind(state: &StartupState, entry: &RunEntry, executable: &Path) -> StartupKind {
+fn kind(state: &StartupState, entry: &RunEntry, launcher: Option<&Path>) -> StartupKind {
     match state {
         StartupState::Off | StartupState::DisabledInWindows => StartupKind::Off,
         StartupState::Stale(_) => StartupKind::Stale,
@@ -176,7 +167,7 @@ pub fn kind(state: &StartupState, entry: &RunEntry, executable: &Path) -> Startu
                 .command
                 .as_deref()
                 .and_then(split_command)
-                .zip(managed::launcher_beside(executable))
+                .zip(launcher)
                 .is_some_and(|((program, _), launcher)| {
                     same_path(program, &launcher.to_string_lossy())
                 });
@@ -192,9 +183,10 @@ pub fn kind(state: &StartupState, entry: &RunEntry, executable: &Path) -> Startu
 /// Decide the state of `entry` for the running executable. The registered program
 /// counts as this copy's when it is the executable itself or the launcher beside it.
 /// `exists` is injected so the rules are testable without a file system.
-pub fn reconcile(
+fn reconcile(
     entry: &RunEntry,
     executable: &Path,
+    launcher: Option<&Path>,
     exists: impl Fn(&str) -> bool,
 ) -> StartupState {
     let Some(command) = entry.command.as_deref() else {
@@ -209,8 +201,8 @@ pub fn reconcile(
     if arguments != ARGUMENT {
         return StartupState::Stale(Stale::Unrecognised);
     }
-    let own_launcher = managed::launcher_beside(executable)
-        .is_some_and(|launcher| same_path(program, &launcher.to_string_lossy()));
+    let own_launcher =
+        launcher.is_some_and(|launcher| same_path(program, &launcher.to_string_lossy()));
     // The launcher is only ours while it exists: a removed one starts nothing.
     if same_path(program, &executable.to_string_lossy()) || (own_launcher && exists(program)) {
         return if entry.approved {
@@ -272,12 +264,23 @@ pub trait RunKey {
 pub struct StartupController<K> {
     key: K,
     executable: PathBuf,
+    launcher: Option<PathBuf>,
     exists: Box<dyn Fn(&Path) -> bool>,
 }
 impl<K: RunKey> StartupController<K> {
     pub fn new(key: K, executable: PathBuf) -> Self {
         Self::with_exists(key, executable, |path| path.is_file())
     }
+    /// Use the program's own executable for startup when it hosts the clock.
+    pub fn for_host(key: K, executable: PathBuf) -> Self {
+        Self {
+            key,
+            executable,
+            launcher: None,
+            exists: Box::new(|path| path.is_file()),
+        }
+    }
+
     /// Another file test lets the tests decide which programs exist.
     pub fn with_exists(
         key: K,
@@ -286,6 +289,7 @@ impl<K: RunKey> StartupController<K> {
     ) -> Self {
         Self {
             key,
+            launcher: managed::launcher_beside(&executable),
             executable,
             exists: Box::new(exists),
         }
@@ -299,19 +303,23 @@ impl<K: RunKey> StartupController<K> {
     /// The state and which program it starts, from one read of the registry.
     pub fn status(&mut self) -> Result<(StartupState, StartupKind), StartupError> {
         let entry = self.key.read()?;
-        let state = reconcile(&entry, &self.executable, |program| {
+        let launcher = self.launcher.as_deref();
+        let state = reconcile(&entry, &self.executable, launcher, |program| {
             (self.exists)(Path::new(program))
         });
-        let kind = kind(&state, &entry, &self.executable);
+        let kind = kind(&state, &entry, launcher);
         Ok((state, kind))
     }
 
-    /// Register the program [`startup_target`] picks: the sibling launcher in managed
-    /// mode, otherwise this executable. Also turns back on an entry Windows had
-    /// switched off.
+    /// Register this executable, or the sibling launcher for a managed copy of the
+    /// standalone clock. Also turns back on an entry Windows had switched off.
     pub fn enable(&mut self) -> Result<(), StartupError> {
-        let target = startup_target(&self.executable, &self.exists);
-        let command = command_line(&target).map_err(StartupError::Command)?;
+        let target = self
+            .launcher
+            .as_deref()
+            .filter(|path| (self.exists)(path))
+            .unwrap_or(&self.executable);
+        let command = command_line(target).map_err(StartupError::Command)?;
         self.key.write(&command)
     }
     pub fn disable(&mut self) -> Result<(), StartupError> {

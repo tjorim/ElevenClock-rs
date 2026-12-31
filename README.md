@@ -28,6 +28,13 @@ Get `ElevenClock-rs-…-x64-setup.exe` from the
 need Windows 11 on an x64 PC, and no administrator rights. The release also has a portable
 ZIP and a managed ZIP for organizations.
 
+### Other apps in this repository
+
+- [Blurt](crates/blurt/README.md) runs a floating command bar, calculator and Notes on Windows.
+- [SlickClock](crates/slickclock/README.md) combines the taskbar clock and calendar with Blurt.
+
+Both have separate development builds. The installer, ZIPs and update feed above are for ElevenClock-rs.
+
 ## Documentation
 
 - **Using the app:** the [user guide](https://tjorim.github.io/ElevenClock-rs/docs/user-guide/), from installing to

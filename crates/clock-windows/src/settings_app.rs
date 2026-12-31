@@ -117,7 +117,7 @@ impl Side {
     }
     /// Read managed mode and the update policy now.
     fn read_facts(&mut self) {
-        self.managed = managed::detect();
+        self.managed = self.container.is_none() && managed::detect();
         self.update_policy = update_policy::disables_update_checks();
     }
     /// The facts of the report, with the access as last read.
@@ -196,11 +196,13 @@ impl<P: Platform> ApplyHost for AppHost<'_, P> {
 
 impl Side {
     fn startup_controller(&self) -> Option<StartupController<RegistryRunKey>> {
-        let key = match &self.container {
-            Some(container) => RegistryRunKey::named(&container.startup_value()),
-            None => RegistryRunKey::new(),
-        };
-        current_executable().map(|path| StartupController::new(key, path))
+        let path = current_executable()?;
+        Some(match &self.container {
+            Some(container) => {
+                StartupController::for_host(RegistryRunKey::named(&container.startup_value()), path)
+            }
+            None => StartupController::new(RegistryRunKey::new(), path),
+        })
     }
 }
 
@@ -293,6 +295,9 @@ impl<P: Platform> Host for AppHost<'_, P> {
         current_executable().and_then(|exe| template_protocol::state(&exe).ok())
     }
     fn set_template_links(&mut self, enabled: bool) -> Option<bool> {
+        if self.side.container.is_some() {
+            return None;
+        }
         current_executable().map(|exe| template_protocol::set_enabled(&exe, enabled).is_ok())
     }
     fn environment(&mut self) -> Environment {
@@ -1118,10 +1123,10 @@ mod tests {
         let mut inside = side(Some(Box::new(Desk::default())));
         assert_eq!(inside.read_access(), UpdateAccess::Contained);
         assert_eq!((inside.managed, inside.update_policy), (!real.0, !real.1));
-        // The report has them all the same.
+        // The host can report the policy, but only the standalone clock is managed.
         inside.read_facts();
         let facts = inside.environment();
-        assert_eq!((facts.managed, facts.update_policy), real);
+        assert_eq!((facts.managed, facts.update_policy), (false, real.1));
         assert_eq!(facts.update_access(), UpdateAccess::Contained);
     }
 

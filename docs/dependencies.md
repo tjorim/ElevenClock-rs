@@ -4,8 +4,8 @@ For developers adding or updating a dependency.
 
 ## Adding or updating
 
-1. Explain the product need, maintenance, feature selection and license impact. No command
-   parser, async runtime or web UI runtime is used.
+1. Explain the product need, maintenance, feature selection and license impact. Keep the
+   apps free of external command parsers, async runtimes and web UI runtimes.
 2. Update in a dedicated pull request against the default branch, and commit `Cargo.lock`;
    all checks and builds use `--locked`. Transitive updates need the same checks.
 3. Run the Linux and Windows jobs and the advisory and license checks. Regenerate the
@@ -60,10 +60,11 @@ the `[advisories] ignore` list of a `.cargo/audit.toml` at the repository root, 
 - On Unix development hosts `clock-windows` uses `libc` for no-follow report opens in
   portable tests. It adds nothing to shipped binaries.
 - The launcher forbids network DLLs.
-- Blurt and SlickClock use the Win32 features listed in their manifests through
-  `windows-sys` 0.59 (MIT or Apache 2.0) and build their DPI manifests with
-  `embed-manifest` (MIT). These are the versions used before the import. The
-  standalone clock still uses its own generated bindings.
+- Blurt and SlickClock share a workspace `windows-sys` version and select the Win32
+  features they use in their own manifests. Their `embed-manifest` build dependency
+  supports native MSVC and GNU cross-builds. The clock uses generated Win32 bindings.
+- Blurt uses the same `time` calendar as the clock for ISO weeks and Gregorian dates.
+  This keeps the standalone command bar independent of the clock crates.
 
 ## Optional features
 

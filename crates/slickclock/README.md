@@ -2,7 +2,7 @@
 
 A clock on the Windows 11 taskbar and a command bar, in one program. It is made of two parts:
 
-- [ElevenClock-rs](https://github.com/tjorim/ElevenClock-rs) for the clock and calendar
+- [ElevenClock-rs](../../README.md) for the clock and calendar
 - [Blurt](../blurt/README.md) for the command bar and notes. You can also build Blurt on its own.
 
 SlickClock is an independent project. It is not affiliated with or endorsed by SlickRun or ElevenClock.
@@ -25,6 +25,16 @@ the next start, and a start at sign-in never opens it. The General page can open
 
 See the [changelog](CHANGELOG.md) for completed work and the [roadmap](PLAN.md) for future plans.
 
+## Downloads and support
+
+Successful [Rust CI runs on main](https://github.com/tjorim/ElevenClock-rs/actions/workflows/rust-ci.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)
+include a `slickclock-dev-x64` development artifact while it is retained. The
+[original SlickClock releases](https://github.com/tjorim/slickclock/releases) contain
+earlier versions. SlickClock has its own startup registration and ships as a standalone
+executable. The ElevenClock-rs release and update feed are for the standalone clock.
+
+[Report a problem with SlickClock](https://github.com/tjorim/ElevenClock-rs/issues/new?template=command-bar.yml).
+
 ## How it works
 
 `src/app.rs` owns the tray icon and runs each part on a thread of its own, new every time it is turned on.
@@ -35,7 +45,8 @@ word being edited. `src/help.rs` has the text of the Help page. The window itsel
 Starting SlickClock again passes the line to the bar of the copy that is running:
 `slickclock.exe np C:\notes.txt`.
 
-ElevenClock-rs can still run on its own, with the same settings. If it does, SlickClock leaves the clock to it and says so.
+ElevenClock-rs can still run on its own, with the same clock settings. If it is already running,
+SlickClock leaves the clock to it and says so.
 
 ## Your files
 

@@ -509,7 +509,7 @@ pub const TOPICS: [Topic; 18] = [
             ),
             (
                 "Bar does not start",
-                "Close Blurt if it is running. SlickClock has taken its place.",
+                "Only one command bar runs at a time. Close standalone Blurt, then turn on the command bar in SlickClock.",
             ),
             (
                 "Report a problem",
