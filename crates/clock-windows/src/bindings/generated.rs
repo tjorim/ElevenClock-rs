@@ -6222,6 +6222,14 @@ impl IUIAutomationCacheRequest {
             )
         }
     }
+    pub unsafe fn SetTreeScope(&self, scope: TreeScope) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTreeScope)(
+                windows_core::Interface::as_raw(self),
+                scope,
+            )
+        }
+    }
     pub unsafe fn SetTreeFilter<P0>(&self, filter: P0) -> windows_core::HRESULT
     where
         P0: windows_core::Param<IUIAutomationCondition>,
@@ -6242,7 +6250,8 @@ pub struct IUIAutomationCacheRequest_Vtbl {
     AddPattern: usize,
     Clone: usize,
     TreeScope: usize,
-    SetTreeScope: usize,
+    pub SetTreeScope:
+        unsafe extern "system" fn(*mut core::ffi::c_void, TreeScope) -> windows_core::HRESULT,
     TreeFilter: usize,
     pub SetTreeFilter: unsafe extern "system" fn(
         *mut core::ffi::c_void,
@@ -6314,6 +6323,16 @@ impl IUIAutomationElement {
             (windows_core::Interface::vtable(self).GetCurrentPattern)(
                 windows_core::Interface::as_raw(self),
                 patternid,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetCachedChildren(&self) -> windows_core::Result<IUIAutomationElementArray> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetCachedChildren)(
+                windows_core::Interface::as_raw(self),
                 &mut result__,
             )
             .and_then(|| windows_core::imp::from_abi(result__))
@@ -6488,7 +6507,10 @@ pub struct IUIAutomationElement_Vtbl {
     ) -> windows_core::HRESULT,
     GetCachedPattern: usize,
     GetCachedParent: usize,
-    GetCachedChildren: usize,
+    pub GetCachedChildren: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
     pub CurrentProcessId:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut i32) -> windows_core::HRESULT,
     pub CurrentControlType: unsafe extern "system" fn(
@@ -6798,46 +6820,6 @@ impl IUIAutomationTreeWalker {
             .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
-    pub unsafe fn GetFirstChildElementBuildCache<P0, P1>(
-        &self,
-        element: P0,
-        cacherequest: P1,
-    ) -> windows_core::Result<IUIAutomationElement>
-    where
-        P0: windows_core::Param<IUIAutomationElement>,
-        P1: windows_core::Param<IUIAutomationCacheRequest>,
-    {
-        unsafe {
-            let mut result__ = core::mem::zeroed();
-            (windows_core::Interface::vtable(self).GetFirstChildElementBuildCache)(
-                windows_core::Interface::as_raw(self),
-                element.param().abi(),
-                cacherequest.param().abi(),
-                &mut result__,
-            )
-            .and_then(|| windows_core::imp::from_abi(result__))
-        }
-    }
-    pub unsafe fn GetNextSiblingElementBuildCache<P0, P1>(
-        &self,
-        element: P0,
-        cacherequest: P1,
-    ) -> windows_core::Result<IUIAutomationElement>
-    where
-        P0: windows_core::Param<IUIAutomationElement>,
-        P1: windows_core::Param<IUIAutomationCacheRequest>,
-    {
-        unsafe {
-            let mut result__ = core::mem::zeroed();
-            (windows_core::Interface::vtable(self).GetNextSiblingElementBuildCache)(
-                windows_core::Interface::as_raw(self),
-                element.param().abi(),
-                cacherequest.param().abi(),
-                &mut result__,
-            )
-            .and_then(|| windows_core::imp::from_abi(result__))
-        }
-    }
 }
 #[repr(C)]
 pub struct IUIAutomationTreeWalker_Vtbl {
@@ -6861,19 +6843,9 @@ pub struct IUIAutomationTreeWalker_Vtbl {
     GetPreviousSiblingElement: usize,
     NormalizeElement: usize,
     GetParentElementBuildCache: usize,
-    pub GetFirstChildElementBuildCache: unsafe extern "system" fn(
-        *mut core::ffi::c_void,
-        *mut core::ffi::c_void,
-        *mut core::ffi::c_void,
-        *mut *mut core::ffi::c_void,
-    ) -> windows_core::HRESULT,
+    GetFirstChildElementBuildCache: usize,
     GetLastChildElementBuildCache: usize,
-    pub GetNextSiblingElementBuildCache: unsafe extern "system" fn(
-        *mut core::ffi::c_void,
-        *mut core::ffi::c_void,
-        *mut core::ffi::c_void,
-        *mut *mut core::ffi::c_void,
-    ) -> windows_core::HRESULT,
+    GetNextSiblingElementBuildCache: usize,
     GetPreviousSiblingElementBuildCache: usize,
     NormalizeElementBuildCache: usize,
     Condition: usize,
@@ -7869,6 +7841,7 @@ pub const ToggleState_On: ToggleState = 1;
 pub const TokenUser: TOKEN_INFORMATION_CLASS = 1;
 pub type TreeScope = i32;
 pub const TreeScope_Children: TreeScope = 2;
+pub const TreeScope_Subtree: TreeScope = 7;
 pub type UIA_HWND = *mut core::ffi::c_void;
 pub type UINT = u32;
 pub type UINT16 = u16;

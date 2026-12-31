@@ -269,11 +269,11 @@ Windows.Win32.INPUT_KEYBOARD
 Windows.Win32.IO_STATUS_BLOCK
 Windows.Win32.IRawElementProviderSimple
 Windows.Win32.IUIAutomation::{CreateCacheRequest, CreateTrueCondition, ElementFromHandle, ElementFromHandleBuildCache, ElementFromPoint, RawViewWalker}
-Windows.Win32.IUIAutomationCacheRequest::{AddProperty, put_TreeFilter}
-Windows.Win32.IUIAutomationElement::{CachedAutomationId, CachedBoundingRectangle, CachedClassName, CachedControlType, CachedFrameworkId, CachedIsOffscreen, CachedProcessId, CurrentAutomationId, CurrentBoundingRectangle, CurrentClassName, CurrentControlType, CurrentFrameworkId, CurrentIsOffscreen, CurrentProcessId, FindAll, GetCurrentPattern, SetFocus}
+Windows.Win32.IUIAutomationCacheRequest::{AddProperty, put_TreeFilter, put_TreeScope}
+Windows.Win32.IUIAutomationElement::{CachedAutomationId, CachedBoundingRectangle, CachedClassName, CachedControlType, CachedFrameworkId, CachedIsOffscreen, CachedProcessId, CurrentAutomationId, CurrentBoundingRectangle, CurrentClassName, CurrentControlType, CurrentFrameworkId, CurrentIsOffscreen, CurrentProcessId, FindAll, GetCachedChildren, GetCurrentPattern, SetFocus}
 Windows.Win32.IUIAutomationElementArray::{GetElement, Length}
 Windows.Win32.IUIAutomationInvokePattern::{Invoke}
-Windows.Win32.IUIAutomationTreeWalker::{GetFirstChildElement, GetFirstChildElementBuildCache, GetNextSiblingElement, GetNextSiblingElementBuildCache, GetParentElement}
+Windows.Win32.IUIAutomationTreeWalker::{GetFirstChildElement, GetNextSiblingElement, GetParentElement}
 Windows.Win32.InvalidateRect
 Windows.Win32.IsChild
 Windows.Win32.IsIconic
@@ -455,6 +455,7 @@ Windows.Win32.TrackMouseEvent
 Windows.Win32.TrackPopupMenuEx
 Windows.Win32.TranslateMessage
 Windows.Win32.TreeScope_Children
+Windows.Win32.TreeScope_Subtree
 Windows.Win32.UNICODE_STRING
 Windows.Win32.UnhookWinEvent
 Windows.Win32.UnregisterClassW
