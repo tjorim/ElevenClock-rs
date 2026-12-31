@@ -22,7 +22,7 @@ thread_local! {
     /// The thread that saves for the timer, as long as the window is open.
     static WORKER: RefCell<Option<(Sender<Work>, Receiver<Done>)>> = const { RefCell::new(None) };
     /// The save it is doing: the text, and since when. Nothing else here uses the file before it is done.
-    static JOB: RefCell<Option<(Arc<Mutex<Arc<str>>>, Instant)>> = const { RefCell::new(None) };
+    static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
     /// What the title says.
     static FAILED: Cell<bool> = const { Cell::new(false) };
     static LOOKS: Cell<Looks> = const { Cell::new(Looks::NONE) };
@@ -42,6 +42,8 @@ const UNDO_ID: usize = 11;
 const PAD_ID: usize = 12;
 const DONE: u32 = WM_APP + 1;
 
+/// The text a save is writing, which `save` can still replace, and since when.
+type Job = (Arc<Mutex<Arc<str>>>, Instant);
 /// The text to save, which `save` can still replace, with `SAVED` and `STAMP`.
 type Work = (Arc<Mutex<Arc<str>>>, Arc<str>, Stamp);
 

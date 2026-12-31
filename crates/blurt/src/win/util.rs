@@ -177,6 +177,8 @@ pub fn clipboard_or_files() -> String {
     let text = clipboard();
     if text.is_empty() { crate::engine::file_list(&clipboard_files()) } else { text }
 }
+// A window handle is only passed on to Windows, never dereferenced here.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn set_clipboard(owner: HWND, s: &str) -> bool {
     let w = wide(s);
     unsafe {

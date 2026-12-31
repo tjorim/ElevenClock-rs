@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 thread_local! {
     /// The IPv4 address at the last look. Empty without a network, and until the first look.
-    static IP: RefCell<String> = RefCell::new(String::new());
+    static IP: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// Look up the local IPv4 address again. Call this off the paint path: connecting can wait for a driver.
