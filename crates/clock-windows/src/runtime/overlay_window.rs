@@ -30,8 +30,10 @@ use windows_core::{Result, w};
 /// references to loop state.
 pub static REPAINT_EPOCH: AtomicU64 = AtomicU64::new(0);
 const CLASS_NAME: windows_core::PCWSTR = w!("ElevenClock-rs.Overlay");
-/// How long after exposure the confirming redraw waits; upkeep runs every 2 s.
-pub const CONFIRM_DELAY: Duration = Duration::from_millis(500);
+/// How long after exposure the confirming redraws wait. Upkeep, which runs them, looks
+/// every 100 ms while a taskbar changes and every 2 s otherwise. A redraw after 20 ms was
+/// lost like the first one, and none was from 50 ms on (26300).
+pub const CONFIRM_DELAYS: [Duration; 2] = [Duration::from_millis(80), Duration::from_millis(500)];
 
 thread_local! {
     /// The button press in progress. Mouse capture makes at most one possible.
@@ -120,8 +122,10 @@ pub struct Overlay {
     /// Clocks have one, the cover has none.
     tooltip: Option<Tooltip>,
     shown: bool,
-    /// When the overlay was last exposed, until its confirming redraw.
+    /// When the overlay was last exposed, until its last confirming redraw.
     exposed_at: Option<Instant>,
+    /// How many of [`CONFIRM_DELAYS`] have had their redraw.
+    confirmed: usize,
 }
 impl Drop for Overlay {
     fn drop(&mut self) {
@@ -355,6 +359,7 @@ impl Overlay {
             tooltip,
             shown: false,
             exposed_at: None,
+            confirmed: 0,
         })
     }
 
@@ -432,20 +437,26 @@ impl Overlay {
         }
     }
 
-    /// Once, at least [`CONFIRM_DELAY`] after the overlay was exposed, ask for one
-    /// more redraw while it is still shown. Returns whether it did. Call it from
-    /// periodic upkeep.
+    /// Once for each of [`CONFIRM_DELAYS`] that has passed since the overlay was exposed,
+    /// ask for one more redraw while it is still shown; a late call asks once for both.
+    /// Returns whether it did. Call it from periodic upkeep.
     pub fn confirm_exposure(&mut self) -> bool {
-        match self.exposed_at {
-            Some(at) if at.elapsed() >= CONFIRM_DELAY => {
-                self.exposed_at = None;
-                if self.shown {
-                    self.invalidate();
-                }
-                self.shown
-            }
-            _ => false,
+        let Some(at) = self.exposed_at else {
+            return false;
+        };
+        let elapsed = at.elapsed();
+        let passed = CONFIRM_DELAYS.iter().filter(|d| elapsed >= **d).count();
+        if passed <= self.confirmed {
+            return false;
         }
+        self.confirmed = passed;
+        if passed == CONFIRM_DELAYS.len() {
+            self.exposed_at = None;
+        }
+        if self.shown {
+            self.invalidate();
+        }
+        self.shown
     }
 
     pub fn is_minimized(&self) -> bool {
@@ -606,6 +617,7 @@ impl Overlay {
                     // A redraw straight after showing was observed not to reach
                     // the screen on 26300.9711; confirm it once a little later.
                     self.exposed_at = Some(Instant::now());
+                    self.confirmed = 0;
                 }
                 Ok(())
             }
@@ -781,21 +793,31 @@ mod tests {
         overlay.show_anchored().unwrap();
         assert!(pending(overlay.hwnd), "re-shown after a hide");
 
-        // One confirming redraw, no earlier than CONFIRM_DELAY, and only once.
+        // A confirming redraw after each delay, not earlier, and only once.
         // SAFETY: validates the test's own window, as WM_PAINT handling would.
         unsafe {
             let _ = ValidateRect(Some(overlay.hwnd), None);
         }
         assert!(!overlay.confirm_exposure(), "too early");
         assert!(!pending(overlay.hwnd));
-        std::thread::sleep(CONFIRM_DELAY);
-        assert!(overlay.confirm_exposure());
-        assert!(pending(overlay.hwnd), "confirming redraw requested");
-        unsafe {
-            let _ = ValidateRect(Some(overlay.hwnd), None);
+        for delay in CONFIRM_DELAYS {
+            std::thread::sleep(delay);
+            assert!(overlay.confirm_exposure());
+            assert!(pending(overlay.hwnd), "confirming redraw requested");
+            // SAFETY: as above.
+            unsafe {
+                let _ = ValidateRect(Some(overlay.hwnd), None);
+            }
         }
-        assert!(!overlay.confirm_exposure(), "only once per exposure");
+        assert!(!overlay.confirm_exposure(), "only once per delay");
         assert!(!pending(overlay.hwnd));
+
+        // Upkeep that comes late asks once for both.
+        overlay.hide();
+        overlay.show_anchored().unwrap();
+        std::thread::sleep(CONFIRM_DELAYS[1]);
+        assert!(overlay.confirm_exposure());
+        assert!(!overlay.confirm_exposure(), "one redraw is enough");
 
         drop(overlay);
         // SAFETY: owned by this test thread.
