@@ -7834,10 +7834,12 @@ impl Default for TRACKMOUSEEVENT {
         unsafe { core::mem::zeroed() }
     }
 }
+pub const TTDT_AUTOPOP: i32 = 2;
 pub const TTF_SUBCLASS: i32 = 16;
 pub const TTM_ADDTOOLW: i32 = 1074;
 pub const TTM_NEWTOOLRECTW: i32 = 1076;
 pub const TTM_POP: i32 = 1052;
+pub const TTM_SETDELAYTIME: i32 = 1027;
 pub const TTM_SETMAXTIPWIDTH: i32 = 1048;
 pub const TTM_UPDATE: i32 = 1053;
 pub const TTN_GETDISPINFOW: u32 = 4294966766;
