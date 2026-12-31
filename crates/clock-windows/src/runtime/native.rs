@@ -26,7 +26,7 @@ use crate::{
     clock_time,
     container::Container,
     date_names,
-    events::{self, Notifications, WM_WAKE},
+    events::{self, AppBar, Notifications, ShellEvent, Signal, WM_WAKE, is_full_screen_notice},
     instance::{
         HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CALENDAR, WM_SHOW_CLOCK, WM_SHOW_GUIDE,
         WM_SHOW_SETTINGS,
@@ -196,6 +196,7 @@ pub struct NativePlatform {
     /// Which taskbars were docked when last looked at.
     docked: HashMap<TaskbarKey, bool>,
     notifications: Option<Notifications>,
+    app_bar: Option<AppBar>,
     tray: Option<Tray>,
     /// The clock is part of another program.
     contained: bool,
@@ -694,6 +695,9 @@ impl Platform for NativePlatform {
         if let Some(notifications) = &mut self.notifications {
             notifications.retarget(shell.map_or(0, |s| s.pid));
         }
+        if let (Some(_), Some(app_bar)) = (shell, &mut self.app_bar) {
+            app_bar.register();
+        }
     }
     fn discovery_health(&self) -> crate::taskbar::health::Health {
         self.worker.stats().health()
@@ -1173,6 +1177,7 @@ impl Platform for NativePlatform {
         self.overlays.clear();
         self.tray = None;
         self.notifications = None;
+        self.app_bar = None;
         self.worker.shutdown(TEARDOWN_LIMIT * 2);
     }
 }
@@ -1307,6 +1312,10 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         // A polite external close (taskkill without /f) is an Exit request.
         m if m == WM_CLOSE as u32 => {
             request_exit();
+            0
+        }
+        m if is_full_screen_notice(m, wparam) => {
+            events::enqueue(Signal::Shell(ShellEvent::TaskbarChanged));
             0
         }
         _ => {
@@ -1505,6 +1514,7 @@ pub fn run_with<S: PreferencesStore>(
         info: HashMap::new(),
         docked: HashMap::new(),
         notifications: Some(notifications),
+        app_bar: Some(AppBar::new(host.hwnd)),
         tray,
         contained,
         worker,
@@ -1716,6 +1726,7 @@ mod tests {
     fn host_window_messages_are_distinct_application_messages() {
         let all = [
             WM_WAKE,
+            events::WM_APP_BAR,
             WM_SHOW_SETTINGS,
             WM_DISCOVERY,
             WM_INTERACTION,

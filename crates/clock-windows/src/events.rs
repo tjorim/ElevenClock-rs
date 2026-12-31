@@ -46,7 +46,8 @@ pub mod raw {
 /// What a WinEvent hook reported, already filtered to shell-relevant objects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellEvent {
-    /// A taskbar window moved, resized, showed or hid (auto-hide slide, resize).
+    /// A taskbar window moved, resized, showed or hid (auto-hide slide, resize), or went
+    /// below or back above a full-screen window.
     TaskbarChanged,
     /// Foreground or minimize state changed: fullscreen coverage may differ.
     ForegroundChanged,
@@ -258,7 +259,11 @@ impl TransitionPoll {
 }
 
 #[cfg(windows)]
+mod app_bar;
+#[cfg(windows)]
 mod native;
+#[cfg(windows)]
+pub use app_bar::{AppBar, WM_APP_BAR, is_full_screen_notice};
 #[cfg(windows)]
 pub use native::{Notifications, WM_WAKE, drain, enqueue, handle_window_message};
 
