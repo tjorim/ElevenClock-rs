@@ -3,6 +3,7 @@ name = "blurt"
 version = "0.2.0"
 edition = "2021"
 description = "Standalone Windows command bar and notes, also used by SlickClock"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]

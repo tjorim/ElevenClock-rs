@@ -23,7 +23,7 @@ command bar and the notes.
 The first start opens a **welcome guide** that sets up the clock and the bar in five steps. "Maybe later" asks again at
 the next start, and a start at sign-in never opens it. The General page can open it again.
 
-**Early days:** SlickClock has only been tried under Wine, where the taskbar clock cannot be seen. See [PLAN.md](PLAN.md).
+See the [changelog](CHANGELOG.md) for completed work and the [roadmap](PLAN.md) for future plans.
 
 ## How it works
 
@@ -73,3 +73,7 @@ From Linux:
 ElevenClock-rs is pinned to a commit in `Cargo.toml`.
 
 `cargo test --workspace` tests the command bar too.
+
+## Licence
+
+SlickClock and Blurt are licensed under the [Apache License 2.0](LICENSE), as is ElevenClock-rs.

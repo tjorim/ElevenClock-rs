@@ -6,6 +6,7 @@ name = "slickclock"
 version = "0.7.0"
 edition = "2024"
 description = "A taskbar clock and a command bar in one Windows program"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]
