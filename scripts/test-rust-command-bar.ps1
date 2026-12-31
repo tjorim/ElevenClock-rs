@@ -1,5 +1,8 @@
 # Start the real program and use its command bar from the outside.
-param([string]$Exe)
+param([Parameter(Mandatory)][string]$Exe, [switch]$DisposableAccount)
+if (!$DisposableAccount) { throw 'Use only on a disposable account. This test changes the clipboard and writes user settings.' }
+if (Get-Process notepad, blurt, slickclock -ErrorAction SilentlyContinue) { throw 'Close Notepad and any running command bars before testing.' }
+$env:APPDATA = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 function Send([string]$Line) { Start-Process $Exe -ArgumentList $Line -Wait }

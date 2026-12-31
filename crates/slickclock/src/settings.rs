@@ -1504,7 +1504,7 @@ impl<F: Fn(Ask)> Container for Pages<F> {
     }
 
     fn problem_url(&self) -> String {
-        "https://github.com/tjorim/slickclock/issues/new".into()
+        "https://github.com/tjorim/ElevenClock-rs/issues/new".into()
     }
 
     /// For `cal` in the command bar.

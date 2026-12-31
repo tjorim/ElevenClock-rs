@@ -67,18 +67,15 @@ either way.
 
 ## Consolidate in ElevenClock-rs
 
-Merge this repository into [ElevenClock-rs](https://github.com/tjorim/ElevenClock-rs). Keep the
-ElevenClock-rs repository name, project website and existing clock update path. The result will be
-one Rust workspace with three independently buildable and releasable applications.
+The workspace contains all three programs. Earlier SlickClock tags and downloads remain in
+[the original repository](https://github.com/tjorim/slickclock/releases).
 
-- [ ] Back up both repositories. Map release tags and issue references before importing SlickClock
-      history, including the Blurt history already under `crates/blurt`. Preserve authorship and attribution.
-- [ ] Rehearse the import on a branch. Resolve package and workflow conflicts, replace the pinned clock
-      dependency with workspace crates and keep each application's entry point small.
+- [x] Back up both repositories and import the history with references to the original issues and pull requests.
+- [x] Use the workspace clock and build the command bar both separately and inside SlickClock.
 - [ ] Build and test each application separately and then the whole workspace. Check that the standalone
       clock and Blurt still work without each other and that existing settings and update paths survive.
 - [ ] Move open work, documentation and release workflows to ElevenClock-rs. Verify downloads and
-      upgrades for all three applications before archiving this repository with a migration notice.
+      upgrades for all three applications before archiving the original SlickClock repository with a migration notice.
 
 ## SlickClock reliability and controls
 

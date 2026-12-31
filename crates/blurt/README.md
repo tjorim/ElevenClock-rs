@@ -23,7 +23,7 @@ or press your configured hotkey. A second invocation such as `blurt.exe np` uses
 Close SlickClock or switch off its command bar before starting a separate Blurt session.
 
 SlickClock provides the full settings pages and the ElevenClock-rs calendar. See its
-[Help text](../../src/help.rs) for more on words, macros and keyboard shortcuts.
+[Help text](../slickclock/src/help.rs) for more on words, macros and keyboard shortcuts.
 
 ## How this was made
 
@@ -39,8 +39,8 @@ included here.
 
 ## Build
 
-From the workspace root on Windows, run `cargo build --release -p blurt` for `target/release/blurt.exe`.
-For a Linux cross-build, follow the [SlickClock build instructions](../../README.md#build) and add
-`-p blurt` to the build command. This target does not link the clock libraries.
- `cargo test -p blurt` runs the logic tests on any system.
+From the workspace root on Windows, run `cargo build --locked --profile small -p blurt` for `target/small/blurt.exe`.
+For a Linux cross-build, follow the [SlickClock build instructions](../slickclock/README.md#build) and change
+`-p slickclock` to `-p blurt` to the build command. This target does not link the clock libraries.
+`cargo test --locked -p blurt` runs the logic tests on any system.
 `src/win` is the Windows interface and `src/store.rs` the files; the rest of `src` is plain logic.

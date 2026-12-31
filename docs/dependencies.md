@@ -60,6 +60,10 @@ the `[advisories] ignore` list of a `.cargo/audit.toml` at the repository root, 
 - On Unix development hosts `clock-windows` uses `libc` for no-follow report opens in
   portable tests. It adds nothing to shipped binaries.
 - The launcher forbids network DLLs.
+- Blurt and SlickClock use the Win32 features listed in their manifests through
+  `windows-sys` 0.59 (MIT or Apache 2.0) and build their DPI manifests with
+  `embed-manifest` (MIT). These are the versions used before the import. The
+  standalone clock still uses its own generated bindings.
 
 ## Optional features
 

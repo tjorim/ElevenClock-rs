@@ -3,7 +3,7 @@
 A clock on the Windows 11 taskbar and a command bar, in one program. It is made of two parts:
 
 - [ElevenClock-rs](https://github.com/tjorim/ElevenClock-rs) for the clock and calendar
-- [Blurt](crates/blurt/README.md) for the command bar and notes. You can also build Blurt on its own.
+- [Blurt](../blurt/README.md) for the command bar and notes. You can also build Blurt on its own.
 
 SlickClock is an independent project. It is not affiliated with or endorsed by SlickRun or ElevenClock.
 
@@ -58,8 +58,9 @@ The first start of version 0.3 or later copies what Blurt and older versions had
 
 ## Build
 
-On Windows, run `cargo build --release` for SlickClock or `cargo build --release -p blurt` for the
-standalone command bar. Use `cargo build --release --workspace` for both executables in `target/release`.
+From the workspace root on Windows, run `cargo build --locked --profile small -p slickclock`.
+Add `-p blurt` to build both executables in `target/small`. SlickClock uses the clock and
+command bar from this workspace. A plain `cargo build --locked` builds ElevenClock-rs alone.
 
 Blurt shares its settings, words, notes and history with SlickClock. Only one command bar runs at a time.
 If either program already has a bar open, running `blurt.exe` sends the command to that bar.
@@ -68,12 +69,10 @@ From Linux:
 
     sudo apt-get install mingw-w64
     rustup target add x86_64-pc-windows-gnu
-    cargo build --release --target x86_64-pc-windows-gnu
+    cargo build --locked --profile small --target x86_64-pc-windows-gnu -p slickclock
 
-ElevenClock-rs is pinned to a commit in `Cargo.toml`.
-
-`cargo test --workspace` tests the command bar too.
+Run `cargo test --locked -p slickclock -p blurt` to test both applications.
 
 ## Licence
 
-SlickClock and Blurt are licensed under the [Apache License 2.0](LICENSE), as is ElevenClock-rs.
+SlickClock and Blurt are licensed under the [Apache License 2.0](../../LICENSE), as is ElevenClock-rs.
