@@ -94,8 +94,7 @@ are licensed under [Apache License 2.0](LICENSE). Copyright 2026 ElevenClock-rs
 contributors. Third-party dependencies keep their own licenses; see
 [dependencies](docs/dependencies.md).
 
-The original Python ElevenClock is GPLv3. It is no longer in this tree and is not
-part of ElevenClock-rs releases; the [migration guide](docs/migration.md#legacy-reference)
-links the commits that contain it. [Licensing](docs/licensing.md) documents the Apache 2.0
+The [original Python app](docs/migration.md#legacy-reference) remains under GPLv3.
+ElevenClock-rs releases exclude it. [Licensing](docs/licensing.md) documents the Apache 2.0
 decision, and [product name](docs/product-name.md) records the name and distribution
 channels.

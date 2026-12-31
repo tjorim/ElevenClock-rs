@@ -1,7 +1,6 @@
 # Contributing to ElevenClock-rs
 
-`main` is the default branch; open pull requests against it. The Python/Qt app is in Git
-history only ([migration guide](migration.md#legacy-reference)).
+Open pull requests against `main`.
 
 ## Toolchains and commands
 

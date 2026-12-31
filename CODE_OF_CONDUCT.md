@@ -58,9 +58,12 @@ representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-marticlilop@gmail.com.
+Report abusive, harassing, or otherwise unacceptable behavior privately to
+the project maintainer, [@tjorim](https://github.com/tjorim). If you need a
+private contact channel, you can [open an issue](https://github.com/tjorim/ElevenClock-rs/issues/new)
+asking for a way to get in touch. Leave names, incident details and evidence
+out of public posts.
+
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
