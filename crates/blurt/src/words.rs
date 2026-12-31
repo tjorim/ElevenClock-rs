@@ -30,28 +30,45 @@ pub struct Word {
 
 impl Word {
     pub fn aliases(&self) -> impl Iterator<Item = &str> {
-        self.name.split(',').map(str::trim).filter(|s| !s.is_empty())
+        self.name
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
     pub fn answers_to(&self, name: &str) -> bool {
-        self.aliases().any(|a| a.to_lowercase() == name.to_lowercase())
+        self.aliases()
+            .any(|a| a.to_lowercase() == name.to_lowercase())
     }
     pub fn guid(&self) -> Option<&str> {
-        self.extra.iter().find(|(k, v)| k.eq_ignore_ascii_case("guid") && !v.is_empty()).map(|(_, v)| v.as_str())
+        self.extra
+            .iter()
+            .find(|(k, v)| k.eq_ignore_ascii_case("guid") && !v.is_empty())
+            .map(|(_, v)| v.as_str())
     }
     /// SlickRun's keys, other than `0`: `UseRunAs` is administrator, `RunAsAny` is another user.
     pub fn apply_run_as(&mut self) {
-        if self.extra.iter().any(|(k, v)| k.eq_ignore_ascii_case("UseRunAs") && v != "0") {
+        if self
+            .extra
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("UseRunAs") && v != "0")
+        {
             self.admin = true;
             self.other_user = false;
-        } else if self.extra.iter().any(|(k, v)| k.eq_ignore_ascii_case("RunAsAny") && v != "0") {
+        } else if self
+            .extra
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("RunAsAny") && v != "0")
+        {
             self.other_user = true;
             self.admin = false;
         }
         if !self.admin {
-            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
+            self.extra
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
         }
         if !self.other_user {
-            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("RunAsAny"));
+            self.extra
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("RunAsAny"));
         }
     }
     /// Drop the SlickRun keys that would turn a run-as choice back on.
@@ -59,10 +76,12 @@ impl Word {
         self.admin = admin;
         self.other_user = other_user && !admin;
         if !self.admin {
-            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
+            self.extra
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
         }
         if !self.other_user {
-            self.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("RunAsAny"));
+            self.extra
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("RunAsAny"));
         }
     }
     /// True if running this word without arguments should ask for some.
@@ -76,35 +95,68 @@ impl Word {
 
 /// Why this word cannot be saved, if it cannot.
 pub fn problem(w: &Word) -> Option<String> {
-    if w.aliases().next().is_none() || w.target.is_empty() { return Some("A word needs a name and something to open.".into()) }
-    if w.aliases().any(|a| a.contains(char::is_whitespace)) || w.name.contains(['[', ']']) || w.name.starts_with('=') {
+    if w.aliases().next().is_none() || w.target.is_empty() {
+        return Some("A word needs a name and something to open.".into());
+    }
+    if w.aliases().any(|a| a.contains(char::is_whitespace))
+        || w.name.contains(['[', ']'])
+        || w.name.starts_with('=')
+    {
         return Some("Names cannot contain spaces or square brackets, or start with =.".into());
     }
-    w.aliases().find(|a| crate::engine::BUILTINS.iter().any(|b| b.0.eq_ignore_ascii_case(a)))
+    w.aliases()
+        .find(|a| {
+            crate::engine::BUILTINS
+                .iter()
+                .any(|b| b.0.eq_ignore_ascii_case(a))
+        })
         .map(|a| format!("\"{a}\" is one of the bar's own commands. Pick another name."))
 }
 
 /// For each word, its names that another word has too. That is allowed: typing such a name runs them all.
 pub fn shared(words: &[Word]) -> Vec<Vec<String>> {
-    let names = |w: &Word| w.aliases().map(str::to_lowercase).collect::<std::collections::BTreeSet<_>>();
+    let names = |w: &Word| {
+        w.aliases()
+            .map(str::to_lowercase)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     let mut users = std::collections::HashMap::new();
-    for name in words.iter().flat_map(names) { *users.entry(name).or_insert(0) += 1 }
-    words.iter().map(|w| names(w).into_iter().filter(|n| users[n] > 1).collect()).collect()
+    for name in words.iter().flat_map(names) {
+        *users.entry(name).or_insert(0) += 1
+    }
+    words
+        .iter()
+        .map(|w| names(w).into_iter().filter(|n| users[n] > 1).collect())
+        .collect()
 }
 
 /// Put `new` in the place of `old`. Without `old` it is added; without `new`, `old` goes.
 /// None if `old` is not there any more.
 pub fn change(mut words: Vec<Word>, old: Option<&Word>, new: Option<Word>) -> Option<Vec<Word>> {
-    let Some(old) = old else { words.extend(new); return Some(words) };
+    let Some(old) = old else {
+        words.extend(new);
+        return Some(words);
+    };
     let at = words.iter().position(|w| w == old)?;
-    match new { Some(w) => words[at] = w, None => { words.remove(at); } }
+    match new {
+        Some(w) => words[at] = w,
+        None => {
+            words.remove(at);
+        }
+    }
     Some(words)
 }
 
 /// Decode a text file: UTF-16 or UTF-8 with BOM, plain UTF-8, else Windows-1252.
 pub fn decode(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], f: fn([u8; 2]) -> u16| {
-        String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| f(*c)).collect::<Vec<_>>())
+        String::from_utf16_lossy(
+            &b.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| f(*c))
+                .collect::<Vec<_>>(),
+        )
     };
     match bytes {
         [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
@@ -119,10 +171,15 @@ pub fn decode(bytes: &[u8]) -> String {
 
 fn cp1252(b: u8) -> char {
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘',
-        '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
     ];
-    if (0x80..0xA0).contains(&b) { HIGH[b as usize - 0x80] } else { b as char }
+    if (0x80..0xA0).contains(&b) {
+        HIGH[b as usize - 0x80]
+    } else {
+        b as char
+    }
 }
 
 pub fn parse(text: &str) -> Vec<Word> {
@@ -146,13 +203,26 @@ fn quoted(v: &str) -> Option<&str> {
 }
 
 fn build((name, fields): (String, Vec<(String, String)>)) -> Option<Word> {
-    let is_text = |k: &str| ["filename", "path", "params", "notes"].contains(&k.to_lowercase().as_str());
+    let is_text =
+        |k: &str| ["filename", "path", "params", "notes"].contains(&k.to_lowercase().as_str());
     // Newer packs wrap every text field in quotes; older ones wrap none. Only unwrap when all are
     // wrapped, so that an old `Params="C:\a b.txt"` keeps the quotes it needs.
-    let wrapped = fields.iter().filter(|(k, _)| is_text(k)).all(|(_, v)| quoted(v).is_some());
-    let mut w = Word { name, ..Default::default() };
+    let wrapped = fields
+        .iter()
+        .filter(|(k, _)| is_text(k))
+        .all(|(_, v)| quoted(v).is_some());
+    let mut w = Word {
+        name,
+        ..Default::default()
+    };
     for (k, v) in fields {
-        let text = || if wrapped { quoted(&v).unwrap_or(&v).to_owned() } else { v.clone() };
+        let text = || {
+            if wrapped {
+                quoted(&v).unwrap_or(&v).to_owned()
+            } else {
+                v.clone()
+            }
+        };
         match k.to_lowercase().as_str() {
             "filename" => w.target = text(),
             "path" => w.dir = text(),
@@ -195,8 +265,12 @@ pub fn serialize(words: &[Word]) -> String {
         }
         for (k, v) in &w.extra {
             // Turning a choice off must not leave a line that would turn it on again.
-            if !w.admin && k.eq_ignore_ascii_case("UseRunAs") { continue }
-            if k.eq_ignore_ascii_case("RunAsAny") { continue }
+            if !w.admin && k.eq_ignore_ascii_case("UseRunAs") {
+                continue;
+            }
+            if k.eq_ignore_ascii_case("RunAsAny") {
+                continue;
+            }
             o += &format!("{k}={v}\r\n");
         }
     }
@@ -205,37 +279,78 @@ pub fn serialize(words: &[Word]) -> String {
 
 /// What to do with imported words that clash with ones we have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Keep { Mine, Theirs, Both }
+pub enum Keep {
+    Mine,
+    Theirs,
+    Both,
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Merged { pub words: Vec<Word>, pub added: usize, pub replaced: usize, pub kept: usize, pub same: usize }
+pub struct Merged {
+    pub words: Vec<Word>,
+    pub added: usize,
+    pub replaced: usize,
+    pub kept: usize,
+    pub same: usize,
+}
 
 /// Equal for two words that do the same thing under the same name: nothing worth asking about.
-fn doing(w: &Word) -> (String, &str, &str, &str) { (w.name.to_lowercase(), &w.target, &w.params, &w.dir) }
+fn doing(w: &Word) -> (String, &str, &str, &str) {
+    (w.name.to_lowercase(), &w.target, &w.params, &w.dir)
+}
 
 /// The names and IDs of a list of words, so that a large import need not compare every word with every other.
-struct Known<'a> { names: HashSet<String>, guids: HashSet<&'a str> }
+struct Known<'a> {
+    names: HashSet<String>,
+    guids: HashSet<&'a str>,
+}
 impl<'a> Known<'a> {
     fn of(words: &'a [Word]) -> Self {
-        Self { names: words.iter().flat_map(Word::aliases).map(str::to_lowercase).collect(), guids: words.iter().filter_map(Word::guid).collect() }
+        Self {
+            names: words
+                .iter()
+                .flat_map(Word::aliases)
+                .map(str::to_lowercase)
+                .collect(),
+            guids: words.iter().filter_map(Word::guid).collect(),
+        }
     }
-    fn has_name(&self, name: &str) -> bool { self.names.contains(&name.to_lowercase()) }
+    fn has_name(&self, name: &str) -> bool {
+        self.names.contains(&name.to_lowercase())
+    }
     /// One of the words is another version of this one.
-    fn has_version(&self, w: &Word) -> bool { w.guid().is_some_and(|g| self.guids.contains(g)) }
+    fn has_version(&self, w: &Word) -> bool {
+        w.guid().is_some_and(|g| self.guids.contains(g))
+    }
     /// One of the words answers to a name of this one, or is another version of it.
-    fn clash(&self, w: &Word) -> bool { self.has_version(w) || w.aliases().any(|n| self.has_name(n)) }
+    fn clash(&self, w: &Word) -> bool {
+        self.has_version(w) || w.aliases().any(|n| self.has_name(n))
+    }
 }
 
 /// Names of the imported words that need a decision.
 pub fn clashes(mine: &[Word], incoming: &[Word]) -> Vec<String> {
-    let (known, done) = (Known::of(mine), mine.iter().map(doing).collect::<HashSet<_>>());
-    incoming.iter().filter(|w| !done.contains(&doing(w)) && known.clash(w)).map(|w| w.name.clone()).collect()
+    let (known, done) = (
+        Known::of(mine),
+        mine.iter().map(doing).collect::<HashSet<_>>(),
+    );
+    incoming
+        .iter()
+        .filter(|w| !done.contains(&doing(w)) && known.clash(w))
+        .map(|w| w.name.clone())
+        .collect()
 }
 
 /// Clashes are judged against `mine` only: a pack may hold two words of one name on purpose.
 pub fn merge(mine: &[Word], incoming: Vec<Word>, keep: Keep) -> Merged {
-    let mut r = Merged { words: mine.to_vec(), ..Default::default() };
-    let (known, mut done) = (Known::of(mine), mine.iter().map(doing).collect::<HashSet<_>>());
+    let mut r = Merged {
+        words: mine.to_vec(),
+        ..Default::default()
+    };
+    let (known, mut done) = (
+        Known::of(mine),
+        mine.iter().map(doing).collect::<HashSet<_>>(),
+    );
     let mut new: Vec<Word> = Vec::new();
     for w in &incoming {
         let what = doing(w);
@@ -246,7 +361,10 @@ pub fn merge(mine: &[Word], incoming: Vec<Word>, keep: Keep) -> Merged {
         let mut word = w.clone();
         match (known.clash(w), keep) {
             (false, _) => r.added += 1,
-            (true, Keep::Mine) => { r.kept += 1; continue }
+            (true, Keep::Mine) => {
+                r.kept += 1;
+                continue;
+            }
             (true, Keep::Both) => {
                 // Two words with one ID would confuse the next import.
                 word.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("guid"));
@@ -262,8 +380,13 @@ pub fn merge(mine: &[Word], incoming: Vec<Word>, keep: Keep) -> Merged {
         for m in &mut r.words {
             let version = taken.has_version(m);
             // Give up only the names the new words take: `np,notepad` still answers to `np`.
-            let left: Vec<&str> = m.aliases().filter(|a| !version && !taken.has_name(a)).collect();
-            if left.len() < m.aliases().count() { m.name = left.join(",") }
+            let left: Vec<&str> = m
+                .aliases()
+                .filter(|a| !version && !taken.has_name(a))
+                .collect();
+            if left.len() < m.aliases().count() {
+                m.name = left.join(",")
+            }
         }
     }
     r.words.retain(|m| m.aliases().next().is_some());
@@ -299,24 +422,59 @@ mod tests {
     #[test]
     fn one_word_changes_and_the_order_stays() {
         let mine = parse("[a]\nFilename=1\n[b]\nFilename=2\n[c]\nFilename=3");
-        let names = |w: Option<Vec<Word>>| w.map(|w| w.iter().map(|w| w.name.clone()).collect::<Vec<_>>().join(" "));
-        let d = Word { name: "d".into(), target: "4".into(), ..Default::default() };
-        assert_eq!(names(change(mine.clone(), Some(&mine[1]), Some(d.clone()))).as_deref(), Some("a d c"));
-        assert_eq!(names(change(mine.clone(), Some(&mine[1]), None)).as_deref(), Some("a c"));
-        assert_eq!(names(change(mine.clone(), None, Some(d.clone()))).as_deref(), Some("a b c d"));
+        let names = |w: Option<Vec<Word>>| {
+            w.map(|w| {
+                w.iter()
+                    .map(|w| w.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        let d = Word {
+            name: "d".into(),
+            target: "4".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            names(change(mine.clone(), Some(&mine[1]), Some(d.clone()))).as_deref(),
+            Some("a d c")
+        );
+        assert_eq!(
+            names(change(mine.clone(), Some(&mine[1]), None)).as_deref(),
+            Some("a c")
+        );
+        assert_eq!(
+            names(change(mine.clone(), None, Some(d.clone()))).as_deref(),
+            Some("a b c d")
+        );
         assert_eq!(change(mine, Some(&d), None), None);
     }
     #[test]
     fn names_that_several_words_have() {
         let words = parse("[np,Notepad]\nFilename=1\n[b,b]\nFilename=2\n[NOTEPAD, x]\nFilename=3\n[np]\nFilename=4");
-        assert_eq!(shared(&words), [vec!["notepad", "np"], vec![], vec!["notepad"], vec!["np"]]);
+        assert_eq!(
+            shared(&words),
+            [vec!["notepad", "np"], vec![], vec!["notepad"], vec!["np"]]
+        );
         assert!(shared(&parse(STARTER)).iter().all(Vec::is_empty));
     }
     #[test]
     fn a_word_that_could_not_be_typed_is_refused() {
-        let word = |name: &str, target: &str| Word { name: name.into(), target: target.into(), ..Default::default() };
+        let word = |name: &str, target: &str| Word {
+            name: name.into(),
+            target: target.into(),
+            ..Default::default()
+        };
         assert_eq!(problem(&word("np,notepad", "notepad.exe")), None);
-        for w in [word("", "x"), word(" , ", "x"), word("a", ""), word("a b", "x"), word("a]", "x"), word("=a", "x"), word("a,Quit", "x")] {
+        for w in [
+            word("", "x"),
+            word(" , ", "x"),
+            word("a", ""),
+            word("a b", "x"),
+            word("a]", "x"),
+            word("=a", "x"),
+            word("a,Quit", "x"),
+        ] {
             assert!(problem(&w).is_some(), "{w:?}");
         }
     }
@@ -324,16 +482,30 @@ mod tests {
     #[test]
     fn round_trip_keeps_everything() {
         let w = Word {
-            name: "a,b".into(), target: "x.exe".into(), params: r#""c d" "e""#.into(), dir: r"C:\x y".into(),
-            notes: "n=1".into(), show: Show::Minimized, admin: true, extra: vec![("GUID".into(), "{1}".into())],
+            name: "a,b".into(),
+            target: "x.exe".into(),
+            params: r#""c d" "e""#.into(),
+            dir: r"C:\x y".into(),
+            notes: "n=1".into(),
+            show: Show::Minimized,
+            admin: true,
+            extra: vec![("GUID".into(), "{1}".into())],
             ..Default::default()
         };
-        assert_eq!(parse(&serialize(&[w.clone(), w.clone()])), vec![w.clone(), w]);
+        assert_eq!(
+            parse(&serialize(&[w.clone(), w.clone()])),
+            vec![w.clone(), w]
+        );
     }
     #[test]
     fn old_unquoted_style() {
-        let w = &parse("[X]\nFilename=iexplore\nPath=\nParams=\"C:\\a b.txt\"\nNotes=hi\nStartMode=3")[0];
-        assert_eq!((w.params.as_str(), w.show), ("\"C:\\a b.txt\"", Show::Maximized));
+        let w =
+            &parse("[X]\nFilename=iexplore\nPath=\nParams=\"C:\\a b.txt\"\nNotes=hi\nStartMode=3")
+                [0];
+        assert_eq!(
+            (w.params.as_str(), w.show),
+            ("\"C:\\a b.txt\"", Show::Maximized)
+        );
     }
     #[test]
     fn urls_with_equals_and_junk_sections() {
@@ -356,7 +528,8 @@ mod tests {
         assert!(parse("[a]\nFilename=x\nBlurtAdmin=1")[0].admin);
         let mut off = w.clone();
         off.admin = false;
-        off.extra.retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
+        off.extra
+            .retain(|(k, _)| !k.eq_ignore_ascii_case("UseRunAs"));
         assert!(!off.admin);
         let pack = serialize(&[off]);
         assert!(!pack.to_lowercase().contains("userunas") && !pack.contains("BlurtAdmin"));
@@ -388,9 +561,18 @@ mod tests {
         assert_eq!(decode(&[0x80, 0xE9]), "€é");
     }
     fn pack(items: &[(&str, &str, &str)]) -> Vec<Word> {
-        parse(&items.iter().map(|(n, f, g)| format!("[{n}]\nFilename={f}\nGUID={g}\n")).collect::<String>())
+        parse(
+            &items
+                .iter()
+                .map(|(n, f, g)| format!("[{n}]\nFilename={f}\nGUID={g}\n"))
+                .collect::<String>(),
+        )
     }
-    fn show(w: &[Word]) -> Vec<String> { w.iter().map(|w| format!("{}={}", w.name, w.target)).collect() }
+    fn show(w: &[Word]) -> Vec<String> {
+        w.iter()
+            .map(|w| format!("{}={}", w.name, w.target))
+            .collect()
+    }
 
     #[test]
     fn importing_the_same_pack_changes_nothing() {
@@ -401,37 +583,64 @@ mod tests {
     }
     #[test]
     fn clashes_by_name_alias_and_id() {
-        let mine = pack(&[("np,Notepad", "n", ""), ("g", "1", ""), ("mine", "x", "{A}"), ("same", "s", "")]);
-        let inc = pack(&[("notepad", "m", ""), ("G", "2", ""), ("renamed", "y", "{A}"), ("same", "s", ""), ("new", "z", "")]);
+        let mine = pack(&[
+            ("np,Notepad", "n", ""),
+            ("g", "1", ""),
+            ("mine", "x", "{A}"),
+            ("same", "s", ""),
+        ]);
+        let inc = pack(&[
+            ("notepad", "m", ""),
+            ("G", "2", ""),
+            ("renamed", "y", "{A}"),
+            ("same", "s", ""),
+            ("new", "z", ""),
+        ]);
         assert_eq!(clashes(&mine, &inc), ["notepad", "G", "renamed"]);
         let go = |k| merge(&mine, inc.clone(), k);
 
         let r = go(Keep::Mine);
-        assert_eq!(show(&r.words), ["np,Notepad=n", "g=1", "mine=x", "same=s", "new=z"]);
+        assert_eq!(
+            show(&r.words),
+            ["np,Notepad=n", "g=1", "mine=x", "same=s", "new=z"]
+        );
         assert_eq!((r.added, r.replaced, r.kept, r.same), (1, 0, 3, 1));
 
         let r = go(Keep::Theirs);
-        assert_eq!(show(&r.words), ["np=n", "same=s", "notepad=m", "G=2", "renamed=y", "new=z"]);
+        assert_eq!(
+            show(&r.words),
+            ["np=n", "same=s", "notepad=m", "G=2", "renamed=y", "new=z"]
+        );
         assert_eq!((r.added, r.replaced, r.kept, r.same), (1, 3, 0, 1));
         assert!(clashes(&r.words, &inc).is_empty());
 
         let r = go(Keep::Both);
         assert_eq!((r.words.len(), r.added), (8, 4));
-        assert_eq!(r.words.iter().filter(|w| w.guid() == Some("{A}")).count(), 1);
+        assert_eq!(
+            r.words.iter().filter(|w| w.guid() == Some("{A}")).count(),
+            1
+        );
         // Importing once more finds nothing new to ask or add.
         assert!(clashes(&r.words, &inc).is_empty());
         assert_eq!(merge(&r.words, inc.clone(), Keep::Both).words.len(), 8);
     }
     #[test]
     fn a_pack_may_repeat_a_name() {
-        let r = merge(&pack(&[("a", "0", "")]), pack(&[("a", "1", ""), ("a", "2", "")]), Keep::Theirs);
+        let r = merge(
+            &pack(&[("a", "0", "")]),
+            pack(&[("a", "1", ""), ("a", "2", "")]),
+            Keep::Theirs,
+        );
         assert_eq!(show(&r.words), ["a=1", "a=2"]);
     }
     /// There is no time limit to miss on a busy machine: comparing every word with every other would take minutes here.
     #[test]
     fn a_large_pack_is_not_compared_word_by_word() {
         let word = |i: usize, target: &str| Word {
-            name: format!("Word{i},alias{i}"), target: format!("{target}{i}"), extra: vec![("GUID".into(), format!("{{{i}}}"))], ..Default::default()
+            name: format!("Word{i},alias{i}"),
+            target: format!("{target}{i}"),
+            extra: vec![("GUID".into(), format!("{{{i}}}"))],
+            ..Default::default()
         };
         let n = 20_000;
         let mine: Vec<_> = (0..n).map(|i| word(i, "a")).collect();
@@ -439,7 +648,10 @@ mod tests {
         let inc: Vec<_> = (n / 2..n + n / 2).map(|i| word(i, "b")).collect();
         assert_eq!(clashes(&mine, &inc).len(), n / 2);
         let r = merge(&mine, inc.clone(), Keep::Theirs);
-        assert_eq!((r.words.len(), r.added, r.replaced), (n + n / 2, n / 2, n / 2));
+        assert_eq!(
+            (r.words.len(), r.added, r.replaced),
+            (n + n / 2, n / 2, n / 2)
+        );
         assert_eq!(merge(&r.words, inc, Keep::Theirs).same, n);
     }
 }

@@ -15,7 +15,10 @@ pub struct Switches {
 
 impl Default for Switches {
     fn default() -> Self {
-        Self { clock: true, bar: true }
+        Self {
+            clock: true,
+            bar: true,
+        }
     }
 }
 
@@ -76,7 +79,12 @@ pub struct Model {
 
 impl Model {
     pub fn new(switches: Switches) -> Self {
-        Self { switches, clock: Phase::Off, bar: Phase::Off, quitting: false }
+        Self {
+            switches,
+            clock: Phase::Off,
+            bar: Phase::Off,
+            quitting: false,
+        }
     }
 
     fn phase(&mut self, f: Feature) -> &mut Phase {
@@ -110,7 +118,10 @@ impl Model {
 
     pub fn launch(&mut self) -> Vec<Do> {
         let mut steps = Vec::new();
-        for (f, on) in [(Feature::Clock, self.switches.clock), (Feature::Bar, self.switches.bar)] {
+        for (f, on) in [
+            (Feature::Clock, self.switches.clock),
+            (Feature::Bar, self.switches.bar),
+        ] {
             if on {
                 *self.phase(f) = Phase::On;
                 steps.push(Do::Start(f));
@@ -190,7 +201,11 @@ impl Model {
         }
         match how {
             // The clock was turned on while its thread was already leaving, or a quit was dropped too late.
-            End::Idle | End::Quit if f == Feature::Clock && self.switches.clock && (how == End::Idle || was == Phase::Stopping) => {
+            End::Idle | End::Quit
+                if f == Feature::Clock
+                    && self.switches.clock
+                    && (how == End::Idle || was == Phase::Stopping) =>
+            {
                 self.clock = Phase::On;
                 vec![Do::Start(f)]
             }
@@ -220,21 +235,37 @@ mod tests {
 
     #[test]
     fn only_what_is_on_starts() {
-        let mut m = Model::new(Switches { clock: false, bar: true });
+        let mut m = Model::new(Switches {
+            clock: false,
+            bar: true,
+        });
         assert_eq!(m.launch(), [Do::Start(Bar)]);
         assert!(!m.is_running(Clock));
-        assert_eq!(Model::new(Switches { clock: false, bar: false }).launch(), []);
+        assert_eq!(
+            Model::new(Switches {
+                clock: false,
+                bar: false
+            })
+            .launch(),
+            []
+        );
     }
 
     #[test]
     fn a_switch_stops_and_starts_one_feature() {
         let mut m = both();
-        let off = Switches { clock: true, bar: false };
+        let off = Switches {
+            clock: true,
+            bar: false,
+        };
         assert_eq!(m.toggle(Bar), [Do::Save(off), Do::Stop(Bar)]);
         assert!(m.is_running(Bar), "until it has really ended");
         assert_eq!(m.ended(Bar, End::Quit), []);
         assert!(m.is_running(Clock));
-        assert_eq!(m.toggle(Bar), [Do::Save(Switches::default()), Do::Start(Bar)]);
+        assert_eq!(
+            m.toggle(Bar),
+            [Do::Save(Switches::default()), Do::Start(Bar)]
+        );
     }
 
     #[test]
@@ -266,16 +297,25 @@ mod tests {
     #[test]
     fn the_clocks_thread_outlives_its_switch() {
         let mut m = both();
-        let off = Switches { clock: false, bar: true };
+        let off = Switches {
+            clock: false,
+            bar: true,
+        };
         assert_eq!(m.toggle(Clock), [Do::Save(off), Do::ShowClock(false)]);
         assert!(m.is_running(Clock) && !m.is_on(Clock));
         // Settings is open, so turning it on again needs no new thread.
-        assert_eq!(m.toggle(Clock), [Do::Save(Switches::default()), Do::ShowClock(true)]);
+        assert_eq!(
+            m.toggle(Clock),
+            [Do::Save(Switches::default()), Do::ShowClock(true)]
+        );
         assert!(m.is_on(Clock));
         m.toggle(Clock);
         assert_eq!(m.ended(Clock, End::Idle), []);
         assert!(!m.is_running(Clock));
-        assert_eq!(m.toggle(Clock), [Do::Save(Switches::default()), Do::Start(Clock)]);
+        assert_eq!(
+            m.toggle(Clock),
+            [Do::Save(Switches::default()), Do::Start(Clock)]
+        );
         // Turned off, and on again before the thread was gone.
         m.toggle(Clock);
         m.toggle(Clock);
@@ -288,7 +328,10 @@ mod tests {
         let mut m = both();
         assert_eq!(m.settings(None), [Do::ShowSettings(None)]);
         assert_eq!(m.guide(), [Do::ShowGuide]);
-        let mut m = Model::new(Switches { clock: false, bar: false });
+        let mut m = Model::new(Switches {
+            clock: false,
+            bar: false,
+        });
         m.launch();
         assert_eq!(m.settings(None), [Do::Start(Clock), Do::ShowSettings(None)]);
         assert!(!m.is_on(Clock));
@@ -300,7 +343,10 @@ mod tests {
     #[test]
     fn a_failure_is_reported_and_leaves_the_rest_running() {
         let mut m = both();
-        assert_eq!(m.ended(Clock, End::Failed("why".into())), [Do::Tell("why".into())]);
+        assert_eq!(
+            m.ended(Clock, End::Failed("why".into())),
+            [Do::Tell("why".into())]
+        );
         assert!(m.is_running(Bar) && !m.is_running(Clock));
         assert_eq!(m.ended(Bar, End::Failed(String::new())), []);
     }
@@ -315,7 +361,10 @@ mod tests {
     #[test]
     fn the_calendar_opens_with_and_without_the_clock() {
         assert_eq!(both().calendar(), [Do::ShowCalendar]);
-        let mut m = Model::new(Switches { clock: false, bar: true });
+        let mut m = Model::new(Switches {
+            clock: false,
+            bar: true,
+        });
         m.launch();
         assert_eq!(m.calendar(), [Do::StartCalendar]);
         assert!(!m.is_on(Clock));

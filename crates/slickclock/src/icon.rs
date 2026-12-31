@@ -11,7 +11,9 @@ pub fn pixels(size: usize) -> Vec<u8> {
             let mut sum = [0u32; 3];
             let mut hits = 0;
             for i in 0..STEPS * STEPS {
-                let at = |p: usize, i: usize| (p as f32 + (i as f32 + 0.5) / STEPS as f32) * 32.0 / size as f32;
+                let at = |p: usize, i: usize| {
+                    (p as f32 + (i as f32 + 0.5) / STEPS as f32) * 32.0 / size as f32
+                };
                 if let Some(c) = colour(at(x, i % STEPS), at(y, i / STEPS)) {
                     hits += 1;
                     for (s, c) in sum.iter_mut().zip(c) {

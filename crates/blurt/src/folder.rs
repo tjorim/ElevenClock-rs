@@ -1,7 +1,10 @@
 //! Suggests names from the folder that is being typed. Folders are read on other threads: a network drive that is gone
 //! can take a minute to say so, and typing must not wait for that.
 use crate::complete::{path_start, starts_with_ci};
-use std::{sync::mpsc::{channel, Receiver, TryRecvError}, time::{Duration, Instant}};
+use std::{
+    sync::mpsc::{channel, Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
 
 /// A folder on this PC is nearly always read within this.
 const PATIENCE: Duration = Duration::from_millis(50);
@@ -22,27 +25,53 @@ pub struct Folders {
 impl Folders {
     /// First name that continues what was typed. If the folder is slow this is None, and `tell` is called on another
     /// thread when it is time for `came`. Folders in the list that `read` gives end in a backslash.
-    pub fn complete(&mut self, typed: &str, read: fn(&str) -> Vec<String>, tell: impl FnOnce() + Send + 'static) -> Option<String> {
+    pub fn complete(
+        &mut self,
+        typed: &str,
+        read: fn(&str) -> Vec<String>,
+        tell: impl FnOnce() + Send + 'static,
+    ) -> Option<String> {
         self.waiting = None;
         let start = path_start(typed)?;
         let cut = typed.rfind('\\')? + 1;
         let path = &typed[start..cut];
-        if self.path != path || self.names.as_ref().is_some_and(|n| n.0.elapsed() > KEEP) { self.names = None }
+        if self.path != path || self.names.as_ref().is_some_and(|n| n.0.elapsed() > KEEP) {
+            self.names = None
+        }
         self.path = path.into();
         self.collect();
-        if self.names.is_none() && !self.reading.iter().any(|r| r.0[..1].eq_ignore_ascii_case(&path[..1])) {
+        if self.names.is_none()
+            && !self
+                .reading
+                .iter()
+                .any(|r| r.0[..1].eq_ignore_ascii_case(&path[..1]))
+        {
             let (send, came) = channel();
             let slow = path.to_owned();
-            std::thread::Builder::new().spawn(move || if send.send(read(&slow)).is_ok() { tell() }).ok()?;
+            std::thread::Builder::new()
+                .spawn(move || {
+                    if send.send(read(&slow)).is_ok() {
+                        tell()
+                    }
+                })
+                .ok()?;
             match came.recv_timeout(PATIENCE) {
                 Ok(n) => self.names = Some((Instant::now(), n)),
                 Err(_) => self.reading.push((path.into(), came)),
             }
         }
-        let Some((_, names)) = &self.names else { self.waiting = Some(typed.into()); return None };
+        let Some((_, names)) = &self.names else {
+            self.waiting = Some(typed.into());
+            return None;
+        };
         // Programs first: they are what a command line usually wants.
-        let best = names.iter().filter(|n| starts_with_ci(n, &typed[cut..]))
-            .min_by_key(|n| { let n = n.to_lowercase(); (!n.ends_with(".exe"), n) })?;
+        let best = names
+            .iter()
+            .filter(|n| starts_with_ci(n, &typed[cut..]))
+            .min_by_key(|n| {
+                let n = n.to_lowercase();
+                (!n.ends_with(".exe"), n)
+            })?;
         Some(format!("{}{best}", &typed[..cut]))
     }
     /// A folder has been read. Gives the line that waits, which should be completed again if it is still there: its
@@ -52,10 +81,15 @@ impl Folders {
         self.waiting.take()
     }
     /// The person went on: names that come later are not for this line.
-    pub fn stop_waiting(&mut self) { self.waiting = None }
+    pub fn stop_waiting(&mut self) {
+        self.waiting = None
+    }
     /// Read again next time.
     pub fn forget(&mut self) {
-        *self = Folders { reading: std::mem::take(&mut self.reading), ..Default::default() };
+        *self = Folders {
+            reading: std::mem::take(&mut self.reading),
+            ..Default::default()
+        };
     }
 
     fn collect(&mut self) {
@@ -63,7 +97,9 @@ impl Folders {
         self.reading.retain(|(of, came)| match came.try_recv() {
             Err(TryRecvError::Empty) => true,
             got => {
-                if of == path { *names = Some((Instant::now(), got.unwrap_or_default())) }
+                if of == path {
+                    *names = Some((Instant::now(), got.unwrap_or_default()))
+                }
                 false
             }
         });
@@ -73,21 +109,38 @@ impl Folders {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{atomic::{AtomicUsize, Ordering::SeqCst}, mpsc::Sender, Mutex};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        mpsc::Sender,
+        Mutex,
+    };
 
-    fn names(list: &[&str]) -> Vec<String> { list.iter().map(|s| s.to_string()).collect() }
-    fn after(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+    fn after(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms))
+    }
     /// Completes a line, with a `tell` that can be waited for.
-    fn ask(f: &mut Folders, line: &str, read: fn(&str) -> Vec<String>, tell: &Sender<()>) -> Option<String> {
+    fn ask(
+        f: &mut Folders,
+        line: &str,
+        read: fn(&str) -> Vec<String>,
+        tell: &Sender<()>,
+    ) -> Option<String> {
         let tell = tell.clone();
-        f.complete(line, read, move || { let _ = tell.send(()); })
+        f.complete(line, read, move || {
+            let _ = tell.send(());
+        })
     }
     /// The same for a fast folder, on a computer that may be too busy to read it in time.
     fn ask_fast(f: &mut Folders, line: &str, read: fn(&str) -> Vec<String>) -> Option<String> {
         let (tell, told) = channel();
         loop {
             let got = ask(f, line, read, &tell);
-            if f.came().is_none() { return got }
+            if f.came().is_none() {
+                return got;
+            }
             told.recv().unwrap();
         }
     }
@@ -95,7 +148,13 @@ mod tests {
     #[test]
     fn programs_come_first_and_the_line_is_kept() {
         let read: fn(&str) -> Vec<String> = |at| match at {
-            r"c:\" => names(&["Zoo", "Windows\\", "win.txt", "Winner.EXE", "\u{e9}t\u{e9}.txt"]),
+            r"c:\" => names(&[
+                "Zoo",
+                "Windows\\",
+                "win.txt",
+                "Winner.EXE",
+                "\u{e9}t\u{e9}.txt",
+            ]),
             r"d:\a b\" => names(&["one"]),
             _ => vec![],
         };
@@ -105,8 +164,21 @@ mod tests {
         assert_eq!(s(r"np c:\win.").as_deref(), Some(r"np c:\win.txt"));
         assert_eq!(s(r"c:\windo").as_deref(), Some(r"c:\Windows\"));
         assert_eq!(s("c:\\\u{c9}").as_deref(), Some("c:\\\u{e9}t\u{e9}.txt"));
-        assert_eq!(s(r#"copy c:\win.txt "d:\a b\"#).as_deref(), Some(r#"copy c:\win.txt "d:\a b\one"#));
-        for no in [r"c:\nope", r"c:\none\x", r"c:win", r"c:\", r"\\pc\share\x", "win", ""] { assert_eq!(s(no), None, "{no}") }
+        assert_eq!(
+            s(r#"copy c:\win.txt "d:\a b\"#).as_deref(),
+            Some(r#"copy c:\win.txt "d:\a b\one"#)
+        );
+        for no in [
+            r"c:\nope",
+            r"c:\none\x",
+            r"c:win",
+            r"c:\",
+            r"\\pc\share\x",
+            "win",
+            "",
+        ] {
+            assert_eq!(s(no), None, "{no}")
+        }
     }
 
     #[test]
@@ -114,19 +186,39 @@ mod tests {
         static READS: AtomicUsize = AtomicUsize::new(0);
         let read = |_: &str| names(&[&format!("file{}", READS.fetch_add(1, SeqCst))]);
         let mut f = Folders::default();
-        for line in [r"c:\f", r"c:\fi", r"c:\x", r"c:\fil"] { ask_fast(&mut f, line, read); }
-        assert_eq!(ask_fast(&mut f, r"c:\f", read).as_deref(), Some(r"c:\file0"));
+        for line in [r"c:\f", r"c:\fi", r"c:\x", r"c:\fil"] {
+            ask_fast(&mut f, line, read);
+        }
+        assert_eq!(
+            ask_fast(&mut f, r"c:\f", read).as_deref(),
+            Some(r"c:\file0")
+        );
         f.names.as_mut().unwrap().0 -= KEEP + Duration::from_millis(1);
-        assert_eq!(ask_fast(&mut f, r"c:\f", read).as_deref(), Some(r"c:\file1"));
+        assert_eq!(
+            ask_fast(&mut f, r"c:\f", read).as_deref(),
+            Some(r"c:\file1")
+        );
         f.forget();
-        assert_eq!(ask_fast(&mut f, r"c:\f", read).as_deref(), Some(r"c:\file2"));
-        assert_eq!(ask_fast(&mut f, r"c:\a\f", read).as_deref(), Some(r"c:\a\file3"));
-        assert_eq!(ask_fast(&mut f, r"c:\f", read).as_deref(), Some(r"c:\file4"));
+        assert_eq!(
+            ask_fast(&mut f, r"c:\f", read).as_deref(),
+            Some(r"c:\file2")
+        );
+        assert_eq!(
+            ask_fast(&mut f, r"c:\a\f", read).as_deref(),
+            Some(r"c:\a\file3")
+        );
+        assert_eq!(
+            ask_fast(&mut f, r"c:\f", read).as_deref(),
+            Some(r"c:\file4")
+        );
     }
 
     #[test]
     fn a_slow_folder_answers_later_and_only_the_last_line() {
-        let read = |_: &str| { after(250); names(&["windows"]) };
+        let read = |_: &str| {
+            after(250);
+            names(&["windows"])
+        };
         let (tell, told) = channel();
         let mut f = Folders::default();
         assert_eq!(ask(&mut f, r"c:\w", read, &tell), None);
@@ -138,15 +230,23 @@ mod tests {
         assert_eq!(ask(&mut f, r"c:\wi", read, &tell), None);
         told.recv().unwrap();
         assert_eq!(f.came().as_deref(), Some(r"c:\wi"));
-        assert_eq!(ask(&mut f, r"c:\wi", read, &tell).as_deref(), Some(r"c:\windows"));
+        assert_eq!(
+            ask(&mut f, r"c:\wi", read, &tell).as_deref(),
+            Some(r"c:\windows")
+        );
         assert_eq!(f.came(), None);
         assert!(told.try_recv().is_err());
     }
 
     #[test]
     fn a_late_answer_is_not_for_a_line_that_was_left() {
-        let read = |_: &str| { after(120); names(&["windows"]) };
-        let leave: [fn(&mut Folders); 3] = [Folders::stop_waiting, Folders::forget, |f| { f.complete("np", |_| vec![], || {}); }];
+        let read = |_: &str| {
+            after(120);
+            names(&["windows"])
+        };
+        let leave: [fn(&mut Folders); 3] = [Folders::stop_waiting, Folders::forget, |f| {
+            f.complete("np", |_| vec![], || {});
+        }];
         for leave in leave {
             let (tell, told) = channel();
             let mut f = Folders::default();
@@ -163,7 +263,10 @@ mod tests {
         static STUCK: AtomicUsize = AtomicUsize::new(0);
         static GATE: Mutex<()> = Mutex::new(());
         let read: fn(&str) -> Vec<String> = |at| {
-            if at.starts_with(['z', 'Z']) { STUCK.fetch_add(1, SeqCst); drop(GATE.lock()); }
+            if at.starts_with(['z', 'Z']) {
+                STUCK.fetch_add(1, SeqCst);
+                drop(GATE.lock());
+            }
             names(&[if at == r"z:\last\" { "right" } else { "wrong" }])
         };
         let (tell, told) = channel();
@@ -171,17 +274,25 @@ mod tests {
         let gate = GATE.lock().unwrap();
         for i in 0..50 {
             assert_eq!(ask(&mut f, &format!(r"z:\{i}\r"), read, &tell), None);
-            if i % 10 == 0 { f.forget() }
+            if i % 10 == 0 {
+                f.forget()
+            }
         }
         assert_eq!(ask(&mut f, r"Z:\r", read, &tell), None);
-        assert_eq!(ask_fast(&mut f, r"c:\w", read).as_deref(), Some(r"c:\wrong"));
+        assert_eq!(
+            ask_fast(&mut f, r"c:\w", read).as_deref(),
+            Some(r"c:\wrong")
+        );
         assert_eq!(ask(&mut f, r"z:\last\r", read, &tell), None);
         assert_eq!((STUCK.load(SeqCst), f.reading.len()), (1, 1));
         // The drive is back: the folder that was read is not the one in the line, which now has its turn.
         drop(gate);
         told.recv().unwrap();
         let line = f.came().unwrap();
-        assert_eq!(ask_fast(&mut f, &line, read).as_deref(), Some(r"z:\last\right"));
+        assert_eq!(
+            ask_fast(&mut f, &line, read).as_deref(),
+            Some(r"z:\last\right")
+        );
         assert_eq!(STUCK.load(SeqCst), 2);
     }
 }

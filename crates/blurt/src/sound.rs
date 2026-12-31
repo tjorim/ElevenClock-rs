@@ -7,10 +7,22 @@ pub struct Event {
     pub label: &'static str,
 }
 
-pub const COMMAND_SUCCESS: Event = Event { name: "CommandSuccess", label: "Command success" };
-pub const COMMAND_FAILURE: Event = Event { name: "CommandFailure", label: "Command failure" };
-pub const NOTES_DROP: Event = Event { name: "NotesDrop", label: "Notes drop" };
-pub const HOURLY_CHIME: Event = Event { name: "HourlyChime", label: "Hourly chime" };
+pub const COMMAND_SUCCESS: Event = Event {
+    name: "CommandSuccess",
+    label: "Command success",
+};
+pub const COMMAND_FAILURE: Event = Event {
+    name: "CommandFailure",
+    label: "Command failure",
+};
+pub const NOTES_DROP: Event = Event {
+    name: "NotesDrop",
+    label: "Notes drop",
+};
+pub const HOURLY_CHIME: Event = Event {
+    name: "HourlyChime",
+    label: "Hourly chime",
+};
 
 pub const EVENTS: [Event; 4] = [COMMAND_SUCCESS, COMMAND_FAILURE, NOTES_DROP, HOURLY_CHIME];
 
@@ -31,17 +43,25 @@ pub enum Chosen {
 /// The sound Windows stored in `.Current`, or silent if that is empty.
 pub fn chosen(current: &str) -> Chosen {
     let current = current.trim();
-    if current.is_empty() { Chosen::Silent }
-    else if file(current) { Chosen::File(current.to_owned()) }
-    else { Chosen::Alias(current.to_owned()) }
+    if current.is_empty() {
+        Chosen::Silent
+    } else if file(current) {
+        Chosen::File(current.to_owned())
+    } else {
+        Chosen::Alias(current.to_owned())
+    }
 }
 
 fn file(s: &str) -> bool {
-    s.contains(['\\', '/', ':']) || s.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("wav"))
+    s.contains(['\\', '/', ':'])
+        || s.rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("wav"))
 }
 
 /// Write `.Current` only when it is not there yet, so a sound the person chose is kept.
-pub fn write_current(already_there: bool) -> bool { !already_there }
+pub fn write_current(already_there: bool) -> bool {
+    !already_there
+}
 
 #[cfg(test)]
 mod tests {
@@ -64,10 +84,19 @@ mod tests {
     fn empty_current_is_silent_and_a_path_is_a_file() {
         assert_eq!(chosen(""), Chosen::Silent);
         assert_eq!(chosen("  "), Chosen::Silent);
-        assert_eq!(chosen(r"C:\Windows\Media\Windows Notify.wav"), Chosen::File(r"C:\Windows\Media\Windows Notify.wav".into()));
-        assert_eq!(chosen("%SystemRoot%\\media\\Windows Notify.wav"), Chosen::File("%SystemRoot%\\media\\Windows Notify.wav".into()));
+        assert_eq!(
+            chosen(r"C:\Windows\Media\Windows Notify.wav"),
+            Chosen::File(r"C:\Windows\Media\Windows Notify.wav".into())
+        );
+        assert_eq!(
+            chosen("%SystemRoot%\\media\\Windows Notify.wav"),
+            Chosen::File("%SystemRoot%\\media\\Windows Notify.wav".into())
+        );
         assert_eq!(chosen("chord.wav"), Chosen::File("chord.wav".into()));
-        assert_eq!(chosen("SystemAsterisk"), Chosen::Alias("SystemAsterisk".into()));
+        assert_eq!(
+            chosen("SystemAsterisk"),
+            Chosen::Alias("SystemAsterisk".into())
+        );
     }
 
     #[test]

@@ -21,31 +21,45 @@ impl History {
         let mut h = Self::default();
         for l in text.lines() {
             h.push(l);
-            if l.starts_with(FAILED) { h.fail(l) }
+            if l.starts_with(FAILED) {
+                h.fail(l)
+            }
         }
         h
     }
     pub fn dump(&self) -> String {
         let mark = |l| if self.failed.contains(l) { "\t" } else { "" };
-        self.items.iter().map(|l| format!("{}{l}\r\n", mark(l))).collect()
+        self.items
+            .iter()
+            .map(|l| format!("{}{l}\r\n", mark(l)))
+            .collect()
     }
     pub fn push(&mut self, line: &str) {
         let line = line.trim();
         self.cursor = None;
-        if line.is_empty() { return }
+        if line.is_empty() {
+            return;
+        }
         self.items.retain(|l| l != line);
         self.failed.remove(line);
         self.items.push(line.to_owned());
-        if self.items.len() > MAX { self.failed.remove(&self.items.remove(0)); }
+        if self.items.len() > MAX {
+            self.failed.remove(&self.items.remove(0));
+        }
     }
     /// Remember that this line, if it is here, could not be run. Running it again forgets that.
     pub fn fail(&mut self, line: &str) {
         let line = line.trim();
-        if self.items.iter().any(|l| l == line) { self.failed.insert(line.to_owned()); }
+        if self.items.iter().any(|l| l == line) {
+            self.failed.insert(line.to_owned());
+        }
     }
     /// The line that walking is at, if it failed.
     pub fn failed_here(&self) -> Option<&str> {
-        self.cursor.map(|i| &self.items[i]).filter(|l| self.failed.contains(*l)).map(String::as_str)
+        self.cursor
+            .map(|i| &self.items[i])
+            .filter(|l| self.failed.contains(*l))
+            .map(String::as_str)
     }
     fn fits(&self, i: usize) -> bool {
         let s = &self.items[i];
@@ -55,7 +69,9 @@ impl History {
     pub fn older(&mut self, typed: &str) -> Option<&str> {
         if self.cursor.is_none() {
             self.filter = typed.to_owned();
-            if !(0..self.items.len()).any(|i| self.fits(i)) { self.filter.clear() }
+            if !(0..self.items.len()).any(|i| self.fits(i)) {
+                self.filter.clear()
+            }
         }
         let end = self.cursor.unwrap_or(self.items.len());
         let i = (0..end).rev().find(|i| self.fits(*i)).or(self.cursor)?;
@@ -68,19 +84,27 @@ impl History {
         self.cursor = (from..self.items.len()).find(|i| self.fits(*i));
         Some(self.cursor.map_or(&self.filter, |i| &self.items[i]))
     }
-    pub fn rewind(&mut self) { self.cursor = None }
+    pub fn rewind(&mut self) {
+        self.cursor = None
+    }
     pub fn remove(&mut self, line: &str) {
         self.items.retain(|l| l != line.trim());
         self.failed.remove(line.trim());
         self.cursor = None;
     }
-    pub fn clear(&mut self) { *self = Self::default() }
+    pub fn clear(&mut self) {
+        *self = Self::default()
+    }
     pub fn newest_first(&self) -> impl Iterator<Item = &str> {
         self.items.iter().rev().map(String::as_str)
     }
     /// Entries that did not fail the last time they ran, newest first.
     pub fn succeeded_newest_first(&self) -> impl Iterator<Item = &str> {
-        self.items.iter().rev().filter(|l| !self.failed.contains(*l)).map(String::as_str)
+        self.items
+            .iter()
+            .rev()
+            .filter(|l| !self.failed.contains(*l))
+            .map(String::as_str)
     }
 }
 

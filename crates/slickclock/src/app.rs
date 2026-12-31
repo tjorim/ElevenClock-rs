@@ -35,7 +35,9 @@ use windows_sys::Win32::{
         LibraryLoader::GetModuleHandleW,
         Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation},
         SystemInformation::GetLocalTime,
-        SystemServices::{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION},
+        SystemServices::{
+            HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+        },
         Threading::{CreateMutexW, GetCurrentProcessId},
     },
     UI::{Shell::*, WindowsAndMessaging::*},
@@ -132,7 +134,11 @@ fn hand_over(line: &str) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let class = wide(HOST_CLASS);
     let text = wide(line);
-    let data = COPYDATASTRUCT { dwData: LINE, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
+    let data = COPYDATASTRUCT {
+        dwData: LINE,
+        cbData: (text.len() * 2) as u32,
+        lpData: text.as_ptr() as *mut _,
+    };
     while Instant::now() < deadline {
         // SAFETY: the strings and `data` outlive these calls, which do not return before the message is read.
         let taken = unsafe {
@@ -140,7 +146,15 @@ fn hand_over(line: &str) -> Result<(), String> {
             let mut answer = 0;
             !host.is_null() && {
                 AllowSetForegroundWindow(ASFW_ANY);
-                SendMessageTimeoutW(host, WM_COPYDATA, 0, &raw const data as LPARAM, SMTO_ABORTIFHUNG, 3000, &mut answer) != 0
+                SendMessageTimeoutW(
+                    host,
+                    WM_COPYDATA,
+                    0,
+                    &raw const data as LPARAM,
+                    SMTO_ABORTIFHUNG,
+                    3000,
+                    &mut answer,
+                ) != 0
                     && answer == 1
             }
         };
@@ -160,7 +174,17 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
     // The bar says why its files cannot be read; the clock does not need them.
     let (switches, welcomed, chime, ahead) = bar::store().settings().map_or_else(
         |_| (Switches::default(), true, false, 0),
-        |s| (Switches { clock: s.clock, bar: s.command_bar }, s.welcomed, s.chime, s.chime_ahead.min(59)),
+        |s| {
+            (
+                Switches {
+                    clock: s.clock,
+                    bar: s.command_bar,
+                },
+                s.welcomed,
+                s.chime,
+                s.chime_ahead.min(59),
+            )
+        },
     );
     settings::set_chime(chime, ahead);
     settings::set_fresh(!welcomed);
@@ -173,7 +197,15 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
         let pixels = icon::pixels(SIZE);
         // The opacity in the pixels decides what shows; the mask is only read by older code.
         let mask = [0u8; SIZE * SIZE / 8];
-        ICON.set(CreateIcon(module, size, size, 1, 32, mask.as_ptr(), pixels.as_ptr()));
+        ICON.set(CreateIcon(
+            module,
+            size,
+            size,
+            1,
+            32,
+            mask.as_ptr(),
+            pixels.as_ptr(),
+        ));
         TASKBAR.set(RegisterWindowMessageW(taskbar.as_ptr()));
         let mut c: WNDCLASSW = std::mem::zeroed();
         c.lpfnWndProc = Some(host_proc);
@@ -182,9 +214,25 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
         c.lpszClassName = class.as_ptr();
         RegisterClassW(&c);
         // Never shown. It is a normal window because Windows does not tell message-only ones that the taskbar restarted.
-        let host = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), module, null());
+        let host = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            module,
+            null(),
+        );
         if host.is_null() {
-            return Err(format!("SlickClock could not start.\n{}", io::Error::last_os_error()));
+            return Err(format!(
+                "SlickClock could not start.\n{}",
+                io::Error::last_os_error()
+            ));
         }
         HOST.set(host);
         time_chime(chime, ahead);
@@ -213,7 +261,9 @@ fn act(steps: Vec<Do>) {
         match step {
             Do::Save(s) => {
                 if let Err(e) = save(s) {
-                    show(&format!("SlickClock could not save this choice, so it will not be remembered.\n{e}"));
+                    show(&format!(
+                        "SlickClock could not save this choice, so it will not be remembered.\n{e}"
+                    ));
                 }
             }
             Do::Start(f) => start(f, false),
@@ -240,9 +290,17 @@ fn act(steps: Vec<Do>) {
 /// Bring the switches in the settings window up to date. A bar that was asked to close counts as closed,
 /// until it is `settled` that it is staying open.
 fn publish(settled: bool) {
-    let (clock, bar, stopping) =
-        MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar), m.is_stopping(Feature::Bar)));
-    settings::show(Shown { clock, bar: bar && (settled || !stopping) });
+    let (clock, bar, stopping) = MODEL.with_borrow(|m| {
+        (
+            m.is_on(Feature::Clock),
+            m.is_on(Feature::Bar),
+            m.is_stopping(Feature::Bar),
+        )
+    });
+    settings::show(Shown {
+        clock,
+        bar: bar && (settled || !stopping),
+    });
     // SAFETY: a timer on our own window, and an empty message that makes the settings window look again.
     unsafe {
         if stopping && !settled {
@@ -275,11 +333,22 @@ fn start(f: Feature, calendar: bool) {
             Feature::Clock => run_clock(host, clock_on, calendar),
             Feature::Bar => run_bar(host, icon),
         });
-        let end = end.unwrap_or_else(|_| End::Failed(format!("The {} stopped because of an error in the program.", name(f))));
+        let end = end.unwrap_or_else(|_| {
+            End::Failed(format!(
+                "The {} stopped because of an error in the program.",
+                name(f)
+            ))
+        });
         tell(host, News::Ended(f, end));
     });
     if let Err(e) = spawned {
-        tell(host, News::Ended(f, End::Failed(format!("The {} could not start.\n{e}", name(f)))));
+        tell(
+            host,
+            News::Ended(
+                f,
+                End::Failed(format!("The {} could not start.\n{e}", name(f))),
+            ),
+        );
     }
 }
 
@@ -291,10 +360,22 @@ fn run_clock(host: usize, on: bool, calendar: bool) -> End {
     };
     // Start quietly: opening the settings every time would be in the way.
     let launch = LaunchMode::Startup;
-    let options = RunOptions { tray_icon: false, clock: on, calendar, container: Some(Box::new(Pages { ask: move |ask| tell(host, News::Asked(ask)) })) };
+    let options = RunOptions {
+        tray_icon: false,
+        clock: on,
+        calendar,
+        container: Some(Box::new(Pages {
+            ask: move |ask| tell(host, News::Asked(ask)),
+        })),
+    };
     let exit = match LocalPreferencesStore::new() {
         Ok(store) => clock::run_with(PreferenceSession::open(store), launch, &guard, options),
-        Err(_) => clock::run_with(PreferenceSession::open(UnavailableStore), launch, &guard, options),
+        Err(_) => clock::run_with(
+            PreferenceSession::open(UnavailableStore),
+            launch,
+            &guard,
+            options,
+        ),
     };
     match exit {
         Ok(ExitAction::Stop) => End::Quit,
@@ -305,7 +386,11 @@ fn run_clock(host: usize, on: bool, calendar: bool) -> End {
 }
 
 fn run_bar(host: usize, icon: usize) -> End {
-    let within = Within { icon: icon as HICON, looks: Box::new(looks), open: Box::new(move |what| tell(host, News::Wanted(what))) };
+    let within = Within {
+        icon: icon as HICON,
+        looks: Box::new(looks),
+        open: Box::new(move |what| tell(host, News::Wanted(what))),
+    };
     match bar::run(within) {
         bar::End::Quit => End::Quit,
         bar::End::Taken => End::Failed(taken(Feature::Bar)),
@@ -354,7 +439,10 @@ fn taken(f: Feature) -> String {
     match f {
         // Settings needs the clock's part of the program too.
         Feature::Clock => format!("{program} is already running. Close it, then try again."),
-        Feature::Bar => format!("{program} is already running. Close it, then turn on the {} in SlickClock.", name(f)),
+        Feature::Bar => format!(
+            "{program} is already running. Close it, then turn on the {} in SlickClock.",
+            name(f)
+        ),
     }
 }
 
@@ -408,7 +496,10 @@ fn deliver() {
     for item in LATER.take() {
         let f = match &item {
             Later::Stop(f) => *f,
-            Later::ShowClock(_) | Later::ShowSettings(_) | Later::ShowGuide | Later::ShowCalendar => Feature::Clock,
+            Later::ShowClock(_)
+            | Later::ShowSettings(_)
+            | Later::ShowGuide
+            | Later::ShowCalendar => Feature::Clock,
             Later::Line(_) => Feature::Bar,
         };
         if !is_running(f) {
@@ -429,7 +520,9 @@ fn deliver() {
             },
             // SAFETY: as above.
             Later::ShowSettings(at) => unsafe {
-                let (page, field) = at.map_or((0, 0), |at| (usize::from(at.page) + 1, isize::from(at.field as i16) + 1));
+                let (page, field) = at.map_or((0, 0), |at| {
+                    (usize::from(at.page) + 1, isize::from(at.field as i16) + 1)
+                });
                 PostMessageW(window, instance::WM_SHOW_SETTINGS, page, field);
             },
             // SAFETY: as above.
@@ -501,13 +594,16 @@ fn asked(ask: Ask) {
         Ask::Line(line) => open(line),
         Ask::Chime { on, ahead } => {
             time_chime(on, ahead);
-            if let Err(e) = bar::store().change_settings(|s| (s.chime, s.chime_ahead) = (on, ahead)) {
+            if let Err(e) = bar::store().change_settings(|s| (s.chime, s.chime_ahead) = (on, ahead))
+            {
                 show(&format!("SlickClock could not save the chime.\n{e}"));
             }
         }
         Ask::Welcomed => {
             if let Err(e) = bar::store().change_settings(|s| s.welcomed = true) {
-                show(&format!("SlickClock could not save that you have seen the guide, so it will open again.\n{e}"));
+                show(&format!(
+                    "SlickClock could not save that you have seen the guide, so it will open again.\n{e}"
+                ));
             }
         }
         // SAFETY: a timer on our own window, which starts again with every close.
@@ -596,7 +692,8 @@ fn menu(at: POINT) {
     const NOTES: usize = 5;
     const SETTINGS: usize = 6;
     const QUIT: usize = 7;
-    let (clock_on, bar_on) = MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar)));
+    let (clock_on, bar_on) =
+        MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar)));
     let notes_on = bar_on && bar::options().is_ok_and(|o| o.notes);
     let tick = |on| if on { MF_CHECKED } else { 0 };
     let need = |on| if on { 0 } else { MF_GRAYED };
@@ -624,7 +721,15 @@ fn menu(at: POINT) {
         // Both needed so that the menu closes when someone clicks elsewhere.
         SetForegroundWindow(HOST.get());
         // Above the pointer, and for the left button only: a double right-click would otherwise land on Quit.
-        let pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.x, at.y, 0, HOST.get(), null());
+        let pick = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN,
+            at.x,
+            at.y,
+            0,
+            HOST.get(),
+            null(),
+        );
         PostMessageW(HOST.get(), WM_NULL, 0, 0);
         DestroyMenu(menu);
         pick as usize
@@ -663,12 +768,21 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)
             };
-            let units: Vec<u16> = line.as_chunks().0.iter().map(|b| u16::from_ne_bytes(*b)).take_while(|u| *u != 0).collect();
+            let units: Vec<u16> = line
+                .as_chunks()
+                .0
+                .iter()
+                .map(|b| u16::from_ne_bytes(*b))
+                .take_while(|u| *u != 0)
+                .collect();
             tell(h as usize, News::Launched(String::from_utf16_lossy(&units)));
             return 1;
         }
         TRAY => {
-            let at = POINT { x: (w & 0xFFFF) as i16 as i32, y: (w >> 16 & 0xFFFF) as i16 as i32 };
+            let at = POINT {
+                x: (w & 0xFFFF) as i16 as i32,
+                y: (w >> 16 & 0xFFFF) as i16 as i32,
+            };
             match l as u32 & 0xFFFF {
                 WM_CONTEXTMENU => menu(at),
                 NIN_SELECT | NIN_KEYSELECT => open(String::new()),
@@ -711,11 +825,19 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
 
 /// Give memory that is free, but that the heap still holds, back to Windows. Settings leaves a lot of it.
 fn release_free_memory() {
-    let how = HEAP_OPTIMIZE_RESOURCES_INFORMATION { Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, Flags: 0 };
+    let how = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+        Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        Flags: 0,
+    };
     // SAFETY: a live structure of the length given, which is only read, and the process heap, which always exists.
     // A refusal leaves the heap as it is.
     unsafe {
-        HeapSetInformation(GetProcessHeap(), HeapOptimizeResources, (&raw const how).cast(), size_of_val(&how));
+        HeapSetInformation(
+            GetProcessHeap(),
+            HeapOptimizeResources,
+            (&raw const how).cast(),
+            size_of_val(&how),
+        );
     }
 }
 
@@ -742,7 +864,9 @@ fn chime() {
         t
     };
     // Counted from a fixed moment, so it does not go back when the clocks do.
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 60);
     if CHIMING.with_borrow_mut(|c| c.1.due(now, u32::from(local.wMinute), c.0)) {
         bar::hourly_chime();
         // The bar shows it too, so a muted computer still has the hour.
@@ -764,7 +888,12 @@ fn show(message: &str) {
     let (text, title) = (wide(message), wide("SlickClock"));
     // SAFETY: both strings end in a zero and outlive this call, which waits for the person.
     unsafe {
-        MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        MessageBoxW(
+            null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND,
+        );
     }
 }
 
@@ -776,5 +905,12 @@ fn settings_window() -> HWND {
 fn confirm(question: &str) -> bool {
     let (text, title) = (wide(question), wide("SlickClock"));
     // SAFETY: both strings end in a zero and outlive this call, which waits for the person.
-    unsafe { MessageBoxW(settings_window(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
+    unsafe {
+        MessageBoxW(
+            settings_window(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND,
+        ) == IDYES
+    }
 }
