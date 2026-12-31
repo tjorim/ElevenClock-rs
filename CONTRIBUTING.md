@@ -8,6 +8,3 @@ commands, CI, and architecture contracts. The [developer
 documentation](docs/developers.md) links the design pages, the
 [decisions](docs/decisions.md), the [release guide](docs/releasing.md) and the [code of
 conduct](CODE_OF_CONDUCT.md).
-
-The original Python app is no longer in this tree. See the
-[migration guide](docs/migration.md#legacy-reference) for its Git history.

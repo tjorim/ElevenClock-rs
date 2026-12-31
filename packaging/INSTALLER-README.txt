@@ -34,8 +34,8 @@ elevated prerequisite installer is run.
 
 LICENSE.txt contains Apache License 2.0 for the Rust implementation and the
 application artwork. ElevenClock-rs is inspired by the original ElevenClock by
-Marti Climent; its GPLv3 Python app is not part of this package and remains in
-the project's Git history.
+Marti Climent. The original GPLv3 Python app is available separately at
+https://github.com/marticliment/ElevenClock.
 THIRD-PARTY-NOTICES.txt and RUST-COPYRIGHT.html retain dependency/toolchain
 notices. The source is the tagged commit at
 https://github.com/tjorim/ElevenClock-rs. SHA256 checksums are published

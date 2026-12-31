@@ -2,8 +2,7 @@
 
 ElevenClock-rs (the Rust implementation, its tooling and the original artwork in
 [`assets/`](../assets)) is licensed under the [Apache License 2.0](../LICENSE). The
-inherited Python application and its imagery stay under GPLv3 in Git history; they are
-not part of this tree or its packages.
+original Python application and its imagery remain under GPLv3 in the upstream project.
 
 ## Decision
 
@@ -14,9 +13,8 @@ material, and no upstream permission is claimed.
 
 - Root `LICENSE` is Apache 2.0; all crates inherit `license = "Apache-2.0"` from the
   workspace. Installer and ZIP copy it into `LICENSE.txt`.
-- The previous GPLv3 text, the Python sources, upstream imagery and the original
-  credits to Martí Climent and Xavier Delugo are kept in Git history (see the
-  [migration guide](migration.md#legacy-reference)).
+- The [upstream repository](migration.md#legacy-reference) holds the GPLv3 text,
+  Python sources, imagery and credits to Martí Climent and Xavier Delugo.
 - Dependency licenses and original notices are unchanged and inventoried separately
   ([dependency policy](dependencies.md)).
 - Apache 2.0 for this code grants no rights to the ElevenClock name; see the
@@ -32,8 +30,7 @@ documentation, website and artwork. Existing contributions are covered only
 where their rights permit; the confirmation does not establish third-party
 ownership or relicense inherited material.
 
-The original Python application, inherited imagery and historical notices remain
-under their existing GPLv3 terms in Git history. Dependencies, toolchain components
+Dependencies, toolchain components
 and their original notices retain their own licenses. The provenance review and
 name/trademark limitations below remain applicable. Release packaging continues
 to retain the separate dependency/toolchain notices in every package; the source is
