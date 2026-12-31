@@ -9,7 +9,7 @@ use clock_windows::bindings::{
 };
 use clock_windows::{
     render::{ClockSurface, Fit, PaintOutcome, PaintRequest, PixelSize, Renderer, WorstCase},
-    theme::Palette,
+    theme::{Palette, Rgb},
 };
 use time::{Date, Month, OffsetDateTime, Time};
 use windows_core::w;
@@ -139,6 +139,34 @@ fn the_quick_fit_check_agrees_with_laying_out_every_date() {
             assert_eq!(Some(size(&worst_case)), all, "{format} in {family}");
         }
     }
+}
+#[test]
+fn a_plain_window_is_drawn_again_only_when_it_would_look_different() {
+    let renderer = Renderer::new().unwrap();
+    let (width, height) = region(96);
+    let host = Host::new(width, height);
+    let mut surface = renderer.create_surface(host.0);
+    let line = Some(Rgb::new(80, 80, 80));
+    let fill = |surface: &mut ClockSurface, palette, edge, expected| {
+        let outcome = surface.fill(&renderer, palette, edge).unwrap();
+        assert_eq!(outcome, expected, "{palette:?} {edge:?}");
+    };
+    fill(&mut surface, Palette::DARK, None, PaintOutcome::Painted);
+    fill(&mut surface, Palette::DARK, None, PaintOutcome::Unchanged);
+    fill(&mut surface, Palette::DARK, line, PaintOutcome::Painted);
+    fill(&mut surface, Palette::LIGHT, line, PaintOutcome::Painted);
+    fill(&mut surface, Palette::LIGHT, line, PaintOutcome::Unchanged);
+    surface.mark_dirty();
+    fill(&mut surface, Palette::LIGHT, line, PaintOutcome::Painted);
+    surface.invalidate_device();
+    fill(&mut surface, Palette::LIGHT, line, PaintOutcome::Painted);
+    let case = case("%H:%M");
+    let text = request(&case, 96, 9);
+    assert_eq!(
+        surface.paint(&renderer, &text).unwrap(),
+        PaintOutcome::Painted
+    );
+    fill(&mut surface, Palette::LIGHT, line, PaintOutcome::Painted);
 }
 #[test]
 fn identical_inputs_do_not_repaint_and_a_new_theme_does() {
