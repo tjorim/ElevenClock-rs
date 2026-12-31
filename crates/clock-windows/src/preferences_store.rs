@@ -891,29 +891,13 @@ impl LocalPreferencesStore {
 /// 200 ms, then reports the failure.
 #[cfg(windows)]
 pub fn replace(source: &Path, target: &Path) -> io::Result<()> {
-    use crate::bindings::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
-    use std::os::windows::ffi::OsStrExt;
-    use windows_core::PCWSTR;
     const RETRIES: u32 = 10;
     const PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
     // HRESULTs of ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
     const IN_USE: [u32; 3] = [0x8007_0005, 0x8007_0020, 0x8007_0021];
-    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut retries = 0;
     loop {
-        // SAFETY: owned NUL-terminated buffers live for the synchronous API call.
-        // Same directory/volume. MoveFileExW supports both first create and replacement;
-        // locked/denied destinations fail without truncating the previous file.
-        let moved = unsafe {
-            MoveFileExW(
-                PCWSTR(source.as_ptr()),
-                PCWSTR(target.as_ptr()),
-                (MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) as u32,
-            )
-        }
-        .ok();
-        match moved {
+        match move_over(source, target) {
             Err(error) if retries < RETRIES && IN_USE.contains(&(error.code().0 as u32)) => {
                 retries += 1;
                 std::thread::sleep(PAUSE);
@@ -922,10 +906,36 @@ pub fn replace(source: &Path, target: &Path) -> io::Result<()> {
         }
     }
 }
+/// [`replace`] that reports a file in use at once.
+#[cfg(windows)]
+pub fn replace_now(source: &Path, target: &Path) -> io::Result<()> {
+    move_over(source, target).map_err(io::Error::other)
+}
+#[cfg(windows)]
+fn move_over(source: &Path, target: &Path) -> windows_core::Result<()> {
+    use crate::bindings::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    use std::os::windows::ffi::OsStrExt;
+    use windows_core::PCWSTR;
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: owned NUL-terminated buffers live for the synchronous API call.
+    // Same directory/volume. MoveFileExW supports both first create and replacement;
+    // locked/denied destinations fail without truncating the previous file.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(source.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            (MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) as u32,
+        )
+    }
+    .ok()
+}
 #[cfg(not(windows))]
 pub fn replace(source: &Path, target: &Path) -> io::Result<()> {
     fs::rename(source, target)
 }
+#[cfg(not(windows))]
+pub use replace as replace_now;
 
 #[cfg(test)]
 mod tests {
