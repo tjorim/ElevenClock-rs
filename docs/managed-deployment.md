@@ -169,10 +169,11 @@ Any other argument is passed on to the app unchanged.
   app (`elevenclock-rs.exe.staged-<sha-256>`) and leaves the running app alone. Nobody is
   interrupted.
 - **Staged updates are applied at the next start.** When the launcher runs with the app
-  not running, it updates from the share as usual. If the share is out of reach, it swaps
-  in the staged copy instead (after checking it against the hash in its name), so a
-  sign-in without network still gets the update. A newer central copy replaces the staged
-  one; a share rolled back to what is installed discards it.
+  not running, it updates from the share as usual. If `SHA256SUMS.txt` lists the staged
+  copy, or the share is out of reach, it swaps in the staged copy instead (after checking
+  it against the hash in its name). A sign-in on a slow link then does not wait for the
+  same file again, and one without network still gets the update. A newer central copy
+  replaces the staged one; a share rolled back to what is installed discards it.
 - **Who still gets updates late.** The launcher has to run once while the share is
   reachable, either with the app not running or from a shortcut start while the app is
   running. A user who signs in off-network and never starts the app from the shortcut
