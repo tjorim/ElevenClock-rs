@@ -64,6 +64,32 @@ A discovery result counts only for the shell generation it was asked for, and an
 restart destroys the old clocks. What a dying shell does to calls that are under way is in
 [discovery](discovery.md#measured-on-windows).
 
+## Physical Windows recovery check
+
+Use a release build on Windows 11 with a dock and two displays at different scales.
+Choose **All displays** and the ElevenClock calendar click action. Start with one
+visible overlay on each taskbar. Open the calendar from each clock and check it appears
+on the clicked display. Repeat the check after each of these transitions:
+
+- Restart **Windows Explorer** from Task Manager. Watch the Windows clock while Explorer
+  and the overlays restart, then check both taskbars.
+- Put the computer to sleep with the calendar open. Wake it and sign back in. Check that
+  the calendar closes and the overlay shows the current local time.
+- Undock, wait for the remaining taskbar to settle, and reconnect the dock. Check that
+  both displays get their own overlay again.
+- Change the scaling on one display while the clock runs. Check each taskbar for a
+  correctly sized overlay and a calendar anchored to that display.
+
+Record the Windows build, dock type, resolution and scaling on each display, and time
+from each transition to a usable clock. Record crashes, stale or duplicate overlays and
+any display whose native clock did not become available. Repeat with SlickClock as the
+running host and press its configured hotkey after each transition to check the bar.
+
+The [hosted lifecycle workflow](../../.github/workflows/runtime-lifecycle.yml) uses the
+real taskbar for Explorer restart and display scaling. It exercises suspend and resume
+through notifications to the application window. Use the physical check for actual
+sleep, docking and mixed-DPI evidence.
+
 ## Known limitations
 
 - A failed overlay creation is reported, but the reducer keeps its view of that overlay
