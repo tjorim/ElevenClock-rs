@@ -60,12 +60,20 @@ pub enum Do {
     Exit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Phase {
     Off,
     On,
     /// Asked to close. It may refuse, for example over notes that cannot be saved.
     Stopping,
+    Failed(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ComponentStatus<'a> {
+    Disabled,
+    Enabled,
+    Failed(&'a str),
 }
 
 #[derive(Debug)]
@@ -94,16 +102,16 @@ impl Model {
         }
     }
 
-    fn now(&self, f: Feature) -> Phase {
+    fn now(&self, f: Feature) -> &Phase {
         match f {
-            Feature::Clock => self.clock,
-            Feature::Bar => self.bar,
+            Feature::Clock => &self.clock,
+            Feature::Bar => &self.bar,
         }
     }
 
     /// Whether its thread is there.
     pub fn is_running(&self, f: Feature) -> bool {
-        self.now(f) != Phase::Off
+        matches!(self.now(f), Phase::On | Phase::Stopping)
     }
 
     /// Whether people can use it.
@@ -113,7 +121,15 @@ impl Model {
 
     /// Whether it has been asked to stop and is still there.
     pub fn is_stopping(&self, f: Feature) -> bool {
-        self.now(f) == Phase::Stopping
+        matches!(self.now(f), Phase::Stopping)
+    }
+
+    pub fn status(&self, f: Feature) -> ComponentStatus<'_> {
+        match self.now(f) {
+            Phase::Failed(why) => ComponentStatus::Failed(why),
+            _ if self.is_on(f) => ComponentStatus::Enabled,
+            _ => ComponentStatus::Disabled,
+        }
     }
 
     pub fn launch(&mut self) -> Vec<Do> {
@@ -215,8 +231,22 @@ impl Model {
             }
             // Its own Exit or `quit`, which people expect to close the whole program.
             End::Quit if was == Phase::On => self.quit(),
-            // The switch stays as saved, so the next launch tries again.
-            End::Failed(why) if !why.is_empty() => vec![Do::Tell(why)],
+            // Remember a failure of an enabled component for the tray. The
+            // saved switch stays on so a future launch can try again.
+            End::Failed(why) => {
+                let enabled = match f {
+                    Feature::Clock => self.switches.clock,
+                    Feature::Bar => self.switches.bar,
+                };
+                if enabled {
+                    *self.phase(f) = Phase::Failed(why.clone());
+                }
+                if why.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Do::Tell(why)]
+                }
+            }
             _ => Vec::new(),
         }
     }
@@ -348,8 +378,26 @@ mod tests {
             m.ended(Clock, End::Failed("why".into())),
             [Do::Tell("why".into())]
         );
+        assert_eq!(m.status(Clock), ComponentStatus::Failed("why"));
+        assert_eq!(m.status(Bar), ComponentStatus::Enabled);
         assert!(m.is_running(Bar) && !m.is_running(Clock));
+        assert_eq!(
+            m.toggle(Clock),
+            [Do::Save(Switches::default()), Do::Start(Clock)]
+        );
+        assert_eq!(m.status(Clock), ComponentStatus::Enabled);
         assert_eq!(m.ended(Bar, End::Failed(String::new())), []);
+        assert_eq!(m.status(Bar), ComponentStatus::Failed(""));
+        assert_eq!(m.status(Clock), ComponentStatus::Enabled);
+        assert_eq!(
+            m.toggle(Bar),
+            [Do::Save(Switches::default()), Do::Start(Bar)]
+        );
+        assert_eq!(m.status(Bar), ComponentStatus::Enabled);
+        m.toggle(Bar);
+        m.ended(Bar, End::Quit);
+        assert_eq!(m.status(Bar), ComponentStatus::Disabled);
+        assert_eq!(m.status(Clock), ComponentStatus::Enabled);
     }
 
     #[test]

@@ -134,6 +134,8 @@ Earlier downloads are available from the [SlickClock releases](https://github.co
 
 ### SlickClock unreleased
 
+- The tray shows each component's status, lets you retry a failed component and links to
+  SlickClock downloads.
 - Made SlickClock public and backed up the original Blurt repository before retiring it.
 - Adopted Apache-2.0 for SlickClock and Blurt, matching ElevenClock-rs.
 - SlickClock now builds alongside ElevenClock-rs and Blurt in one workspace.
