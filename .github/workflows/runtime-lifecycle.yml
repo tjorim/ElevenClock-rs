@@ -162,7 +162,7 @@ jobs:
       - name: Prepare the hosted desktop
         shell: pwsh
         run: ./scripts/test-rust-taskbar.ps1 -PrepareHostedDesktop -ProbeTarget '${{ matrix.target }}' -Executable 'target/${{ matrix.target }}/debug/examples/taskbar_probe.exe'
-      - name: Tooltip, second time zone, click-to-calendar time, high contrast, Explorer restart and auto-hide
+      - name: Calendar, taskbar and recovery on the release build
         shell: pwsh
         run: ./scripts/test-rust-calendar-app.ps1 -Executable 'target/${{ matrix.target }}/release/elevenclock-rs.exe'
       # Last, as it changes the display mode and scale.

@@ -298,6 +298,11 @@ try {
             $entry.explorerBackMs = $explorerBackMs; $entry.overlaysRecoveredMs = $watch.recoveredMs; $entry.overlayCounts = $watch.overlayCounts
         }
         $restarts += $entry
+        if ($ObserveOverlays -and $results.steps.overlaysVisibleAtStart -gt 0 -and
+            $entry.overlaysAfterRecovery -gt $results.steps.overlaysVisibleAtStart) {
+            $results.steps.explorerRestarts = $restarts
+            throw "Explorer restart $i left extra visible overlays after recovery"
+        }
         if ($ObserveOverlays -and $RecoveryBoundSeconds -gt 0 -and ($null -eq $watch.recoveredMs -or $watch.recoveredMs -gt $RecoveryBoundSeconds * 1000)) {
             $results.steps.explorerRestarts = $restarts
             throw "Overlays did not recover within $RecoveryBoundSeconds s of Explorer restart $i"

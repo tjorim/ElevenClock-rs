@@ -13,8 +13,8 @@ param(
     # checks the time of another zone on the clock and in the tooltip.
     # AutoHide goes first: after the timing and high contrast, the taskbar of these
     # desktops stayed on the screen although Windows reported auto-hide as on.
-    [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock', 'Tooltip', 'SecondZone')]
-    [string[]]$Part = @('AutoHide', 'Tooltip', 'SecondZone', 'Timing', 'HighContrast', 'Explorer'),
+    [ValidateSet('Timing', 'HighContrast', 'Explorer', 'AutoHide', 'Clock', 'Tooltip', 'SecondZone', 'PowerNotifications')]
+    [string[]]$Part = @('AutoHide', 'Tooltip', 'SecondZone', 'Timing', 'HighContrast', 'PowerNotifications', 'Explorer'),
     [int]$Percent = 100,
     [string]$OutputDirectory = 'native-evidence/calendar-app',
     # Starts of the app for the timing, and openings of each after the first.
@@ -594,6 +594,38 @@ function Test-AutoHide {
         [CalendarApp]::TaskbarState($original)
         [CalendarApp]::Move([int]($screen.Width / 2), [int]($screen.Height / 3))
         Assert-Check 'the auto-hide setting is restored' (([CalendarApp]::TaskbarState() -band 1) -eq ($original -band 1)) "$([CalendarApp]::TaskbarState())"
+    }
+}
+
+function Test-PowerNotifications {
+    $app = Start-App
+    Click-Other
+    Open-FromClock $app | Out-Null
+    $hostWindow = [SettingsUi]::FindWindowW('ElevenClock-rs.Runtime.Host', $null)
+    $owner = [uint32]0
+    [void][SettingsUi]::GetWindowThreadProcessId($hostWindow, [ref]$owner)
+    if ($owner -ne $app.Id) { throw 'Could not find the clock runtime host for power notifications' }
+
+    # Send the same messages the real window procedure receives. The runner
+    # stays awake so this covers the notification path and rediscovery.
+    $suspended = [Diagnostics.Stopwatch]::StartNew()
+    if (![SettingsUi]::PostMessageW($hostWindow, 0x0218, [IntPtr]0x0004, [IntPtr]::Zero)) {
+        throw 'Could not send the suspend notification'
+    }
+    Wait-Ui { (Get-Calendar $app) -eq [IntPtr]::Zero } 'the suspend notification to close the calendar' 5
+    $closedMs = $suspended.ElapsedMilliseconds
+    # Also exercise a resume delivered with a stale calendar still open.
+    Open-FromClock $app | Out-Null
+    if (![SettingsUi]::PostMessageW($hostWindow, 0x0218, [IntPtr]0x0012, [IntPtr]::Zero)) {
+        throw 'Could not send the resume notification'
+    }
+    Wait-Ui { (Get-Calendar $app) -eq [IntPtr]::Zero } 'the resume notification to close a stale calendar' 5
+    Wait-Ui { (Get-Clock $app) -ne [IntPtr]::Zero } 'the clock after the resume notification' 20
+    $calendar = Open-FromClock $app
+    Assert-Placed $calendar (Get-Clock $app) 'after resume notification' ([CalendarApp]::WorkArea())
+    Close-ByClock $app 'after resume notification'
+    $context.results.powerNotifications = [ordered]@{
+        suspendToCloseMs = $closedMs; calendarReopened = $true; simulated = $true
     }
 }
 
