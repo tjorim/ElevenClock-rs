@@ -2,7 +2,7 @@
 //! drop-down list. It changes no setting; it answers with [`Act`]s.
 use super::{
     Id, Page,
-    scene::{Area, Kind, Scene, Scroll},
+    scene::{Area, ControlScene, Kind, Scroll},
 };
 use crate::{render::scale_dip, settings_model::FORMAT_PARTS, ui::Wheel};
 use clock_core::TextAlignment;
@@ -116,7 +116,7 @@ impl View {
     }
 
     /// The tab order: the focusable widgets, one for each group.
-    pub fn tab_stops(&self, scene: &Scene) -> Vec<Id> {
+    pub fn tab_stops(&self, scene: &ControlScene) -> Vec<Id> {
         let mut stops = Vec::new();
         for widget in scene.widgets.iter().filter(|w| w.focusable()) {
             let chosen = match group(widget.id) {
@@ -140,7 +140,7 @@ impl View {
         stops
     }
 
-    fn members(scene: &Scene, of: u8) -> Vec<Id> {
+    fn members(scene: &ControlScene, of: u8) -> Vec<Id> {
         scene
             .widgets
             .iter()
@@ -150,7 +150,7 @@ impl View {
     }
 
     /// Give `id` the keyboard and bring it into view.
-    pub fn set_focus(&mut self, scene: &Scene, id: Id) {
+    pub fn set_focus(&mut self, scene: &ControlScene, id: Id) {
         self.focus = id;
         match id {
             Id::Insert(part) => self.part = part,
@@ -160,53 +160,13 @@ impl View {
         self.reveal(scene, id);
     }
 
-    /// Scroll so that `id`, with a little room, is inside the viewport.
-    pub fn reveal(&mut self, scene: &Scene, id: Id) {
-        let Some(widget) = scene.widget(id) else {
-            return;
-        };
-        let Some(pane) = scene.pane(widget.area) else {
-            return;
-        };
-        let view = pane.viewport;
-        let room = scale_dip(12, scene.dpi);
-        let mut rect = widget.rect;
-        // A field comes with its card, where the message about it is.
-        if matches!(widget.kind, Kind::Edit { .. })
-            && let Some(card) = scene.widgets.iter().find(|w| {
-                w.kind == Kind::Card
-                    && w.rect.top <= rect.top
-                    && w.rect.bottom >= rect.bottom
-                    && w.rect.left <= rect.left
-                    && w.rect.right >= rect.right
-            })
-            && card.rect.height() + room * 2 <= view.height()
-        {
-            rect = card.rect;
-        }
-        let by = if rect.top - room < view.top {
-            rect.top - room - view.top
-        } else if rect.bottom + room > view.bottom {
-            (rect.bottom + room - view.bottom).min(rect.top - room - view.top)
-        } else {
-            0
-        };
-        self.scroll_by(scene, widget.area, by);
-    }
-
-    fn scroll_by(&mut self, scene: &Scene, area: Area, by: i32) {
-        let Some(pane) = scene.pane(area) else {
-            return;
-        };
-        let to = (pane.scroll + by).clamp(0, pane.max_scroll);
-        match area {
-            Area::List => self.scroll.list = to,
-            _ => self.scroll.page = to,
-        }
+    /// Scroll so that the control and its validation message are visible.
+    pub fn reveal(&mut self, scene: &ControlScene, id: Id) {
+        scene.reveal(id, &mut self.scroll);
     }
 
     /// Keep the focus on something that exists and can have it.
-    pub fn settle(&mut self, scene: &Scene) {
+    pub fn settle(&mut self, scene: &ControlScene) {
         if !scene.widget(self.focus).is_some_and(|w| w.focusable()) {
             // Next to what went: the step before it, else the page list.
             self.focus = match self.focus {
@@ -243,7 +203,7 @@ impl View {
         }
     }
 
-    fn step_focus(&mut self, scene: &Scene, forward: bool) {
+    fn step_focus(&mut self, scene: &ControlScene, forward: bool) {
         let stops = self.tab_stops(scene);
         let all: Vec<Id> = scene
             .widgets
@@ -281,7 +241,7 @@ impl View {
     }
 
     /// What pressing `id` asks for.
-    pub fn activate(&mut self, scene: &Scene, id: Id) -> Vec<Act> {
+    pub fn activate(&mut self, scene: &ControlScene, id: Id) -> Vec<Act> {
         let Some(widget) = scene.widget(id).filter(|w| w.enabled) else {
             return Vec::new();
         };
@@ -380,7 +340,7 @@ impl View {
     }
 
     /// Alt with a letter.
-    fn access_key(&mut self, scene: &Scene, letter: char) -> Vec<Act> {
+    fn access_key(&mut self, scene: &ControlScene, letter: char) -> Vec<Act> {
         let target = scene.widgets.iter().find_map(|w| {
             w.access
                 .filter(|(key, _)| key.to_ascii_uppercase() == letter)
@@ -415,7 +375,7 @@ impl View {
 
     /// The arrow keys come to `to` in its group. Pages and choices are selected as they are
     /// walked, unless the list would go away under the keyboard.
-    fn walk(&mut self, scene: &Scene, to: Id) -> Vec<Act> {
+    fn walk(&mut self, scene: &ControlScene, to: Id) -> Vec<Act> {
         self.set_focus(scene, to);
         match group(to) {
             Some(1) => Vec::new(),
@@ -430,7 +390,7 @@ impl View {
     /// Returns the acts and whether the key was used.
     pub fn key(
         &mut self,
-        scene: &Scene,
+        scene: &ControlScene,
         key: Key,
         modifiers: Modifiers,
         now_ms: u64,
@@ -573,7 +533,7 @@ impl View {
                             Key::End => scene.page.max_scroll,
                             _ => 0,
                         };
-                        self.scroll_by(scene, Area::Page, by);
+                        scene.scroll_by(Area::Page, by, &mut self.scroll);
                         used(Vec::new())
                     }
                 }
@@ -596,7 +556,7 @@ impl View {
                     });
                 }
                 let by = scene.page.viewport.height() * 4 / 5;
-                self.scroll_by(scene, Area::Page, if forward { by } else { -by });
+                scene.scroll_by(Area::Page, if forward { by } else { -by }, &mut self.scroll);
                 used(Vec::new())
             }
             Key::F4 => (Vec::new(), false),
@@ -615,7 +575,7 @@ impl View {
 
     /// Whether this changes the picture. Most moves stay on the same widget, and
     /// drawing again measures every text of the page.
-    pub fn pointer_move(&mut self, scene: &Scene, x: i32, y: i32) -> bool {
+    pub fn pointer_move(&mut self, scene: &ControlScene, x: i32, y: i32) -> bool {
         let before = self.hover;
         self.hover = scene.hit(x, y).map(|w| w.id);
         // Only the wheel asks for this; it is not drawn.
@@ -626,7 +586,7 @@ impl View {
         self.hover = None;
     }
     /// A press moves the keyboard to what was pressed.
-    pub fn pointer_down(&mut self, scene: &Scene, x: i32, y: i32) {
+    pub fn pointer_down(&mut self, scene: &ControlScene, x: i32, y: i32) {
         self.keyboard = false;
         self.pressed = None;
         if self.close_popup() {
@@ -646,7 +606,7 @@ impl View {
         }
     }
     /// A click is a press and a release on the same widget.
-    pub fn pointer_up(&mut self, scene: &Scene, x: i32, y: i32) -> Vec<Act> {
+    pub fn pointer_up(&mut self, scene: &ControlScene, x: i32, y: i32) -> Vec<Act> {
         let pressed = self.pressed.take();
         match (pressed, scene.hit(x, y).map(|w| w.id)) {
             (Some(down), Some(up)) if down == up => self.activate(scene, up),
@@ -658,7 +618,7 @@ impl View {
     /// a list, and the page by pixels, so that a touchpad scrolls it smoothly.
     /// Several turns can share a frame, so `scene` may be of before the last ones.
     /// Returns whether this changes the picture.
-    pub fn wheel(&mut self, scene: &Scene, delta: i32) -> bool {
+    pub fn wheel(&mut self, scene: &ControlScene, delta: i32) -> bool {
         if let Some(popup) = &mut self.popup {
             let before = popup.first;
             popup.scroll(self.wheel.turn(delta * 3));

@@ -120,7 +120,7 @@ thread_local! {
 /// Where the wheel has come to, and what is on screen of it.
 #[cfg(test)]
 pub(crate) fn scrolled() -> (Scroll, Scroll) {
-    with_surface(|surface| (surface.view.scroll, surface.scene.scroll())).expect("open")
+    with_surface(|surface| (surface.view.scroll, surface.scene.controls.scroll())).expect("open")
 }
 
 pub(crate) fn main_window() -> HWND {
@@ -712,8 +712,8 @@ impl Surface {
         let dpi = dpi_of(self.hwnd);
         self.text.dpi.set(dpi);
         self.scene = layout(&self.data, size, dpi, self.view.scroll, &self.text);
-        self.view.settle(&self.scene);
-        if self.view.scroll != self.scene.scroll() {
+        self.view.settle(&self.scene.controls);
+        if self.view.scroll != self.scene.controls.scroll() {
             self.scene = layout(&self.data, size, dpi, self.view.scroll, &self.text);
         }
         self.place_controls(dpi);
@@ -861,11 +861,11 @@ impl Surface {
         let mut moved = false;
         for edit in &mut self.edits {
             let field = edit.field;
-            let widget = self.scene.widget(field.id);
+            let widget = self.scene.controls.widget(field.id);
             let place = widget.map(|widget| {
                 let line = lines[usize::from(field.mono)];
                 let rect = edit_rect(widget.rect, field.multiline, line, dpi);
-                let clip = self.scene.visible(widget).unwrap_or_default();
+                let clip = self.scene.controls.visible(widget).unwrap_or_default();
                 (rect, clip)
             });
             let readonly = field.readonly || !widget.is_some_and(|w| w.enabled);
@@ -908,8 +908,9 @@ impl Surface {
     fn place_previews(&mut self) {
         let visible = |id| {
             self.scene
+                .controls
                 .widget(id)
-                .and_then(|widget| self.scene.visible(widget))
+                .and_then(|widget| self.scene.controls.visible(widget))
         };
         let strip = visible(Id::Preview);
         let mut moved = false;
@@ -1073,7 +1074,7 @@ impl Surface {
             return;
         };
         let owner = popup.owner;
-        let Some(rect) = self.scene.widget(owner).map(|w| w.rect) else {
+        let Some(rect) = self.scene.controls.widget(owner).map(|w| w.rect) else {
             self.view.close_popup();
             return;
         };
@@ -1143,6 +1144,7 @@ impl Surface {
         let open = self.view.popup.as_ref().map(|popup| popup.owner);
         let mut elements: Vec<Element> = self
             .scene
+            .controls
             .widgets
             .iter()
             .filter_map(|widget| self.element(widget, open))
@@ -1239,7 +1241,7 @@ impl Surface {
             name,
             value,
             rect: widget.rect,
-            offscreen: self.scene.visible(widget).is_none(),
+            offscreen: self.scene.controls.visible(widget).is_none(),
             enabled: widget.enabled,
             focusable: widget.focusable(),
             on,
@@ -1258,6 +1260,7 @@ impl Surface {
 
     fn widget_of(&self, wanted: u32) -> Option<Id> {
         self.scene
+            .controls
             .widgets
             .iter()
             .find(|w| code(w.id) == wanted)
@@ -1727,7 +1730,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     if long && surface.view.popup.is_none() {
                         return false;
                     }
-                    if surface.view.wheel(&surface.scene, delta) {
+                    if surface.view.wheel(&surface.scene.controls, delta) {
                         surface.ask_for_frame();
                     }
                     if surface.view.popup.is_none() {
@@ -1782,6 +1785,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
             surface.view.popup.is_some()
                 || surface
                     .scene
+                    .controls
                     .widget(surface.view.focus)
                     .is_some_and(|w| w.kind == Kind::DropDown)
         }) == Some(true);
@@ -1792,7 +1796,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
         self.pull_edits(host);
         let Some((acts, used)) = with_surface(|surface| {
             let modifiers = Modifiers { shift, ctrl, alt };
-            let result = surface.view.key(&surface.scene, key, modifiers, now);
+            let result = surface
+                .view
+                .key(&surface.scene.controls, key, modifiers, now);
             surface.sync_list();
             result
         }) else {
@@ -1871,7 +1877,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     selected,
                 } => {
                     with_surface(|surface| {
-                        surface.view.reveal(&surface.scene, owner);
+                        surface.view.reveal(&surface.scene.controls, owner);
                         surface.render();
                         surface.view.open(owner, items, selected, 12);
                         surface.sync_list();
@@ -1922,7 +1928,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     self.refresh(host, false, true);
                     let edit = with_surface(|surface| {
                         surface.view.keyboard = true;
-                        surface.view.set_focus(&surface.scene, id);
+                        surface.view.set_focus(&surface.scene.controls, id);
                         if let (Some(edit), Some(range)) = (surface.edit_of(id), selection) {
                             // SAFETY: our own control.
                             unsafe {
@@ -2071,7 +2077,7 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 Event::EditFocused(id) => {
                     with_surface(|surface| {
                         surface.view.focus = id;
-                        surface.view.reveal(&surface.scene, id);
+                        surface.view.reveal(&surface.scene.controls, id);
                         surface.view.close_popup();
                         surface.sync_list();
                     });
@@ -2080,9 +2086,9 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                     with_surface(|surface| surface.view.pressed = None);
                 }
                 Event::PointerMove(x, y) => {
-                    pointed |=
-                        with_surface(|surface| surface.view.pointer_move(&surface.scene, x, y))
-                            == Some(true);
+                    pointed |= with_surface(|surface| {
+                        surface.view.pointer_move(&surface.scene.controls, x, y)
+                    }) == Some(true);
                 }
                 Event::PointerLeave => {
                     with_surface(|surface| surface.view.pointer_leave());
@@ -2090,14 +2096,15 @@ impl<S: PreferencesStore> SettingsWindow<S> {
                 Event::PointerDown(x, y) => {
                     focus = true;
                     with_surface(|surface| {
-                        surface.view.pointer_down(&surface.scene, x, y);
+                        surface.view.pointer_down(&surface.scene.controls, x, y);
                         surface.sync_list();
                     });
                 }
                 Event::PointerUp(x, y) => {
                     self.pull_edits(host);
-                    let acts =
-                        with_surface(|surface| surface.view.pointer_up(&surface.scene, x, y));
+                    let acts = with_surface(|surface| {
+                        surface.view.pointer_up(&surface.scene.controls, x, y)
+                    });
                     self.run(host, acts.unwrap_or_default());
                 }
                 Event::ListHover(line) => {
@@ -2452,7 +2459,7 @@ fn automate(surface: &mut Surface, request: Request) -> Vec<Act> {
         Request::Press(wanted) => {
             surface.view.close_popup();
             match surface.widget_of(wanted) {
-                Some(id) => surface.view.activate(&surface.scene, id),
+                Some(id) => surface.view.activate(&surface.scene.controls, id),
                 None => Vec::new(),
             }
         }
@@ -2463,7 +2470,7 @@ fn automate(surface: &mut Surface, request: Request) -> Vec<Act> {
         Request::Focus(wanted) => {
             if let Some(id) = surface.widget_of(wanted) {
                 surface.view.keyboard = true;
-                surface.view.set_focus(&surface.scene, id);
+                surface.view.set_focus(&surface.scene.controls, id);
             }
             Vec::new()
         }

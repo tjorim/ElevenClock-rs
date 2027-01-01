@@ -1,9 +1,10 @@
 //! The guide of the program that contains the clock: one page of it at a time, with Back
 //! and Next below it instead of the page list and the footer of Settings.
 use super::{
-    Area, Builder, Id, Kind, PREVIEW_HEIGHT, PageData, Pane, Press, RAISED_PREVIEW_HEIGHT, Scene,
-    Scroll, Title, button_width, buttons, close_card, container, drop_row, edit, message,
-    open_card, place_calendar, preview_name, preview_taskbar, row, switch_row, taskbar_height,
+    Area, Builder, ControlScene, Id, Kind, PREVIEW_HEIGHT, PageData, Pane, Press,
+    RAISED_PREVIEW_HEIGHT, Scene, Scroll, Title, button_width, buttons, close_card, container,
+    drop_row, edit, message, open_card, place_calendar, preview_name, preview_taskbar, row,
+    switch_row, taskbar_height,
 };
 use crate::{
     container::{Part, Step},
@@ -364,16 +365,18 @@ pub(super) fn layout(
         .calendar
         .map(|(at, scaled)| (b.widgets[at].rect, scaled));
     Scene {
-        size,
-        dpi: b.dpi,
-        widgets: b.widgets,
-        page: Pane {
-            viewport,
-            scroll,
-            max_scroll,
+        controls: ControlScene {
+            size,
+            dpi: b.dpi,
+            widgets: b.widgets,
+            page: Pane {
+                viewport,
+                scroll,
+                max_scroll,
+            },
+            list: None,
+            beside: false,
         },
-        list: None,
-        beside: false,
         clock: taskbar.clock,
         second_clock: taskbar.second_clock,
         windows_clock: taskbar.windows_clock,

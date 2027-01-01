@@ -1,8 +1,9 @@
 use super::{
     paint::{Align, Cmd, list_metrics, paint, paint_popup},
     scene::{
-        Area, Banner, CalendarData, ClockData, Content, Icon, Kind, MINIMUM_SIZE, Measure,
-        PREFERRED_CONTAINED_SIZE, PREFERRED_SIZE, PageData, PositionData, Scene, Scroll, layout,
+        Area, Banner, CalendarData, ClockData, Content, ControlScene, Icon, Kind, MINIMUM_SIZE,
+        Measure, PREFERRED_CONTAINED_SIZE, PREFERRED_SIZE, PageData, PositionData, Scene, Scroll,
+        layout,
     },
     session::{Effect, Host, Open, PreviewTaskbar, Session},
     theme::{Appearance, Chrome, SystemColors},
@@ -743,6 +744,9 @@ impl Window {
         let data = self.data();
         scene_of(&data, self.size, self.dpi, self.view.scroll)
     }
+    fn controls(&mut self) -> ControlScene {
+        self.scene().controls
+    }
     fn perform(&mut self, acts: Vec<Act>) -> Vec<Effect> {
         let mut effects = Vec::new();
         for act in acts {
@@ -757,7 +761,7 @@ impl Window {
                 } => self.view.open(owner, items, selected, 8),
                 Effect::Focus { page, id, .. } => {
                     self.view.page = page;
-                    let scene = self.scene();
+                    let scene = self.controls();
                     self.view.set_focus(&scene, id);
                 }
                 _ => {}
@@ -775,17 +779,17 @@ impl Window {
         self.perform(acts)
     }
     fn key_with(&mut self, key: Key, modifiers: Modifiers) -> Vec<Effect> {
-        let scene = self.scene();
+        let scene = self.controls();
         let (acts, _) = self.view.key(&scene, key, modifiers, 0);
         let effects = self.perform(acts);
-        let scene = self.scene();
+        let scene = self.controls();
         self.view.settle(&scene);
         effects
     }
     fn click(&mut self, id: Id) -> Vec<Effect> {
-        let scene = self.scene();
+        let scene = self.controls();
         self.view.reveal(&scene, id);
-        let scene = self.scene();
+        let scene = self.controls();
         let rect = scene
             .visible(scene.widget(id).expect("widget"))
             .expect("shown");
@@ -871,13 +875,13 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
         (w.view.focus, w.view.page),
         (Id::Nav(Page::Position), Page::Position)
     );
-    let scene = w.scene();
+    let scene = w.controls();
     assert!(scene.widget(Id::Format).is_none(), "another page");
     w.key(Key::Up);
     assert_eq!(w.view.page, Page::Clock);
 
     let scene = w.scene();
-    w.view.set_focus(&scene, Id::Insert(0));
+    w.view.set_focus(&scene.controls, Id::Insert(0));
     w.key(Key::Right);
     w.key(Key::End);
     assert_eq!(w.view.focus, Id::More);
@@ -888,12 +892,12 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
     // Forward as well, and from the last button as from "More…".
     let last = Id::Insert(u8::try_from(FORMAT_PARTS.len() - 1).unwrap());
     for left in [Id::More, last] {
-        let scene = w.scene();
+        let scene = w.controls();
         w.view.set_focus(&scene, left);
         w.key_with(Key::Tab, SHIFT);
         w.key(Key::Tab);
         assert_eq!(w.view.focus, left);
-        let scene = w.scene();
+        let scene = w.controls();
         let stops = w.view.tab_stops(&scene);
         let parts = stops
             .iter()
@@ -901,13 +905,13 @@ fn arrows_walk_pages_parts_and_choices_and_change_closed_lists() {
         assert_eq!(parts.count(), 1, "one stop after {left:?}");
     }
 
-    let scene = w.scene();
+    let scene = w.controls();
     w.view
         .set_focus(&scene, Id::Align(clock_core::TextAlignment::Center));
     w.key(Key::Right);
     assert_eq!(w.clock().alignment, clock_core::TextAlignment::Right);
 
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::StartFrom);
     assert_eq!(w.clock().start, "Time + ISO week date");
     assert_eq!(w.key(Key::Down), [Effect::Reload]);
@@ -1056,7 +1060,7 @@ const PRESET: &str = "%H:%M\n%g%V.%u\n%d/%m/%Y";
 #[test]
 fn the_guide_goes_forward_and_back_and_ends_once() {
     let mut w = guide(true);
-    let scene = w.scene();
+    let scene = w.controls();
     assert_eq!(
         scene.widget(Id::GuideTitle).unwrap().text,
         "Welcome to Desk"
@@ -1072,16 +1076,19 @@ fn the_guide_goes_forward_and_back_and_ends_once() {
     // Enter is Next, and the taskbar has the answers from there on.
     w.key(Key::Enter);
     assert_eq!(w.host.applied.last().unwrap().draft().format, PRESET);
-    let scene = w.scene();
+    let scene = w.controls();
     assert_eq!(scene.widget(Id::GuideTitle).unwrap().text, "Your clock");
     assert!(scene.widget(Id::Cancel).is_none());
     w.click(Id::GuideBack);
     w.click(Id::Ok);
     w.next(1);
     // Two pages share a number.
-    assert_eq!(w.scene().widget(Id::GuideStep).unwrap().text, "Step 2 of 5");
+    assert_eq!(
+        w.controls().widget(Id::GuideStep).unwrap().text,
+        "Step 2 of 5"
+    );
     w.next(3);
-    let scene = w.scene();
+    let scene = w.controls();
     assert_eq!(scene.widget(Id::GuideStep).unwrap().text, "Step 5 of 5");
     assert_eq!(scene.widget(Id::Ok).unwrap().text, "Finish");
     assert!(w.click(Id::Ok).contains(&Effect::Close));
@@ -1120,7 +1127,7 @@ fn the_guides_questions_write_the_format() {
     );
     // Without a time there are no seconds either, and something has to be left.
     w.choose(Id::Question(Question::Time), 2);
-    assert!(!w.scene().widget(Id::GuideSeconds).unwrap().enabled);
+    assert!(!w.controls().widget(Id::GuideSeconds).unwrap().enabled);
     w.choose(Id::Question(Question::Week), 2);
     w.choose(Id::Question(Question::Weekday), 0);
     let before = format(&w);
@@ -1130,12 +1137,12 @@ fn the_guides_questions_write_the_format() {
     // Written by hand, what the questions cannot say stays until they are asked for.
     w.click(Id::GuideWrite);
     w.set(Id::Format, "%H:%M o'clock");
-    let scene = w.scene();
+    let scene = w.controls();
     assert!(scene.widget(Id::Question(Question::Time)).is_none());
     assert_eq!(scene.widget(Id::Format).unwrap().text, "%H:%M o'clock");
     w.click(Id::GuideWrite);
     assert_eq!(format(&w), PRESET);
-    assert!(w.scene().widget(Id::Question(Question::Time)).is_some());
+    assert!(w.controls().widget(Id::Question(Question::Time)).is_some());
 }
 
 #[test]
@@ -1145,7 +1152,7 @@ fn a_wrong_format_keeps_the_guide_on_its_page() {
     w.click(Id::GuideWrite);
     w.set(Id::Format, "");
     w.click(Id::Ok);
-    let scene = w.scene();
+    let scene = w.controls();
     assert_eq!(w.session.page(), Page::Guide);
     assert_eq!(scene.widget(Id::GuideTitle).unwrap().text, "Your clock");
     assert!(scene.widget(Id::Status).is_some());
@@ -1172,9 +1179,9 @@ fn the_guide_turns_the_calendar_on_and_puts_back_what_a_click_did() {
     w.next(2);
     let scene = w.scene();
     // It can be judged before it is on.
-    assert!(!scene.widget(Id::GuideCalendar).unwrap().on);
+    assert!(!scene.controls.widget(Id::GuideCalendar).unwrap().on);
     assert!(scene.calendar.is_some());
-    assert!(scene.widget(Id::View).unwrap().enabled);
+    assert!(scene.controls.widget(Id::View).unwrap().enabled);
     w.click(Id::GuideCalendar);
     assert_eq!(w.session.controller.draft().click, ClickChoice::AppCalendar);
     w.click(Id::GuideCalendar);
@@ -1186,16 +1193,28 @@ fn a_clock_that_is_off_has_no_questions_and_no_calendar() {
     let mut w = guide(false);
     w.next(1);
     let scene = w.scene();
-    assert!(!scene.widget(Id::Question(Question::Time)).unwrap().enabled);
+    assert!(
+        !scene
+            .controls
+            .widget(Id::Question(Question::Time))
+            .unwrap()
+            .enabled
+    );
     assert_eq!(scene.clock.width(), 0);
     assert!(scene.windows_clock.is_some());
     w.next(1);
-    assert_eq!(w.scene().widget(Id::GuideTitle).unwrap().text, "The bar");
+    assert_eq!(w.controls().widget(Id::GuideTitle).unwrap().text, "The bar");
     // On again, from the page itself.
     w.click(Id::GuideBack);
     w.click(Id::Container(4));
     let scene = w.scene();
-    assert!(scene.widget(Id::Question(Question::Time)).unwrap().enabled);
+    assert!(
+        scene
+            .controls
+            .widget(Id::Question(Question::Time))
+            .unwrap()
+            .enabled
+    );
     assert!(scene.clock.width() > 0);
 }
 
@@ -1237,7 +1256,7 @@ fn contained() -> Window {
 fn a_containing_programs_pages_follow_those_about_the_clock() {
     let mut w = contained();
     assert_eq!(w.view.page, Page::Clock);
-    let scene = w.scene();
+    let scene = w.controls();
     let nav: Vec<Page> = scene
         .widgets
         .iter()
@@ -1260,13 +1279,13 @@ fn a_containing_programs_pages_follow_those_about_the_clock() {
     // The clock's own switch is the first thing on its page.
     w.click(Id::Container(4));
     assert!(w.host.container.as_ref().unwrap().clock);
-    let scene = w.scene();
+    let scene = w.controls();
     let switch = scene.widget(Id::Container(4)).unwrap();
     assert!(switch.on);
     assert!(switch.rect.top < scene.widget(Id::Format).unwrap().rect.top);
     // The clock is not what these pages are about: no preview of it, and no Reset.
     w.show(Page::Container(0));
-    let scene = w.scene();
+    let scene = w.controls();
     assert!(scene.widget(Id::Preview).is_none());
     assert!(!scene.widget(Id::Reset).unwrap().enabled);
     w.show(Page::Clock);
@@ -1285,10 +1304,10 @@ fn a_containing_programs_pages_follow_those_about_the_clock() {
 #[test]
 fn a_containing_programs_rows_follow_the_clocks_own_settings() {
     let mut w = contained();
-    assert!(w.scene().widget(Id::Container(8)).is_none());
+    assert!(w.controls().widget(Id::Container(8)).is_none());
     w.host.container.as_mut().unwrap().extra_rows = true;
     w.session.runtime_changed(&mut w.host);
-    let scene = w.scene();
+    let scene = w.controls();
     let chime = scene.widget(Id::Container(8)).unwrap();
     assert!(!chime.on);
     assert!(chime.rect.top > scene.widget(Id::Format).unwrap().rect.top);
@@ -1301,7 +1320,7 @@ fn a_containing_programs_rows_follow_the_clocks_own_settings() {
     );
     let before = w.session.controller.draft().clone();
     w.click(Id::Container(8));
-    assert!(w.scene().widget(Id::Container(8)).unwrap().on);
+    assert!(w.controls().widget(Id::Container(8)).unwrap().on);
     // What is typed reaches the program and comes back, and the clock's draft stays.
     let field = Id::ContainerText(TEXT_ROWS - 4);
     w.set(field, "5");
@@ -1314,13 +1333,13 @@ fn a_containing_programs_rows_follow_the_clocks_own_settings() {
 fn a_containing_programs_rows_act_at_once() {
     let mut w = contained();
     w.show(Page::Container(0));
-    let on = |w: &mut Window| w.scene().widget(Id::Container(1)).unwrap().on;
+    let on = |w: &mut Window| w.controls().widget(Id::Container(1)).unwrap().on;
     let before = w.session.controller.draft().clone();
     assert!(!on(&mut w));
-    assert!(!w.scene().widget(Id::Container(2)).unwrap().enabled);
+    assert!(!w.controls().widget(Id::Container(2)).unwrap().enabled);
     w.click(Id::Container(1));
     assert!(on(&mut w));
-    assert!(w.scene().widget(Id::Container(2)).unwrap().enabled);
+    assert!(w.controls().widget(Id::Container(2)).unwrap().enabled);
     w.choose(Id::Container(2), 1);
     w.click(Id::Container(3));
     let program = w.host.container.as_mut().unwrap();
@@ -1352,17 +1371,17 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
     w.show(Page::Container(0));
     let field = Id::ContainerText(0);
     assert_eq!(w.data().field_text(field), Some("Win+Q"));
-    assert_eq!(w.scene().widget(field).unwrap().name(), "Hotkey");
+    assert_eq!(w.controls().widget(field).unwrap().name(), "Hotkey");
     // The window hands over every field at each edit; only a change is one.
     w.set(field, "Win+Q");
     assert!(w.host.container.as_ref().unwrap().asked.is_empty());
     w.set(field, "");
-    assert!(w.scene().widget(Id::ContainerMessage(0)).is_some());
+    assert!(w.controls().widget(Id::ContainerMessage(0)).is_some());
     w.set(field, "F9");
     assert_eq!(w.data().field_text(field), Some("F9"));
-    assert!(w.scene().widget(Id::ContainerMessage(0)).is_none());
+    assert!(w.controls().widget(Id::ContainerMessage(0)).is_none());
     // Enter there does not close the window.
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, field);
     assert_eq!(w.key(Key::Enter), []);
 
@@ -1378,7 +1397,7 @@ fn a_containing_program_gets_what_is_typed_and_the_color_that_is_picked() {
     w.session
         .set_color(&mut w.host, tint, FontColor::new(9, 8, 7));
     let color = Rgb::new(9, 8, 7);
-    assert_eq!(w.scene().widget(tint).unwrap().kind, Kind::Swatch(color));
+    assert_eq!(w.controls().widget(tint).unwrap().kind, Kind::Swatch(color));
     w.click(Id::Container(6));
     w.click(Id::Container(7));
     let text = |text: &str| Change::Text {
@@ -1405,7 +1424,12 @@ fn the_support_page_opens_the_user_guide_and_says_so() {
         w.show(Page::Support);
         w.click(Id::UserGuide);
         assert_eq!(w.host.asked.last().unwrap(), "open UserGuide");
-        let message = w.scene().widget(Id::SupportMessage).unwrap().text.clone();
+        let message = w
+            .controls()
+            .widget(Id::SupportMessage)
+            .unwrap()
+            .text
+            .clone();
         assert!(message.contains("user guide"), "{message}");
     }
 }
@@ -1431,12 +1455,12 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
         TITLE
     );
     assert_eq!(w.data().banner, None);
-    let exit = w.scene().widget(Id::Exit).unwrap().text.clone();
+    let exit = w.controls().widget(Id::Exit).unwrap().text.clone();
     assert_eq!(exit, "Exit Desk");
     w.show(Page::General);
     let scene = w.scene();
-    assert!(scene.widget(Id::Startup).is_some());
-    assert!(scene.widget(Id::TemplateLinks).is_none());
+    assert!(scene.controls.widget(Id::Startup).is_some());
+    assert!(scene.controls.widget(Id::TemplateLinks).is_none());
     let Content::General(general) = w.data().content else {
         panic!("not General")
     };
@@ -1452,7 +1476,7 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
     };
     assert_eq!(support.version, "Desk 7.8.9");
     assert!(support.status.starts_with("Desk version 7.8.9"));
-    assert!(w.scene().widget(Id::UserGuide).is_none());
+    assert!(w.controls().widget(Id::UserGuide).is_none());
     w.click(Id::Problem);
     assert_eq!(
         w.host.asked.last().unwrap(),
@@ -1461,9 +1485,15 @@ fn a_contained_clock_speaks_of_the_program_that_was_started() {
 
     // The program opens the calendar itself, so its settings are never idle.
     w.show(Page::Calendar);
-    assert!(w.scene().widget(Id::View).unwrap().enabled);
+    assert!(w.controls().widget(Id::View).unwrap().enabled);
     // A click on the clock still opens the Windows calendar.
-    let warned = |scene: &Scene| scene.widgets.iter().any(|w| w.text.contains("Win+N"));
+    let warned = |scene: &Scene| {
+        scene
+            .controls
+            .widgets
+            .iter()
+            .any(|w| w.text.contains("Win+N"))
+    };
     assert!(!warned(&w.scene()));
     w.click(Id::WeekNumbers);
     assert!(w.data().can_apply);
@@ -1480,9 +1510,16 @@ fn a_list_shows_beside_what_is_selected_in_it_and_keeps_its_own_place() {
         Id::ContainerText(TEXT_ROWS - 2),
     );
     let scene = w.scene();
-    assert!(scene.beside && scene.widget(opens).is_some() && scene.widget(find).is_some());
-    assert!(scene.widget(Id::Container(11)).is_none(), "no way back");
-    let first = scene.widget(Id::Entry(100)).unwrap();
+    assert!(
+        scene.controls.beside
+            && scene.controls.widget(opens).is_some()
+            && scene.controls.widget(find).is_some()
+    );
+    assert!(
+        scene.controls.widget(Id::Container(11)).is_none(),
+        "no way back"
+    );
+    let first = scene.controls.widget(Id::Entry(100)).unwrap();
     assert_eq!(first.name(), "word0, program number 0.exe");
     // The entries are one stop, at the one that is selected.
     w.click(Id::Entry(101));
@@ -1498,7 +1535,7 @@ fn a_list_shows_beside_what_is_selected_in_it_and_keeps_its_own_place() {
     assert_eq!(chosen(&w), Some(139));
     assert!(w.view.scroll.list > 0 && w.view.scroll.page == 0);
     let shown = |w: &mut Window, id| {
-        let scene = w.scene();
+        let scene = w.controls();
         scene
             .widget(id)
             .is_some_and(|of| scene.visible(of) == Some(of.rect))
@@ -1508,9 +1545,10 @@ fn a_list_shows_beside_what_is_selected_in_it_and_keeps_its_own_place() {
     assert!(chosen(&w).is_some_and(|id| id < 138) && !shown(&mut w, Id::Entry(100)));
     // The wheel turns what the pointer is over.
     let (scene, before) = (w.scene(), w.view.scroll.list);
-    let list = scene.list.unwrap().viewport;
-    w.view.pointer_move(&scene, list.left + 5, list.top + 5);
-    w.view.wheel(&scene, 120);
+    let list = scene.controls.list.unwrap().viewport;
+    w.view
+        .pointer_move(&scene.controls, list.left + 5, list.top + 5);
+    w.view.wheel(&scene.controls, 120);
     assert_eq!(w.view.scroll.list, before - 60);
     // From the search into what it found.
     w.set(find, "word3");
@@ -1522,7 +1560,7 @@ fn a_list_shows_beside_what_is_selected_in_it_and_keeps_its_own_place() {
     w.click(Id::Container(10));
     assert_eq!(chosen(&w), None);
     w.set(find, "nothing");
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.focus = Id::Entry(103);
     w.view.settle(&scene);
     assert_eq!(w.view.focus, Id::Nav(Page::Container(2)));
@@ -1533,7 +1571,7 @@ fn facts_line_up_beside_their_names_and_are_only_text() {
     let mut w = contained();
     w.show(Page::Container(2));
     let place = |w: &mut Window, text: &str| {
-        let scene = w.scene();
+        let scene = w.controls();
         let of = scene.widgets.iter().find(|of| of.text == text).unwrap();
         assert!(!of.focusable() && !of.clickable() && of.access.is_none());
         of.rect
@@ -1564,28 +1602,28 @@ fn a_narrow_window_shows_the_list_or_what_is_selected() {
     w.size = (560, 480);
     w.show(Page::Container(2));
     let opens = Id::ContainerText(TEXT_ROWS - 3);
-    assert!(!w.scene().beside && w.scene().widget(opens).is_none());
+    assert!(!w.controls().beside && w.controls().widget(opens).is_none());
     w.view.focus = Id::Entry(100);
     // Going through the list does not take it away; Enter does.
     w.key(Key::Down);
     assert_eq!(w.view.focus, Id::Entry(101));
     assert!(w.host.container.as_ref().unwrap().asked.is_empty());
     w.key(Key::Enter);
-    let scene = w.scene();
+    let scene = w.controls();
     assert!(scene.list.is_none() && scene.widget(opens).is_some());
     assert_eq!(w.view.focus, Id::Container(11));
     w.key(Key::Enter);
-    assert!(w.scene().list.is_some());
+    assert!(w.controls().list.is_some());
     assert_eq!(w.view.focus, Id::Entry(101));
     // Wide enough for both, whichever was showing.
     w.size = PREFERRED_CONTAINED_SIZE;
-    assert!(w.scene().beside);
+    assert!(w.controls().beside);
 }
 
 #[test]
 fn every_access_key_is_a_letter_of_its_text_and_is_used_once() {
     for (state, mut w) in states() {
-        let scene = w.scene();
+        let scene = w.controls();
         let mut used = Vec::new();
         for widget in &scene.widgets {
             if let Some((key, _)) = widget.access {
@@ -1615,7 +1653,7 @@ fn exit_is_last_and_a_banner_first_in_the_focus_order() {
         if w.view.page == Page::Guide {
             continue;
         }
-        let scene = w.scene();
+        let scene = w.controls();
         let order: Vec<Id> = scene
             .widgets
             .iter()
@@ -1630,7 +1668,7 @@ fn exit_is_last_and_a_banner_first_in_the_focus_order() {
 #[test]
 fn enter_escape_and_editing_keys() {
     let mut w = Window::new();
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::Format);
     let (acts, used) = w.view.key(&scene, Key::Enter, Modifiers::default(), 0);
     assert!(
@@ -1641,11 +1679,11 @@ fn enter_escape_and_editing_keys() {
     assert!(!used, "the editor keeps its arrows");
     assert_eq!(w.key(Key::Escape), [Effect::Close]);
 
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::Bold);
     assert_eq!(w.key(Key::Enter), [Effect::Close], "Enter elsewhere is OK");
 
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::Size);
     w.key(Key::Up);
     assert_eq!(w.clock().size, "10");
@@ -1656,7 +1694,7 @@ fn enter_escape_and_editing_keys() {
 #[test]
 fn an_open_list_takes_the_keys_until_it_closes() {
     let mut w = Window::new();
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::Font);
     w.key(Key::Space);
     let popup = w.view.popup.clone().expect("open");
@@ -1707,7 +1745,7 @@ fn the_format_box_grows_with_its_lines() {
     let mut w = Window::new();
     let mut tall = |format: &str| {
         w.session.set_field(&mut w.host, Id::Format, format);
-        w.scene().widget(Id::Format).unwrap().rect.height()
+        w.controls().widget(Id::Format).unwrap().rect.height()
     };
     let two = tall("a\r\nb");
     assert_eq!(tall("a"), two);
@@ -1730,11 +1768,11 @@ fn inserting_applying_and_turning_colors_on_and_off() {
         [Effect::PickColor(Id::TextColor, None)]
     );
     assert!(w.clock().text_color.is_none(), "cancelled");
-    assert!(w.scene().widget(Id::TextColor).is_none(), "no swatch");
+    assert!(w.controls().widget(Id::TextColor).is_none(), "no swatch");
     w.session
         .set_color(&mut w.host, Id::TextColor, FontColor::new(200, 0, 0));
     assert_eq!(w.clock().text_color, Some(Rgb::new(200, 0, 0)));
-    assert!(w.scene().widget(Id::TextColor).is_some());
+    assert!(w.controls().widget(Id::TextColor).is_some());
     assert!(w.data().can_apply);
     assert_eq!(w.click(Id::Apply), [Effect::Reload]);
     assert_eq!(w.data().status, "Settings applied.");
@@ -1763,7 +1801,7 @@ fn an_invalid_format_keeps_the_last_clock_stale_and_apply_points_at_it() {
     let message = w.clock().format_message;
     assert!(message.contains("not a supported token"));
     assert!(message.ends_with("under More\u{2026} shows what you can use."));
-    assert!(w.scene().widget(Id::FormatMessage).is_some());
+    assert!(w.controls().widget(Id::FormatMessage).is_some());
     let effects = w.click(Id::Apply);
     assert_eq!(
         effects,
@@ -1792,7 +1830,7 @@ fn saving_replaces_by_name_says_so_and_deleting_asks_first() {
     assert_eq!(w.clock().saved, "Work");
     w.session.delete(&mut w.host, "Work");
     assert_eq!(w.clock().saved, "None saved yet");
-    let scene = w.scene();
+    let scene = w.controls();
     assert!(!scene.widget(Id::Delete).unwrap().enabled);
     // Enter in the name field saves.
     w.view.set_focus(&scene, Id::SaveName);
@@ -1874,7 +1912,7 @@ fn a_design_is_listed_reviewed_and_written_only_on_apply() {
         "{changes}"
     );
     assert!(changes.contains("\u{201c}../Ocean\u{201d}"), "{changes}");
-    let scene = w.scene();
+    let scene = w.controls();
     assert!(scene.widget(Id::LinkChanges).is_some());
 
     w.click(Id::Review);
@@ -1985,7 +2023,7 @@ fn a_copied_link_carries_the_calendar_only_when_asked() {
 #[test]
 fn position_choices_apply_only_when_they_can() {
     let mut w = Window::at(Page::Position);
-    let enabled = |w: &mut Window, id| w.scene().widget(id).unwrap().enabled;
+    let enabled = |w: &mut Window, id| w.controls().widget(id).unwrap().enabled;
     assert!(!enabled(&mut w, Id::CoverClock));
     w.click(Id::OnLeft);
     assert!(enabled(&mut w, Id::CoverClock));
@@ -1996,7 +2034,7 @@ fn position_choices_apply_only_when_they_can() {
     w.choose(Id::Location, 1);
     assert_eq!(w.position().location, "Top of the screen");
     let scene = w.scene();
-    let preview = scene.widget(Id::Preview).unwrap().rect;
+    let preview = scene.controls.widget(Id::Preview).unwrap().rect;
     assert!(scene.clock.top < preview.top + 10, "drawn at the top");
     assert!(scene.windows_clock.is_some());
 
@@ -2025,8 +2063,8 @@ fn the_calendar_page_reads_themes_once_and_draws_the_calendar_it_would_open() {
     let reads = |w: &Window| w.host.asked.iter().filter(|a| *a == "themes").count();
     assert_eq!(reads(&w), 1);
     let scene = w.scene();
-    assert!(scene.calendar.is_none() && scene.widget(Id::Path).is_none());
-    assert!(!scene.widget(Id::View).unwrap().enabled);
+    assert!(scene.calendar.is_none() && scene.controls.widget(Id::Path).is_none());
+    assert!(!scene.controls.widget(Id::View).unwrap().enabled);
 
     w.choose(Id::Click, 1);
     w.choose(Id::View, 2);
@@ -2036,7 +2074,7 @@ fn the_calendar_page_reads_themes_once_and_draws_the_calendar_it_would_open() {
         for dpi in [96, 144, 240] {
             (w.size, w.dpi) = (size, dpi);
             let scene = w.scene();
-            let preview = scene.widget(Id::Preview).unwrap().rect;
+            let preview = scene.controls.widget(Id::Preview).unwrap().rect;
             let (rect, scaled) = scene.calendar.unwrap();
             assert!(scaled <= dpi);
             assert!(rect.left >= preview.left && rect.right <= preview.right);
@@ -2050,7 +2088,7 @@ fn the_calendar_page_reads_themes_once_and_draws_the_calendar_it_would_open() {
     }
     (w.size, w.dpi) = (PREFERRED_SIZE, 96);
     w.choose(Id::Click, 2);
-    assert!(w.scene().widget(Id::Path).is_some() && w.scene().calendar.is_none());
+    assert!(w.controls().widget(Id::Path).is_some() && w.scene().calendar.is_none());
     assert!(!w.calendar().path_message.is_empty());
     assert_eq!(w.click(Id::Browse), [Effect::Browse]);
 }
@@ -2058,7 +2096,7 @@ fn the_calendar_page_reads_themes_once_and_draws_the_calendar_it_would_open() {
 #[test]
 fn a_letter_picks_an_entry_of_a_closed_list() {
     let mut w = Window::at(Page::Position);
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::Location);
     assert_eq!(w.key(Key::Char('T')), [Effect::Reload]);
     assert_eq!(w.position().location, "Top of the screen");
@@ -2103,11 +2141,11 @@ fn the_report_is_written_for_the_support_page_and_copied_as_shown() {
     };
     assert_eq!(support.feedback, "Status refreshed.");
     assert!(!w.session.waiting());
-    assert!(w.scene().widget(Id::Restart).is_none());
+    assert!(w.controls().widget(Id::Restart).is_none());
 
     w.click(Id::CheckNow);
     assert_eq!(w.data().status, "Checking\u{2026}");
-    assert!(!w.scene().widget(Id::CheckNow).unwrap().enabled);
+    assert!(!w.controls().widget(Id::CheckNow).unwrap().enabled);
     w.host.checking = false;
     w.session.update_check_ended(None);
     assert_eq!(w.data().status, "");
@@ -2123,7 +2161,12 @@ fn the_banner_of_an_update_comes_first_and_can_be_dismissed() {
         data.banner = Some(Banner::Updated("10.20.30".into()));
         check_layout("updated", &data);
         let scene = scene_of(&data, PREFERRED_SIZE, 96, Scroll::default());
-        let first = scene.widgets.iter().find(|w| w.focusable()).unwrap();
+        let first = scene
+            .controls
+            .widgets
+            .iter()
+            .find(|w| w.focusable())
+            .unwrap();
         assert_eq!(first.id, Id::BannerWhatsNew);
     }
     let mut w = Window::new();
@@ -2156,13 +2199,14 @@ fn an_unchanged_window_draws_the_same_commands() {
     let data = w.data();
     let scene = w.scene();
     let first = paint(&scene, &w.view, chrome, &data.preview, &measure);
-    w.view.pointer_move(&scene, 1, 1);
+    w.view.pointer_move(&scene.controls, 1, 1);
     assert_eq!(
         paint(&scene, &w.view, chrome, &data.preview, &measure),
         first
     );
-    let ok = scene.widget(Id::Ok).unwrap().rect;
-    w.view.pointer_move(&scene, ok.left + 1, ok.top + 1);
+    let ok = scene.controls.widget(Id::Ok).unwrap().rect;
+    w.view
+        .pointer_move(&scene.controls, ok.left + 1, ok.top + 1);
     assert_ne!(
         paint(&scene, &w.view, chrome, &data.preview, &measure),
         first
@@ -2189,8 +2233,8 @@ fn a_move_that_changes_nothing_leaves_the_picture_as_it_was() {
     let render = |view: &mut View, data: &PageData, size| {
         let measure = Approximate { dpi: 96 };
         let mut scene = layout(data, size, 96, view.scroll, &measure);
-        view.settle(&scene);
-        if view.scroll != scene.scroll() {
+        view.settle(&scene.controls);
+        if view.scroll != scene.controls.scroll() {
             scene = layout(data, size, 96, view.scroll, &measure);
         }
         let mut cmds = paint(&scene, view, chrome, &data.preview, &measure);
@@ -2207,22 +2251,22 @@ fn a_move_that_changes_nothing_leaves_the_picture_as_it_was() {
         for step in 0..150 {
             let (x, y) = (random(w.size.0), random(w.size.1));
             let changed = match random(10) {
-                0 => w.view.wheel(&scene, random(480) - 240),
+                0 => w.view.wheel(&scene.controls, random(480) - 240),
                 1 => {
                     let keys = [Key::Tab, Key::Down, Key::End, Key::PageUp, Key::Space];
                     let key = keys[random(5) as usize];
-                    let (acts, _) = w.view.key(&scene, key, Modifiers::default(), 0);
+                    let (acts, _) = w.view.key(&scene.controls, key, Modifiers::default(), 0);
                     w.perform(acts);
                     data = w.data();
                     true
                 }
                 2 => {
-                    w.view.pointer_down(&scene, x, y);
+                    w.view.pointer_down(&scene.controls, x, y);
                     data = w.data();
                     true
                 }
                 3 => {
-                    let acts = w.view.pointer_up(&scene, x, y);
+                    let acts = w.view.pointer_up(&scene.controls, x, y);
                     w.perform(acts);
                     data = w.data();
                     true
@@ -2232,7 +2276,7 @@ fn a_move_that_changes_nothing_leaves_the_picture_as_it_was() {
                     true
                 }
                 5 | 6 => w.view.popup_hover(random(10) as usize),
-                _ => w.view.pointer_move(&scene, x, y),
+                _ => w.view.pointer_move(&scene.controls, x, y),
             };
             if changed {
                 moved += 1;
@@ -2244,7 +2288,11 @@ fn a_move_that_changes_nothing_leaves_the_picture_as_it_was() {
             let again = render(&mut w.view, &data, w.size);
             assert!(again.1 == shown, "{state}, step {step}: something was due");
             assert_eq!(w.view, before, "{state}, step {step}");
-            assert_eq!(again.0.scroll(), scene.scroll(), "{state}, step {step}");
+            assert_eq!(
+                again.0.controls.scroll(),
+                scene.controls.scroll(),
+                "{state}, step {step}"
+            );
         }
     }
     assert!(still > 1000 && moved > 1000, "{still} and {moved}");
@@ -2370,7 +2418,12 @@ fn check_layout(state: &str, data: &PageData) {
                     let measure = Approximate { dpi };
                     let (width, height) = px(size, dpi);
                     let what = format!("{state} {size:?} at {dpi}");
-                    let controls: Vec<_> = scene.widgets.iter().filter(|w| w.focusable()).collect();
+                    let controls: Vec<_> = scene
+                        .controls
+                        .widgets
+                        .iter()
+                        .filter(|w| w.focusable())
+                        .collect();
                     for (at, a) in controls.iter().enumerate() {
                         let r = a.rect;
                         assert!(r.left >= 0 && r.right <= width, "{what}: {:?} {r:?}", a.id);
@@ -2384,7 +2437,7 @@ fn check_layout(state: &str, data: &PageData) {
                         }
                     }
                     // No text is under a control.
-                    for text in scene.widgets.iter().filter(|w| {
+                    for text in scene.controls.widgets.iter().filter(|w| {
                         matches!(
                             w.kind,
                             Kind::Text { .. } | Kind::Message { .. } | Kind::Heading
@@ -2412,6 +2465,7 @@ fn check_layout(state: &str, data: &PageData) {
                     }
                     // Text stays inside its card, and cards inside the window.
                     let cards: Vec<_> = scene
+                        .controls
                         .widgets
                         .iter()
                         .filter(|w| w.kind == Kind::Card)
@@ -2421,7 +2475,7 @@ fn check_layout(state: &str, data: &PageData) {
                     }
                     // The guide has text without one.
                     let guide = matches!(data.content, Content::Guide(_));
-                    for widget in scene.widgets.iter().filter(|w| {
+                    for widget in scene.controls.widgets.iter().filter(|w| {
                         matches!(w.kind, Kind::Text { .. } | Kind::Message { .. })
                             && w.area == Area::Page
                             && !guide
@@ -2436,26 +2490,30 @@ fn check_layout(state: &str, data: &PageData) {
                         );
                     }
                     // The footer holds its status.
-                    if let Some(status) = scene.widget(Id::Status) {
+                    if let Some(status) = scene.controls.widget(Id::Status) {
                         assert!(
                             status.rect.bottom <= height
-                                && status.rect.top >= scene.page.viewport.bottom,
+                                && status.rect.top >= scene.controls.page.viewport.bottom,
                             "{what}"
                         );
                         for id in [Id::Reset, Id::Ok] {
-                            let button = scene.widget(id);
+                            let button = scene.controls.widget(id);
                             assert!(
                                 button.is_none_or(|b| !overlaps(status.rect, b.rect)),
                                 "{what}"
                             );
                         }
                     }
-                    assert!(scene.page.viewport.height() > scale_dip(80, dpi), "{what}");
+                    assert!(
+                        scene.controls.page.viewport.height() > scale_dip(80, dpi),
+                        "{what}"
+                    );
                     // A list shows at least one entry and does not run into the page.
-                    if let Some(list) = scene.list {
+                    if let Some(list) = scene.controls.list {
                         assert!(list.viewport.height() >= scale_dip(34, dpi), "{what}");
                         assert!(
-                            !scene.beside || list.viewport.right < scene.page.viewport.left,
+                            !scene.controls.beside
+                                || list.viewport.right < scene.controls.page.viewport.left,
                             "{what}"
                         );
                     }
@@ -2470,16 +2528,16 @@ fn every_control_can_be_scrolled_into_view_and_has_a_name() {
     for (state, mut w) in states() {
         w.size = MINIMUM_SIZE;
         let ids: Vec<Id> = w
-            .scene()
+            .controls()
             .widgets
             .iter()
             .filter(|w| w.focusable())
             .map(|w| w.id)
             .collect();
         for id in ids {
-            let scene = w.scene();
+            let scene = w.controls();
             w.view.set_focus(&scene, id);
-            let scene = w.scene();
+            let scene = w.controls();
             let widget = scene.widget(id).unwrap();
             // A long text can be taller than a low window shows.
             if scene
@@ -2501,7 +2559,7 @@ fn the_clock_leaves_the_lines_of_the_preview_alone() {
         w.dpi = dpi;
         let scene = w.scene();
         let line = scale_dip(1, dpi);
-        let preview = scene.widget(Id::Preview).unwrap().rect;
+        let preview = scene.controls.widget(Id::Preview).unwrap().rect;
         let taskbar = preview.bottom - super::scene::taskbar_height(dpi);
         assert!(scene.clock.top >= taskbar + line, "{dpi}");
         assert!(scene.clock.bottom <= preview.bottom - line, "{dpi}");
@@ -2515,7 +2573,7 @@ fn small_turns_of_the_wheel_add_up_to_a_notch() {
     let mut w = Window::new();
     w.size = MINIMUM_SIZE;
     let turn = |w: &mut Window, delta| {
-        let scene = w.scene();
+        let scene = w.controls();
         w.view.wheel(&scene, delta);
         w.view.scroll.page
     };
@@ -2535,7 +2593,7 @@ fn small_turns_of_the_wheel_add_up_to_a_notch() {
 fn turns_of_the_wheel_before_a_frame_add_up() {
     let mut w = Window::new();
     w.size = MINIMUM_SIZE;
-    let old = w.scene();
+    let old = w.controls();
     let max = old.page.max_scroll;
     assert!(max > 120);
     let turn = |w: &mut Window, delta| (w.view.wheel(&old, delta), w.view.scroll.page);
@@ -2727,7 +2785,7 @@ fn only_the_pages_that_change_the_clock_have_a_preview_of_it() {
     let mut w = Window::new();
     for page in Page::ALL {
         w.show(page);
-        let scene = w.scene();
+        let scene = w.controls();
         let clock = matches!(page, Page::Clock | Page::Position | Page::Calendar);
         assert_eq!(scene.widget(Id::Preview).is_some(), clock, "{page:?}");
         assert!(scene.widget(Id::Reset).unwrap().enabled, "{page:?}");
@@ -2825,23 +2883,24 @@ fn picture(w: &mut Window, chrome: Chrome) -> String {
 fn picture_of(view: &View, dpi: u32, size: (i32, i32), data: &PageData, chrome: Chrome) -> String {
     let scene = scene_of(data, size, dpi, view.scroll);
     let measure = Approximate { dpi };
-    let (width, height) = scene.size;
+    let (width, height) = scene.controls.size;
     let mut body = String::new();
     svg(
         &paint(&scene, view, chrome, &data.preview, &measure),
-        scene.size,
+        scene.controls.size,
         dpi,
         &mut body,
     );
     if scene
+        .controls
         .widget(Id::Preview)
-        .is_some_and(|p| scene.visible(p).is_some())
+        .is_some_and(|p| scene.controls.visible(p).is_some())
     {
         clock_svg(&mut body, &scene, data, dpi);
         calendar_svg(&mut body, &scene, data, chrome);
     }
     if let Some(popup) = &view.popup {
-        let owner = scene.widget(popup.owner).unwrap().rect;
+        let owner = scene.controls.widget(popup.owner).unwrap().rect;
         let (row, border) = list_metrics(dpi);
         let (rect, _) = place_list(
             owner,
@@ -3001,7 +3060,7 @@ fn the_startup_status_names_the_controls_this_window_has() {
         };
         let mut w = Window::with(host, controller());
         w.show(Page::General);
-        let text = w.scene().widget(Id::StartupInfo).unwrap().text.clone();
+        let text = w.controls().widget(Id::StartupInfo).unwrap().text.clone();
         assert!(!text.contains("checkbox"), "{text}");
         assert!(!text.contains("startup entry to "), "{text}");
     }
@@ -3038,12 +3097,12 @@ fn the_tooltip_switch_shows_its_format_which_is_checked() {
     assert_eq!(w.clock().tooltip_format, clock_core::TOOLTIP_FORMAT);
     w.set(Id::TooltipFormat, "%Q");
     assert!(w.clock().tooltip_message.contains("%Q"));
-    assert!(w.scene().widget(Id::TooltipMessage).is_some());
+    assert!(w.controls().widget(Id::TooltipMessage).is_some());
     assert!(w.clock().format_message.is_empty());
 
     w.click(Id::Tooltip);
     assert!(!w.clock().tooltip);
-    assert!(w.scene().widget(Id::TooltipFormat).is_none());
+    assert!(w.controls().widget(Id::TooltipFormat).is_none());
     assert!(w.clock().tooltip_message.is_empty());
 
     w.click(Id::Tooltip);
@@ -3081,7 +3140,7 @@ fn the_preview_shows_the_tooltip_while_its_format_is_edited() {
     w.view.focus = Id::TooltipFormat;
     let plain = drawn(&mut w, date).expect("shown");
     assert_eq!(w.scene(), before, "nothing moves for it");
-    let name = &before.widget(Id::Preview).unwrap().name;
+    let name = &before.controls.widget(Id::Preview).unwrap().name;
     assert_eq!(name, &format!("Preview: 16:42, 2652.7. Tooltip: {date}"));
 
     // A mistake keeps the last one, dimmed.
@@ -3095,7 +3154,7 @@ fn the_preview_shows_the_tooltip_while_its_format_is_edited() {
     w.set(Id::TooltipFormat, "%A\n%{%H:%M%}\n%Y");
     assert_eq!(drawn(&mut w, "zondag\n15:42\n2026"), Some(plain));
     let more = w.scene();
-    let height = |scene: &Scene| scene.widget(Id::Preview).unwrap().rect.height();
+    let height = |scene: &Scene| scene.controls.widget(Id::Preview).unwrap().rect.height();
     assert!(height(&more) > height(&before));
 
     w.click(Id::Tooltip);
@@ -3122,7 +3181,7 @@ fn the_tooltip_in_the_preview_is_inside_it_and_beside_the_clock() {
                         assert!(w.data().preview.tooltip.is_none());
                         continue;
                     };
-                    let strip = scene.widget(Id::Preview).unwrap().rect;
+                    let strip = scene.controls.widget(Id::Preview).unwrap().rect;
                     let what = format!("{state} {on_left} {y} {size:?} at {dpi}");
                     assert!(
                         r.left > strip.left && r.right < strip.right,
@@ -3142,7 +3201,7 @@ fn the_tooltip_in_the_preview_is_inside_it_and_beside_the_clock() {
 #[test]
 fn the_names_switch_is_offered_only_while_something_writes_names() {
     let mut w = Window::new();
-    let offered = |w: &mut Window| w.scene().widget(Id::WindowsNames).is_some();
+    let offered = |w: &mut Window| w.controls().widget(Id::WindowsNames).is_some();
     w.set(Id::Format, "%H:%M");
     assert!(offered(&mut w), "the tooltip writes them");
     w.click(Id::WindowsNames);
@@ -3172,28 +3231,32 @@ fn a_tooltip_format_without_names_does_not_offer_the_switch() {
     let mut w = Window::new();
     w.set(Id::Format, "%H:%M");
     w.set(Id::TooltipFormat, "%d/%m/%Y");
-    assert!(w.scene().widget(Id::WindowsNames).is_none());
+    assert!(w.controls().widget(Id::WindowsNames).is_none());
     w.set(Id::TooltipFormat, "%d %B");
-    assert!(w.scene().widget(Id::WindowsNames).is_some());
+    assert!(w.controls().widget(Id::WindowsNames).is_some());
 }
 
 #[test]
 fn focus_and_tab_order_follow_the_names_switch() {
     let mut w = Window::new();
     w.set(Id::Format, "%H:%M");
-    let scene = w.scene();
+    let scene = w.controls();
     w.view.set_focus(&scene, Id::WindowsNames);
     w.set(Id::TooltipFormat, "%d");
     let scene = w.scene();
-    w.view.settle(&scene);
+    w.view.settle(&scene.controls);
     assert_eq!(w.view.focus, Id::StartFrom);
-    assert!(!w.view.tab_stops(&scene).contains(&Id::WindowsNames));
+    assert!(
+        !w.view
+            .tab_stops(&scene.controls)
+            .contains(&Id::WindowsNames)
+    );
 
     // It comes and goes without taking the focus from the editor.
-    w.view.set_focus(&scene, Id::Format);
+    w.view.set_focus(&scene.controls, Id::Format);
     for format in ["%A", "%H"] {
         w.set(Id::Format, format);
-        let scene = w.scene();
+        let scene = w.controls();
         w.view.settle(&scene);
         assert_eq!(w.view.focus, Id::Format);
     }
@@ -3202,22 +3265,22 @@ fn focus_and_tab_order_follow_the_names_switch() {
 #[test]
 fn the_zone_picker_shows_only_while_a_part_asks_for_it() {
     let mut w = Window::new();
-    assert!(w.scene().widget(Id::SecondZone).is_none());
+    assert!(w.controls().widget(Id::SecondZone).is_none());
     assert!(!w.host.asked.iter().any(|asked| asked == "time zones"));
 
     w.set(Id::Format, "%H:%M %{%H:%M%}");
-    assert!(w.scene().widget(Id::SecondZone).is_some());
+    assert!(w.controls().widget(Id::SecondZone).is_some());
     assert_eq!(w.clock().zone, "Choose a time zone");
     // Typing does not make the row come and go.
     w.set(Id::Format, "%H:%M %{%H:%M");
-    assert!(w.scene().widget(Id::SecondZone).is_some());
+    assert!(w.controls().widget(Id::SecondZone).is_some());
     w.set(Id::Format, "%H:%M");
-    assert!(w.scene().widget(Id::SecondZone).is_none());
+    assert!(w.controls().widget(Id::SecondZone).is_none());
 
     w.set(Id::TooltipFormat, "%{%A%}");
-    assert!(w.scene().widget(Id::SecondZone).is_some());
+    assert!(w.controls().widget(Id::SecondZone).is_some());
     w.click(Id::Tooltip);
-    assert!(w.scene().widget(Id::SecondZone).is_none());
+    assert!(w.controls().widget(Id::SecondZone).is_none());
 }
 
 #[test]
