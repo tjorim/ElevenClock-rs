@@ -164,6 +164,14 @@ try {
         $brokers = @(Get-Process -Name UserOOBEBroker, CloudExperienceHostBroker, CloudExperienceHost -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })
         $context.results.desktopPreparation = @($brokers | ForEach-Object { [ordered]@{name=$_.ProcessName; pid=$_.Id; action='terminated ephemeral startup broker'} })
         $brokers | Stop-Process -Force
+        # OneDrive can show its welcome window several minutes into ARM desktop
+        # runs. Keep it from stealing input from this disposable test session.
+        $oneDrive = @(Get-Process -Name OneDrive, OneDriveSetup -ErrorAction SilentlyContinue |
+            Where-Object { $_.SessionId -eq $session })
+        $context.results.desktopPreparation += @($oneDrive | ForEach-Object {
+            [ordered]@{name=$_.ProcessName; pid=$_.Id; action='closed ephemeral OneDrive setup'}
+        })
+        $oneDrive | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
         # Current images can use a separate privacy/OOBE host. Only advance a
         # known setup process in this ephemeral session, via the default native
