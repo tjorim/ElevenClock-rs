@@ -57,11 +57,11 @@ jobs:
         run: cargo +stable build -p clock-app --example overlay_evidence --target ${{ matrix.machine.target }} --locked
       - if: matrix.part == 'windows'
         run: cargo +stable build -p clock-app --example calendar_popup --target ${{ matrix.machine.target }} --locked
-      # Its terminal takes the focus from any desktop test below.
-      - name: Keep the hosted image's WSL offer off the desktop
+      # First-run prompts can take focus at any point in a desktop test.
+      - name: Keep hosted first-run prompts off the desktop
         if: startsWith(matrix.machine.runner, 'windows-11')
         shell: pwsh
-        run: ./scripts/block-wsl-prompt.ps1
+        run: ./scripts/block-wsl-prompt.ps1 -OneDrive
       # Taskbar discovery evidence: prepares the hosted desktop, then
       # real shell discovery, screenshots, Explorer restart and helper lifetime.
       - name: Prepare the hosted desktop
@@ -155,10 +155,10 @@ jobs:
           save-if: false
       - run: cargo +stable build -p clock-app -p clock-windows --example taskbar_probe --example calendar_popup --target ${{ matrix.target }} --locked
       - run: cargo +stable build -p clock-app --bins --release --target ${{ matrix.target }} --locked
-      - name: Keep the hosted image's WSL offer off the desktop
+      - name: Keep hosted first-run prompts off the desktop
         if: startsWith(matrix.runner, 'windows-11')
         shell: pwsh
-        run: ./scripts/block-wsl-prompt.ps1
+        run: ./scripts/block-wsl-prompt.ps1 -OneDrive
       - name: Prepare the hosted desktop
         shell: pwsh
         run: ./scripts/test-rust-taskbar.ps1 -PrepareHostedDesktop -ProbeTarget '${{ matrix.target }}' -Executable 'target/${{ matrix.target }}/debug/examples/taskbar_probe.exe'
