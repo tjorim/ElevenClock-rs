@@ -46,7 +46,7 @@ $failed = [Collections.Generic.List[string]]::new()
 $commit = (& git rev-parse HEAD).Trim()
 
 function Get-HostWindow([Diagnostics.Process]$App, [string]$Class) {
-    $window = [SettingsUi]::FindWindowW($Class, $null)
+    $window = [SettingsUi]::FindWindowW($Class, [NullString]::Value)
     if ($window -ne [IntPtr]::Zero) {
         $owner = [uint32]0
         [void][SettingsUi]::GetWindowThreadProcessId($window, [ref]$owner)
@@ -64,7 +64,7 @@ function Wait-Startup([Diagnostics.Process]$App, $Case, [Diagnostics.Stopwatch]$
         if ($hostWindow -ne [IntPtr]::Zero -and $clockReady -and $barReady) { return $hostWindow }
         Start-Sleep -Milliseconds 5
     } while ($Timer.Elapsed.TotalSeconds -lt 20)
-    throw "Startup timed out waiting for $($Case.Label). Clock ready: $clockReady. Bar ready: $barReady."
+    throw "Startup timed out waiting for $($Case.Label). Host found: $($hostWindow -ne [IntPtr]::Zero). Clock ready: $clockReady. Bar ready: $barReady."
 }
 
 function Assert-DisabledComponents([Diagnostics.Process]$App, $Case) {
