@@ -1,6 +1,6 @@
 # Development-only resource sampler; never part of the installed app.
 #
-# Samples every elevenclock-rs process (the app and any helper) at a fixed interval and
+# Samples the matching processes (including helpers) at a fixed interval and
 # reports, per the acceptance contract: total CPU as CPU-time delta / (wall time x logical
 # processors), private working set, handles, threads, GDI/USER objects and top-level
 # windows. Timer/discovery rates and hooks are not observable from outside the process;
@@ -19,7 +19,8 @@ param(
     [string]$Label = 'unlabelled',
     # Free text recorded with the run: the clock format and any workload or transitions.
     [string]$Workload = '',
-    [string]$OutputDirectory = 'native-evidence/resources'
+    [string]$OutputDirectory = 'native-evidence/resources',
+    [ValidateNotNullOrEmpty()][string]$ProcessName = 'elevenclock-rs*'
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
@@ -29,7 +30,8 @@ $base = Join-Path $OutputDirectory "$stamp-$Label"
 $csv = "$base.csv"
 $eventsCsv = "$base-processes.csv"
 
-Add-Type -Namespace ElevenClockMeasure -Name Native -MemberDefinition @'
+if (-not ('ElevenClockMeasure.Native' -as [type])) {
+    Add-Type -Namespace ElevenClockMeasure -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true)]
 public static extern System.IntPtr OpenProcess(uint access, bool inherit, uint pid);
 [DllImport("kernel32.dll")]
@@ -53,6 +55,7 @@ public static System.Collections.Generic.Dictionary<uint, int> TopLevelWindows()
     return counts;
 }
 '@
+}
 # Report monitor bounds in physical pixels rather than this host's DPI-virtualized view.
 [void][ElevenClockMeasure.Native]::SetProcessDPIAware()
 
@@ -70,7 +73,7 @@ function Snapshot {
     $time = [DateTime]::UtcNow
     $windows = [ElevenClockMeasure.Native]::TopLevelWindows()
     $entries = @{}
-    foreach ($process in @(Get-Process -Name 'elevenclock-rs*' -ErrorAction SilentlyContinue)) {
+    foreach ($process in @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)) {
         try {
             $start = $process.StartTime.ToUniversalTime()
             # Private working set (the contract's metric), not private bytes/commit.
@@ -166,7 +169,7 @@ function Get-Trend($rows, [string]$field) {
 }
 
 $first = Snapshot
-if ($first.Entries.Count -eq 0) { throw 'No elevenclock-rs process is running; start the app first.' }
+if ($first.Entries.Count -eq 0) { throw "No '$ProcessName' process is running; start the app first." }
 Get-Environment $first | ConvertTo-Json -Depth 5 | Set-Content -Path "$base-environment.json" -Encoding utf8
 foreach ($entry in $first.Entries.Values) { Write-ProcessEvent 'present' $first.Time $entry }
 
@@ -228,9 +231,9 @@ try {
         'Hooks: not observable externally; GDI/USER object and window counts are the external proxy.'
     )
     if ($gapIntervals -gt 0) { $gaps += "$gapIntervals interval(s) lost the CPU of a process that exited since its previous sample." }
-    if ($zeroSamples -gt 0) { $gaps += "$zeroSamples sample(s) found no elevenclock-rs process." }
+    if ($zeroSamples -gt 0) { $gaps += "$zeroSamples sample(s) found no '$ProcessName' process." }
     $summary = [ordered]@{
-        label = $Label; workload = $Workload; csv = $csv; processEvents = $eventsCsv
+        label = $Label; workload = $Workload; processName = $ProcessName; csv = $csv; processEvents = $eventsCsv
         environment = "$base-environment.json"
         intervalSeconds = $IntervalSeconds; requestedSeconds = $DurationSeconds
         wallSeconds = [math]::Round($wallTotal, 1); samples = $rows.Count
@@ -247,10 +250,12 @@ try {
             gdiObjects = Get-Trend $rows 'GdiObjects'; userObjects = Get-Trend $rows 'UserObjects'
             topLevelWindows = Get-Trend $rows 'TopLevelWindows'
         }
-        targets = 'CPU < 0.2% of machine; private working set < 40 MiB (reference machine only)'
-        cpuTargetMet = ($null -ne $cpuPercent) -and ($cpuPercent -lt 0.2)
-        memoryTargetMet = ($null -ne $privateMax) -and ($privateMax -lt 40)
         instrumentationGaps = $gaps
+    }
+    if ($ProcessName -like 'elevenclock-rs*') {
+        $summary.targets = 'CPU < 0.2% of machine; private working set < 40 MiB (reference machine only)'
+        $summary.cpuTargetMet = ($null -ne $cpuPercent) -and ($cpuPercent -lt 0.2)
+        $summary.memoryTargetMet = ($null -ne $privateMax) -and ($privateMax -lt 40)
     }
     $summary | ConvertTo-Json -Depth 5 | Tee-Object -FilePath "$base.json"
 }

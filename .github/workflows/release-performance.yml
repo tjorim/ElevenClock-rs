@@ -1,0 +1,49 @@
+name: Windows release performance
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/release-performance.yml'
+      - 'scripts/measure-rust-resources.ps1'
+      - 'scripts/test-rust-release-performance.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-performance:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-performance
+      - run: cargo build --locked --target x86_64-pc-windows-msvc -p clock-windows --example taskbar_probe
+      - run: cargo build --locked --target x86_64-pc-windows-msvc --release -p clock-app
+      - run: cargo build --locked --target x86_64-pc-windows-msvc --profile small -p blurt -p slickclock
+      - name: Prepare the hosted desktop
+        shell: pwsh
+        run: ./scripts/test-rust-taskbar.ps1 -PrepareHostedDesktop -OutputDirectory native-evidence/taskbar-setup
+      - name: Measure all three applications
+        shell: pwsh
+        run: |
+          $build = 'target/x86_64-pc-windows-msvc'
+          ./scripts/test-rust-release-performance.ps1 -DisposableAccount `
+            -Clock "$build/release/elevenclock-rs.exe" -Blurt "$build/small/blurt.exe" -SlickClock "$build/small/slickclock.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-release-performance
+          retention-days: 90
+          path: native-evidence/
+          if-no-files-found: warn
