@@ -4,7 +4,31 @@ For maintainers. A release is an unsigned GitHub release with four assets: the i
 the portable ZIP, the managed ZIP and `SHA256SUMS.txt`. The source is the tagged commit. The
 [code signing policy](../README.md#code-signing-policy) describes the planned signing.
 
+## From a support report to a fix
+
+1. Ask for the version, installation type (installer, portable or managed), Windows build
+   and what happened immediately before the problem. Ask the user to paste **Support >
+   Copy diagnostics** into the issue if they choose to share it. A managed user should send it
+   to their IT team. For Blurt and SlickClock, use their linked command-bar report form.
+2. Keep any installer logs, screenshots or crash dumps private until they have been reviewed.
+   Setup logs can include account names and paths. A command-bar library, history or Notes
+   file can contain private text and commands. Reproduce with a minimal example in a
+   disposable account where possible. [Diagnostics privacy rules](design/diagnostics.md#privacy)
+3. Give the user a way to recover while the fix is being tested. Pause or exit the overlay
+   to bring back the Windows clock. For a missing overlay, use the taskbar and display
+   checks in the user guide. For a failed install or a managed copy that is offline, follow
+   the instructions for that distribution. [User guide](user-guide.md#when-something-is-wrong),
+   [installer codes and logs](installer-deployment.md#exit-codes-and-logs),
+   [managed offline behavior](managed-deployment.md#offline-behavior)
+4. Record the steps and expected result, then reproduce on the reported version and the
+   candidate. Keep installer and managed validation on disposable accounts, and retain
+   the CI run links and any physical Windows evidence in the pull request.
+
 ## Publishing a release
+
+The maintainer needs permission to merge to `main`, push a release tag, manage releases
+and run GitHub Actions. A clean Windows 11 x64 standard-user account is needed for the
+final validation. Use the repository's existing release workflow for publishing.
 
 1. Add a `### Version <version>` entry under `## ElevenClock-rs` in the
    [changelog](../CHANGELOG.md), written for the
@@ -19,7 +43,12 @@ the portable ZIP, the managed ZIP and `SHA256SUMS.txt`. The source is the tagged
    save, until they return to the newer build.
 3. Merge all of it to `main`. Until the release is published, the website shows the page
    only under [Next](../site/README.md#versions).
-4. Install and use the exact build on a clean Windows 11 x64 account.
+4. Rehearse on the intended commit. Run [Rust CI](../.github/workflows/rust-ci.yml) and
+   [packaging](../.github/workflows/rust-release.yml) on that ref before tagging. On clean
+   Windows 11 x64, install the candidate as a standard user, exercise its clock and calendar,
+   and start the portable and managed copies on separate accounts. Run the lifecycle tests
+   below if the release changes installer, startup or managed behavior. Record the commit,
+   the CI run and any checks that required a Windows desktop.
 5. Tag the merge commit and push the tag:
 
    ```sh
@@ -29,9 +58,11 @@ the portable ZIP, the managed ZIP and `SHA256SUMS.txt`. The source is the tagged
 6. `rust-release.yml` checks the tag against the workspace version, builds in
    `-Mode Distribution`, runs the installer, managed ZIP and replacement tests and creates
    the release, with the What's new section as notes. A version without a section stops
-   before the build. A failed build publishes nothing: fix it, delete the tag and push it
-   again.
-7. Check the Website run that follows. It
+   before the build. If the run failed, check whether a release was created. Fix and rerun
+   an unpublished candidate. If the failure requires a different commit, replace only an
+   unpublished tag after coordinating with other maintainers.
+7. Download the public assets from the release, check them against `SHA256SUMS.txt` and
+   verify that the published version and notes match the tag. Check the Website run that follows. It
    [puts the new release at the main address](../site/README.md#versions) and keeps the
    previous one under its version number; if any version fails to build, the website stays
    as it was. If the release workflow fails after the release is created, start the Website
@@ -92,6 +123,32 @@ Rules for the artifacts (the build gates are in `scripts/rust-release.py`):
   development artifacts with their own notices.
 - Symbols stay a workflow artifact with default retention, so crash dumps from old releases
   cannot be symbolised.
+
+## Blurt and SlickClock builds
+
+The **command-bars** job in [Rust CI](../.github/workflows/rust-ci.yml) is the consolidated
+repository's download path for these apps. It builds each on Windows, runs the shared smoke
+test and stages `blurt-dev-x64` and `slickclock-dev-x64` with their license notices. A
+release of ElevenClock-rs uses its own installer and update feed. [Blurt downloads](../crates/blurt/README.md#downloads-and-support),
+[SlickClock downloads](../crates/slickclock/README.md#downloads-and-support)
+
+To reproduce the job on native Windows at the same commit, use the `small` profile and
+static CRT, then run the smoke test in a disposable account.
+
+```powershell
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+cargo build --locked --profile small --target x86_64-pc-windows-msvc -p blurt -p slickclock
+$bin = 'target/x86_64-pc-windows-msvc/small'
+./scripts/test-rust-command-bar.ps1 -Blurt "$bin/blurt.exe" -SlickClock "$bin/slickclock.exe" -DisposableAccount
+```
+
+Read each executable's version from its own crate and keep the change notes under its
+application in the [changelog](../CHANGELOG.md). Share the link to the successful CI run
+with testers so they can identify and download the retained artifact for that commit.
+For rollback, exit the running host and use the matching artifact from a previously
+verified run. Back up the shared profile before testing a downgrade, including a Notes
+file stored in a separate location. Both hosts use that profile.
+[Shared files](../crates/slickclock/README.md#your-files)
 
 ## Identity and ownership
 
@@ -172,6 +229,29 @@ wanted. An older app that cannot read the preferences runs on defaults and refus
 ([compatibility](design/preferences.md#compatibility-and-retained-fixtures)); do not edit
 them by hand. Exiting alone brings back the Windows clock, which was never disabled. Start
 the original ElevenClock only after this app has exited.
+
+For a portable rollback, exit the app, unpack a verified older portable ZIP in a separate
+folder and start it there. Repair any startup or template link that pointed to the other
+portable folder. For a managed rollback, the deployment owner restores the matching older
+files and checksum list on the share and checks a pilot account's next launcher start.
+The same preferences compatibility rules apply to each distribution.
+[Portable startup](user-guide.md#start-with-windows),
+[managed update and rollback behavior](managed-deployment.md#how-updates-reach-users)
+
+## Critical fixes for a supported older deployment
+
+Branch from the exact published tag used by the deployment. Backport the smallest fix and
+its regression test, give the package a new patch version and document any preference
+compatibility consequences. Rehearse the patch from the exact previous package on a
+disposable account, including sign-in if startup behavior is relevant. Build the approved
+commit in Distribution mode and retain its source revision, checksums and test evidence.
+
+For administrator-controlled delivery, supply the installer and its checksum to the team
+that maintains the deployment, or have the owner stage the versioned managed payload on
+their share. Ask that team to record the detected version, the pilot result and the rollback
+version. The ordinary `v*` workflow publishes to the public update feed, so use it when the
+patch is intended as the current public version.
+[Installer detection](installer-deployment.md#detection), [managed rollout](managed-deployment.md#roll-out-to-users)
 
 ## WinGet submission
 
