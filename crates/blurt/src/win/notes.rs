@@ -819,7 +819,7 @@ unsafe extern "system" fn keys(
                 return 0;
             }
             VK_D if ctrl && h == pad => {
-                let s = wide(&crate::idle::render("{isodate} {time}", &now(), |_| None));
+                let s = wide(&crate::idle::render("{isodate} {time}", now(), |_| None));
                 send(h, EM_REPLACESEL, 1, s.as_ptr() as isize);
                 return 0;
             }

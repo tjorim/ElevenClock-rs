@@ -66,7 +66,8 @@ jobs:
           clock=$(cargo tree --locked -p clock-app --target x86_64-pc-windows-msvc -e normal --prefix none)
           bar=$(cargo tree --locked -p blurt --target x86_64-pc-windows-msvc -e normal --prefix none)
           if grep -Eq '^(blurt|slickclock) ' <<< "$clock"; then exit 1; fi
-          if grep -Eq '^(clock-|slickclock )' <<< "$bar"; then exit 1; fi
+          # Blurt shares portable date and time logic via clock-core.
+          if grep -E '^(clock-|slickclock )' <<< "$bar" | grep -v '^clock-core '; then exit 1; fi
       - name: Packaging script regression checks
         run: |
           python3 scripts/test-rust-release.py

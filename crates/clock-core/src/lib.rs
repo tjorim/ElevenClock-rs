@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod calendar;
+pub mod datetime;
 pub mod design;
 pub mod error;
 pub mod format;

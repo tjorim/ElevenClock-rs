@@ -5,40 +5,8 @@
 //! never infers rules from an offset or extrapolates a previous reading. Windows
 //! gives the UTC instant and the zone-resolved civil time for that same instant;
 //! the offset is their difference, so DST and zone edits are honoured exactly.
-use time::{Date, Month, OffsetDateTime, Time, UtcOffset};
-
-/// Civil (calendar) fields as Windows reports them in a `SYSTEMTIME`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Civil {
-    pub year: i32,
-    pub month: u32,
-    pub day: u32,
-    pub hour: u32,
-    pub minute: u32,
-    pub second: u32,
-}
-impl Civil {
-    fn seconds(self) -> Option<i64> {
-        Some(
-            Date::from_calendar_date(
-                self.year,
-                Month::try_from(u8::try_from(self.month).ok()?).ok()?,
-                u8::try_from(self.day).ok()?,
-            )
-            .ok()?
-            .with_time(
-                Time::from_hms(
-                    u8::try_from(self.hour).ok()?,
-                    u8::try_from(self.minute).ok()?,
-                    u8::try_from(self.second.min(59)).ok()?,
-                )
-                .ok()?,
-            )
-            .assume_utc()
-            .unix_timestamp(),
-        )
-    }
-}
+pub use clock_core::datetime::{Civil, in_zone};
+use time::OffsetDateTime;
 
 /// Windows' FILETIME epoch (1601-01-01) to Unix epoch, in 100 ns ticks.
 pub const FILETIME_UNIX_EPOCH: i64 = 116_444_736_000_000_000;
@@ -47,28 +15,11 @@ pub const FILETIME_UNIX_EPOCH: i64 = 116_444_736_000_000_000;
 /// `utc` and `local` are that same instant as civil fields before/after the
 /// zone conversion. Returns `None` for impossible inputs (never guesses).
 pub fn local_snapshot(filetime: i64, utc: Civil, local: Civil) -> Option<OffsetDateTime> {
-    let offset = local.seconds()?.checked_sub(utc.seconds()?)?;
-    // Real zones stay strictly within a day of UTC.
-    if offset.abs() >= 86_400 {
-        return None;
-    }
-    let zone = UtcOffset::from_whole_seconds(i32::try_from(offset).ok()?).ok()?;
+    let zone = in_zone(utc.as_utc()?, local)?.offset();
     let unix = filetime.checked_sub(FILETIME_UNIX_EPOCH)?;
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(unix) * 100)
         .ok()?
         .checked_to_offset(zone)
-}
-
-/// The instant `at` with the offset of the zone that reads `civil` there; `None`
-/// for impossible fields.
-pub fn in_zone(at: OffsetDateTime, civil: Civil) -> Option<OffsetDateTime> {
-    let utc = at.to_offset(UtcOffset::UTC);
-    let whole = utc.replace_nanosecond(0).ok()?.unix_timestamp();
-    let offset = civil.seconds()?.checked_sub(whole)?;
-    if offset.abs() >= 86_400 {
-        return None;
-    }
-    at.checked_to_offset(UtcOffset::from_whole_seconds(i32::try_from(offset).ok()?).ok()?)
 }
 
 #[cfg(windows)]
@@ -104,7 +55,7 @@ pub fn local_now() -> OffsetDateTime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use time::format_description::well_known::Rfc3339;
+    use time::{Month, format_description::well_known::Rfc3339};
 
     fn utc_instant(value: &str) -> OffsetDateTime {
         OffsetDateTime::parse(value, &Rfc3339).unwrap()

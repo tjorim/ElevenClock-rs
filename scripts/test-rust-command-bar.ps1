@@ -2,7 +2,9 @@
 param(
     [Parameter(Mandatory)][string]$Blurt,
     [Parameter(Mandatory)][string]$SlickClock,
-    [switch]$DisposableAccount
+    [switch]$DisposableAccount,
+    # Use on a Windows desktop where the app can verify the taskbar clock.
+    [switch]$VerifyTaskbarOverlay
 )
 $ErrorActionPreference = 'Stop'
 if (!$DisposableAccount) { throw 'Use a disposable account. This test changes the clipboard and writes user settings.' }
@@ -14,18 +16,47 @@ $SlickClock = (Resolve-Path -LiteralPath $SlickClock).Path
 $oldAppData = $env:APPDATA
 $testAppData = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $processes = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+. (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class CommandBarSmoke {
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiThreadInfo {
+        public int Size;
+        public uint Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr FindWindow(string windowClass, string title);
     [DllImport("user32.dll")]
     static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    public static IntPtr Window(int process, string windowClass) {
+        IntPtr found = FindWindow(windowClass, null);
+        int owner;
+        GetWindowThreadProcessId(found, out owner);
+        return owner == process ? found : IntPtr.Zero;
+    }
     public static bool OwnsWindow(int process, string windowClass) {
-        GetWindowThreadProcessId(FindWindow(windowClass, null), out int owner);
-        return owner == process;
+        return Window(process, windowClass) != IntPtr.Zero;
+    }
+    public static bool ForegroundTrayMenu(IntPtr host) {
+        GuiThreadInfo info = new GuiThreadInfo();
+        info.Size = Marshal.SizeOf(typeof(GuiThreadInfo));
+        const uint InMenuMode = 0x4;
+        return GetGUIThreadInfo(0, ref info) && (info.Flags & InMenuMode) != 0 && info.MenuOwner == host;
+    }
+    public static bool HotkeyIsFree(uint key) {
+        const uint CtrlAlt = 0x0003;
+        const int ProbeId = 1;
+        if (!RegisterHotKey(IntPtr.Zero, ProbeId, CtrlAlt, key)) return false;
+        if (!UnregisterHotKey(IntPtr.Zero, ProbeId)) throw new InvalidOperationException("Could not release the hotkey probe");
+        return true;
     }
 }
 '@
@@ -49,13 +80,58 @@ function Send-Line([string]$Exe, [string]$Line) {
 function Test-ClipboardLine([string]$Exe, [string]$Text) {
     Set-Clipboard 'before'
     Send-Line $Exe "clip $Text"
-    Wait-Until 'the running bar executes the forwarded line' { (Get-Clipboard -Raw) -ceq $Text }
+    Wait-Until "the running bar copies '$Text'" { (Get-Clipboard -Raw) -ceq $Text }
 }
 
 function Stop-Bar([string]$Exe, [System.Diagnostics.Process]$App) {
     Send-Line $Exe 'quit'
     Wait-Until 'the host quits on request' { $App.HasExited }
     if ($App.ExitCode -ne 0) { throw "$Exe ended with code $($App.ExitCode)" }
+}
+
+function Start-SlickClock {
+    $app = Start-Process $SlickClock -ArgumentList '--startup' -PassThru
+    $processes.Add($app)
+    Wait-Until 'SlickClock starts' { [CommandBarSmoke]::OwnsWindow($app.Id, 'SlickClockHost') }
+    $app
+}
+
+function Use-SlickClockMenu([System.Diagnostics.Process]$App, [string]$Key) {
+    $window = [CommandBarSmoke]::Window($App.Id, 'SlickClockHost')
+    # Exercise the tray callback with WM_CONTEXTMENU and an anchor at (160, 160).
+    if (![SettingsUi]::PostMessageW($window, 0x8001, [IntPtr]0x00A000A0, [IntPtr]0x007B)) {
+        throw 'Could not open the SlickClock tray menu'
+    }
+    Wait-Until 'the SlickClock tray menu owns keyboard input' { [CommandBarSmoke]::ForegroundTrayMenu($window) }
+    Press $Key
+    Wait-Until "the SlickClock tray processes '$Key'" { ![CommandBarSmoke]::ForegroundTrayMenu($window) }
+}
+
+function Assert-SlickClockState([System.Diagnostics.Process]$App, [bool]$Clock, [bool]$Bar) {
+    $mode = "clock=$Clock, bar=$Bar"
+    Wait-Until "$mode is saved" {
+        $saved = Get-Content -LiteralPath $switchSettings -Raw | ConvertFrom-Json
+        $saved.clock -eq $Clock -and $saved.command_bar -eq $Bar
+    }
+    Wait-Until "$mode has the expected runtime windows and hotkeys" {
+        if ($App.HasExited) { throw "SlickClock exited with code $($App.ExitCode) while checking $mode" }
+        $clockHost = [CommandBarSmoke]::OwnsWindow($App.Id, 'ElevenClock-rs.Runtime.Host')
+        $barWindow = [CommandBarSmoke]::Window($App.Id, 'BlurtBar')
+        $overlay = [SettingsUi]::Clock($App.Id) -ne [IntPtr]::Zero
+        if ($clockHost -ne $Clock -or ($barWindow -ne [IntPtr]::Zero) -ne $Bar) { return $false }
+        if ($overlay -ne $Clock -and (!$Clock -or $VerifyTaskbarOverlay)) { return $false }
+        # A visible bar has already registered its hotkeys. Probing while it
+        # starts could reserve a key just as the bar tries to register it.
+        if ($Bar -and ![SettingsUi]::IsWindowVisible($barWindow)) { return $false }
+        $barFree = [CommandBarSmoke]::HotkeyIsFree(0x78) # F9
+        $notesFree = [CommandBarSmoke]::HotkeyIsFree(0x79) # F10
+        $barFree -eq (!$Bar) -and $notesFree -eq (!$Bar)
+    }
+}
+
+function Stop-SlickClock([System.Diagnostics.Process]$App) {
+    Use-SlickClockMenu $App 'Q'
+    Wait-Until 'SlickClock exits cleanly' { $App.HasExited -and $App.ExitCode -eq 0 }
 }
 
 try {
@@ -100,6 +176,74 @@ try {
     Send-Line $Blurt 'jot'
     Wait-Until 'the hosted bar opens notes' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtNotes') }
     Stop-Bar $Blurt $app
+
+    $switchSettings = Join-Path $testAppData 'SlickClock/settings.json'
+    $words = Join-Path $testAppData 'SlickClock/words.json'
+    $notes = Join-Path $testAppData 'SlickClock/notes.txt'
+    $fixture = @{
+        version = 1; clock = $true; command_bar = $true; welcomed = $true
+        options = @{ hotkey = 'Ctrl+Alt+F9'; jot_hotkey = 'Ctrl+Alt+F10'; jot = $true }
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($switchSettings, $fixture)
+    # This profile replaces the starter word list, so include its clipboard command.
+    $wordFixture = @{
+        version = 1
+        words = @(
+            @{ name = 'clip'; target = '@copy@'; params = '$I$' },
+            @{ name = 'switchword'; target = 'notepad.exe' }
+        )
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($words, $wordFixture)
+    Wait-Until 'the test hotkeys are available before SlickClock starts' {
+        [CommandBarSmoke]::HotkeyIsFree(0x78) -and [CommandBarSmoke]::HotkeyIsFree(0x79)
+    }
+
+    # Each transition must save the new state and apply it before a restart.
+    # The final transition returns to both on, so every state is tested on restart.
+    $app = Start-SlickClock
+    Assert-SlickClockState $app $true $true
+    foreach ($state in @(
+        @{ Key = 'C'; Clock = $false; Bar = $true },
+        @{ Key = 'B'; Clock = $false; Bar = $false },
+        @{ Key = 'C'; Clock = $true; Bar = $false },
+        @{ Key = 'B'; Clock = $true; Bar = $true }
+    )) {
+        Use-SlickClockMenu $app $state.Key
+        Assert-SlickClockState $app $state.Clock $state.Bar
+        if (!$state.Clock -and $state.Bar) {
+            Test-ClipboardLine $SlickClock 'bar still works with the clock off'
+        }
+        Stop-SlickClock $app
+        $app = Start-SlickClock
+        Assert-SlickClockState $app $state.Clock $state.Bar
+
+        if (!$state.Clock -and !$state.Bar) {
+            Use-SlickClockMenu $app 'S'
+            Wait-Until 'Settings opens with both components off' {
+                [CommandBarSmoke]::OwnsWindow($app.Id, 'ElevenClock-rs.Settings')
+            }
+            if ([SettingsUi]::Clock($app.Id) -ne [IntPtr]::Zero) { throw 'Settings showed a disabled clock' }
+            $settingsWindow = [CommandBarSmoke]::Window($app.Id, 'ElevenClock-rs.Settings')
+            if (![SettingsUi]::PostMessageW($settingsWindow, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+                throw 'Could not close the SlickClock Settings window'
+            }
+            Assert-SlickClockState $app $false $false
+        }
+    }
+
+    Use-SlickClockMenu $app 'B'
+    Assert-SlickClockState $app $true $false
+    Use-SlickClockMenu $app 'B'
+    Assert-SlickClockState $app $true $true
+    Send-Line $SlickClock 'switchword'
+    Wait-Until 'the restored bar runs the saved word' { Get-Process notepad -ErrorAction SilentlyContinue }
+    Get-Process notepad | Stop-Process -Force
+    Send-Line $SlickClock 'jot'
+    Wait-Until 'the restored bar opens Notes' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtNotes') }
+    if ((Get-Content -LiteralPath $notes -Raw).TrimEnd() -cne 'old notes') {
+        throw 'Disabling the bar changed the saved notes'
+    }
+    Stop-SlickClock $app
 } finally {
     foreach ($process in $processes) {
         if (!$process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }

@@ -266,9 +266,9 @@ function Click-Fixture([switch]$RefuseFocus) {
 }
 
 $started = New-Object Collections.Generic.List[Diagnostics.Process]
-function Start-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFocus) {
+function Start-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFocus, [string]$FixtureDate = $today) {
     $resultFile = Join-Path $output "$Name.result.txt"
-    $arguments = @('--today', $today, '--result-file', "`"$resultFile`"") + $Extra
+    $arguments = @('--today', $FixtureDate, '--result-file', "`"$resultFile`"") + $Extra
     Click-Fixture -RefuseFocus:$RefuseFocus
     $watch = [Diagnostics.Stopwatch]::StartNew()
     # No new window: a console of its own would compete for the foreground.
@@ -278,8 +278,8 @@ function Start-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFo
     $started.Add($process)
     [pscustomobject]@{ Name = $Name; Process = $process; Window = [IntPtr]::Zero; Watch = $watch; ResultFile = $resultFile }
 }
-function Open-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFocus) {
-    $run = Start-Calendar $Name $Extra -RefuseFocus:$RefuseFocus
+function Open-Calendar([string]$Name, [string[]]$Extra = @(), [switch]$RefuseFocus, [string]$FixtureDate = $today) {
+    $run = Start-Calendar $Name $Extra -RefuseFocus:$RefuseFocus -FixtureDate $FixtureDate
     while ($run.Window -eq [IntPtr]::Zero -and !$run.Process.HasExited -and $run.Watch.ElapsedMilliseconds -lt 20000) {
         $run.Window = [CalendarEvidence]::Find($run.Process.Id, $title)
         if ($run.Window -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 2 }
@@ -1061,6 +1061,23 @@ try {
         Assert-Clipboard 'a busy clipboard is left as it was' $untouched
         Send-Key $run '{ESC}'
         Assert-Closed $run 'calendar closes after UI Automation with exit code 0' 'UI Automation checks end on the expected date' '2026-12-27'
+    }
+    Invoke-Scenario 'ISO week dates around New Year' {
+        foreach ($case in @(
+                @{ date = '2021-01-01'; monday = '2020-12-28'; week = 53; text = '2053.5' },
+                @{ date = '2021-01-04'; monday = '2021-01-04'; week = 1; text = '2101.1' },
+                @{ date = '2022-01-02'; monday = '2021-12-27'; week = 52; text = '2152.7' },
+                @{ date = '2022-01-03'; monday = '2022-01-03'; week = 1; text = '2201.1' })) {
+            $date = $case.date
+            $run = Open-Calendar "iso-$date" @('--no-dismiss', '--format', '%g%V.%u') -FixtureDate $date
+            try {
+                $day = (Find-Id $run 'SelectedDay').Current.Name
+                $week = (Find-Id $run "Week-$($case.monday)").Current.Name
+                Assert-Check "ISO week label on $date" ($week -ceq "Week $($case.week)") $week
+                Assert-Check "selected ISO date on $date" ($day -ceq $case.text) $day
+                Assert-Selected $run "copied ISO date on $date" $case.text
+            } finally { Stop-Calendar $run.Process }
+        }
     }
     # Also a UI Automation client, so after the resource checks too.
     Invoke-Scenario 'UI Automation with hidden parts' {

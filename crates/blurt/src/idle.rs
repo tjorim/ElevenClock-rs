@@ -1,68 +1,21 @@
 //! The line shown while the bar is not in use.
-use std::time::{Duration, Instant};
-use time::{Date, Month};
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Now {
-    pub year: i32,
-    pub month: u32,
-    pub day: u32,
-    pub hour: u32,
-    pub minute: u32,
-    pub second: u32,
-    /// How many minutes this is ahead of UTC.
-    pub ahead: i32,
-}
-
-impl Now {
-    fn date(&self) -> Option<Date> {
-        calendar_date(self.year, self.month, self.day)
-    }
-
-    /// The local time, with how far it is ahead of `utc`, which was read just before or after it.
-    pub fn local(self, utc: Now) -> Now {
-        let (Some(local_day), Some(utc_day)) = (self.date(), utc.date()) else {
-            return self;
-        };
-        let seconds = |n: &Now| i64::from(n.hour * 3600 + n.minute * 60 + n.second);
-        let day_difference = (local_day - utc_day).whole_seconds();
-        Now {
-            ahead: ((day_difference + seconds(&self) - seconds(&utc) + 30).div_euclid(60)) as i32,
-            ..self
-        }
-    }
-    /// The same moment where clocks are `ahead` minutes ahead of UTC.
-    fn there(&self, ahead: i32) -> Option<Now> {
-        let minutes =
-            i64::from(self.hour * 60 + self.minute) + i64::from(ahead) - i64::from(self.ahead);
-        let date = self
-            .date()?
-            .checked_add(time::Duration::days(minutes.div_euclid(1440)))?;
-        let (year, month, day) = date.to_calendar_date();
-        let left = minutes.rem_euclid(1440) as u32;
-        Some(Now {
-            year,
-            month: u32::from(u8::from(month)),
-            day: u32::from(day),
-            hour: left / 60,
-            minute: left % 60,
-            second: self.second,
-            ahead,
-        })
-    }
-}
+use clock_core::CompiledFormat;
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
+use time::{Date, Month, OffsetDateTime, UtcOffset};
 
 fn calendar_date(year: i32, month: u32, day: u32) -> Option<Date> {
     let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
     Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()
 }
 /// `MM/DD` means the next time that date comes round; `YYYY/MM/DD` may be in the past (negative).
-fn days_until(n: &Now, arg: &str) -> Option<i64> {
+fn days_until(today: Date, arg: &str) -> Option<i64> {
     let p: Vec<u32> = arg
         .split(['/', '-'])
         .map(|s| s.trim().parse().ok())
         .collect::<Option<_>>()?;
-    let today = n.date()?;
     let target = |y, m, d| {
         (1..=9999)
             .contains(&y)
@@ -72,7 +25,7 @@ fn days_until(n: &Now, arg: &str) -> Option<i64> {
     match p[..] {
         [y, m, d] => target(i32::try_from(y).ok()?, m, d).map(|date| (date - today).whole_days()),
         // Eight years always contains a 29 February.
-        [m, d] => (n.year..=n.year + 8)
+        [m, d] => (today.year()..=today.year() + 8)
             .filter_map(|y| target(y, m, d))
             .map(|date| (date - today).whole_days())
             .find(|v| *v >= 0),
@@ -80,8 +33,8 @@ fn days_until(n: &Now, arg: &str) -> Option<i64> {
     }
 }
 
-/// `+5:30` or `-8` in minutes. The sign is needed, so that it is not taken for a time.
-fn offset(s: &str) -> Option<i32> {
+/// A fixed UTC offset such as `+5:30` or `-8`. The sign is required.
+fn offset(s: &str) -> Option<UtcOffset> {
     let (sign, s) = match s.strip_prefix('+') {
         Some(s) => (1, s),
         None => (-1, s.strip_prefix('-')?),
@@ -95,7 +48,11 @@ fn offset(s: &str) -> Option<i32> {
         }
     };
     let (h, m) = (number(h)?, number(m)?);
-    (h * 60 + m <= 14 * 60 && m < 60).then_some(sign * (h * 60 + m))
+    let minutes = h * 60 + m;
+    if minutes > 14 * 60 || m >= 60 {
+        return None;
+    }
+    UtcOffset::from_whole_seconds(sign * minutes * 60).ok()
 }
 
 /// Stands for a text without keeping it: the length and a hash. The default is no text.
@@ -201,12 +158,31 @@ impl Disk {
     }
 }
 
+/// Existing Blurt field spellings and presentation, using the clock's format directives.
+static DATE_FORMATS: LazyLock<[(&str, CompiledFormat); 7]> = LazyLock::new(|| {
+    [
+        ("time", "%H:%M"),
+        ("time12", "%-I:%M %p"),
+        ("seconds", "%S"),
+        ("date", "%a %-d %b"),
+        ("isodate", "%Y-%m-%d"),
+        ("week", "%-V"),
+        ("dayofyear", "%-j"),
+    ]
+    .map(|(key, format)| {
+        (
+            key,
+            CompiledFormat::parse(format).expect("Blurt's built-in date format is valid"),
+        )
+    })
+});
+
 /// Fill in `{name}` fields. `other` supplies machine facts such as `cpu`; unknown names stay as written.
-pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -> String {
-    const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
+pub fn render(
+    template: &str,
+    now: OffsetDateTime,
+    other: impl Fn(&str) -> Option<String>,
+) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some(a) = rest.find('{') {
@@ -214,42 +190,29 @@ pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -
         rest = &rest[a..];
         let Some(b) = rest.find('}') else { break };
         let mut key = &rest[1..b];
-        let mut n = *n;
+        let mut at = now;
         // `{time:+5:30}` is the time in a zone that far ahead of UTC.
-        if let Some((name @ ("time" | "time12" | "date" | "isodate"), Some(ahead))) =
+        if let Some((name @ ("time" | "time12" | "date" | "isodate"), Some(zone))) =
             key.split_once(':').map(|(k, o)| (k, offset(o)))
         {
-            let Some(there) = n.there(ahead) else {
+            let Some(there) = now.checked_to_offset(zone) else {
                 out += &rest[..=b];
                 rest = &rest[b + 1..];
                 continue;
             };
-            (key, n) = (name, there);
+            (key, at) = (name, there);
         }
-        let value = match key {
-            "time" => Some(format!("{:02}:{:02}", n.hour, n.minute)),
-            "time12" => Some(format!(
-                "{}:{:02} {}",
-                (n.hour + 11) % 12 + 1,
-                n.minute,
-                if n.hour < 12 { "am" } else { "pm" }
-            )),
-            "seconds" => Some(format!("{:02}", n.second)),
-            "date" => n.date().map(|date| {
-                format!(
-                    "{} {} {}",
-                    DAYS[usize::from(date.weekday().number_days_from_monday())],
-                    n.day,
-                    MONTHS[(n.month - 1) as usize]
-                )
-            }),
-            "isodate" => Some(format!("{:04}-{:02}-{:02}", n.year, n.month, n.day)),
-            "week" => n.date().map(|date| date.iso_week().to_string()),
-            "dayofyear" => n.date().map(|date| date.ordinal().to_string()),
-            _ => match key.strip_prefix("days:") {
-                Some(d) => days_until(&n, d).map(|d| d.to_string()),
-                None => other(key),
-            },
+        let value = if let Some((_, format)) = DATE_FORMATS.iter().find(|(name, _)| *name == key) {
+            format.render_text(at).ok().map(|mut text| {
+                if key == "time12" {
+                    text.make_ascii_lowercase();
+                }
+                text
+            })
+        } else if let Some(date) = key.strip_prefix("days:") {
+            days_until(at.date(), date).map(|days| days.to_string())
+        } else {
+            other(key)
         };
         match value {
             Some(v) => out += &v,
@@ -263,19 +226,15 @@ pub fn render(template: &str, n: &Now, other: impl Fn(&str) -> Option<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn at(year: i32, month: u32, day: u32) -> Now {
-        Now {
-            year,
-            month,
-            day,
-            hour: 0,
-            minute: 5,
-            second: 9,
-            ahead: 60,
-        }
+    fn at(year: i32, month: u32, day: u32) -> OffsetDateTime {
+        calendar_date(year, month, day)
+            .unwrap()
+            .with_hms(0, 5, 9)
+            .unwrap()
+            .assume_offset(offset("+1").unwrap())
     }
-    fn r(t: &str, n: Now) -> String {
-        render(t, &n, |k| (k == "cpu").then(|| "7%".into()))
+    fn r(t: &str, n: OffsetDateTime) -> String {
+        render(t, n, |k| (k == "cpu").then(|| "7%".into()))
     }
     #[test]
     fn fields() {
@@ -298,11 +257,7 @@ mod tests {
             ),
             "04:35 23:05 3:05 pm Mon 28 Dec 2026-12-29 00:05"
         );
-        let eve = Now {
-            hour: 23,
-            minute: 50,
-            ..at(2026, 12, 31)
-        };
+        let eve = at(2026, 12, 31) + time::Duration::minutes(23 * 60 + 45);
         assert_eq!(r("{isodate:+14} {time:+14}", eve), "2027-01-01 12:50");
         for bad in [
             "{time:5}",
@@ -317,36 +272,16 @@ mod tests {
         }
     }
     #[test]
-    fn the_zone_here() {
-        let utc = Now {
-            hour: 23,
-            minute: 59,
-            second: 59,
-            ..at(2026, 12, 28)
-        };
-        // The clock went on a second between the two.
-        assert_eq!(
-            Now {
-                hour: 5,
-                minute: 30,
-                second: 0,
-                ..at(2026, 12, 29)
-            }
-            .local(utc)
-            .ahead,
-            330
-        );
-        assert_eq!(
-            Now {
-                hour: 15,
-                minute: 59,
-                second: 59,
-                ..at(2026, 12, 28)
-            }
-            .local(utc)
-            .ahead,
-            -480
-        );
+    fn local_fields_follow_the_offset_in_force_at_the_instant() {
+        let before = calendar_date(2026, 3, 8)
+            .unwrap()
+            .with_hms(6, 59, 59)
+            .unwrap()
+            .assume_utc()
+            .to_offset(offset("-5").unwrap());
+        let after = (before + time::Duration::seconds(1)).to_offset(offset("-4").unwrap());
+        assert_eq!(r("{time}:{seconds} {time:+0}", before), "01:59:59 06:59");
+        assert_eq!(r("{time}:{seconds} {time:+0}", after), "03:00:00 07:00");
     }
     #[test]
     fn day_counts_respect_gregorian_centuries_and_input_limits() {
@@ -421,7 +356,7 @@ mod tests {
             _ => None,
         };
         assert_eq!(
-            render("{ip} {disk} {disk:D} {disk:} {nope}", &n, other),
+            render("{ip} {disk} {disk:D} {disk:} {nope}", n, other),
             "192.168.1.4 42 GB 10 GB {disk:} {nope}"
         );
         assert_eq!(

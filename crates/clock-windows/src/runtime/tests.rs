@@ -4540,6 +4540,75 @@ fn an_open_popup_moves_today_at_midnight_on_the_clock_timer() {
 }
 
 #[test]
+fn the_clock_and_the_calendar_agree_on_iso_weeks_across_new_year() {
+    use crate::calendar::DayLine;
+    use clock_core::{calendar::CalendarState, format::PRESETS};
+
+    for (first_monday, last_iso_year, last_week) in [
+        ("2020-12-28T00:00:00+01:00", 2020, 53),
+        ("2021-12-27T00:00:00+01:00", 2021, 52),
+    ] {
+        let first = wall(first_monday);
+        let mut platform = Fake::new();
+        platform.now = first - time::Duration::minutes(1);
+        let preferences = Preferences {
+            format: PRESETS[0].format.into(),
+            ..app_calendar()
+        };
+        let mut runtime = Runtime::new(platform, preferences.validate().unwrap());
+        runtime.start();
+        discover(&mut runtime, 0, vec![bar(0, 1, true)]);
+        click(&mut runtime, 1);
+        take(&mut runtime);
+
+        // Check the whole final ISO week, then the transition from Sunday to Monday.
+        for day in 0..=7 {
+            let at = first + time::Duration::days(day);
+            let date = at.date();
+            let weekday = (day % 7 + 1) as usize;
+            let (iso_year, week) = if day == 7 {
+                (last_iso_year + 1, 1)
+            } else {
+                (last_iso_year, last_week)
+            };
+            let expected = format!("{:02}{week:02}.{weekday}", iso_year % 100);
+
+            runtime.platform.now = at;
+            runtime.handle(Input::Timer);
+            let calls = take(&mut runtime);
+            assert_eq!(
+                painted_lines(&calls),
+                [expected.as_str()],
+                "clock on {date}"
+            );
+            let popup = popup_calls(&calls);
+            let [Call::UpdatePopup(look)] = popup.as_slice() else {
+                panic!("expected a calendar update on {date}, got {calls:?}");
+            };
+            assert_eq!(look.today, date);
+            assert_eq!(
+                DayLine::new(&look.format, date).text(),
+                expected,
+                "calendar on {date}"
+            );
+
+            let grid = CalendarState::new(date).grid();
+            let row = grid
+                .weeks
+                .iter()
+                .find(|row| row.days.iter().any(|cell| cell.date == date))
+                .unwrap();
+            assert_eq!(
+                (row.iso_week.year, row.iso_week.week),
+                (iso_year, week),
+                "week label on {date}"
+            );
+            assert_eq!(row.days[weekday - 1].date, date, "weekday column on {date}");
+        }
+    }
+}
+
+#[test]
 fn an_open_popup_follows_the_appearance_and_closes_if_it_cannot_redraw() {
     let mut runtime = popup_open();
     runtime.platform.appearance = SystemAppearance::Dark;

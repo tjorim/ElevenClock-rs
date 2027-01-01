@@ -1,16 +1,16 @@
+use clock_core::datetime::{in_zone, Civil};
 use std::{
     cell::Cell,
     path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
+use time::OffsetDateTime;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{
-        DataExchange::*,
-        LibraryLoader::GetModuleHandleW,
-        Memory::*,
-        SystemInformation::{GetLocalTime, GetSystemTime},
+        DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*,
+        SystemInformation::GetSystemTime, Time::SystemTimeToTzSpecificLocalTime,
     },
     UI::{
         Controls::Dialogs::*,
@@ -242,21 +242,28 @@ pub fn centred(w: i32, h: i32) -> [i32; 4] {
     [x, y, w, h]
 }
 
-pub fn now() -> crate::idle::Now {
-    unsafe {
-        let (mut here, mut utc) = std::mem::zeroed();
+pub fn now() -> OffsetDateTime {
+    let civil = |t: SYSTEMTIME| Civil {
+        year: i32::from(t.wYear),
+        month: u32::from(t.wMonth),
+        day: u32::from(t.wDay),
+        hour: u32::from(t.wHour),
+        minute: u32::from(t.wMinute),
+        second: u32::from(t.wSecond),
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: Windows fills live structures. A null zone selects the current Windows zone.
+    // Resolve local time for the same reading so a DST or date boundary cannot split the sample.
+    let converted = unsafe {
         GetSystemTime(&mut utc);
-        GetLocalTime(&mut here);
-        let now = |t: SYSTEMTIME| crate::idle::Now {
-            year: t.wYear as i32,
-            month: t.wMonth as u32,
-            day: t.wDay as u32,
-            hour: t.wHour as u32,
-            minute: t.wMinute as u32,
-            second: t.wSecond as u32,
-            ahead: 0,
-        };
-        now(here).local(now(utc))
+        SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local) != 0
+    };
+    let at = civil(utc).as_utc().unwrap_or_else(OffsetDateTime::now_utc);
+    if converted {
+        in_zone(at, civil(local)).unwrap_or(at)
+    } else {
+        at
     }
 }
 

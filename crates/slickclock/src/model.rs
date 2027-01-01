@@ -234,21 +234,18 @@ mod tests {
     }
 
     #[test]
-    fn only_what_is_on_starts() {
-        let mut m = Model::new(Switches {
-            clock: false,
-            bar: true,
-        });
-        assert_eq!(m.launch(), [Do::Start(Bar)]);
-        assert!(!m.is_running(Clock));
-        assert_eq!(
-            Model::new(Switches {
-                clock: false,
-                bar: false
-            })
-            .launch(),
-            []
-        );
+    fn launch_starts_only_the_saved_components() {
+        for (clock, bar, expected) in [
+            (true, true, &[Do::Start(Clock), Do::Start(Bar)][..]),
+            (true, false, &[Do::Start(Clock)]),
+            (false, true, &[Do::Start(Bar)]),
+            (false, false, &[]),
+        ] {
+            let mut m = Model::new(Switches { clock, bar });
+            assert_eq!(m.launch(), expected);
+            assert_eq!(m.is_on(Clock), clock);
+            assert_eq!(m.is_on(Bar), bar);
+        }
     }
 
     #[test]
@@ -334,8 +331,12 @@ mod tests {
         });
         m.launch();
         assert_eq!(m.settings(None), [Do::Start(Clock), Do::ShowSettings(None)]);
-        assert!(!m.is_on(Clock));
+        assert!(m.is_running(Clock) && !m.is_on(Clock));
+        assert!(!m.is_running(Bar));
+        assert_eq!(m.ended(Clock, End::Idle), []);
+        assert!(!m.is_running(Clock));
         // Its Exit closes the program, and so does the menu's Quit while it is open.
+        m.settings(None);
         assert_eq!(m.quit(), [Do::Stop(Clock)]);
         assert_eq!(m.ended(Clock, End::Quit), [Do::Exit]);
     }
