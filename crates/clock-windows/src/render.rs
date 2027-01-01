@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-pub const BASE_DPI: u32 = 96;
+pub use window_controls::geometry::{BASE_DPI, scale_dip};
 const POINTS_PER_INCH: f64 = 72.0;
 /// Space kept free at each side of the text, in 96-DPI units. Never negative.
 pub const HORIZONTAL_PADDING_DIP: i32 = 4;
@@ -26,12 +26,6 @@ pub fn font_size_px(font_pt: u8, dpi: u32) -> Option<f32> {
         return None;
     }
     Some((f64::from(font_pt) * f64::from(dpi) / POINTS_PER_INCH) as f32)
-}
-/// Round-to-nearest conversion of a 96-DPI length, saturating at the i32 range.
-pub fn scale_dip(dip: i32, dpi: u32) -> i32 {
-    let scaled =
-        (i64::from(dip) * i64::from(dpi) + i64::from(BASE_DPI) / 2).div_euclid(i64::from(BASE_DPI));
-    scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 pub fn padding_px(dpi: u32) -> i32 {
     scale_dip(HORIZONTAL_PADDING_DIP, dpi)

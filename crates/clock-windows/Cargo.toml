@@ -17,6 +17,7 @@ time = { workspace = true, features = ["parsing"] }
 clock-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+window-controls.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Descriptor-relative no-follow opens for portable inventory-summary checks.

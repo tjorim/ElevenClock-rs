@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 blurt.workspace = true
 clock-windows.workspace = true
+window-controls.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

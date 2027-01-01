@@ -18,7 +18,7 @@ use crate::{
     calendar::themes::{self, READABLE, SavedTheme, ThemeError},
     preferences_store::{PreferenceSession, PreferencesStore, StoreError},
     render::Overflow,
-    theme::contrast_ratio,
+    theme::{contrast_ratio, font_rgb},
     whats_new,
 };
 use clock_core::{
@@ -633,7 +633,7 @@ impl<S: PreferencesStore> SettingsController<S> {
     /// blocks Apply. Without a chosen text color the text is picked to read well.
     pub fn color_warning(&self) -> Option<&'static str> {
         let (text, background) = (self.draft.font_color?, self.draft.background_color?);
-        (contrast_ratio(text.into(), background.into()) < READABLE)
+        (contrast_ratio(font_rgb(text), font_rgb(background)) < READABLE)
             .then_some("The text color is hard to read on the background color.")
     }
     pub fn template(

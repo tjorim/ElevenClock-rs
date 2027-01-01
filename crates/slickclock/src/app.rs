@@ -11,12 +11,8 @@ use clock_windows::{
     instance::{self, Acquired, LaunchMode, Role},
     preferences_store::{LocalPreferencesStore, PreferenceSession, UnavailableStore},
     runtime::native::{self as clock, ExitAction, RunOptions},
-    settings_window::{
-        self,
-        theme::{Appearance, Chrome},
-    },
+    settings_window,
     taskbar::helper,
-    theme::Rgb,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -28,6 +24,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use window_controls::theme::{Appearance, Chrome, Rgb};
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::{

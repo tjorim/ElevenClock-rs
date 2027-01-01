@@ -36,7 +36,7 @@ use crate::{
         health::{Health, Stop},
         protocol::Inspection,
     },
-    theme::{AppearanceTracker, SystemAppearance, TaskbarColors, needs_sample},
+    theme::{AppearanceTracker, SystemAppearance, TaskbarColors, font_rgb, needs_sample},
     time_zone::Zone,
 };
 use clock_core::{
@@ -1580,11 +1580,7 @@ impl<P: Platform> Runtime<P> {
     /// True when the clock would look different for it.
     fn match_taskbar(&mut self, key: TaskbarKey) -> bool {
         let appearance = self.tracker.current();
-        let background = self
-            .state()
-            .preferences()
-            .background_color()
-            .map(Into::into);
+        let background = self.state().preferences().background_color().map(font_rgb);
         let has_cover = self
             .placed
             .get(&key.id.0)

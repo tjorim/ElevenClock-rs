@@ -1,6 +1,34 @@
-//! The colors of the Settings window: the Windows mode for apps, the accent
-//! color, or the system colors under high contrast. There is no setting.
-use crate::theme::{Rgb, contrast_ratio};
+//! Colors for drawn windows, including system high contrast.
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+impl Rgb {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+    /// WCAG relative luminance in 0.0..=1.0.
+    fn luminance(self) -> f64 {
+        let channel = |value: u8| {
+            let c = f64::from(value) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(self.r) + 0.7152 * channel(self.g) + 0.0722 * channel(self.b)
+    }
+}
+
+/// WCAG contrast ratio, 1.0 (identical) to 21.0 (black on white).
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+    let (la, lb) = (a.luminance(), b.luminance());
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
 
 /// What Windows says, before any color is chosen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

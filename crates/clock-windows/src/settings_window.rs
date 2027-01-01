@@ -13,8 +13,8 @@ pub mod paint;
 mod provider;
 pub mod scene;
 pub mod session;
-pub mod theme;
 pub mod view;
+pub use window_controls::theme;
 
 #[cfg(windows)]
 pub(crate) use native::window_monitor;
@@ -218,33 +218,4 @@ pub enum Question {
     Date,
 }
 
-/// The text styles of the window, in 96-DPI pixel sizes.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Font {
-    Body,
-    Small,
-    Heading,
-    /// Of a page of the guide.
-    Title,
-    /// The format editor's.
-    Mono,
-}
-impl Font {
-    pub const fn size_dip(self) -> i32 {
-        match self {
-            Self::Body | Self::Heading => 14,
-            Self::Small => 12,
-            Self::Title => 20,
-            Self::Mono => 14,
-        }
-    }
-    pub const fn family(self) -> &'static str {
-        match self {
-            Self::Mono => "Consolas",
-            _ => "Segoe UI Variable Text",
-        }
-    }
-    pub const fn bold(self) -> bool {
-        matches!(self, Self::Heading | Self::Title)
-    }
-}
+pub use window_controls::paint::Font;
