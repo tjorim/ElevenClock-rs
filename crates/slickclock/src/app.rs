@@ -3,7 +3,7 @@
 use crate::{
     chime::Chime,
     icon,
-    model::{Do, End, Feature, Model, Place, Switches},
+    model::{ComponentStatus, Do, End, Feature, Model, Place, Switches},
     settings::{self, Ask, Pages, Shown},
 };
 use blurt::win::{self as bar, BAR_CLASS, Looks, Open, Within};
@@ -669,27 +669,56 @@ fn menu(at: POINT) {
     const NOTES: usize = 5;
     const SETTINGS: usize = 6;
     const QUIT: usize = 7;
-    let (clock_on, bar_on) =
-        MODEL.with_borrow(|m| (m.is_on(Feature::Clock), m.is_on(Feature::Bar)));
+    const RELEASES: usize = 8;
+    let component = |status: ComponentStatus<'_>, label: &str, retry: &str| match status {
+        ComponentStatus::Enabled => (format!("{label} (on)"), MF_CHECKED, None),
+        ComponentStatus::Disabled => (format!("{label} (off)"), 0, None),
+        ComponentStatus::Failed(why) => {
+            let reason = why
+                .lines()
+                .next()
+                .filter(|line| !line.is_empty())
+                .unwrap_or("Could not start. Check the command bar profile.");
+            let reason = clock_windows::support::redact(reason).replace('&', "&&");
+            (retry.to_owned(), 0, Some(reason))
+        }
+    };
+    let (clock, bar) = MODEL.with_borrow(|m| {
+        (
+            component(
+                m.status(Feature::Clock),
+                "Taskbar &clock",
+                "Retry taskbar &clock",
+            ),
+            component(m.status(Feature::Bar), "Command &bar", "Retry command &bar"),
+        )
+    });
+    let bar_on = bar.1 == MF_CHECKED;
     let notes_on = bar_on && bar::options().is_ok_and(|o| o.notes);
-    let tick = |on| if on { MF_CHECKED } else { 0 };
     let need = |on| if on { 0 } else { MF_GRAYED };
     let items = [
-        (CLOCK, "Taskbar &clock", tick(clock_on)),
-        (BAR, "Command &bar", tick(bar_on)),
-        (0, "", 0),
-        (TYPE, "&Type a command", need(bar_on)),
-        (WORDS, "&Words...", 0),
-        (NOTES, "&Notes", need(notes_on)),
-        (SETTINGS, "&Settings...", 0),
-        (0, "", 0),
-        (QUIT, "&Quit SlickClock", 0),
+        Some((CLOCK, clock.0.as_str(), clock.1)),
+        clock.2.as_deref().map(|reason| (0, reason, MF_GRAYED)),
+        Some((BAR, bar.0.as_str(), bar.1)),
+        bar.2.as_deref().map(|reason| (0, reason, MF_GRAYED)),
+        Some((0, "", 0)),
+        Some((TYPE, "&Type a command", need(bar_on))),
+        Some((WORDS, "&Words...", 0)),
+        Some((NOTES, "&Notes", need(notes_on))),
+        Some((SETTINGS, "&Settings...", 0)),
+        Some((
+            RELEASES,
+            concat!("SlickClock ", env!("CARGO_PKG_VERSION"), " &downloads..."),
+            0,
+        )),
+        Some((0, "", 0)),
+        Some((QUIT, "&Quit SlickClock", 0)),
     ];
     // SAFETY: the labels outlive the calls that copy them, and the menu is destroyed after use.
     let pick = unsafe {
         let menu = CreatePopupMenu();
-        for (id, label, flags) in items {
-            if id == 0 {
+        for (id, label, flags) in items.into_iter().flatten() {
+            if label.is_empty() {
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
             } else {
                 AppendMenuW(menu, MF_STRING | flags, id, wide(label).as_ptr());
@@ -718,6 +747,22 @@ fn menu(at: POINT) {
         WORDS => wanted(Open::Words),
         NOTES => open("jot".into()),
         SETTINGS => show_settings(None),
+        RELEASES => {
+            // SAFETY: the string outlives the call. The fixed URL is for SlickClock's releases.
+            let opened = unsafe {
+                ShellExecuteW(
+                    HOST.get(),
+                    null(),
+                    wide("https://github.com/tjorim/slickclock/releases").as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+            if opened as isize <= 32 {
+                show("Could not open the SlickClock downloads page.");
+            }
+        }
         QUIT => act(MODEL.with_borrow_mut(Model::quit)),
         _ => {}
     }

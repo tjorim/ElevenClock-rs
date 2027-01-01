@@ -134,6 +134,43 @@ function Stop-SlickClock([System.Diagnostics.Process]$App) {
     Wait-Until 'SlickClock exits cleanly' { $App.HasExited -and $App.ExitCode -eq 0 }
 }
 
+function Start-SlickClockAndRetry(
+    [string]$MutexName, [string]$RetryKey, [string]$WorkingClass, [string]$BlockedClass
+) {
+    # Keep one feature's single-instance object alive until SlickClock reports
+    # the conflict, then release it and retry from the tray.
+    $created = $false
+    $blocker = [Threading.Mutex]::new($false, $MutexName, [ref]$created)
+    try {
+        if (!$created) { throw "The smoke account already owns '$MutexName'" }
+        $app = Start-SlickClock
+        Wait-Until "$BlockedClass reports its startup conflict" {
+            [SettingsUi]::Dialog($app.Id) -ne [IntPtr]::Zero
+        }
+        Wait-Until "$WorkingClass starts despite the conflict" {
+            [CommandBarSmoke]::OwnsWindow($app.Id, $WorkingClass)
+        }
+        if ([CommandBarSmoke]::OwnsWindow($app.Id, $BlockedClass)) {
+            throw "$BlockedClass started while its single-instance object was held"
+        }
+        $working = [CommandBarSmoke]::Window($app.Id, $WorkingClass)
+        $dialog = [SettingsUi]::Dialog($app.Id)
+    } finally {
+        $blocker.Dispose()
+    }
+
+    if (![SettingsUi]::PostMessageW($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+        throw 'Could not dismiss the SlickClock startup message'
+    }
+    Wait-Until 'the startup message closes' { ![SettingsUi]::IsWindowVisible($dialog) }
+    Use-SlickClockMenu $app $RetryKey
+    Assert-SlickClockState $app $true $true
+    if ([CommandBarSmoke]::Window($app.Id, $WorkingClass) -ne $working) {
+        throw "Retrying $BlockedClass restarted $WorkingClass"
+    }
+    $app
+}
+
 try {
     $env:APPDATA = $testAppData
     New-Item -ItemType Directory "$testAppData/Blurt", "$testAppData/SlickClock" -Force | Out-Null
@@ -198,10 +235,16 @@ try {
         [CommandBarSmoke]::HotkeyIsFree(0x78) -and [CommandBarSmoke]::HotkeyIsFree(0x79)
     }
 
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $clockClass = 'ElevenClock-rs.Runtime.Host'
+    $app = Start-SlickClockAndRetry "Local\ElevenClock-rs.Instance.$sid" 'C' 'BlurtBar' $clockClass
+    Test-ClipboardLine $SlickClock 'bar still works after retrying the clock'
+    Stop-SlickClock $app
+    $app = Start-SlickClockAndRetry 'BlurtSingleInstance' 'B' $clockClass 'BlurtBar'
+    Test-ClipboardLine $SlickClock 'retried command bar is available'
+
     # Each transition must save the new state and apply it before a restart.
     # The final transition returns to both on, so every state is tested on restart.
-    $app = Start-SlickClock
-    Assert-SlickClockState $app $true $true
     foreach ($state in @(
         @{ Key = 'C'; Clock = $false; Bar = $true },
         @{ Key = 'B'; Clock = $false; Bar = $false },
