@@ -601,7 +601,7 @@ function Test-PowerNotifications {
     $app = Start-App
     Click-Other
     Open-FromClock $app | Out-Null
-    $hostWindow = [SettingsUi]::FindWindowW('ElevenClock-rs.Runtime.Host', $null)
+    $hostWindow = [SettingsUi]::FindWindowW('ElevenClock-rs.Runtime.Host', [NullString]::Value)
     $owner = [uint32]0
     [void][SettingsUi]::GetWindowThreadProcessId($hostWindow, [ref]$owner)
     if ($owner -ne $app.Id) { throw 'Could not find the clock runtime host for power notifications' }
