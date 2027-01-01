@@ -28,6 +28,7 @@ $legacy = 'legacy-sentinel-do-not-launch'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $mutexName = "Local\ElevenClock-rs.Instance.$sid"
 $fixture = Join-Path $PSScriptRoot '../crates/clock-windows/tests/fixtures/preferences/v7-custom.json'
+$presetFixture = Join-Path $PSScriptRoot '../crates/clock-windows/tests/fixtures/templates/v1-custom.json'
 $replace = @('/CLOSEAPP', '/REPLACEOTHER')
 function Assert($condition, [string]$message) { if (!$condition) { throw $message } }
 function Read-Run([string]$name = $value) { (Get-ItemProperty -LiteralPath $run -Name $name -ErrorAction SilentlyContinue).$name }
@@ -139,6 +140,7 @@ function Set-Handler([string]$command, [string]$description = 'URL:ElevenClock-r
 function Reset-Preferences {
     New-Item -ItemType Directory -Path "$private\inventory" -Force | Out-Null
     Copy-Item -LiteralPath $fixture -Destination "$private\preferences.dat" -Force
+    Copy-Item -LiteralPath $presetFixture -Destination "$private\templates.json" -Force
     Set-Content -LiteralPath "$private\inventory\keep.txt" -Value 'keep-inventory'
 }
 function Assert-Preferences([bool]$migrated) {
@@ -150,6 +152,7 @@ function Assert-Preferences([bool]$migrated) {
         Assert ($now.$name -eq $saved.$name) "The switch changed the preference '$name'"
     }
     Assert ((Get-Content -LiteralPath "$private\inventory\keep.txt") -eq 'keep-inventory') 'The inventory folder changed'
+    Assert ((Hash "$private\templates.json") -eq (Hash $presetFixture)) 'The switch changed the saved presets'
 }
 # Opens Settings of the installed copy and reads its own view of the switch.
 function Assert-Diagnostics([string]$startup) {
