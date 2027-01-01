@@ -80,7 +80,7 @@ function Send-Line([string]$Exe, [string]$Line) {
 function Test-ClipboardLine([string]$Exe, [string]$Text) {
     Set-Clipboard 'before'
     Send-Line $Exe "clip $Text"
-    Wait-Until 'the running bar executes the forwarded line' { (Get-Clipboard -Raw) -ceq $Text }
+    Wait-Until "the running bar copies '$Text'" { (Get-Clipboard -Raw) -ceq $Text }
 }
 
 function Stop-Bar([string]$Exe, [System.Diagnostics.Process]$App) {
@@ -185,7 +185,15 @@ try {
         options = @{ hotkey = 'Ctrl+Alt+F9'; jot_hotkey = 'Ctrl+Alt+F10'; jot = $true }
     } | ConvertTo-Json
     [IO.File]::WriteAllText($switchSettings, $fixture)
-    [IO.File]::WriteAllText($words, '{"version":1,"words":[{"name":"switchword","target":"notepad.exe"}]}')
+    # This profile replaces the starter word list, so include its clipboard command.
+    $wordFixture = @{
+        version = 1
+        words = @(
+            @{ name = 'clip'; target = '@copy@'; params = '$I$' },
+            @{ name = 'switchword'; target = 'notepad.exe' }
+        )
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($words, $wordFixture)
     Wait-Until 'the test hotkeys are available before SlickClock starts' {
         [CommandBarSmoke]::HotkeyIsFree(0x78) -and [CommandBarSmoke]::HotkeyIsFree(0x79)
     }
