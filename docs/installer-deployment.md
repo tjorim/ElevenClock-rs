@@ -361,11 +361,30 @@ which you cannot paste into a rule. Create the rule from the files themselves, f
 [`Get-AppLockerFileInformation`](https://learn.microsoft.com/en-us/powershell/module/applocker/get-applockerfileinformation).
 Use AppLocker's audit mode in your pilot to find every program that needs a rule.
 
+## Windows 11 deployment pilot
+
+Run this pilot with your deployment tool on a stock Windows 11 machine and a signed-in
+standard user. Record the Windows build, package versions, update policy and detection
+result for each step. Use a disposable account for each combination with an existing copy.
+
+| Start with | What to check |
+| --- | --- |
+| A clean account | Send a silent setup as the user. Confirm the deployment tool detects the uninstall entry and file version. Upgrade while the clock runs, roll back to the earlier setup and remove it. Detection should follow each change. |
+| A portable and a managed copy, on separate accounts | Save a custom format and preset and choose startup. Deploy the installer with the replacement flags. Check the saved choices, sign out and back in, and verify one clock starts from the installed path. Repeat with startup off. |
+| A newer portable copy | Save a format, exit the portable app and deploy the older installer. Check the fallback notice and that the preference file is kept. Reinstall the newer version and confirm the format returns. |
+| A managed copy with a working cache | Make the share unavailable and sign in. The cached clock should start. Put a new version on the share, reconnect and start with the launcher. Confirm the update takes effect at the next start. |
+| An account with administrator-managed updates | Set the machine policy in the pilot. Verify **Check now** and the automatic update option are unavailable and the Support page explains the policy. Deliver the next version through the deployment tool. |
+
+[Detection](#detection), [switching copies](#switch-from-a-managed-or-portable-copy),
+[managed update behavior](managed-deployment.md#how-updates-reach-users),
+[machine policy](privacy.md#machine-policy)
+
 ## What has not been tested
 
 The [installer test](https://github.com/tjorim/ElevenClock-rs/blob/main/scripts/test-rust-installer.ps1)
 runs the silent commands on a GitHub-hosted Windows runner with a disposable account. It
-covers install, upgrade from 0.4.0 with the clock running, refusal, timeout and uninstall.
+covers detection, install, upgrade from 0.4.0 with the clock running, rollback and preference
+recovery, refusal, timeout and uninstall.
 A [second test](https://github.com/tjorim/ElevenClock-rs/blob/main/scripts/test-rust-replace.ps1)
 runs `/REPLACEOTHER` on the released 0.4.0 managed and portable copies. The runner is
 Windows Server with an administrator account, not a standard user's Windows 11 PC.

@@ -174,11 +174,21 @@ try {
     Exit-App (Wait-App)
     # An admin replaces the list together with the app.
     Set-Content -LiteralPath (Join-Path $source 'SHA256SUMS.txt') -Value "$((Hash $sourceApp).ToLowerInvariant())  elevenclock-rs.data" -Encoding ascii
-    Invoke-Launcher $sourceLauncher
+    Move-Item -LiteralPath $source -Destination "$work/disconnected"
+    try {
+        Invoke-Launcher $localLauncher
+        $app = Wait-App
+        Assert ((Hash $localApp) -eq $oldHash) 'Offline launch did not keep the cached copy'
+        Exit-App $app
+    } finally {
+        Move-Item -LiteralPath "$work/disconnected" -Destination $source
+    }
+    Invoke-Launcher $localLauncher
     Assert ((Hash $localApp) -eq (Hash $sourceApp)) 'Launcher did not update the local copy'
     $app = Wait-App
     Exit-App $app
     $results.update = 'passed: the next launch replaced the local copy'
+    $results.offlineRecovery = 'passed: cached app while the source was absent, update on reconnect'
     Assert (!(Test-Path -LiteralPath $protocol)) 'Template links that were turned off came back after a restart and an update'
     $results.templateLinks = 'passed: registered at the first launch, off stays off'
 

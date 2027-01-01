@@ -17,6 +17,7 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'ElevenClock-rs
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $value = 'ElevenClockRust'
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{97911B67-52D7-4D9B-B833-29303BC540A7}_is1'
 . (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
 function Assert($condition, [string]$message) { if (!$condition) { throw $message } }
 function Read-Run([string]$name) { (Get-ItemProperty -LiteralPath $run -Name $name -ErrorAction SilentlyContinue).$name }
@@ -424,6 +425,9 @@ try {
     Invoke-Setup $installer 'install'
     $exe = Join-Path $install 'elevenclock-rs.exe'
     Assert (Test-Path $exe) 'Default per-user executable missing'
+    Assert ((Get-ItemProperty -LiteralPath $entry).DisplayVersion -eq $package.version) 'The uninstall entry does not report the candidate version'
+    Assert ([version](Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ge [version]$package.version) 'The deployment file-version check does not detect the candidate'
+    $results.detection = 'passed: HKCU uninstall entry and file version'
     Assert ($null -eq (Read-Run $value)) 'Installer enabled startup'
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     Assert ($link.TargetPath -eq $exe -and !$link.Arguments) 'Wrong Start menu target or arguments'
@@ -455,6 +459,7 @@ try {
     New-Item -Path $neighborVerb -Force | Out-Null
     Set-Item -LiteralPath $neighborVerb -Value 'keep-other-verb'
     Uninstall $install 'uninstall-owned'
+    Assert (!(Test-Path -LiteralPath $entry)) 'Uninstall left the deployment detection entry'
     Assert ($null -eq (Get-Item -LiteralPath $protocolCommand).GetValue('', $null)) 'Owned template command survived uninstall'
     Assert ($null -eq (Get-Item -LiteralPath $protocol).GetValue('URL Protocol', $null)) 'Owned URL Protocol marker survived uninstall'
     Assert ((Get-Item -LiteralPath $protocol).GetValue('HarnessNeighbor') -eq 'keep-root-value') 'Unrelated protocol root value removed'
@@ -707,6 +712,42 @@ try {
             }
             Uninstall $install 'uninstall-updated' '/CLOSEAPP'
             Assert-NoClock 'A clock runs after uninstalling the update'
+        }
+        Invoke-Case 'portableNewerThanInstaller' 'older defaults notice, original preferences kept, and format recovered' {
+            Reset-Candidate 'portable-newer'
+            Uninstall $install 'remove-before-portable-newer'
+            $preferences = Join-Path $private 'preferences.dat'
+            $fixture = Join-Path $PSScriptRoot '../crates/clock-windows/tests/fixtures/preferences/v7-custom.json'
+            $saved = Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
+            Copy-Item -LiteralPath $fixture -Destination $preferences -Force
+            $clock = Start-Clock $portableExe
+            Wait-Until { (Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json).version -gt $saved.version } 'The candidate portable did not write its preference version'
+            Stop-Clock $clock
+            $portablePreferences = (Get-FileHash -LiteralPath $preferences -Algorithm SHA256).Hash
+
+            Invoke-Setup $previous 'older-installer-after-portable'
+            Start-Process -FilePath $shortcut
+            $app = Wait-App
+            Assert ($app.Path -eq $exe) 'The older installer did not start its own copy'
+            $window = Wait-Settings $app
+            # The pinned 0.4.0 dialog exposes its notice and Apply controls by these IDs.
+            $notice = [SettingsUi]::GetDlgItem($window, 1102)
+            $apply = [SettingsUi]::GetDlgItem($window, 1105)
+            Assert ($notice -ne [IntPtr]::Zero -and $apply -ne [IntPtr]::Zero) 'The older Settings controls are missing'
+            Assert (([SettingsUi]::Text($notice)) -like '*Defaults are in use; saving is disabled*') 'The older app did not explain the fallback'
+            Assert (![SettingsUi]::IsWindowEnabled($apply)) 'The older app let users save over newer preferences'
+            Exit-App $app
+            Uninstall $install 'remove-older-installer-after-portable'
+            Assert ((Get-FileHash -LiteralPath $preferences -Algorithm SHA256).Hash -eq $portablePreferences) 'The older app changed the portable preferences'
+
+            Invoke-Setup $installer 'restore-newer-installer'
+            Start-Process -FilePath $shortcut
+            $app = Wait-App
+            $window = Wait-Settings $app
+            Show-Page $window 'Clock'
+            Assert ((Get-Field $window 'Format') -eq $saved.format) 'The newer installer did not recover the saved format'
+            Exit-App $app
+            Uninstall $install 'uninstall-restored-newer'
         }
     }
     if ($failures) {
