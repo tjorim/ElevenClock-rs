@@ -179,6 +179,25 @@ wakeups, discovery, recovery, working set or native resources. On a release buil
 5. Put numbers, machine and build in the pull request. Update tested configurations only
    when the reference figures change.
 
+### Comparing releases
+
+The [Windows release performance workflow](../.github/workflows/release-performance.yml)
+records a hosted x64 sample at release tags and can be run on demand for a branch. Its
+summary and artifact hold the commit, executable hashes and sizes, startup time, idle
+CPU use and peak private working set. Run comparisons on the same Windows image and
+build profiles. Use a physical Windows machine for a reference measurement.
+
+On native x64 Windows, build ElevenClock-rs with `--release` and Blurt and SlickClock
+with `--profile small`, using the static CRT for all three as CI does. Run
+`scripts/test-rust-release-performance.ps1` from PowerShell 7 on a disposable account,
+passing the three executable paths and `-DisposableAccount`. Keep the Windows taskbar
+visible and choose the same display and clock configuration for both measurements.
+
+Startup ends when the enabled clock and bar windows appear. With both components off it
+ends when the SlickClock tray host appears. Each case waits three seconds before sampling
+idle, and the script records errors or early exits in the same report. Hosted startup
+figures include the runner's desktop and scheduling delays.
+
 ## Tests with side effects
 
 - The real-clipboard tests overwrite the clipboard (and restore it), so they are ignored:
