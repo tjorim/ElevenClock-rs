@@ -17,6 +17,7 @@ $oldAppData = $env:APPDATA
 $testAppData = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $processes = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 . (Join-Path $PSScriptRoot 'rust-settings-ui.ps1')
+$settingsKeys['F9'] = 0x78
 
 Add-Type @'
 using System;
@@ -78,15 +79,62 @@ function Send-Line([string]$Exe, [string]$Line) {
 }
 
 function Test-ClipboardLine([string]$Exe, [string]$Text) {
+    Test-CopiedWord $Exe "clip $Text" $Text
+}
+
+function Test-CopiedWord([string]$Exe, [string]$Line, [string]$Text) {
     Set-Clipboard 'before'
-    Send-Line $Exe "clip $Text"
-    Wait-Until "the running bar copies '$Text'" { (Get-Clipboard -Raw) -ceq $Text }
+    Send-Line $Exe $Line
+    Wait-Until "'$Line' copies '$Text'" { (Get-Clipboard -Raw) -ceq $Text }
 }
 
 function Stop-Bar([string]$Exe, [System.Diagnostics.Process]$App) {
     Send-Line $Exe 'quit'
     Wait-Until 'the host quits on request' { $App.HasExited }
     if ($App.ExitCode -ne 0) { throw "$Exe ended with code $($App.ExitCode)" }
+}
+
+function Start-Blurt {
+    $startup = [Diagnostics.Stopwatch]::StartNew()
+    $app = Start-Process $Blurt -PassThru
+    $processes.Add($app)
+    Wait-Until 'standalone Blurt shows its bar' {
+        $bar = [CommandBarSmoke]::Window($app.Id, 'BlurtBar')
+        $bar -ne [IntPtr]::Zero -and [SettingsUi]::IsWindowVisible($bar)
+    }
+    Write-Host "Blurt bar visible in $($startup.ElapsedMilliseconds) ms"
+    $app
+}
+
+function Close-BlurtWindow([IntPtr]$Window) {
+    if (![SettingsUi]::PostMessageW($Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+        throw 'Could not close the Blurt window'
+    }
+    Wait-Until 'the Blurt window closes' { ![SettingsUi]::IsWindowVisible($Window) }
+}
+
+function Assert-SharedProfile {
+    $settings = Get-Content "$testAppData/SlickClock/settings.json" -Raw | ConvertFrom-Json
+    if ($settings.clock -or !$settings.command_bar -or !$settings.options.jot -or
+        $settings.options.hotkey -cne 'Ctrl+Alt+F9' -or $settings.options.idle -cne 'shared {time}') {
+        throw 'The command-bar host did not preserve the shared settings'
+    }
+    if ((Get-Content "$testAppData/SlickClock/notes.txt") -cne 'old notes') {
+        throw 'The command-bar host changed the shared notes'
+    }
+    if ([CommandBarSmoke]::HotkeyIsFree(0x78)) { throw 'The running bar did not register the shared hotkey' }
+}
+
+function Enter-BarHistory([System.Diagnostics.Process]$App, [string]$Text) {
+    Set-Clipboard 'before'
+    Press 'Ctrl+Alt+F9'
+    Wait-Until 'the shared hotkey activates the running bar' {
+        [SettingsUi]::GetForegroundWindow() -eq [CommandBarSmoke]::Window($App.Id, 'BlurtBar')
+    }
+    Press 'Ctrl+A'
+    Type-Text "clip $Text"
+    Press 'Enter'
+    Wait-Until "the typed command copies '$Text'" { (Get-Clipboard -Raw) -ceq $Text }
 }
 
 function Start-SlickClock {
@@ -135,40 +183,90 @@ function Stop-SlickClock([System.Diagnostics.Process]$App) {
 }
 
 try {
-    $env:APPDATA = $testAppData
-    New-Item -ItemType Directory "$testAppData/Blurt", "$testAppData/SlickClock" -Force | Out-Null
-    Set-Content "$testAppData/Blurt/jot.txt" 'old notes'
-    Set-Content "$testAppData/SlickClock/slickclock.ini" 'clock=off'
+    # First launch against a genuinely empty profile, before migrating any old files.
+    $env:APPDATA = Join-Path $testAppData 'fresh'
+    $slickRun = Join-Path $env:APPDATA 'SlickRun'
+    New-Item -ItemType Directory -Path $slickRun -Force | Out-Null
+    $pack = Join-Path $slickRun 'smoke.srl'
+    @'
+[smokelong]
+Filename="@copy@"
+Params="long word"
+[smoke]
+Filename="@copy@"
+Params="exact word"
+'@ | Set-Content -LiteralPath $pack -Encoding ascii
 
-    $app = Start-Process $Blurt -PassThru
-    $processes.Add($app)
-    Wait-Until 'standalone Blurt owns the bar' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtBar') }
-    $settings = Get-Content "$testAppData/SlickClock/settings.json" -Raw | ConvertFrom-Json
-    if ($settings.clock) { throw 'The old SlickClock clock switch was not migrated' }
-    if ((Get-Content "$testAppData/SlickClock/notes.txt") -ne 'old notes') {
-        throw 'Blurt did not migrate the old notes'
+    $app = Start-Blurt
+    $settings = Get-Content "$env:APPDATA/SlickClock/settings.json" -Raw | ConvertFrom-Json
+    if ($settings.options.auto_hide -or !$settings.options.jot) {
+        throw 'A fresh standalone profile must open a visible bar with Notes enabled'
     }
-    Test-ClipboardLine $Blurt 'from a second standalone Blurt'
     Send-Line $Blurt 'np'
     Wait-Until 'runs a starter word' { Get-Process notepad -ErrorAction SilentlyContinue }
     Get-Process notepad | Stop-Process -Force
 
-    Send-Line $Blurt 'setup'
-    Wait-Until 'standalone Blurt opens its own settings' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtOptions') }
-    Send-Line $Blurt 'jot'
-    Wait-Until 'standalone Blurt opens notes' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtNotes') }
+    $windows = @(
+        @{ Line = 'add'; Class = 'BlurtWords' },
+        @{ Line = 'setup'; Class = 'BlurtOptions' },
+        @{ Line = 'jot'; Class = 'BlurtNotes' },
+        @{ Line = 'cal'; Class = 'BlurtCalendar' },
+        @{ Line = 'help'; Class = '#32770' }
+    )
+    foreach ($case in $windows) {
+        Send-Line $Blurt $case.Line
+        Wait-Until "'$($case.Line)' opens the standalone Blurt window" {
+            [SettingsUi]::WindowOfClass($app.Id, $case.Class) -ne [IntPtr]::Zero
+        }
+        Close-BlurtWindow ([SettingsUi]::WindowOfClass($app.Id, $case.Class))
+    }
+    foreach ($class in 'SlickClockHost', 'ElevenClock-rs.Runtime.Host', 'ElevenClock-rs.Settings') {
+        if ([CommandBarSmoke]::OwnsWindow($app.Id, $class)) { throw "Standalone Blurt opened '$class'" }
+    }
+
+    Send-Line $Blurt 'import'
+    Wait-Until 'Blurt opens the file picker for a SlickRun library' {
+        [SettingsUi]::Dialog($app.Id) -ne [IntPtr]::Zero
+    }
+    Show-InFront ([SettingsUi]::Dialog($app.Id))
+    Press 'Alt+N'
+    Press 'Ctrl+A'
+    Type-Text $pack
+    Press 'Enter'
+    $importedWords = "$env:APPDATA/SlickClock/words.json"
+    Wait-Until 'Blurt saved the imported word library' { Test-Path -LiteralPath $importedWords }
+    foreach ($case in @(@{ Word = 'smoke'; Text = 'exact word' }, @{ Word = 'smokelong'; Text = 'long word' })) {
+        Test-CopiedWord $Blurt $case.Word $case.Text
+    }
+    Stop-Bar $Blurt $app
+
+    $env:APPDATA = $testAppData
+    New-Item -ItemType Directory "$testAppData/Blurt", "$testAppData/SlickClock" -Force | Out-Null
+    Set-Content "$testAppData/Blurt/jot.txt" 'old notes'
+    Set-Content "$testAppData/SlickClock/slickclock.ini" 'clock=off'
+    Set-Content "$testAppData/Blurt/blurt.ini" @('hotkey=Ctrl+Alt+F9', 'idle=shared {time}')
+    Copy-Item -LiteralPath $importedWords "$testAppData/SlickClock/words.json"
+
+    Wait-Until 'the shared hotkey is available' { [CommandBarSmoke]::HotkeyIsFree(0x78) }
+    $app = Start-Blurt
+    Assert-SharedProfile
+    Test-ClipboardLine $Blurt 'from a second standalone Blurt'
+    Enter-BarHistory $app 'typed in standalone Blurt'
     Stop-Bar $Blurt $app
 
     # A host change should reuse the migrated files even if the old ones changed.
     Set-Content "$testAppData/Blurt/jot.txt" 'changed legacy notes'
     $app = Start-Process $SlickClock -ArgumentList '--startup' -PassThru
     $processes.Add($app)
-    Wait-Until 'SlickClock owns the bar with its clock off' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtBar') }
-    if ((Get-Content "$testAppData/SlickClock/notes.txt") -ne 'old notes') {
-        throw 'SlickClock re-imported the old notes'
+    Wait-Until 'SlickClock shows the bar with its clock off' {
+        $bar = [CommandBarSmoke]::Window($app.Id, 'BlurtBar')
+        $bar -ne [IntPtr]::Zero -and [SettingsUi]::IsWindowVisible($bar)
     }
+    Assert-SharedProfile
+    Test-CopiedWord $SlickClock 'smoke' 'exact word'
     Test-ClipboardLine $SlickClock 'from another SlickClock invocation'
     Test-ClipboardLine $Blurt 'from Blurt with "a path and 日本語"'
+    Enter-BarHistory $app 'typed in SlickClock'
     Send-Line $Blurt 'setup'
     Wait-Until 'the hosted bar opens the shared settings window' {
         [CommandBarSmoke]::OwnsWindow($app.Id, 'ElevenClock-rs.Settings')
@@ -176,6 +274,17 @@ try {
     Send-Line $Blurt 'jot'
     Wait-Until 'the hosted bar opens notes' { [CommandBarSmoke]::OwnsWindow($app.Id, 'BlurtNotes') }
     Stop-Bar $Blurt $app
+
+    $app = Start-Blurt
+    Assert-SharedProfile
+    Test-CopiedWord $Blurt 'smokelong' 'long word'
+    Test-ClipboardLine $Blurt 'from Blurt after switching back'
+    Enter-BarHistory $app 'typed after switching back'
+    Stop-Bar $Blurt $app
+    $history = Get-Content "$testAppData/SlickClock/history.txt"
+    foreach ($line in 'clip typed in standalone Blurt', 'clip typed in SlickClock', 'clip typed after switching back') {
+        if ($history -cnotcontains $line) { throw "The shared history lost '$line'" }
+    }
 
     $switchSettings = Join-Path $testAppData 'SlickClock/settings.json'
     $words = Join-Path $testAppData 'SlickClock/words.json'
