@@ -51,6 +51,7 @@ pub enum Do {
     ShowClock(bool),
     /// Show Settings, at this place if there is one.
     ShowSettings(Option<Place>),
+    ShowClockSettings,
     /// Show the welcome guide.
     ShowGuide,
     /// Start the clock's thread for its calendar only.
@@ -171,6 +172,10 @@ impl Model {
     /// The clock's thread runs Settings, also while the clock is off.
     pub fn settings(&mut self, at: Option<Place>) -> Vec<Do> {
         self.window(Do::ShowSettings(at))
+    }
+
+    pub fn clock_settings(&mut self) -> Vec<Do> {
+        self.window(Do::ShowClockSettings)
     }
 
     /// The welcome guide is in the same window.

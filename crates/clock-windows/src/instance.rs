@@ -23,6 +23,8 @@ pub const WM_SHOW_CALENDAR: u32 = 0x8000 + 7;
 /// Posted to the host window by the program that contains the clock: open its guide
 /// (`container::Guide`) in the Settings window.
 pub const WM_SHOW_GUIDE: u32 = 0x8000 + 8;
+/// Posted by the container to show the clock's own Settings page.
+pub const WM_SHOW_CLOCK_SETTINGS: u32 = 0x8000 + 9;
 pub const TEMPLATE_MESSAGE_TAG: usize = 0xec01;
 pub const TEMPLATE_MARKER: &str = "--template";
 

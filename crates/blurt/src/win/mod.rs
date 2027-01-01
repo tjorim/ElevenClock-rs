@@ -330,6 +330,7 @@ pub enum Open {
     /// A word that is there already, to change it.
     EditWord(Word),
     Calendar,
+    ClockSettings,
 }
 
 /// Let someone pick a program or document for a word. `owner` cannot be used meanwhile.
@@ -1216,6 +1217,7 @@ fn engine<R>(f: impl FnOnce(&Engine) -> R) -> R {
         words: &words,
         web_extensions: &ext,
         host: &exec::Real,
+        clock_settings: !alone(),
     })
 }
 fn run_word(w: &Word, args: &str, run_as: RunAs, from: Option<String>) {
@@ -1493,6 +1495,10 @@ fn perform(action: Action, from: Option<String>) {
         }
         Action::Calendar => {
             leave(Open::Calendar);
+            Ok(())
+        }
+        Action::ClockSettings => {
+            leave(Open::ClockSettings);
             Ok(())
         }
         Action::Ask(w, run_as) => {

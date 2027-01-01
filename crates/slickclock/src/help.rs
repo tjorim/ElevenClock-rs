@@ -52,6 +52,14 @@ pub const TOPICS: [Topic; 18] = [
                 "Opens the Windows calendar and notifications, unless you chose something else on the Calendar page.",
             ),
             (
+                "Open the command bar when I click the clock",
+                "Turn this on near the bottom of the Clock page. When the bar is off, the clock uses your usual click action.",
+            ),
+            (
+                "clocksettings",
+                "Type this in the command bar to open the Clock page, even with the clock off. A word with this name takes precedence.",
+            ),
+            (
                 "Right-click it",
                 "Opens a menu with Settings and Check taskbars again.",
             ),

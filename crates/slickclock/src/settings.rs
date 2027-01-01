@@ -80,6 +80,7 @@ const CHIME: u16 = 136;
 const COPY: u16 = 137;
 const GHOST: u16 = 138;
 const ALT_TAB: u16 = 139;
+const CLOCK_OPENS_BAR: u16 = 140;
 /// The first of the help topics.
 const TOPIC: u16 = 900;
 const LAST_TOPIC: u16 = TOPIC + TOPICS.len() as u16 - 1;
@@ -98,6 +99,7 @@ const HELP_PAGE: u8 = 3;
 pub enum Ask {
     Clock(bool),
     Bar(bool),
+    ClockOpensBar(bool),
     /// Save the chime's options, and time it by them.
     Chime {
         on: bool,
@@ -141,6 +143,7 @@ pub struct Shown {
 #[derive(Default)]
 struct State {
     on: Shown,
+    clock_opens_bar: bool,
     /// The chime: whether it sounds, how many minutes early, and that number as typed if it differs.
     chime: (bool, u8),
     ahead: Option<String>,
@@ -186,6 +189,10 @@ pub fn show(on: Shown) {
 /// The chime's options as saved.
 pub fn set_chime(on: bool, ahead: u8) {
     with(|s| s.chime = (on, ahead));
+}
+
+pub fn set_clock_opens_bar(on: bool) {
+    with(|s| s.clock_opens_bar = on);
 }
 
 /// Whether the welcome guide still has to be finished once.
@@ -1118,8 +1125,8 @@ impl State {
         }
     }
 
-    /// The chime's rows on the Clock page, below the clock's own.
-    fn chime_rows(&self) -> Vec<Row> {
+    /// SlickClock's rows on the Clock page, below the clock's own.
+    fn clock_rows(&self) -> Vec<Row> {
         let (on, ahead) = self.chime;
         let text = self.ahead.clone().unwrap_or_else(|| ahead.to_string());
         let message = if minutes(&text).is_some() {
@@ -1128,6 +1135,15 @@ impl State {
             "Not saved. Use a number from 0 to 59.".into()
         };
         vec![
+            switch(
+                set(
+                    CLOCK_OPENS_BAR,
+                    "Open the command bar when I click the clock",
+                    "When the command bar is off, the clock uses the click action on the Calendar page.",
+                    None,
+                ),
+                self.clock_opens_bar,
+            ),
             Row::Heading("Chime".into()),
             switch(
                 set(
@@ -1197,6 +1213,13 @@ impl State {
             Change::Switch { id: BAR, on } => {
                 self.on.bar = on;
                 return Some(Ask::Bar(on));
+            }
+            Change::Switch {
+                id: CLOCK_OPENS_BAR,
+                on,
+            } => {
+                self.clock_opens_bar = on;
+                return Some(Ask::ClockOpensBar(on));
             }
             Change::Switch { id: CHIME, on } => {
                 self.chime.0 = on;
@@ -1536,7 +1559,7 @@ impl<F: Fn(Ask)> Container for Pages<F> {
     }
 
     fn clock_rows(&mut self) -> Vec<Row> {
-        with(|s| s.chime_rows())
+        with(|s| s.clock_rows())
     }
 
     fn guide(&mut self) -> Option<Guide> {
@@ -2383,11 +2406,16 @@ mod tests {
     #[test]
     fn the_chime_saves_only_a_number_of_minutes_that_fits() {
         let mut s = state("", "");
-        let ahead = |s: &State| match &s.chime_rows()[2] {
-            Row::Text {
-                of, text, message, ..
-            } => (of.enabled, text.clone(), message.is_empty()),
-            row => panic!("{row:?}"),
+        let ahead = |s: &State| {
+            s.clock_rows()
+                .into_iter()
+                .find_map(|row| match row {
+                    Row::Text {
+                        of, text, message, ..
+                    } if of.id == CHIME_AHEAD => Some((of.enabled, text, message.is_empty())),
+                    _ => None,
+                })
+                .expect("minutes early row")
         };
         assert_eq!(ahead(&s), (false, "0".into(), true));
         assert_eq!(

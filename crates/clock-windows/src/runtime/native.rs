@@ -28,8 +28,8 @@ use crate::{
     date_names,
     events::{self, AppBar, Notifications, ShellEvent, Signal, WM_WAKE, is_full_screen_notice},
     instance::{
-        HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CALENDAR, WM_SHOW_CLOCK, WM_SHOW_GUIDE,
-        WM_SHOW_SETTINGS,
+        HOST_CLASS, InstanceGuard, LaunchMode, WM_SHOW_CALENDAR, WM_SHOW_CLOCK,
+        WM_SHOW_CLOCK_SETTINGS, WM_SHOW_GUIDE, WM_SHOW_SETTINGS,
     },
     interaction::{
         self, CalendarOutcome, Interaction, MenuCommand, ScreenPoint, WM_INTERACTION, click_help,
@@ -74,6 +74,7 @@ thread_local! {
     static POLL_TIMER: Cell<bool> = const { Cell::new(false) };
     static DISCOVERY_READY: Cell<bool> = const { Cell::new(false) };
     static SHOW_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    static SHOW_CLOCK_SETTINGS: Cell<bool> = const { Cell::new(false) };
     /// The container's page to show, and the text row on it.
     static SHOW_PAGE: Cell<Option<(u8, Option<u16>)>> = const { Cell::new(None) };
     /// The guide of the container.
@@ -200,6 +201,9 @@ pub struct NativePlatform {
     tray: Option<Tray>,
     /// The clock is part of another program.
     contained: bool,
+    clock_click: Option<ClockClickOverride>,
+    normal_click_help: &'static str,
+    current_click_help: &'static str,
     worker: DiscoveryWorker,
     renderer: Renderer,
     _class: OverlayClass,
@@ -655,7 +659,15 @@ impl Platform for NativePlatform {
         self.renderer.set_font_family(family)
     }
     fn set_click_action(&mut self, action: &ClickAction) {
-        crate::accessibility::set_help_text(click_help(action));
+        self.normal_click_help = click_help(action);
+        self.refresh_click_help();
+    }
+    fn activate_container_shortcut(&mut self) -> bool {
+        if let Some(shortcut) = self.clock_click.as_ref().filter(|s| (s.available)()) {
+            (shortcut.activate)();
+            return true;
+        }
+        false
     }
     fn set_tooltip(&mut self, format: Option<&CompiledFormat>) {
         self.dismiss_tooltips();
@@ -1288,6 +1300,10 @@ fn guard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             SHOW_GUIDE.set(true);
             0
         }
+        WM_SHOW_CLOCK_SETTINGS => {
+            SHOW_CLOCK_SETTINGS.set(true);
+            0
+        }
         WM_SHOW_CALENDAR => {
             SHOW_CALENDAR.set(true);
             0
@@ -1432,6 +1448,29 @@ fn user_present() -> bool {
     !known || state != QUNS_NOT_PRESENT
 }
 
+/// A shortcut supplied by a program that contains the clock. Both callbacks
+/// run on the clock thread. Availability must be cheap; activation must queue
+/// work without opening a window or blocking that thread.
+pub struct ClockClickOverride {
+    pub available: Box<dyn Fn() -> bool>,
+    pub activate: Box<dyn Fn()>,
+    pub help: &'static str,
+}
+
+impl NativePlatform {
+    fn refresh_click_help(&mut self) {
+        let help = self
+            .clock_click
+            .as_ref()
+            .filter(|s| (s.available)())
+            .map_or(self.normal_click_help, |s| s.help);
+        if help != self.current_click_help {
+            self.current_click_help = help;
+            crate::accessibility::set_help_text(help);
+        }
+    }
+}
+
 /// What a program that contains the clock can change about it.
 pub struct RunOptions {
     /// Show the clock's own notification-area icon. Without it the program offers its
@@ -1447,6 +1486,7 @@ pub struct RunOptions {
     pub calendar: bool,
     /// The program itself, for its name and its pages in Settings.
     pub container: Option<Box<dyn Container>>,
+    pub clock_click: Option<ClockClickOverride>,
 }
 impl Default for RunOptions {
     fn default() -> Self {
@@ -1455,6 +1495,7 @@ impl Default for RunOptions {
             clock: true,
             calendar: false,
             container: None,
+            clock_click: None,
         }
     }
 }
@@ -1517,6 +1558,9 @@ pub fn run_with<S: PreferencesStore>(
         app_bar: Some(AppBar::new(host.hwnd)),
         tray,
         contained,
+        clock_click: options.clock_click,
+        normal_click_help: "",
+        current_click_help: "",
         worker,
         renderer,
         _class: class,
@@ -1626,6 +1670,7 @@ fn pump<S: PreferencesStore>(
     }
     // Settings first: its Exit button sets the flag handled just below.
     settings.service(runtime);
+    runtime.platform_mut().refresh_click_help();
     if EXIT.take() {
         runtime.handle(Input::Quit);
         return Ok(());
@@ -1696,6 +1741,9 @@ fn pump<S: PreferencesStore>(
     if let Some((page, field)) = SHOW_PAGE.take() {
         settings.show_container_page(runtime, page, field);
     }
+    if SHOW_CLOCK_SETTINGS.take() {
+        settings.show_clock_page(runtime);
+    }
     if SHOW_GUIDE.take() {
         settings.show_guide(runtime);
     }
@@ -1732,6 +1780,7 @@ mod tests {
             WM_INTERACTION,
             WM_TRAYICON,
             WM_SHOW_CLOCK,
+            WM_SHOW_CLOCK_SETTINGS,
             WM_SHOW_CALENDAR,
             WM_SHOW_GUIDE,
         ];

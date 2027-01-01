@@ -74,6 +74,7 @@ enum Call {
     ReleaseFreeMemory,
     ShellChanged(Option<ShellIdentity>),
     OpenCalendar(TaskbarKey),
+    ContainerShortcut,
     OpenPopup(PhysicalRect),
     UpdatePopup(PopupLook),
     ClosePopup,
@@ -122,6 +123,7 @@ pub(crate) struct Fake {
     calendar: CalendarOutcome,
     /// Every click action announced for the help text.
     click_actions: Vec<ClickAction>,
+    container_shortcut: bool,
     /// The zones of this PC by key name: the offset in seconds before an
     /// instant and the one from it on.
     zones: BTreeMap<&'static str, (OffsetDateTime, i32, i32)>,
@@ -179,6 +181,7 @@ impl Fake {
             overlay_failures: Vec::new(),
             calendar: CalendarOutcome::Sent,
             click_actions: Vec::new(),
+            container_shortcut: false,
             tooltips: Vec::new(),
             popup_fails: false,
             launch_ok: false,
@@ -358,6 +361,12 @@ impl Platform for Fake {
     fn open_calendar(&mut self, key: TaskbarKey) -> CalendarOutcome {
         self.calls.push(Call::OpenCalendar(key));
         self.calendar.clone()
+    }
+    fn activate_container_shortcut(&mut self) -> bool {
+        if self.container_shortcut {
+            self.calls.push(Call::ContainerShortcut);
+        }
+        self.container_shortcut
     }
     fn open_popup(&mut self, anchor: PhysicalRect, _: &PopupLook) -> Result<(), String> {
         self.calls.push(Call::OpenPopup(anchor));
@@ -1766,6 +1775,25 @@ fn one_click_sends_one_calendar_action_for_the_clicked_taskbar() {
     let mut runtime = shown(Monitors::All);
     click(&mut runtime, 2);
     assert_eq!(take(&mut runtime), vec![Call::OpenCalendar(key(0, 2))]);
+}
+
+#[test]
+fn a_container_shortcut_handles_clock_clicks_only_while_available() {
+    let mut runtime = shown(Monitors::All);
+    runtime.platform.container_shortcut = true;
+    click(&mut runtime, 1);
+    assert_eq!(take(&mut runtime), [Call::ContainerShortcut]);
+    click(&mut runtime, 1);
+    assert!(take(&mut runtime).is_empty());
+
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    runtime.handle(Input::Action(UserAction::Notifications(key(0, 1))));
+    assert_eq!(take(&mut runtime), [Call::OpenCalendar(key(0, 1))]);
+
+    runtime.platform.container_shortcut = false;
+    runtime.platform.mono += ACTIVATION_COOLDOWN;
+    click(&mut runtime, 1);
+    assert_eq!(take(&mut runtime), [Call::OpenCalendar(key(0, 1))]);
 }
 
 #[test]

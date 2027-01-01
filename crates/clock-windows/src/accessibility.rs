@@ -5,7 +5,7 @@
 //!
 //! * **Name** = the displayed clock text, in reading order (`accessible_name`).
 //! * **Control type** = Button, with the **Invoke** pattern as the single action.
-//!   Invoke runs the same calendar action as a left click.
+//!   Invoke runs the same action as a left click.
 //! * Not keyboard focusable: the overlay is non-activating by design, so
 //!   keyboard users reach the app through the tray icon and its menu instead.
 //!

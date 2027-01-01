@@ -74,6 +74,7 @@ pub enum Action {
     System(System),
     SetPos(i32, i32, Option<i32>),
     Calendar,
+    ClockSettings,
     /// Ask for input, then call `Engine::word` with it.
     Ask(Box<Word>, RunAs),
     Fail(String),
@@ -95,6 +96,7 @@ pub struct Engine<'a> {
     pub words: &'a [Word],
     pub web_extensions: &'a [String],
     pub host: &'a dyn Host,
+    pub clock_settings: bool,
 }
 
 const MAX_DEPTH: u32 = 8;
@@ -171,6 +173,9 @@ impl Engine<'_> {
         }
         if let Some(steps) = self.named_at(name, args.trim(), run_as, depth) {
             return steps;
+        }
+        if self.clock_settings && line.eq_ignore_ascii_case("clocksettings") {
+            return now(Action::ClockSettings);
         }
         // `?black cats` runs the word `?` with `black cats`, when nothing is called `?black`.
         if let Some((mark, rest)) = punctuation_word(line) {
@@ -485,6 +490,7 @@ mod tests {
             words: &parse(lib),
             web_extensions: &[".com".into()],
             host: &Fake,
+            clock_settings: false,
         }
         .run(line, RunAs::Normal)
     }
@@ -668,12 +674,40 @@ mod tests {
         }
     }
     #[test]
+    fn clock_settings_is_a_hosted_fallback_after_imported_words() {
+        let words = parse("[shortcut,clocksettings]\nFilename=@copy@\nParams=custom");
+        let engine = Engine {
+            words: &[],
+            web_extensions: &[],
+            host: &Fake,
+            clock_settings: true,
+        };
+        assert_eq!(
+            engine.run("ClockSettings", RunAs::Normal),
+            now(Action::ClockSettings)
+        );
+        assert_eq!(
+            Engine {
+                words: &words,
+                ..engine
+            }
+            .run("clocksettings", RunAs::Normal),
+            now(Action::Copy("custom".into()))
+        );
+        assert!(matches!(
+            run("", "clocksettings")[0].action,
+            Action::Open { .. }
+        ));
+    }
+
+    #[test]
     fn fallback_uses_default_word() {
         let w = parse("[_DEFAULT]\nFilename=http://s/$W$");
         let e = Engine {
             words: &w,
             web_extensions: &[],
             host: &Fake,
+            clock_settings: false,
         };
         assert!(
             matches!(&e.fallback("a b")[0].action, Action::Open { target, .. } if target == "http://s/a%20b")
@@ -780,6 +814,7 @@ mod tests {
             words: &w,
             web_extensions: &[],
             host: &Fake,
+            clock_settings: false,
         };
         assert!(matches!(
             e.run("a", RunAs::OtherUser)[0].action,

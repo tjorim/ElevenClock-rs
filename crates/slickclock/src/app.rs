@@ -10,7 +10,7 @@ use blurt::win::{self as bar, BAR_CLASS, Looks, Open, Within};
 use clock_windows::{
     instance::{self, Acquired, LaunchMode, Role},
     preferences_store::{LocalPreferencesStore, PreferenceSession, UnavailableStore},
-    runtime::native::{self as clock, ExitAction, RunOptions},
+    runtime::native::{self as clock, ClockClickOverride, ExitAction, RunOptions},
     settings_window::{
         self,
         theme::{Appearance, Chrome},
@@ -24,7 +24,10 @@ use std::{
     panic::catch_unwind,
     process::ExitCode,
     ptr::{null, null_mut},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -73,10 +76,13 @@ enum News {
     Asked(Ask),
     /// The command bar leaves this to us.
     Wanted(Open),
+    ClockClicked,
 }
 
 /// News from the features' threads, and from other copies that must not be kept waiting.
 static INBOX: Mutex<Vec<News>> = Mutex::new(Vec::new());
+static CLOCK_OPENS_BAR: AtomicBool = AtomicBool::new(false);
+static BAR_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static MODEL: RefCell<Model> = RefCell::new(Model::new(Switches::default()));
@@ -94,6 +100,7 @@ enum Later {
     Stop(Feature),
     ShowClock(bool),
     ShowSettings(Option<Place>),
+    ShowClockSettings,
     ShowGuide,
     ShowCalendar,
     Line(String),
@@ -149,8 +156,8 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
     })?;
     bar::register_sounds();
     // The bar says why its files cannot be read; the clock does not need them.
-    let (switches, welcomed, chime, ahead) = bar::store().settings().map_or_else(
-        |_| (Switches::default(), true, false, 0),
+    let (switches, welcomed, chime, ahead, clock_opens_bar) = bar::store().settings().map_or_else(
+        |_| (Switches::default(), true, false, 0, false),
         |s| {
             (
                 Switches {
@@ -160,10 +167,12 @@ fn host(line: String, quiet: bool) -> Result<(), String> {
                 s.welcomed,
                 s.chime,
                 s.chime_ahead.min(59),
+                s.clock_opens_bar,
             )
         },
     );
     settings::set_chime(chime, ahead);
+    set_clock_opens_bar(clock_opens_bar);
     settings::set_fresh(!welcomed);
     let (class, title, taskbar) = (wide(HOST_CLASS), wide("SlickClock"), wide("TaskbarCreated"));
     // SAFETY: the strings outlive the calls that read them, and this thread owns every window it makes here.
@@ -248,6 +257,7 @@ fn act(steps: Vec<Do>) {
             Do::Stop(f) => later(Later::Stop(f)),
             Do::ShowClock(on) => later(Later::ShowClock(on)),
             Do::ShowSettings(at) => later(Later::ShowSettings(at)),
+            Do::ShowClockSettings => later(Later::ShowClockSettings),
             Do::ShowGuide => later(Later::ShowGuide),
             Do::ShowCalendar => later(Later::ShowCalendar),
             Do::Tell(why) => {
@@ -274,10 +284,9 @@ fn publish(settled: bool) {
             m.is_stopping(Feature::Bar),
         )
     });
-    settings::show(Shown {
-        clock,
-        bar: bar && (settled || !stopping),
-    });
+    let bar = bar && (settled || !stopping);
+    settings::show(Shown { clock, bar });
+    BAR_AVAILABLE.store(bar, Ordering::Relaxed);
     // SAFETY: a timer on our own window, and an empty message that makes the settings window look again.
     unsafe {
         if stopping && !settled {
@@ -344,6 +353,13 @@ fn run_clock(host: usize, on: bool, calendar: bool) -> End {
         container: Some(Box::new(Pages {
             ask: move |ask| tell(host, News::Asked(ask)),
         })),
+        clock_click: Some(ClockClickOverride {
+            available: Box::new(|| {
+                CLOCK_OPENS_BAR.load(Ordering::Relaxed) && BAR_AVAILABLE.load(Ordering::Relaxed)
+            }),
+            activate: Box::new(move || tell(host, News::ClockClicked)),
+            help: "Opens the command bar",
+        }),
     };
     let exit = match LocalPreferencesStore::new() {
         Ok(store) => clock::run_with(PreferenceSession::open(store), launch, &guard, options),
@@ -475,6 +491,7 @@ fn deliver() {
             Later::Stop(f) => *f,
             Later::ShowClock(_)
             | Later::ShowSettings(_)
+            | Later::ShowClockSettings
             | Later::ShowGuide
             | Later::ShowCalendar => Feature::Clock,
             Later::Line(_) => Feature::Bar,
@@ -501,6 +518,10 @@ fn deliver() {
                     (usize::from(at.page) + 1, isize::from(at.field as i16) + 1)
                 });
                 PostMessageW(window, instance::WM_SHOW_SETTINGS, page, field);
+            },
+            // SAFETY: as above.
+            Later::ShowClockSettings => unsafe {
+                PostMessageW(window, instance::WM_SHOW_CLOCK_SETTINGS, 0, 0);
             },
             // SAFETY: as above.
             Later::ShowGuide => unsafe {
@@ -557,7 +578,13 @@ fn wanted(what: Open) {
         }
         Open::EditWord(word) => show_settings(Some(settings::edit_word(word))),
         Open::Calendar => act(MODEL.with_borrow_mut(Model::calendar)),
+        Open::ClockSettings => act(MODEL.with_borrow_mut(Model::clock_settings)),
     }
+}
+
+fn set_clock_opens_bar(on: bool) {
+    settings::set_clock_opens_bar(on);
+    CLOCK_OPENS_BAR.store(on, Ordering::Relaxed);
 }
 
 fn asked(ask: Ask) {
@@ -569,6 +596,18 @@ fn asked(ask: Ask) {
             SetTimer(HOST.get(), SAVE, SAVE_MS, None);
         },
         Ask::Line(line) => open(line),
+        Ask::ClockOpensBar(on) => {
+            match bar::store().change_settings(|s| s.clock_opens_bar = on) {
+                Ok(()) => set_clock_opens_bar(on),
+                Err(e) => {
+                    set_clock_opens_bar(CLOCK_OPENS_BAR.load(Ordering::Relaxed));
+                    show(&format!(
+                        "SlickClock could not save the clock shortcut.\n{e}"
+                    ));
+                }
+            }
+            publish(false);
+        }
         Ask::Chime { on, ahead } => {
             time_chime(on, ahead);
             if let Err(e) = bar::store().change_settings(|s| (s.chime, s.chime_ahead) = (on, ahead))
@@ -778,6 +817,11 @@ unsafe extern "system" fn host_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                     News::Launched(line) => open(line),
                     News::Asked(ask) => asked(ask),
                     News::Wanted(what) => wanted(what),
+                    News::ClockClicked => {
+                        if is_running(Feature::Bar) {
+                            later(Later::Line(String::new()));
+                        }
+                    }
                 }
             }
         }
