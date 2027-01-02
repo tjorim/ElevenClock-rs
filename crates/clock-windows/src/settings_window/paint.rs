@@ -175,7 +175,7 @@ impl Painter<'_> {
         }
     }
 
-    fn widget(&mut self, scene: &Scene, widget: &Widget, view: &View) {
+    fn widget(&mut self, widget: &Widget, view: &View) {
         let c = self.chrome;
         let r = widget.rect;
         let hover = widget.enabled && view.hover == Some(widget.id);
@@ -425,9 +425,7 @@ impl Painter<'_> {
                 self.line((x - w, base), (x, tip), stroke, text);
                 self.line((x, tip), (x + w, base), stroke, text);
             }
-            Kind::Preview => {
-                let _ = scene;
-            }
+            Kind::Preview => {}
         }
     }
 
@@ -513,24 +511,25 @@ pub fn paint(
     preview: &PreviewData,
     measure: &dyn Measure,
 ) -> Vec<Cmd> {
+    let controls = &scene.controls;
     let mut p = Painter {
         out: Vec::new(),
         chrome,
         measure,
-        dpi: scene.dpi,
+        dpi: controls.dpi,
     };
-    let (width, height) = scene.size;
+    let (width, height) = controls.size;
     p.fill(ClientRect::new(0, 0, width, height), 0, chrome.window);
     // The preview strip first, so that the footer covers a scrolled one.
     for area in [Area::Page, Area::List, Area::Fixed] {
-        let clip = scene.pane(area).map(|pane| pane.viewport);
+        let clip = controls.pane(area).map(|pane| pane.viewport);
         if let Some(viewport) = clip {
             p.out.push(Cmd::Clip(viewport));
         }
-        for widget in scene
+        for widget in controls
             .widgets
             .iter()
-            .filter(|w| w.area == area && scene.visible(w).is_some())
+            .filter(|w| w.area == area && controls.visible(w).is_some())
         {
             if widget.id == Id::Preview {
                 p.preview(scene, widget, preview);
@@ -539,7 +538,7 @@ pub fn paint(
                     p.tooltip(scene, preview);
                 }
             } else {
-                p.widget(scene, widget, view);
+                p.widget(widget, view);
             }
             if view.keyboard
                 && view.focus == widget.id
@@ -554,13 +553,13 @@ pub fn paint(
         }
     }
     for area in [Area::Page, Area::List] {
-        if let Some((_, thumb)) = scene.scrollbar(area) {
+        if let Some((_, thumb)) = controls.scrollbar(area) {
             p.fill(thumb, thumb.width() / 2, chrome.control_under);
         }
     }
     let line = p.hairline();
     p.fill(
-        ClientRect::new(0, scene.page.viewport.bottom, width, line),
+        ClientRect::new(0, controls.page.viewport.bottom, width, line),
         0,
         chrome.line,
     );

@@ -7,4 +7,5 @@ pub mod dropdown;
 pub mod geometry;
 pub mod input;
 pub mod paint;
+pub mod scene;
 pub mod theme;
