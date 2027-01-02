@@ -30,15 +30,7 @@ use crate::{
 use clock_core::{CalendarOptions, format::CompiledFormat, template::MAX_LINK_BYTES};
 use time::Date;
 
-/// Text sizes as DirectWrite (or a test) measures them, in physical pixels.
-pub trait Measure {
-    /// Width of one line.
-    fn width(&self, text: &str, font: Font) -> i32;
-    /// Height of one line.
-    fn line(&self, font: Font) -> i32;
-    /// Height of `text` wrapped at `width`.
-    fn block(&self, text: &str, font: Font, width: i32) -> i32;
-}
+pub use window_controls::paint::Measure;
 
 /// What the window shows: the parts every page has, and the page itself.
 #[derive(Clone, Debug, Eq, PartialEq)]

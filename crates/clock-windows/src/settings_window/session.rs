@@ -9,7 +9,7 @@ use super::{
         Banner, CalendarData, CalendarPicture, ClockData, ContainerData, Content, GeneralData,
         PageData, PositionData, PreviewData, SupportData, TooltipPicture,
     },
-    view::{Act, TypeAhead, View},
+    view::{Act, TypeAhead, View, choice_matches},
 };
 use crate::{
     calendar::themes::{self, OpeningTheme, Scan, ThemeError},
@@ -22,7 +22,7 @@ use crate::{
     support::{self, ClipboardError, Environment, Progress, RefreshWatch},
     template_protocol::{Links, should_offer},
     templates::SavedTemplate,
-    theme::{Rgb, SystemAppearance, TaskbarColors, clock_palette},
+    theme::{Rgb, SystemAppearance, TaskbarColors, clock_palette, font_rgb},
     time_zone::Zone,
     update_check::UpdateAccess,
     whats_new,
@@ -974,7 +974,10 @@ impl<S: PreferencesStore> Session<S> {
                 let Some((items, selected)) = self.list(owner) else {
                     return Vec::new();
                 };
-                match self.typed.find(&items, selected, letter, now_ms) {
+                match self
+                    .typed
+                    .find(&items, selected, letter, now_ms, choice_matches)
+                {
                     Some(index) if Some(index) != selected => self.choose(host, owner, index),
                     _ => Vec::new(),
                 }
@@ -1411,7 +1414,7 @@ impl<S: PreferencesStore> Session<S> {
 
     pub fn set_color(&mut self, host: &mut dyn Host, id: Id, color: FontColor) {
         if let Id::Container(id) = id {
-            let color = color.into();
+            let color = font_rgb(color);
             self.change_container(host, Change::Color { id, color });
             return;
         }
@@ -1609,8 +1612,8 @@ impl<S: PreferencesStore> Session<S> {
             bold: draft.text_style.bold,
             italic: draft.text_style.italic,
             alignment: draft.text_style.alignment,
-            text_color: draft.font_color.map(Rgb::from),
-            background: draft.background_color.map(Rgb::from),
+            text_color: draft.font_color.map(font_rgb),
+            background: draft.background_color.map(font_rgb),
             format_message: self.problems.format_message().to_owned(),
             font_message: self.problems.font_message().to_owned(),
             color_warning: self.controller.color_warning().unwrap_or_default().into(),
@@ -1729,13 +1732,13 @@ impl<S: PreferencesStore> Session<S> {
         let taskbar = host.preview_taskbar();
         let shown = self.shown.as_ref();
         let clock = shown.map(|shown| &shown.clock);
-        let background = clock.and_then(|c| c.background_color).map(Rgb::from);
+        let background = clock.and_then(|c| c.background_color).map(font_rgb);
         let (palette, _) = clock_palette(taskbar.system, taskbar.colors, background);
         let high_contrast = matches!(taskbar.system, SystemAppearance::HighContrast { .. });
         let text = clock
             .and_then(|c| c.font_color)
             .filter(|_| !high_contrast)
-            .map_or(palette.foreground, Rgb::from);
+            .map_or(palette.foreground, font_rgb);
         let now = host.now();
         let (bar, _) = clock_palette(taskbar.system, taskbar.colors, None);
         PreviewData {

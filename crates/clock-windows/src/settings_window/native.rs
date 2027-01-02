@@ -991,7 +991,7 @@ impl Surface {
         self.preview
             .renderer
             .set_font_family(clock.family.as_deref());
-        let background = clock.background_color.map(Rgb::from);
+        let background = clock.background_color.map(theme::font_rgb);
         let (palette, _) = clock_palette(self.taskbar.system, self.taskbar.colors, background);
         // A clock that is no longer the draft's is dimmed.
         let font_color = if self.data.preview.stale {

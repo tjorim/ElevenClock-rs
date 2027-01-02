@@ -8,51 +8,14 @@ use super::{
     },
     session::dimmed,
     theme::Chrome,
-    view::{Popup, View},
+    view::View,
 };
 use crate::{render::scale_dip, theme::Rgb, ui::ClientRect};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Align {
-    Left,
-    Center,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Cmd {
-    /// A filled and/or outlined rectangle. The outline is inside `rect`.
-    Rect {
-        rect: ClientRect,
-        radius: i32,
-        fill: Option<Rgb>,
-        stroke: Option<(Rgb, i32)>,
-    },
-    Line {
-        from: (i32, i32),
-        to: (i32, i32),
-        width: i32,
-        color: Rgb,
-    },
-    /// Text centered vertically in `rect`; wrapped at its width, or cut with an
-    /// ellipsis.
-    Text {
-        rect: ClientRect,
-        text: String,
-        font: Font,
-        color: Rgb,
-        align: Align,
-        wrap: bool,
-    },
-    /// The text of an edit control, which draws itself. Only pictures show it.
-    EditText {
-        rect: ClientRect,
-        text: String,
-        font: Font,
-        color: Rgb,
-    },
-    Clip(ClientRect),
-    Unclip,
-}
+pub use window_controls::{
+    dropdown::{list_metrics, paint_popup},
+    paint::{Align, Cmd, edit_rect},
+};
 
 struct Painter<'a> {
     out: Vec<Cmd>,
@@ -541,26 +504,6 @@ impl Painter<'_> {
     }
 }
 
-/// Where the edit control sits inside its frame.
-pub fn edit_rect(frame: ClientRect, multiline: bool, line: i32, dpi: u32) -> ClientRect {
-    let side = scale_dip(9, dpi);
-    if multiline {
-        ClientRect {
-            left: frame.left + side,
-            top: frame.top + scale_dip(8, dpi),
-            right: frame.right - side,
-            bottom: frame.bottom - scale_dip(7, dpi),
-        }
-    } else {
-        ClientRect::new(
-            frame.left + side,
-            frame.top + (frame.height() - line) / 2,
-            frame.width() - side * 2,
-            line,
-        )
-    }
-}
-
 /// Draw the window. The preview's clock is drawn by the clock's own code, in a
 /// window of its own at `scene.clock`.
 pub fn paint(
@@ -814,75 +757,4 @@ impl Painter<'_> {
             }
         }
     }
-}
-
-/// The height of one entry of a list, and the border around them.
-pub fn list_metrics(dpi: u32) -> (i32, i32) {
-    (scale_dip(30, dpi), scale_dip(4, dpi))
-}
-
-/// The open list, in the coordinates of its own window.
-pub fn paint_popup(popup: &Popup, size: (i32, i32), chrome: Chrome, dpi: u32) -> Vec<Cmd> {
-    let px = |dip| scale_dip(dip, dpi);
-    let (row, border) = list_metrics(dpi);
-    let c = chrome;
-    let mut out = vec![Cmd::Rect {
-        rect: ClientRect::new(0, 0, size.0, size.1),
-        radius: 0,
-        fill: Some(c.card),
-        stroke: Some((c.control_edge, px(1).max(1))),
-    }];
-    let shown = popup
-        .items
-        .iter()
-        .enumerate()
-        .skip(popup.first)
-        .take(popup.rows);
-    for (line, (index, item)) in shown.enumerate() {
-        let rect = ClientRect::new(border, border + line as i32 * row, size.0 - border * 2, row);
-        let active = index == popup.active;
-        let color = if active { c.selected_text } else { c.text };
-        if active {
-            out.push(Cmd::Rect {
-                rect,
-                radius: px(4),
-                fill: Some(c.selected),
-                stroke: None,
-            });
-        }
-        if popup.selected == Some(index) {
-            out.push(Cmd::Rect {
-                rect: ClientRect::new(rect.left, rect.top + px(8), px(3), rect.height() - px(16)),
-                radius: px(1),
-                fill: Some(if c.high_contrast { color } else { c.accent }),
-                stroke: None,
-            });
-        }
-        out.push(Cmd::Text {
-            rect: ClientRect {
-                left: rect.left + px(10),
-                right: rect.right - px(8),
-                ..rect
-            },
-            text: item.clone(),
-            font: Font::Body,
-            color,
-            align: Align::Left,
-            wrap: false,
-        });
-    }
-    // Where there is more above or below, a short bar shows how far down this is.
-    if popup.items.len() > popup.rows {
-        let track = size.1 - border * 2;
-        let count = popup.items.len() as i32;
-        let height = (track * popup.rows as i32 / count).max(px(20));
-        let top = border + (track - height) * popup.first as i32 / (count - popup.rows as i32);
-        out.push(Cmd::Rect {
-            rect: ClientRect::new(size.0 - px(5), top, px(3), height),
-            radius: px(1),
-            fill: Some(c.control_under),
-            stroke: None,
-        });
-    }
-    out
 }

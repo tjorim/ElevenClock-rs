@@ -100,6 +100,10 @@ forbid unsafe, and `clock-windows` owns the clock FFI. SlickClock hosts `clock-w
 `blurt`. Blurt owns the shared command bar and notes, with its own Win32 interface.
 On Linux the application binaries are build stubs.
 
+The [`window-controls`](../crates/window-controls) crate owns portable control rows,
+dropdown behavior, colors and drawing commands. Keep page identities, preference rules
+and native window ownership with the application that uses those controls.
+
 - Discovery owns snapshot validation: a clock rect means **proven clock-only bounds**, with
   a nonzero DPI, inside the taskbar and monitor, excluding neighboring controls. Unknown
   visibility or geometry must not produce an overlay.

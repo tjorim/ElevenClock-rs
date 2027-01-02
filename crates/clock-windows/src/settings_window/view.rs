@@ -4,37 +4,14 @@ use super::{
     Id, Page,
     scene::{Area, Kind, Scene, Scroll},
 };
-use crate::{
-    render::scale_dip,
-    settings_model::FORMAT_PARTS,
-    ui::{ClientRect, Wheel},
-};
+use crate::{render::scale_dip, settings_model::FORMAT_PARTS, ui::Wheel};
 use clock_core::TextAlignment;
+pub use window_controls::{
+    dropdown::{TypeAhead, place_list},
+    input::{Key, Modifiers},
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Key {
-    Tab,
-    Enter,
-    Space,
-    Escape,
-    Up,
-    Down,
-    Left,
-    Right,
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    F4,
-    /// A letter or digit, upper case; only with Alt or in an open list.
-    Char(char),
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Modifiers {
-    pub shift: bool,
-    pub ctrl: bool,
-    pub alt: bool,
-}
+pub type Popup = window_controls::dropdown::Popup<Id>;
 
 /// Something the user asked for.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -64,82 +41,9 @@ pub enum Act {
     Apply,
 }
 
-/// The open drop-down list.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Popup {
-    pub owner: Id,
-    pub items: Vec<String>,
-    pub selected: Option<usize>,
-    /// The entry the keyboard or the pointer is on.
-    pub active: usize,
-    /// The first entry shown.
-    pub first: usize,
-    /// How many entries fit.
-    pub rows: usize,
-}
-impl Popup {
-    fn show_active(&mut self) {
-        let rows = self.rows.max(1);
-        if self.active < self.first {
-            self.first = self.active;
-        } else if self.active >= self.first + rows {
-            self.first = self.active + 1 - rows;
-        }
-        self.first = self.first.min(self.items.len().saturating_sub(rows));
-    }
-    fn go(&mut self, to: usize) {
-        self.active = to.min(self.items.len().saturating_sub(1));
-        self.show_active();
-    }
-    pub fn scroll(&mut self, rows: i32) {
-        let last = self.items.len().saturating_sub(self.rows.max(1));
-        self.first = self.first.saturating_add_signed(rows as isize).min(last);
-    }
-}
-
-/// How long letters typed into a list count as one word.
-const TYPE_AHEAD_MS: u64 = 1000;
-
-/// The letters typed so far, as a Windows combo box collects them.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TypeAhead {
-    letters: String,
-    at_ms: u64,
-}
-impl TypeAhead {
-    /// The entry the letters now lead to, searching from the chosen one.
-    pub fn find(
-        &mut self,
-        items: &[String],
-        from: Option<usize>,
-        letter: char,
-        now_ms: u64,
-    ) -> Option<usize> {
-        if now_ms.saturating_sub(self.at_ms) > TYPE_AHEAD_MS {
-            self.letters.clear();
-        }
-        self.at_ms = now_ms;
-        self.letters.extend(letter.to_lowercase());
-        // The same letter again walks the entries that start with it.
-        let first = self.letters.chars().next()?;
-        let repeated = self.letters.chars().all(|c| c == first);
-        let (wanted, start) = if repeated {
-            (first.to_string(), from.map_or(0, |at| at + 1))
-        } else {
-            (self.letters.clone(), from.unwrap_or(0))
-        };
-        (0..items.len())
-            .map(|step| (start + step) % items.len())
-            .find(|&at| starts(&items[at].to_lowercase(), &wanted))
-    }
-    pub fn clear(&mut self) {
-        self.letters.clear();
-    }
-}
-
 /// Whether the letters lead to this entry. Every time zone starts with its
 /// offset, so there any later word counts too: the cities.
-fn starts(item: &str, wanted: &str) -> bool {
+pub(super) fn choice_matches(item: &str, wanted: &str) -> bool {
     item.starts_with(wanted)
         || item.starts_with("(utc")
             && item.split_once(')').is_some_and(|(_, places)| {
@@ -414,22 +318,10 @@ impl View {
 
     /// Open the list of `owner`; `rows` is how many entries fit on screen.
     pub fn open(&mut self, owner: Id, items: Vec<String>, selected: Option<usize>, rows: usize) {
-        if items.is_empty() {
-            return;
+        if let Some(popup) = Popup::new(owner, items, selected, rows) {
+            self.popup = Some(popup);
+            self.typed.clear();
         }
-        let mut popup = Popup {
-            owner,
-            active: selected.unwrap_or(0),
-            selected,
-            items,
-            first: 0,
-            rows: rows.max(1),
-        };
-        // The chosen entry in the middle, as far as the ends allow.
-        popup.first = popup.active.saturating_sub(popup.rows / 2);
-        popup.show_active();
-        self.popup = Some(popup);
-        self.typed.clear();
     }
 
     pub fn close_popup(&mut self) -> bool {
@@ -474,7 +366,10 @@ impl View {
             Key::End => popup.go(usize::MAX),
             Key::Char(letter) => {
                 let from = Some(popup.active);
-                if let Some(at) = self.typed.find(&popup.items, from, letter, now_ms) {
+                if let Some(at) =
+                    self.typed
+                        .find(&popup.items, from, letter, now_ms, choice_matches)
+                {
                     popup.go(at);
                 }
             }
@@ -816,32 +711,4 @@ impl View {
         };
         (Some(to) != selected).then_some(to)
     }
-}
-
-/// Where the list goes: below its owner, or above where there is more room, inside
-/// `area` (the monitor's work area), all in screen pixels. Returns the rectangle
-/// and how many entries it shows.
-pub fn place_list(
-    owner: ClientRect,
-    area: ClientRect,
-    (width, row, border): (i32, i32, i32),
-    entries: usize,
-) -> (ClientRect, usize) {
-    let wanted = entries.min(12) as i32;
-    let fits = |space: i32| ((space - border * 2) / row.max(1)).max(0);
-    let below = fits(area.bottom - owner.bottom);
-    let above = fits(owner.top - area.top);
-    let down = below >= wanted || below >= above;
-    let rows = wanted.min(if down { below } else { above }).max(1);
-    let height = rows * row + border * 2;
-    let width = width.max(owner.width()).min(area.width());
-    let left = owner
-        .left
-        .clamp(area.left, (area.right - width).max(area.left));
-    let top = if down {
-        owner.bottom
-    } else {
-        owner.top - height
-    };
-    (ClientRect::new(left, top, width, height), rows as usize)
 }

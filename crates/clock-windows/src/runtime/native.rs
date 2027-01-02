@@ -517,7 +517,7 @@ fn paint_request<'a>(
     let (palette, edge) = theme::clock_palette(
         appearance,
         colors,
-        preferences.background_color().map(Into::into),
+        preferences.background_color().map(theme::font_rgb),
     );
     // The sampled line is the top of a horizontal taskbar.
     let edge = edge.filter(|_| !layout.off_taskbar && !layout.vertical);

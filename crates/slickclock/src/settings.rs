@@ -15,15 +15,18 @@ use blurt::{
     words::{Show, Word},
 };
 use clock_windows::{
-    container::{Change, Container, ContainerPage, Guide, List, Part, Row, Setting, Step},
+    container::{Container, ContainerPage, Guide, Part, Step},
     settings_window::{Page, scene::Icon},
-    theme::Rgb,
 };
 use std::{
     collections::BTreeMap,
     io,
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime},
+};
+use window_controls::{
+    controls::{Change, List, Row, Setting},
+    theme::Rgb,
 };
 
 // Text rows. Their numbers are below `TEXT_ROWS`, the others above it.
