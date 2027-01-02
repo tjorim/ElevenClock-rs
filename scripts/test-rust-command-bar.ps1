@@ -352,6 +352,8 @@ Params="exact word"
     $app = Start-SlickClockAndRetry 'BlurtSingleInstance' 'B' $clockClass 'BlurtBar'
     Test-ClipboardLine $SlickClock 'retried command bar is available'
 
+    $shortcut = 'Open the command bar when I click the clock'
+
     # Each transition must save the new state and apply it before a restart.
     # The final transition returns to both on, so every state is tested on restart.
     foreach ($state in @(
@@ -369,6 +371,24 @@ Params="exact word"
         $app = Start-SlickClock
         Assert-SlickClockState $app $state.Clock $state.Bar
 
+        if (!$state.Clock -and $state.Bar) {
+            # Start from a fresh host with no clock thread or Settings window.
+            Send-Line $SlickClock 'clocksettings'
+            Wait-Until 'clocksettings opens Settings while the clock is off' {
+                [CommandBarSmoke]::OwnsWindow($app.Id, 'ElevenClock-rs.Settings')
+            }
+            $settingsWindow = [CommandBarSmoke]::Window($app.Id, 'ElevenClock-rs.Settings')
+            Wait-Text $settingsWindow $shortcut 'the Clock page'
+            if (Test-On $settingsWindow $shortcut) { throw 'The clock shortcut should default to off' }
+            $toggle = (Get-Element $settingsWindow $shortcut).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            $toggle.Toggle()
+            Wait-Until 'the clock click shortcut is saved' {
+                (Get-Content -LiteralPath $switchSettings -Raw | ConvertFrom-Json).clock_opens_bar -eq $true
+            }
+            Close-BlurtWindow $settingsWindow
+            Assert-SlickClockState $app $false $true
+        }
+
         if (!$state.Clock -and !$state.Bar) {
             Use-SlickClockMenu $app 'S'
             Wait-Until 'Settings opens with both components off' {
@@ -383,6 +403,19 @@ Params="exact word"
         }
     }
 
+    if ($VerifyTaskbarOverlay) {
+        $overlay = [SettingsUi]::Clock($app.Id)
+        $element = [Windows.Automation.AutomationElement]::FromHandle($overlay)
+        Wait-Until 'the taskbar clock describes the shortcut after restart' {
+            $element.Current.HelpText -eq 'Opens the command bar'
+        }
+        $bounds = Get-Rect $overlay
+        [SettingsUi]::SetCursorPos([int](($bounds.Left + $bounds.Right) / 2), [int](($bounds.Top + $bounds.Bottom) / 2)) | Out-Null
+        [SettingsUi]::Click()
+        Wait-Until 'clicking the taskbar clock activates the command bar' {
+            [SettingsUi]::GetForegroundWindow() -eq [CommandBarSmoke]::Window($app.Id, 'BlurtBar')
+        }
+    }
     Use-SlickClockMenu $app 'B'
     Assert-SlickClockState $app $true $false
     Use-SlickClockMenu $app 'B'

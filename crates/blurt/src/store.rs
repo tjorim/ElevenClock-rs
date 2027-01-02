@@ -25,6 +25,8 @@ pub struct Settings {
     /// Whether the taskbar clock is on.
     pub clock: bool,
     pub command_bar: bool,
+    /// Open the command bar from the SlickClock taskbar clock.
+    pub clock_opens_bar: bool,
     /// Whether a sound plays every hour, and how many minutes before it. Part of the clock, but of neither
     /// switch above.
     pub chime: bool,
@@ -47,6 +49,7 @@ impl Default for Settings {
             version: VERSION,
             clock: true,
             command_bar: true,
+            clock_opens_bar: false,
             chime: false,
             chime_ahead: 0,
             options: Config::default(),

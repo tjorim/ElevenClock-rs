@@ -502,6 +502,17 @@ impl<S: PreferencesStore> Settings<S> {
         self.finish_call(runtime);
     }
 
+    pub(crate) fn show_clock_page<P: Platform>(&mut self, runtime: &mut Runtime<P>) {
+        if self.shows_guide() {
+            self.open_instead(runtime, Page::Clock);
+        }
+        self.show_or_focus(runtime);
+        self.with_window(runtime, |window, host| {
+            window.show_page(host, Page::Clock, None)
+        });
+        self.finish_call(runtime);
+    }
+
     pub(crate) fn receive_template<P: Platform>(
         &mut self,
         runtime: &mut Runtime<P>,

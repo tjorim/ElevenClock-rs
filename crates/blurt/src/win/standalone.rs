@@ -429,6 +429,7 @@ pub fn open(what: Open) {
             }
         }
         Open::Calendar => calendar(),
+        Open::ClockSettings => {}
         Open::Help => unsafe {
             MessageBoxW(
                 super::BAR.get(),

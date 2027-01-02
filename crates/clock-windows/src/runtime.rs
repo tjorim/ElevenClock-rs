@@ -485,6 +485,11 @@ pub trait Platform {
     fn launch_program(&mut self, _path: &str) -> bool {
         false
     }
+    /// Let the containing program handle a clock click or accessible Invoke.
+    /// False keeps the user's ordinary clock action.
+    fn activate_container_shortcut(&mut self) -> bool {
+        false
+    }
     /// Create and show the calendar pop-up beside `anchor`, with the keyboard.
     /// On failure nothing is left behind; the caller opens the Windows calendar.
     /// Where the calendar goes without a clock to put it beside.
@@ -2049,6 +2054,10 @@ impl<P: Platform> Runtime<P> {
                 .is_some_and(|popup| popup.clock == Some((key, slot)));
         self.close_popup();
         if toggled_off {
+            self.activation.record(now);
+            return;
+        }
+        if !notifications && self.platform.activate_container_shortcut() {
             self.activation.record(now);
             return;
         }
